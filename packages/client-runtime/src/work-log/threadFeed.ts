@@ -31,6 +31,7 @@ import {
   contextCompactionLabel,
   isCommandCompletion,
   liveThoughtLine,
+  turnItemToolActivityPresentation,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -1161,10 +1162,15 @@ function toFeedActivity(
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
-  const summary = itemSummary(item, toolPresentation, resolve, locale);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const lifecyclePresentation = turnItemToolActivityPresentation(item);
+  const summary = lifecyclePresentation?.summary ?? itemSummary(item, toolPresentation, resolve, locale);
+  const detail =
+    lifecyclePresentation?.detail ?? (item.type === "notification" ? null : itemPreview(item, resolve));
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-  const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
+  const workEntry = {
+    ...toWorkLogEntry(item, createdAt, summary, detail, resolve),
+    ...(lifecyclePresentation?.detail ? { detail: lifecyclePresentation.detail } : {}),
+  };
   const readPaths =
     item.type === "dynamic_tool" && toolGroupAction(workEntry) === "read"
       ? collectToolFilePaths(item)
