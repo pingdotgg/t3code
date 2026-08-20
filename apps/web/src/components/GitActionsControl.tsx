@@ -51,6 +51,7 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
 import {
   buildMenuItems,
+  canRewriteCommitMessages,
   formatGitActionElapsed,
   isDuplicatePendingThreadBranchSync,
   type PendingThreadBranchSync,
@@ -144,6 +145,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { RewriteCommitMessagesDialog } from "./RewriteCommitMessagesDialog";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -1177,6 +1179,7 @@ function CheckoutGitActionsControl({
   } | null>(null);
   const [isEditingFiles, setIsEditingFiles] = useState(false);
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
+  const [isRewriteCommitMessagesDialogOpen, setIsRewriteCommitMessagesDialogOpen] = useState(false);
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
@@ -1745,6 +1748,18 @@ function CheckoutGitActionsControl({
         <GitCommitIcon />
         <MenuItemLabel>Split into logical commits...</MenuItemLabel>
       </MenuItem>
+      <MenuItem
+        density={presentation === "menu" ? "touch" : "default"}
+        disabled={
+          !canWriteSourceControl ||
+          isGitActionRunning ||
+          !canRewriteCommitMessages(gitStatusForActions)
+        }
+        onClick={() => setIsRewriteCommitMessagesDialogOpen(true)}
+      >
+        <GitCommitIcon />
+        <MenuItemLabel>Regenerate commit messages...</MenuItemLabel>
+      </MenuItem>
       {canPublishRepository ? (
         <MenuItem
           disabled={isGitActionRunning}
@@ -2255,6 +2270,12 @@ function CheckoutGitActionsControl({
         </DialogPopup>
       </Dialog>
 
+      <RewriteCommitMessagesDialog
+        open={isRewriteCommitMessagesDialogOpen}
+        environmentId={activeEnvironmentId}
+        cwd={gitCwd}
+        onOpenChange={setIsRewriteCommitMessagesDialogOpen}
+      />
       <Dialog
         open={isSplitCommitDialogOpen}
         onOpenChange={(open) => {
