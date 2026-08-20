@@ -355,6 +355,9 @@ export function resolveQuickAction(
   const terminology = changeRequestTerminologyFor(gitStatus);
 
   if (!hasBranch) {
+    if (hasChanges) {
+      return { label: "Commit", disabled: false, kind: "run_action", action: "commit" };
+    }
     return {
       label: resolve(msg({ context: "verb, git action" })`Commit`),
       disabled: true,
