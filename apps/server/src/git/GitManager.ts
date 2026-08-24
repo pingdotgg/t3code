@@ -1096,6 +1096,15 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => UNKNOWN_SOURCE_CONTROL_CLIENT.changeRequest),
     );
   });
+  const sourceControlProviderForStatus = Effect.fn("GitManager.sourceControlProviderForStatus")(
+    function* (cwd: string) {
+      const provider = yield* sourceControlProvider(cwd);
+      if (provider.kind === "unknown") {
+        return null;
+      }
+      return (yield* sourceControlProviders.isAvailable(provider.kind)) ? provider : null;
+    },
+  );
   const serverSettingsService = yield* ServerSettings.ServerSettingsService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -2109,6 +2118,7 @@ export const make = Effect.gen(function* () {
         return Effect.logWarning("PR lookup failed.").pipe(
           Effect.annotateLogs({
             operation: "lookupStatusPr",
+            cwd,
             branch: details.branch,
             errorTag:
               typeof error === "object" && error !== null && "_tag" in error
@@ -2831,9 +2841,12 @@ export const make = Effect.gen(function* () {
     headContext: BranchHeadContext,
     defaultBranch: string | null,
   ) {
+    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
+    if (provider.kind === "unknown" || !(yield* sourceControlProviders.isAvailable(provider.kind))) {
+      return null;
+    }
     const parsedByNumber = new Map<number, PullRequestInfo>();
 
-    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(
       provider,
       headContext.headSelectors,

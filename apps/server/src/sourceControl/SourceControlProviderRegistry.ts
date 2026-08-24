@@ -19,6 +19,7 @@ import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import {
   probeSourceControlProvider,
+  probeSourceControlProviderAvailability,
   refineUnknownRemoteProvider,
   type SourceControlProviderDiscoverySpec,
   type UnknownRemoteVerdict,
@@ -33,6 +34,7 @@ const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
+const PROVIDER_AVAILABILITY_CACHE_TTL = Duration.seconds(30);
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -67,6 +69,8 @@ export class SourceControlProviderRegistry extends Context.Service<
       SourceControlProvider.SourceControlProvider["Service"],
       SourceControlProviderError
     >;
+    /** Whether the provider's local executable is available; cached for 30 seconds, auth aside. */
+    readonly isAvailable: (kind: SourceControlProviderKind) => Effect.Effect<boolean>;
     readonly discover: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoveryItem>>;
   }
 >()("t3/sourceControl/SourceControlProviderRegistry") {}
@@ -279,6 +283,13 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
   const get: SourceControlProviderRegistry["Service"]["get"] = (kind) =>
     input.get(kind).pipe(Effect.map((provider) => provider ?? unsupportedProvider(kind)));
 
+  const availabilityCache = yield* Cache.makeWith(
+    (kind: SourceControlProviderKind) => input.discoverySpecs(kind).pipe(
+      Effect.flatMap((specs) => specs[0] === undefined ? Effect.succeed(false) : probeSourceControlProviderAvailability({ spec: specs[0], process, cwd: config.cwd })),
+    ),
+    { capacity: 128, timeToLive: () => PROVIDER_AVAILABILITY_CACHE_TTL },
+  );
+  const isAvailable = Effect.fn("SourceControlProviderRegistry.isAvailable")((kind: SourceControlProviderKind) => Cache.get(availabilityCache, kind));
   const unknownRemoteCache = yield* Cache.makeWith(
     (request: UnknownRemoteLookup) => request.lookup,
     {
@@ -373,6 +384,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     );
 
   return SourceControlProviderRegistry.of({
+    isAvailable,
     resolveLink: Effect.fn("SourceControlProviderRegistry.resolveLink")((link) => {
       if (link.url.protocol !== "https:" || link.url.username || link.url.password) {
         return Effect.undefined;
