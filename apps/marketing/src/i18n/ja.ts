@@ -2,15 +2,15 @@ import type { Messages } from "./en";
 
 export const ja: Messages = {
   layout: {
-    defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code。エージェントの管理なら、これが一番。",
+    defaultTitle: "T2 Code",
+    defaultDescription: "T2 Code。エージェントの管理なら、これが一番。",
     socialImageAlt:
-      "T3 Code：エージェントの管理なら、これが一番。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
-    homeLabel: "T3 Code ホーム",
+      "T2 Code：エージェントの管理なら、これが一番。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
+    homeLabel: "T2 Code ホーム",
     docs: "ドキュメント",
     webApp: "Webアプリ",
     download: "ダウンロード",
-    starsLabel: "GitHub で T3 Code にスターを付ける（{stars} スター）",
+    starsLabel: "GitHub で T2 Code にスターを付ける（{stars} スター）",
     githubStars: "GitHub スター {stars}",
     language: "言語",
     mitLicensed: "MIT ライセンス",
@@ -21,10 +21,10 @@ export const ja: Messages = {
     security: "セキュリティ",
   },
   home: {
-    title: "T3 Code | エージェントの管理なら、これが一番",
-    description: "T3 Code。エージェントの管理なら、これが一番。",
+    title: "T2 Code | エージェントの管理なら、これが一番",
+    description: "T2 Code。エージェントの管理なら、これが一番。",
     heroTitle: ["エージェントの", "管理なら、", "これが一番。"],
-    heroSub: "あなたのマシン、エージェント、そして{subs}のために。T3 Code は何とでもつながります。",
+    heroSub: "あなたのマシン、エージェント、そして{subs}のために。T2 Code は何とでもつながります。",
     heroSubs: "サブスク",
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
@@ -36,12 +36,12 @@ export const ja: Messages = {
     appOfTheYear: "今年のベストアプリ",
     sourceLink: "コードを盗もう（合法的に）",
     screenshotAlt:
-      "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす T3 Code",
+      "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす T2 Code",
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
     harnessTitle: ["サブスクは", "持ち込みで"],
     googleSignIn: "Google でサインイン",
     browserSignIn: "ブラウザでサインイン",
-    phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
+    phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T2 Code",
     phonesTitle: ["うちのアプリは賞を獲得。", "よそのはまだ読み込み中"],
     phoneCaptions: {
       threads: "すべてのエージェントとマシンを、ひとつの受信箱に。",
@@ -74,11 +74,11 @@ export const ja: Messages = {
     ctaTitle: ["あなたのエージェントに、", "ターミナルよりふさわしい場所を。"],
   },
   download: {
-    title: "T3 Code をダウンロード（macOS、Windows、Linux）| T3 Code",
+    title: "T2 Code をダウンロード（macOS、Windows、Linux）| T2 Code",
     description:
-      "公式の T3 Code デスクトップアプリ（macOS、Windows、Linux）や、iOS・Android アプリをダウンロードできます。公式のダウンロードサイトは t3.codes だけです。",
+      "公式の T2 Code デスクトップアプリ（macOS、Windows、Linux）や、iOS・Android アプリをダウンロードできます。公式のダウンロードサイトは t2.codes だけです。",
     breadcrumb: "ダウンロード",
-    heading: "T3 Code をダウンロード",
+    heading: "T2 Code をダウンロード",
     channelLabel: "リリースチャンネル",
     stable: "安定版",
     nightly: "Nightly",

@@ -2,15 +2,15 @@ import type { Messages } from "./en";
 
 export const ko: Messages = {
   layout: {
-    defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. 에이전트를 관리하는 가장 좋은 방법.",
+    defaultTitle: "T2 Code",
+    defaultDescription: "T2 Code. 에이전트를 관리하는 가장 좋은 방법.",
     socialImageAlt:
-      "T3 Code: 에이전트를 관리하는 가장 좋은 방법. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
-    homeLabel: "T3 Code 홈",
+      "T2 Code: 에이전트를 관리하는 가장 좋은 방법. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
+    homeLabel: "T2 Code 홈",
     docs: "문서",
     webApp: "웹 앱",
     download: "다운로드",
-    starsLabel: "GitHub에서 T3 Code에 스타 주기, 현재 스타 {stars}",
+    starsLabel: "GitHub에서 T2 Code에 스타 주기, 현재 스타 {stars}",
     githubStars: "GitHub 스타 {stars}",
     language: "언어",
     mitLicensed: "MIT 라이선스",
@@ -21,11 +21,11 @@ export const ko: Messages = {
     security: "보안",
   },
   home: {
-    title: "T3 Code | 에이전트를 관리하는 가장 좋은 방법",
-    description: "T3 Code. 에이전트를 관리하는 가장 좋은 방법.",
+    title: "T2 Code | 에이전트를 관리하는 가장 좋은 방법",
+    description: "T2 Code. 에이전트를 관리하는 가장 좋은 방법.",
     heroTitle: ["에이전트를", "관리하는", "가장 좋은 방법."],
     heroSub:
-      "내 컴퓨터, 내 에이전트, 그리고 {subs}을 위해 만들었습니다. T3 Code는 무엇과도 함께 작동합니다.",
+      "내 컴퓨터, 내 에이전트, 그리고 {subs}을 위해 만들었습니다. T2 Code는 무엇과도 함께 작동합니다.",
     heroSubs: "내 구독",
     downloadForMac: "macOS용 다운로드",
     downloadForWindows: "Windows용 다운로드",
@@ -36,12 +36,12 @@ export const ko: Messages = {
     heroSource: "코드 훔쳐 가기",
     appOfTheYear: "올해의 앱",
     sourceLink: "코드 훔쳐 가기(합법적으로)",
-    screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 T3 Code",
+    screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 T2 Code",
     endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
     harnessTitle: ["쓰던 구독", "그대로."],
     googleSignIn: "Google 로그인",
     browserSignIn: "브라우저 로그인",
-    phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T3 Code",
+    phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T2 Code",
     phonesTitle: ["우리 앱은 상을 받고,", "남의 앱은 아직 로딩 중"],
     phoneCaptions: {
       threads: "모든 에이전트와 컴퓨터를 하나의 받은편지함에서.",
@@ -71,11 +71,11 @@ export const ko: Messages = {
     ctaTitle: ["에이전트에게 터미널보다", "나은 작업 공간을."],
   },
   download: {
-    title: "macOS, Windows, Linux용 T3 Code 다운로드 | T3 Code",
+    title: "macOS, Windows, Linux용 T2 Code 다운로드 | T2 Code",
     description:
-      "macOS, Windows, Linux용 공식 T3 Code 데스크톱 앱을 다운로드하거나 iOS 및 Android 앱을 받으세요. 공식 다운로드 사이트는 t3.codes뿐입니다.",
+      "macOS, Windows, Linux용 공식 T2 Code 데스크톱 앱을 다운로드하거나 iOS 및 Android 앱을 받으세요. 공식 다운로드 사이트는 t2.codes뿐입니다.",
     breadcrumb: "다운로드",
-    heading: "T3 Code 다운로드",
+    heading: "T2 Code 다운로드",
     channelLabel: "릴리스 채널",
     stable: "안정판",
     nightly: "Nightly",
