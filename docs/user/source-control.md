@@ -32,6 +32,8 @@ Web and desktop hide **Git actions** by default, even after an update if you hav
 
 Select **Cancel** during **Push** or **Commit & push** to stop the action. This keeps any completed commits and won't undo a push the remote already accepted.
 
+After rebasing a published branch, use **Push** and confirm **Force push with lease**. The push stops if the upstream changed since T3 Code last fetched it.
+
 ## Start, clone, or publish a project
 
 - **New project**: Run **New project** from the command palette (`Cmd/Ctrl+K`) or **Add Project** to initialize a new Git repo in `~/.t3/projects/<slug>` with a README, icon, and first commit (optionally creating a private GitHub repo).

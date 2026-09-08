@@ -420,6 +420,8 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         const result = await runStackedAction({
           actionId,
           action: input.action,
+          ...(input.forceWithLease ? { forceWithLease: true } : {}),
+          ...(input.splitCommits ? { splitCommits: true } : {}),
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
