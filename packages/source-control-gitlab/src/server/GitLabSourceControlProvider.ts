@@ -395,6 +395,7 @@ export const make = Effect.gen(function* () {
             title: input.title,
             bodyFile: input.bodyFile,
             ...(input.draft === true ? { draft: true } : {}),
+            ...(input.body !== undefined ? { body: input.body } : {}),
           })
           .pipe(
             Effect.mapError(

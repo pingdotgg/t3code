@@ -353,6 +353,7 @@ export class GitLabCli extends Context.Service<
       readonly title: string;
       readonly bodyFile: string;
       readonly draft?: boolean;
+      readonly body?: string;
     }) => Effect.Effect<void, GitLabCliError>;
 
     readonly getDefaultBranch: (input: {
@@ -868,7 +869,7 @@ export const make = Effect.gen(function* () {
     }),
     createMergeRequest: Effect.fn("GitLabCli.createMergeRequest")(function* (input) {
       // A confined glab (Snap) has a private /tmp, so it cannot open the server's body file.
-      const description = yield* fileSystem.readFileString(input.bodyFile).pipe(
+      const description = input.body ?? (yield* fileSystem.readFileString(input.bodyFile).pipe(
         Effect.mapError(
           (cause) =>
             new GitLabMergeRequestBodyReadError({
@@ -878,7 +879,7 @@ export const make = Effect.gen(function* () {
               cause,
             }),
         ),
-      );
+      ));
       let project = ":fullpath";
       let targetProjectId: number | undefined;
       if (input.source?.repository || input.source?.owner) {
