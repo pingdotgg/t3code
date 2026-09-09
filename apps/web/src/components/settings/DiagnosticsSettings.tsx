@@ -222,7 +222,7 @@ function formatProcessType(
   resolve: MessageResolver,
 ): string {
   if (process.depth > 0) return resolve(msg("Subprocess"));
-  if (/\b(codex|claude|opencode|cursor)\b/i.test(process.command))
+  if (/\b(codex|claude|opencode|cursor|fx)\b/i.test(process.command))
     return resolve(msg({ context: "process type" })`Agent`);
   return resolve(msg({ context: "process type" })`Process`);
 }
