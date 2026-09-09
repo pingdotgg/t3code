@@ -682,13 +682,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     "flex size-4 items-center justify-center",
     showWarningIndicator
       ? "text-warning"
-      : showDestructiveRowStyle
-        ? "text-destructive"
-        : showFailedIndicator
-          ? failedToolIconClassName
-          : workEntry.tone === "tool"
-            ? "text-icon-muted"
-            : iconConfig.className,
+      : workEntry.toolLifecycleStatus === "inProgress"
+        ? "text-sky-500 dark:text-sky-300/80"
+        : showDestructiveRowStyle
+          ? "text-destructive"
+          : showFailedIndicator
+            ? failedToolIconClassName
+            : workEntry.tone === "tool"
+              ? "text-icon-muted"
+              : iconConfig.className,
   );
   const headingClass = showWarningIndicator
     ? "font-medium text-warning-foreground"
@@ -697,13 +699,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : workLogEntryIsToolLike(workEntry)
         ? "text-secondary-label"
         : "text-foreground/80";
+  const showRunningIndicator = workEntry.toolLifecycleStatus === "inProgress";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
   const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
   const accessibleDisplayText = showFailedIndicator
     ? gt`${{ label: accessiblePreview }}, tool call failed`
-    : accessiblePreview;
+    : showRunningIndicator ? gt`${{ label: accessiblePreview }}, tool call running` : accessiblePreview;
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
