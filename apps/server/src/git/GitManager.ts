@@ -31,8 +31,9 @@ import type { PullRequestDetail, PullRequestDiffResult, PullRequestRef } from "@
 import type { SourceControlWritingStyleSettings } from "@t2code/contracts/settings";
 import { SourceControlProviderError, type ChangeRequest } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
+import { LEGACY_WORKTREE_BRANCH_PREFIXES } from "@t2code/contracts";
 import { hasProjectSettingsOverrides, resolveProjectSettings } from "@t2code/shared/projectSettings";
-import { LEGACY_WORKTREE_BRANCH_PREFIXES, mergeGitStatusParts, resolveAutoFeatureBranchName, sanitizeBranchFragment, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX } from "@t2code/shared/git";
+import { mergeGitStatusParts, resolveAutoFeatureBranchName, sanitizeBranchFragment, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX } from "@t2code/shared/git";
 import { isSshRemoteUrl } from "@t2code/shared/sourceControl";
 import { type ChangeRequestTerminology, UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t2code/source-control-core/shared/definition";
 import { normalizeThreadPullRequestKey, threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
