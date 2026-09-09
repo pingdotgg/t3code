@@ -1096,14 +1096,28 @@ function ThreadRouteContent(
   const handleOpenConnectionEditor = () => {
     void navigation.navigate("Connections");
   };
+  const interruptKey =
+    selectedThread && composer.interruptibleRunId
+      ? `${selectedThread.environmentId}:${selectedThread.id}:${composer.interruptibleRunId}`
+      : null;
+  const interruptRequestedKeyRef = useRef<string | null>(null);
+  const [interruptRequestedKey, setInterruptRequestedKey] = useState<string | null>(null);
+  const isInterruptPending = interruptKey !== null && interruptRequestedKey === interruptKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the stop-request latch when the active run changes
+  useEffect(() => {
+    if (interruptRequestedKeyRef.current !== interruptKey) {
+      interruptRequestedKeyRef.current = null;
+      setInterruptRequestedKey(null);
+    }
+  }, [interruptKey]);
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
+  const handleStopThread = useStableCallback(async (threadKey: string, confirmedRunId: RunId | null) => {
     if (
       !selectedThread ||
       scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
       !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
       composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
+      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId) || interruptKey === null || interruptRequestedKeyRef.current === interruptKey
     ) {
       return;
     }
@@ -1114,13 +1128,20 @@ function ThreadRouteContent(
         composer.interruptibleRunId,
       ]),
     );
-    return interruptThreadTurn({
+    interruptRequestedKeyRef.current = interruptKey;
+    setInterruptRequestedKey(interruptKey);
+    const result = await interruptThreadTurn({
       environmentId: selectedThread.environmentId,
       input: {
         threadId: selectedThread.id,
         runId: composer.interruptibleRunId,
       },
     });
+    if (result._tag === "Failure" && interruptRequestedKeyRef.current === interruptKey) {
+      interruptRequestedKeyRef.current = null;
+      setInterruptRequestedKey(null);
+    }
+    return result;
   });
 
   const handleResumeQueue = async () => {

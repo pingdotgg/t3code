@@ -53,6 +53,7 @@ export interface PendingUserInputCardProps {
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onStopThread?: () => void;
+  readonly isInterruptPending?: boolean;
   readonly cardProgress: SharedValue<number>;
   readonly cardCoverage: SharedValue<number>;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
@@ -186,7 +187,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const stopButton = (compact: boolean) =>
     props.onStopThread ? (
       <ControlPill
-        accessibilityLabel={gt({ context: "verb, stops the thread" })`Stop`}
+        accessibilityLabel={props.isInterruptPending ? gt`Stop requested` : gt({ context: "verb, stops the thread" })`Stop`}
         icon="stop.fill"
         iconNode={
           compact ? (
@@ -195,7 +196,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         }
         variant="danger"
         className={compact ? "bg-transparent" : undefined}
-        disabled={!props.canOperateThread}
+        disabled={!props.canOperateThread || props.isInterruptPending}
         onPress={props.onStopThread}
       />
     ) : null;
