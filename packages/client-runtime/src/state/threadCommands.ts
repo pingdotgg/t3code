@@ -6,6 +6,7 @@ import {
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
+  ORCHESTRATION_V2_WS_METHODS,
 } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
@@ -23,6 +24,7 @@ import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
+  type StopThreadToolInput,
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
@@ -32,6 +34,7 @@ import {
   editQueuedRun,
   interruptThreadTurn,
   forkSideChat,
+  stopThreadTool,
   forkThreadFromRun,
   markThreadUnread,
   mergeThreadBack,
@@ -86,6 +89,7 @@ export type LoadEarlierThreadHistoryInput = {
   readonly runId?: RunId | null;
 };
 
+export type { StopThreadToolInput } from "../operations/commands.ts";
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     | EnvironmentRegistry
@@ -287,6 +291,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
+    stopTool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:stop-tool",
+      tag: ORCHESTRATION_V2_WS_METHODS.stopTool,
+      execute: (input: StopThreadToolInput) => stopThreadTool(input),
+      scheduler,
+      concurrency,
+    }),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",
       execute: mergeThreadBack,

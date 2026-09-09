@@ -52,6 +52,7 @@ import {
   isLostTransportCause,
   request,
   requestInSession,
+  requestGuarded,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
@@ -252,6 +253,10 @@ export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly subagentId?: NodeId;
   readonly turnId?: string;
 }
+export type StopThreadToolInput = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.tool.stop" }
+>;
 
 export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
@@ -1022,6 +1027,12 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     resend,
     maxResends,
   );
+});
+
+export const stopThreadTool = Effect.fn("EnvironmentCommands.stopThreadTool")(function* (
+  input: StopThreadToolInput,
+) {
+  return yield* requestGuarded(ORCHESTRATION_V2_WS_METHODS.stopTool, input);
 });
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
