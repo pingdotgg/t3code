@@ -419,16 +419,16 @@ function normalizeRepositoryCloneUrls(
   };
 }
 
-function stateArgs(state: "open" | "closed" | "merged" | "all"): ReadonlyArray<string> {
+function gitLabApiState(state: "open" | "closed" | "merged" | "all"): string {
   switch (state) {
     case "open":
-      return [];
+      return "opened";
     case "closed":
-      return ["--closed"];
+      return "closed";
     case "merged":
-      return ["--merged"];
+      return "merged";
     case "all":
-      return ["--all"];
+      return "all";
   }
 }
 
@@ -654,36 +654,25 @@ export const make = Effect.gen(function* () {
       const items: GitLabMergeRequestSummary[] = [];
       const sourceProjectPaths = input.source?.owner ? new Map<number, string | null>() : null;
       while (items.length < limit) {
-        // `glab mr list --repo` resolves a bare path on glab's default host; `glab api` keeps
-        // the checkout's host, and lists the same JSON.
-        const args =
-          input.repository === undefined
-            ? [
-                "mr",
-                "list",
-                "--source-branch",
-                sourceRefName(input),
-                ...stateArgs(input.state),
-                "--per-page",
-                String(pageSize),
-                ...(page > 1 ? ["--page", String(page)] : []),
-                "--output",
-                "json",
-              ]
-            : [
-                "api",
-                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams(
-                  {
-                    source_branch: sourceRefName(input),
-                    state: input.state === "open" ? "opened" : input.state,
-                    per_page: String(pageSize),
-                    page: String(page),
-                  },
-                )}`,
-              ];
         const result = yield* execute({
           cwd: input.cwd,
-          args,
+          args: [
+            "api",
+            "--method",
+            "GET",
+            `projects/${input.repository === undefined ? ":fullpath" : encodeURIComponent(input.repository)}/merge_requests`,
+            "--raw-field",
+            `source_branch=${sourceRefName(input)}`,
+            "--raw-field",
+            `state=${gitLabApiState(input.state)}`,
+            "--raw-field",
+            `per_page=${String(pageSize)}`,
+            ...(page > 1 ? ["--raw-field", `page=${String(page)}`] : []),
+            "--raw-field",
+            "order_by=updated_at",
+            "--raw-field",
+            "sort=desc",
+          ],
           maxOutputBytes: MERGE_REQUEST_LIST_MAX_BYTES,
         });
         if (result.stdoutTruncated && pageSize > 1) {
