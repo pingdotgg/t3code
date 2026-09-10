@@ -7,9 +7,9 @@ import { type ChangeRequestTerminology, sourceControlClients } from "../sourceCo
 import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export type GitActionIconName = "commit" | "push" | "pr";
+export type GitActionIconName = "branch" | "commit" | "push" | "pr";
 
-export type GitDialogAction = "commit" | "push" | "create_pr";
+export type GitDialogAction = "create_branch" | "commit" | "push" | "create_pr";
 
 export interface GitActionMenuItem {
   id: "commit" | "push" | "pr";
@@ -42,7 +42,13 @@ export type DefaultBranchConfirmableAction =
 
 export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
-  "action" | "forceWithLease" | "commitMessage" | "splitCommits" | "featureBranch" | "expectedBranch" | "filePaths"
+  | "action"
+  | "forceWithLease"
+  | "commitMessage"
+  | "splitCommits"
+  | "featureBranch"
+  | "featureBranchOnly"
+  | "filePaths"
 >;
 
 export function changeRequestTerminologyFor(
