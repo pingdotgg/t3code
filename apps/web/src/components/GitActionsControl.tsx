@@ -212,7 +212,6 @@ interface RunGitActionWithToastInput {
   expectedBranch?: string;
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
-  featureBranchOnly?: boolean;
   filePaths?: string[];
 }
 
@@ -1390,7 +1389,6 @@ function CheckoutGitActionsControl({
     expectedBranch,
     statusOverride,
     featureBranch = false,
-    featureBranchOnly = false,
     filePaths,
   }: RunGitActionWithToastInput) {
     if (
@@ -1448,7 +1446,6 @@ function CheckoutGitActionsControl({
       ...(splitCommits ? { splitCommits: true } : {}),
       ...(featureBranch ? { featureBranch } : {}),
       ...(expectedBranch !== undefined ? { expectedBranch } : {}),
-      ...(featureBranchOnly ? { featureBranchOnly } : {}),
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
@@ -1577,7 +1574,6 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({
         action: "commit",
         featureBranch: true,
-        featureBranchOnly: true,
         skipDefaultBranchPrompt: true,
       });
       return;
@@ -1648,7 +1644,6 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({
         action: "commit",
         featureBranch: true,
-        featureBranchOnly: true,
         skipDefaultBranchPrompt: true,
       });
       return;
