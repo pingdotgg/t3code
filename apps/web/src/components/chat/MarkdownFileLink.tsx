@@ -370,8 +370,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     handleOpenInFilePreview();
   };
   const preventMiddleClick = (event: ReactMouseEvent<HTMLElement>) => {
-    // Middle-clicking an <a> skips onClick and would open href as a broken app route.
-    if (event.button === 1) event.preventDefault();
+    if (event.button !== 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handleOpenInEditor();
   };
 
   const tooltipContent = (
