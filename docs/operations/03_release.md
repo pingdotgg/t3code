@@ -64,7 +64,7 @@ Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_
 
 ## Ongoing stable release checklist
 
-1. Verify the latest nightly (desktop launch, `npm view @t2code/cli@<version> version`, remote server update + DB migration smoke test).
+1. Verify the latest nightly. Check its desktop launch, confirm an unauthenticated `npm view @t2code/cli@<version> version` returns the expected version, run `npx @t2code/cli@<version> --version` on the target platform, and smoke-test a remote server update and database migration.
 2. Dispatch **Release** on `main` with `channel=stable` (leave `version` blank unless overriding the nightly's base version).
 3. Confirm `Resolve release commit` matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
 4. Smoke-test the published artifacts.
