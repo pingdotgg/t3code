@@ -44,7 +44,7 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
+import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -10064,13 +10064,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
       const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
+      const readableName = input.newRefName && !isTemporaryWorktreeBranch(targetBranch)
+        ? path.basename(targetBranch)
+        : null;
+      const directoryName = readableName ?? targetBranch.replace(/\//g, "-");
       // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
       let prefix = "";
-      for (const character of targetBranch.replace(/\//g, "-")) {
+      for (const character of directoryName) {
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
+      const folderName = readableName !== null && Buffer.byteLength(directoryName) <= 40
+        ? directoryName
+        : `${prefix}-${Hex.encode(hash).slice(0, 16)}`;
+      const basePath = path.join(parentDir, repoName, folderName);
       return basePath;
     });
     const newRefName = input.newRefName;

@@ -8744,6 +8744,50 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("uses the branch leaf only for an explicitly named new ref worktree path", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const temporary = yield* driver.createWorktree({
+          cwd,
+          path: null,
+          refName: initialBranch,
+          newRefName: "t3code/deadbeef",
+        });
+        assert.match(pathService.basename(temporary.worktree.path), /^t3code-deadbeef-[a-f0-9]{16}$/);
+
+        const created = yield* driver.createWorktree({
+          cwd,
+          path: null,
+          refName: initialBranch,
+          newRefName: "jm/indiv/juh/ehrungen",
+        });
+        assert.equal(pathService.basename(created.worktree.path), "ehrungen");
+        const collision = yield* driver.createWorktree({
+          cwd,
+          path: null,
+          refName: initialBranch,
+          newRefName: "other/ehrungen",
+        });
+        assert.equal(pathService.basename(collision.worktree.path), "ehrungen-2");
+        assert.equal(
+          yield* git(created.worktree.path, ["branch", "--show-current"]),
+          "jm/indiv/juh/ehrungen",
+        );
+
+        yield* driver.createRef({ cwd, refName: "jm/indiv/juh/existing" });
+        const existing = yield* driver.createWorktree({
+          cwd,
+          path: null,
+          refName: "jm/indiv/juh/existing",
+        });
+        assert.match(pathService.basename(existing.worktree.path), /^jm-indiv-juh-existing-[a-f0-9]{16}$/);
+      }),
+    );
+
     it.effect.each([["native", ""]] as const)(
       "force-removes a worktree without deleting junction targets: %s",
       ([, suffix]) =>
