@@ -8,7 +8,7 @@ export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITOR
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
-export const CLI_ARCHIVE_PREFIX = "t2";
+const CLI_ARCHIVE_PREFIX = "t2";
 export const CLI_ARCHIVE_LEGACY_PREFIX = "t3";
 
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
@@ -57,10 +57,7 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 }
 
 /** Historical name retained so installers can consume already-published releases. */
-export function cliLegacyArchiveFileName(
-  version: string,
-  platformKey: CliArchivePlatformKey,
-): string {
+function cliLegacyArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
   return `${cliArchiveStem(version, platformKey, CLI_ARCHIVE_LEGACY_PREFIX)}.${cliArchiveExtension(platformKey)}`;
 }
 
