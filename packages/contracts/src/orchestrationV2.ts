@@ -60,6 +60,7 @@ import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
 } from "./threadSearch.ts";
+import { WorktreeName } from "./git.ts";
 import {
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetFullThreadDiffResult,
@@ -896,6 +897,7 @@ const WorktreeLaunchStrategy = Schema.Struct({
   type: Schema.Literal("worktree"),
   baseRef: GitRefName,
   branch: Schema.optional(GitRefName),
+  worktreeName: Schema.optional(WorktreeName),
   startFromOrigin: Schema.optional(Schema.Boolean),
   repositories: Schema.optional(
     Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))

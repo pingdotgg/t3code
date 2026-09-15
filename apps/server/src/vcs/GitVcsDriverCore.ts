@@ -10077,7 +10077,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const folderName = readableName !== null && Buffer.byteLength(directoryName) <= 40
         ? directoryName
         : `${prefix}-${Hex.encode(hash).slice(0, 16)}`;
-      const basePath = path.join(parentDir, repoName, folderName);
+      const basePath = path.join(parentDir, repoName, input.worktreeName ?? folderName);
       return basePath;
     });
     const newRefName = input.newRefName;
@@ -10162,7 +10162,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Later steps run git inside the worktree, so resolve a relative path the way
         // worktree add does.
         let worktreePath = path.resolve(input.cwd, rawWorktreePath);
-        if (input.path == null) {
+        if (input.path == null && input.worktreeName === undefined) {
           // The name is stable per branch, so a folder left by an earlier worktree must not block it.
           const basePath = worktreePath;
           for (
