@@ -295,6 +295,7 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranch: string | null;
     resolvedActiveBranchIsRemote: boolean | null;
     startFromOrigin: boolean;
+    worktreeBranch?: string | null;
   },
   resolve: MessageResolver = mSource,
 ): string {
@@ -304,15 +305,18 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranch,
     resolvedActiveBranchIsRemote,
     startFromOrigin,
+    worktreeBranch,
   } = input;
   if (!resolvedActiveBranch) {
     return resolve(msg("Select ref"));
   }
   if (effectiveEnvMode === "worktree" && !activeWorktreePath) {
-    // Only the server can determine a local branch's configured remote.
-    return startFromOrigin && resolvedActiveBranchIsRemote === false
-      ? resolve(msg`From ${{ branch: resolvedActiveBranch }} (remote)`)
-      : resolve(msg`From ${{ branch: resolvedActiveBranch }}`);
+    const baseRef = startFromOrigin && resolvedActiveBranchIsRemote === false
+      ? resolve(msg`${{ branch: resolvedActiveBranch }} (remote)`)
+      : resolvedActiveBranch;
+    return worktreeBranch
+      ? resolve(msg`${{ branch: worktreeBranch }} from ${{ baseRef }}`)
+      : resolve(msg`From ${{ branch: baseRef }}`);
   }
   return resolvedActiveBranch;
 }
