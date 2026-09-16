@@ -208,6 +208,7 @@ export function fromRunner(
         message: input.message,
         attachments: input.attachments,
         naming: input.naming,
+        policy: input.policy,
       }),
     });
     return { branch: formatGeneratedBranchName(generated.branch, input.naming) };
