@@ -214,6 +214,7 @@ interface StartThreadBootstrap {
     readonly plainProjectBaseBranch?: string;
     readonly branch?: string;
     readonly worktreeName?: string;
+    readonly reuseBaseBranchIfAvailable?: boolean;
     readonly startFromOrigin?: boolean;
     /** Tracked repositories to give a worktree; absent leaves the choice to the server. */
     readonly repositories?: ReadonlyArray<{ readonly path: string }>;
@@ -918,6 +919,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
             ...(prepareWorktree.plainProjectBaseBranch === undefined
               ? {}
               : { plainProjectBaseRef: prepareWorktree.plainProjectBaseBranch }),
+            ...(prepareWorktree.reuseBaseBranchIfAvailable === undefined
+              ? {}
+              : { reuseBaseBranchIfAvailable: prepareWorktree.reuseBaseBranchIfAvailable }),
             ...(prepareWorktree.branch === undefined ? {} : { branch: prepareWorktree.branch }),
             ...(prepareWorktree.worktreeName === undefined
               ? {}

@@ -898,6 +898,7 @@ const WorktreeLaunchStrategy = Schema.Struct({
   baseRef: GitRefName,
   branch: Schema.optional(GitRefName),
   worktreeName: Schema.optional(WorktreeName),
+  reuseBaseBranchIfAvailable: Schema.optional(Schema.Boolean),
   startFromOrigin: Schema.optional(Schema.Boolean),
   repositories: Schema.optional(
     Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
