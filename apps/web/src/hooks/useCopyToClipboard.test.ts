@@ -36,7 +36,7 @@ describe("writeTextToClipboard", () => {
     const items = write.mock.calls[0]![0] as Array<{ data: Record<string, Blob> }>;
     const html = await items[0]!.data["text/html"]!.text();
     expect(html).toContain(rich);
-    expect(html).toContain("data-t3-context-fragment=");
+    expect(html).toContain("data-t2-context-fragment=");
   });
 });
 
@@ -111,7 +111,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-1/thread-1",
+      value: "https://app.t2.codes/threads/env-1/thread-1",
       paletteTitle: "Copy thread",
       successTitle: "Thread copied",
     });
@@ -282,7 +282,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-1/side-1",
+      value: "https://app.t2.codes/threads/env-1/side-1",
       description: "Side investigation",
       successTitle: "Thread copied",
     });
@@ -302,7 +302,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-2/remote-1",
+      value: "https://app.t2.codes/threads/env-2/remote-1",
       description: "Remote thread",
       successTitle: "Thread copied",
     });
@@ -316,7 +316,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-1/thread-1",
+      value: "https://app.t2.codes/threads/env-1/thread-1",
     });
 
     expect(
