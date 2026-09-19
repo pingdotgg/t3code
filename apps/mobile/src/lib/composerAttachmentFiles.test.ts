@@ -13,9 +13,9 @@ describe("owned attachment paths", () => {
   it.each(["file:///var/mobile/Containers/Data/Application/"])(
     "resolves saved files after an iOS container move under %s",
     (prefix) => {
-      const oldUri = `${prefix}${OLD_CONTAINER}/Documents/t3-composer-attachments/${FILE_NAME}`;
+      const oldUri = `${prefix}${OLD_CONTAINER}/Documents/t2-composer-attachments/${FILE_NAME}`;
       const documentUri = `${prefix}${CURRENT_CONTAINER}/Documents/`;
-      const currentUri = `${documentUri}t3-composer-attachments/${FILE_NAME}`;
+      const currentUri = `${documentUri}t2-composer-attachments/${FILE_NAME}`;
 
       expect(resolveOwnedComposerAttachmentFileUri(oldUri, documentUri)).toBe(currentUri);
       expect(composerAttachmentFileReferenceKey(oldUri)).toBe(
@@ -25,9 +25,9 @@ describe("owned attachment paths", () => {
   );
 
   it.each([
-    `file:///private/var/mobile/Containers/Shared/FileProvider/other/Documents/t3-composer-attachments/${FILE_NAME}`,
-    `content://shared/t3-composer-attachments/${FILE_NAME}`,
-    `file:///var/mobile/Containers/Data/Application/${OLD_CONTAINER}/Documents/t3-composer-attachments/..%2F..%2Fsender.pdf`,
+    `file:///private/var/mobile/Containers/Shared/FileProvider/other/Documents/t2-composer-attachments/${FILE_NAME}`,
+    `content://shared/t2-composer-attachments/${FILE_NAME}`,
+    `file:///var/mobile/Containers/Data/Application/${OLD_CONTAINER}/Documents/t2-composer-attachments/..%2F..%2Fsender.pdf`,
   ])("does not rebase an external or escaped path: %s", (uri) => {
     expect(
       resolveOwnedComposerAttachmentFileUri(

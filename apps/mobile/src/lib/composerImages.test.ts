@@ -124,7 +124,7 @@ vi.mock("./uuid", () => ({
 
 import { convertPastedImagesToAttachments } from "./composerImages";
 
-const STORED = "file:///documents/t3-composer-attachments/attachment-id";
+const STORED = "file:///documents/t2-composer-attachments/attachment-id";
 
 describe("native pasted image cleanup", () => {
   beforeEach(() => {
@@ -179,9 +179,9 @@ describe("native pasted image cleanup", () => {
 
   it("stores owned pastes in an attachment file and deletes the source", async () => {
     const uri =
-      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/id.png";
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t2-composer-paste/id.png";
     const gif =
-      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/anim.gif";
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t2-composer-paste/anim.gif";
     files.set(uri, { base64: "aGVsbG8=", deleted: false });
     files.set(gif, { base64: "R0lGODlh", deleted: false });
 

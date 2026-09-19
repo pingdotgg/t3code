@@ -95,12 +95,12 @@ describe("thread outbox removal", () => {
     const cleared = queuedMessage({
       environmentId: "environment-1",
       messageId: "message-cleared",
-      fileUri: "file:///documents/t3-composer-attachments/cleared.pdf",
+      fileUri: "file:///documents/t2-composer-attachments/cleared.pdf",
     });
     const kept = queuedMessage({
       environmentId: "environment-2",
       messageId: "message-kept",
-      fileUri: "file:///documents/t3-composer-attachments/kept.pdf",
+      fileUri: "file:///documents/t2-composer-attachments/kept.pdf",
     });
     await harness.manager.enqueue(cleared);
     await harness.manager.enqueue(kept);
