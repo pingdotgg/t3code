@@ -28,14 +28,14 @@ const latestAnnouncement = {
   releaseName: "T2 Code v1.2.3",
   version: "1.2.3",
   tag: "v1.2.3",
-  releaseUrl: new URL("https://github.com/pingdotgg/t3code/releases/tag/v1.2.3"),
+  releaseUrl: new URL("https://github.com/ashutoshpw/t2code/releases/tag/v1.2.3"),
   timestamp: "2026-05-01T01:41:00.000Z",
 } as const;
 const nightlyAnnouncement = { ...latestAnnouncement, target: "prerelease" } as const;
 const webhookUrl = new URL("https://discord.com/api/webhooks/123456/test-secret-token");
 const intro = "A new T2 Code prerelease is available for nightly testers.";
-const notes = `## What's Changed\n* Fix remote reconnection by @contributor in https://github.com/pingdotgg/t3code/pull/10\n* Improve thread search in https://github.com/pingdotgg/t3code/pull/11\n\n**Full Changelog**: https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3`;
-const formattedNotes = `## What's Changed\n* [Fix remote reconnection](https://github.com/pingdotgg/t3code/pull/10) by [@contributor](https://github.com/contributor)\n* [Improve thread search](https://github.com/pingdotgg/t3code/pull/11)\n\n[Full Changelog](https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3)`;
+const notes = `## What's Changed\n* Fix remote reconnection by @contributor in https://github.com/ashutoshpw/t2code/pull/10\n* Improve thread search in https://github.com/ashutoshpw/t2code/pull/11\n\n**Full Changelog**: https://github.com/ashutoshpw/t2code/compare/v1.2.2...v1.2.3`;
+const formattedNotes = `## What's Changed\n* [Fix remote reconnection](https://github.com/ashutoshpw/t2code/pull/10) by [@contributor](https://github.com/contributor)\n* [Improve thread search](https://github.com/ashutoshpw/t2code/pull/11)\n\n[Full Changelog](https://github.com/ashutoshpw/t2code/compare/v1.2.2...v1.2.3)`;
 const runCli = Command.runWith(notifyDiscordReleaseCommand, { version: "0.0.0" });
 const configLayer = ConfigProvider.layer(
   ConfigProvider.fromEnv({ env: { DISCORD_WEBHOOK_URL: webhookUrl.href } }),
@@ -104,11 +104,56 @@ it("keeps stable announcements short even when a long changelog is provided", ()
   );
 });
 
+
+it("links the Full Changelog label instead of displaying the comparison URL", () => {
+  const url = "https://github.com/ashutoshpw/t2code/compare/previous...next";
+  const releaseNotes = `**Full Changelog**: ${url}\nFull Changelog: ${url}`;
+  const description = payloadDescription(
+    buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes }),
+  );
+  assert.equal(description, `${intro}\n\n[Full Changelog](${url})\n[Full Changelog](${url})`);
+});
+
+it("keeps inline change attribution whole at a message boundary", () => {
+  const title = "* [Fix reconnection](https://github.com/ashutoshpw/t2code/pull/10)";
+  const contributor = "[@contributor](https://github.com/contributor)";
+  const filler = "x".repeat(4096 - intro.length - 2 - title.length - 2);
+  const releaseNotes = `${filler}\n* Fix reconnection by @contributor in https://github.com/ashutoshpw/t2code/pull/10`;
+  const payloads = buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes });
+  assert.equal(payloads.length, 2);
+  assert.equal(payloads[1]?.embeds[0]?.description, `${title} by ${contributor}`);
+  assert.equal(payloadDescription(payloads), `${intro}\n\n${filler}\n${title} by ${contributor}`);
+  assertDiscordLimits(payloads);
+});
+
+it("posts a generated summary without its folded full list", () => {
+  const summary = "**v1.2.3** · 4 changes\n\n## Fixes\n- Stop works again (#1)";
+  const releaseNotes = `${summary}\n\n<details>\n<summary>Full changelog</summary>\n\n* fix: raw by @someone in https://github.com/ashutoshpw/t2code/pull/1\n\n</details>\n`;
+  assert.equal(
+    payloadDescription(buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes })),
+    `${intro}\n\n**v1.2.3** · 4 changes\n\n## Fixes\n- Stop works again ([#1](https://github.com/ashutoshpw/t2code/pull/1))\n\n[Full changelog](${nightlyAnnouncement.releaseUrl.href})`,
+  );
+});
+
+it("falls back when notes are missing, empty, or whitespace", () => {
+  const fallback = buildDiscordReleaseAnnouncement(nightlyAnnouncement);
+  assert.equal(payloadDescription(fallback), intro);
+  assert.deepStrictEqual(
+    buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes: "" }),
+    fallback,
+  );
+  assert.deepStrictEqual(
+    buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes: " \r\n\t" }),
+    fallback,
+  );
+});
+
+
 it("splits long notes at line boundaries without dropping changes or the comparison link", () => {
   const longNotes =
     Array.from(
       { length: 150 },
-      (_, i) => `* Change ${i} in https://github.com/pingdotgg/t3code/pull/${i}\n`,
+      (_, i) => `* Change ${i} in https://github.com/ashutoshpw/t2code/pull/${i}\n`,
     ).join("") + notes;
   const payloads = buildDiscordReleaseAnnouncement({
     ...nightlyAnnouncement,
@@ -117,7 +162,7 @@ it("splits long notes at line boundaries without dropping changes or the compari
   assert.ok(payloads.length > 2);
   const formattedChanges = Array.from(
     { length: 150 },
-    (_, i) => `* [Change ${i}](https://github.com/pingdotgg/t3code/pull/${i})\n`,
+    (_, i) => `* [Change ${i}](https://github.com/ashutoshpw/t2code/pull/${i})\n`,
   ).join("");
   assert.equal(payloadDescription(payloads), `${intro}\n\n${formattedChanges}${formattedNotes}`);
   assertDiscordLimits(payloads);
