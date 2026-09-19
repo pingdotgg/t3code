@@ -47,7 +47,7 @@ describe("DesktopEnvironment", () => {
           T2CODE_COMMIT_HASH: " 0123456789abcdef ",
           T2CODE_PORT: "4949",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
-          T2CODE_DEV_REMOTE_SERVER_ENTRY_PATH: " /remote/server.mjs ",
+          T2CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH: " /remote/server.mjs ",
           T2CODE_OTLP_TRACES_URL: " http://127.0.0.1:4318/v1/traces ",
           T2CODE_OTLP_METRICS_URL: " http://127.0.0.1:4318/v1/metrics ",
           T2CODE_OTLP_LOGS_URL: " http://127.0.0.1:4318/v1/logs ",
