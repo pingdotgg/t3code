@@ -589,6 +589,7 @@ type MessagesTimelineRowContent =
       toolIcon?: WorkLogEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
       toolSourceKey?: string;
+      summaryToolIcon?: "browser" | "device" | "t2-code" | "pull-request";
       hasFailure: boolean;
     }
   | {
