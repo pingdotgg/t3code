@@ -833,7 +833,7 @@ elif ! ensure_remote_node_path; then
   exit 1
 fi
 # Hold the home lock until the server is recorded and ready for other launches to reuse.
-t3_acquire_lock "$LAUNCH_LOCK" @@T2_LAUNCH_LOCK_WAIT_SECONDS@@ "T3 server" launch
+t3_acquire_lock "$LAUNCH_LOCK" @@T2_LAUNCH_LOCK_WAIT_SECONDS@@ "T2 server" launch
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
@@ -1262,10 +1262,10 @@ if [ -z "$REMOTE_PORT" ]; then
   fi
   if ! wait_for_new_server; then
     if server_migrating; then
-      printf 'The remote T3 server is still upgrading its database. It was left running. Retry the connection later.\\n' >&2
+      printf 'The remote T2 server is still upgrading its database. It was left running. Retry the connection later.\\n' >&2
       exit 1
     fi
-    printf 'Remote T3 server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
+    printf 'Remote T2 server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
     if [ -s "$LOG_FILE" ]; then
       tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
     else
@@ -1346,7 +1346,7 @@ if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; 
     sleep 0.1
   done
   if managed_server_running "$REMOTE_PID"; then
-    printf 'Remote T3 server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
+    printf 'Remote T2 server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
     exit 1
   fi
 fi
