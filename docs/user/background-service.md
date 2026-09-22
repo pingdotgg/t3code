@@ -84,7 +84,7 @@ Run `t2code service status` on the host to see the log path and health checks:
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run T2 Code as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t2code service install`.                                                      |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t2code.service`, then run `t2code service install`.                                                      |
 | `restart-pending`                      | Run `t2code service restart` to switch to the newly installed version.                                                                              |
 
 For T2 Connect issues, see [T2 Connect troubleshooting](./t2-connect-troubleshooting.md).
