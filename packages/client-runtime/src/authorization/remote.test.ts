@@ -225,6 +225,125 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("loads remote session state and websocket tickets over bearer auth", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch(
+        Response.json(
+          {
+            environmentId: "environment-remote",
+            label: "Remote environment",
+            platform: {
+              os: "linux",
+              arch: "x64",
+            },
+            serverVersion: "0.0.0-test",
+            capabilities: {
+              repositoryIdentity: true,
+            },
+          },
+          { status: 200 },
+        ),
+        Response.json(
+          {
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: ["one-time-token"],
+              sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+              sessionCookieName: "t2_session",
+            },
+            scopes: [
+              "orchestration:read",
+              "orchestration:operate",
+              "terminal:operate",
+              "review:write",
+              "relay:read",
+            ],
+            sessionMethod: "bearer-access-token",
+            expiresAt: "2026-05-01T12:00:00.000Z",
+          },
+          { status: 200 },
+        ),
+        Response.json(
+          {
+            ticket: "ws-ticket",
+            expiresAt: "2026-05-01T12:05:00.000Z",
+          },
+          { status: 200 },
+        ),
+      );
+
+      const environment = yield* fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: "https://remote.example.com/",
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+      expect(environment).toMatchObject({
+        environmentId: "environment-remote",
+        label: "Remote environment",
+      });
+
+      const session = yield* fetchRemoteSessionState({
+        httpBaseUrl: "https://remote.example.com/",
+        bearerToken: "bearer-token",
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+      expect(session).toMatchObject({
+        authenticated: true,
+        scopes: [
+          "orchestration:read",
+          "orchestration:operate",
+          "terminal:operate",
+          "review:write",
+          "relay:read",
+        ],
+      });
+
+      const ticket = yield* issueRemoteWebSocketTicket({
+        httpBaseUrl: "https://remote.example.com/",
+        bearerToken: "bearer-token",
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+      expect(ticket).toMatchObject({
+        ticket: "ws-ticket",
+      });
+
+      expectFetchCall(fetch.calls, 1, {
+        url: "https://remote.example.com/.well-known/t3/environment",
+        method: "GET",
+      });
+      expectFetchCall(fetch.calls, 2, {
+        url: "https://remote.example.com/api/auth/session",
+        method: "GET",
+        headers: {
+          authorization: "Bearer bearer-token",
+        },
+      });
+      expectFetchCall(fetch.calls, 3, {
+        url: "https://remote.example.com/api/auth/websocket-ticket",
+        method: "POST",
+        headers: {
+          authorization: "Bearer bearer-token",
+        },
+      });
+    }),
+  );
+
+  it.effect("fails hung fetch requests on the configured timeout", () =>
+    Effect.gen(function* () {
+      const fetch = hangingFetch();
+
+      const errorFiber = yield* fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: "http://remote.example.com/",
+        timeoutMs: 25,
+      }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.flip, Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(25));
+      const error = yield* Fiber.join(errorFiber);
+
+      expect(error).toBeInstanceOf(RemoteEnvironmentAuthTimeoutError);
+      expect(error.message).toBe(
+        "Remote environment endpoint http://remote.example.com/.well-known/t3/environment timed out after 25ms.",
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("revives declared typed errors from remote auth failures", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
