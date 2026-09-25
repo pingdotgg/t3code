@@ -4,19 +4,13 @@ import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-<<<<<<< HEAD
 import { T, useGT, Var } from "gt-react-native";
-import { useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
-=======
 import { useMemo, useState } from "react";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { ActivityIndicator, Pressable, View } from "react-native";
+import { AsyncResult } from "effect/reactivity";
 import { buildCommitFileTree, flattenCommitFileTree, toggleCommitFiles } from "@t3tools/client-runtime/commit-file-tree";
 import { ThemedSwitch } from "../../../components/ThemedSwitch";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../../state/preferences";
-import { Pressable, View } from "react-native";
->>>>>>> 0f73a01ffe (Group mobile commit files by directory)
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -100,7 +94,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const isDefaultRef = commitStatus?.isDefaultRef ?? false;
   const allFiles = hasCurrentFiles ? commitStatus.workingTree.files : [];
 
-<<<<<<< HEAD
   const selectionKey =
     selectedThread !== null && selectedThreadCwd !== null
       ? `${selectedThread.environmentId}\u0000${selectedThreadCwd}`
@@ -146,7 +139,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       setExcludedFiles(new Set());
     }
   }
-=======
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomSet(updateMobilePreferencesAtom);
   const groupByDirectory =
@@ -158,9 +150,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   );
   const groupedRows = useMemo(() => flattenCommitFileTree(tree, collapsed), [tree, collapsed]);
 
-  const [dialogCommitMessage, setDialogCommitMessage] = useState("");
-  const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
->>>>>>> 0f73a01ffe (Group mobile commit files by directory)
 
   const selectedFiles = allFiles.filter((file) => !excludedFiles.has(file.path));
   const allSelected = selectedFiles.length === allFiles.length;
@@ -236,7 +225,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       automaticallyAdjustKeyboardInsets
       contentContainerClassName="px-5 pt-4 gap-5"
     >
-<<<<<<< HEAD
       {isDefaultRef ? (
         <Text className="text-sm text-warning-foreground">
           <T>You’re on the default branch. You can create a new branch when committing.</T>
@@ -264,26 +252,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           <View className="flex-1 gap-1">
             <Text className="text-base font-t3-bold text-foreground">
               <T>Changed files</T>
-=======
-          {isDefaultRef ? (
-            <Text className="text-sm text-warning-foreground">
-              You’re on the default branch. You can create a new branch when committing.
-            </Text>
-          ) : null}
-          <View className="gap-2">
-            <Text className="text-sm font-t3-medium text-foreground">Commit message</Text>
-            <TextInput
-              multiline
-              accessibilityLabel="Commit message"
-              value={dialogCommitMessage}
-              onChangeText={setDialogCommitMessage}
-              placeholder="Describe your changes…"
-              textAlignVertical="top"
-              className="min-h-24 rounded-xl bg-subtle px-4 py-3 text-base"
-            />
-            <Text className="text-xs text-foreground-muted">
-              Leave empty to generate a message automatically.
->>>>>>> 0f73a01ffe (Group mobile commit files by directory)
             </Text>
             {hasCurrentFiles ? (
               <Text className="text-xs text-foreground-muted">
@@ -295,7 +263,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               </Text>
             ) : null}
           </View>
-<<<<<<< HEAD
           {allFiles.length > 0 ? (
             <Button
               label={
@@ -314,6 +281,17 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             />
           ) : null}
         </View>
+            {allFiles.length > 0 && (
+              <View className="flex-row items-center justify-between gap-3">
+                <Text className="text-foreground-muted text-sm"><T>Group by directory</T></Text>
+                <ThemedSwitch
+                  accessibilityLabel={gt`Group by directory`}
+                  value={groupByDirectory}
+                  disabled={!AsyncResult.isSuccess(preferences)}
+                  onValueChange={(value) => savePreferences({ gitFilesGroupByDirectory: value })}
+                />
+              </View>
+            )}
         {isFilesLoading ? (
           <View className="items-center py-4">
             <ActivityIndicator />
@@ -337,129 +315,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           <Text className="py-4 text-sm text-foreground-muted">
             <T>No changed files to commit.</T>
           </Text>
-        ) : (
-          allFiles.map((file) => {
-            const included = !excludedFiles.has(file.path);
-            const slash = file.path.lastIndexOf("/");
-            const name = file.path.slice(slash + 1);
-            const directory = slash >= 0 ? file.path.slice(0, slash) : null;
-            return (
-              <Pressable
-                key={file.path}
-                className="min-h-16 flex-row items-center gap-3 border-t border-border-subtle py-3"
-                accessibilityRole="checkbox"
-                accessibilityLabel={file.path}
-                accessibilityState={{ checked: included }}
-                onPress={() =>
-                  setExcludedFiles((current) => {
-                    const next = new Set(current);
-                    if (next.has(file.path)) next.delete(file.path);
-                    else next.add(file.path);
-                    return next;
-                  })
-                }
-              >
-                <View
-                  className={cn(
-                    "size-5 items-center justify-center rounded-full",
-                    included ? "bg-primary" : "border border-input-border",
-                  )}
-                >
-                  {included ? (
-                    <SymbolView
-                      name="checkmark"
-                      size={13}
-                      tintColorClassName="accent-primary-foreground"
-                    />
-                  ) : null}
-                </View>
-                <View className="flex-1 gap-1">
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    className="text-sm font-t3-medium text-foreground"
-                  >
-                    {name}
-                  </Text>
-                  {directory ? (
-                    <Text
-                      numberOfLines={1}
-                      ellipsizeMode="middle"
-                      className="text-xs text-foreground-muted"
-                    >
-                      {directory}
-                    </Text>
-                  ) : null}
-                </View>
-                <View className="flex-row gap-2">
-                  <Text className="text-xs text-adaptive-emerald-700-300">
-                    +{formatDiffCount(file.insertions)}
-                  </Text>
-                  <Text className="text-xs text-adaptive-rose-700-300">
-                    −{formatDiffCount(file.deletions)}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })
-        )}
-      </View>
-      <View className="gap-2">
-        <Button
-          label={gt`Commit changes`}
-          icon="checkmark"
-          tone="primary"
-          fullWidth
-          disabled={!canWriteSourceControl || noneSelected || busy}
-          onPress={() => void runCommitAction(false)}
-        />
-        <Button
-          label={gt`Commit on a new branch`}
-          icon="arrow.branch"
-          tone="text"
-          fullWidth
-          disabled={!canWriteSourceControl || !canCreateFeatureBranch || noneSelected || busy}
-          onPress={() => void runCommitAction(true)}
-        />
-      </View>
-=======
-          <View>
-            <View className="flex-row items-center justify-between gap-2 pb-2">
-              <View className="flex-1 gap-1">
-                <Text className="text-base font-t3-bold text-foreground">Changed files</Text>
-                <Text className="text-xs text-foreground-muted">
-                  {selectedFiles.length} of {allFiles.length} selected · +
-                  {formatDiffCount(selectedInsertions)} −{formatDiffCount(selectedDeletions)}
-                </Text>
-              </View>
-              {allFiles.length > 0 ? (
-                <Button
-                  label={allSelected ? "Deselect all" : "Select all"}
-                  tone="text"
-                  onPress={() =>
-                    setExcludedFiles(
-                      allSelected ? new Set(allFiles.map((file) => file.path)) : new Set(),
-                    )
-                  }
-                />
-              ) : null}
-            </View>
-            {allFiles.length > 0 && (
-              <View className="flex-row items-center justify-between gap-3">
-                <Text className="text-foreground-muted text-sm">Group by directory</Text>
-                <ThemedSwitch
-                  accessibilityLabel="Group by directory"
-                  value={groupByDirectory}
-                  disabled={!AsyncResult.isSuccess(preferences)}
-                  onValueChange={(value) => savePreferences({ gitFilesGroupByDirectory: value })}
-                />
-              </View>
-            )}
-            {allFiles.length === 0 ? (
-              <Text className="py-4 text-sm text-foreground-muted">
-                No changed files to commit.
-              </Text>
-            ) : groupByDirectory ? (
+        ) : groupByDirectory ? (
               <View className="gap-1">
                 {groupedRows.map(({ node, depth }) => {
                   const files = node.kind === "directory" ? node.files : [node.file];
@@ -554,7 +410,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                               </Text>
                             </>
                           ) : (
-                            <Text className="text-foreground-muted text-xs">Excluded</Text>
+                            <Text className="text-foreground-muted text-xs"><T>Excluded</T></Text>
                           )}
                         </View>
                       )}
@@ -562,92 +418,91 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                   );
                 })}
               </View>
-            ) : (
-              allFiles.map((file) => {
-                const included = !excludedFiles.has(file.path);
-                const slash = file.path.lastIndexOf("/");
-                const name = file.path.slice(slash + 1);
-                const directory = slash >= 0 ? file.path.slice(0, slash) : null;
-                return (
-                  <Pressable
-                    key={file.path}
-                    className="min-h-16 flex-row items-center gap-3 border-t border-border-subtle py-3"
-                    accessibilityRole="checkbox"
-                    accessibilityLabel={file.path}
-                    accessibilityState={{ checked: included }}
-                    onPress={() =>
-                      setExcludedFiles((current) => {
-                        const next = new Set(current);
-                        if (next.has(file.path)) next.delete(file.path);
-                        else next.add(file.path);
-                        return next;
-                      })
-                    }
+        ) : (
+          allFiles.map((file) => {
+            const included = !excludedFiles.has(file.path);
+            const slash = file.path.lastIndexOf("/");
+            const name = file.path.slice(slash + 1);
+            const directory = slash >= 0 ? file.path.slice(0, slash) : null;
+            return (
+              <Pressable
+                key={file.path}
+                className="min-h-16 flex-row items-center gap-3 border-t border-border-subtle py-3"
+                accessibilityRole="checkbox"
+                accessibilityLabel={file.path}
+                accessibilityState={{ checked: included }}
+                onPress={() =>
+                  setExcludedFiles((current) => {
+                    const next = new Set(current);
+                    if (next.has(file.path)) next.delete(file.path);
+                    else next.add(file.path);
+                    return next;
+                  })
+                }
+              >
+                <View
+                  className={cn(
+                    "size-5 items-center justify-center rounded-full",
+                    included ? "bg-primary" : "border border-input-border",
+                  )}
+                >
+                  {included ? (
+                    <SymbolView
+                      name="checkmark"
+                      size={13}
+                      tintColorClassName="accent-primary-foreground"
+                    />
+                  ) : null}
+                </View>
+                <View className="flex-1 gap-1">
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="middle"
+                    className="text-sm font-t3-medium text-foreground"
                   >
-                    <View
-                      className={cn(
-                        "size-5 items-center justify-center rounded-full",
-                        included ? "bg-primary" : "border border-input-border",
-                      )}
+                    {name}
+                  </Text>
+                  {directory ? (
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode="middle"
+                      className="text-xs text-foreground-muted"
                     >
-                      {included ? (
-                        <SymbolView
-                          name="checkmark"
-                          size={13}
-                          tintColorClassName="accent-primary-foreground"
-                        />
-                      ) : null}
-                    </View>
-                    <View className="flex-1 gap-1">
-                      <Text
-                        numberOfLines={1}
-                        ellipsizeMode="middle"
-                        className="text-sm font-t3-medium text-foreground"
-                      >
-                        {name}
-                      </Text>
-                      {directory ? (
-                        <Text
-                          numberOfLines={1}
-                          ellipsizeMode="middle"
-                          className="text-xs text-foreground-muted"
-                        >
-                          {directory}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View className="flex-row gap-2">
-                      <Text className="text-xs text-adaptive-emerald-700-300">
-                        +{formatDiffCount(file.insertions)}
-                      </Text>
-                      <Text className="text-xs text-adaptive-rose-700-300">
-                        −{formatDiffCount(file.deletions)}
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              })
-            )}
-          </View>
-          <View className="gap-2">
-            <Button
-              label="Commit changes"
-              icon="checkmark"
-              tone="primary"
-              fullWidth
-              disabled={!canWriteSourceControl || noneSelected || busy}
-              onPress={() => void runCommitAction(false)}
-            />
-            <Button
-              label="Commit on a new branch"
-              icon="arrow.branch"
-              tone="text"
-              fullWidth
-              disabled={!canWriteSourceControl || !canChangeThreadBranch || noneSelected || busy}
-              onPress={() => void runCommitAction(true)}
-            />
-          </View>
->>>>>>> 0f73a01ffe (Group mobile commit files by directory)
+                      {directory}
+                    </Text>
+                  ) : null}
+                </View>
+                <View className="flex-row gap-2">
+                  <Text className="text-xs text-adaptive-emerald-700-300">
+                    +{formatDiffCount(file.insertions)}
+                  </Text>
+                  <Text className="text-xs text-adaptive-rose-700-300">
+                    −{formatDiffCount(file.deletions)}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })
+        )}
+      </View>
+      <View className="gap-2">
+        <Button
+          label={gt`Commit changes`}
+          icon="checkmark"
+          tone="primary"
+          fullWidth
+          disabled={!canWriteSourceControl || noneSelected || busy}
+          onPress={() => void runCommitAction(false)}
+        />
+        <Button
+          label={gt`Commit on a new branch`}
+          icon="arrow.branch"
+          tone="text"
+          fullWidth
+          disabled={!canWriteSourceControl || !canCreateFeatureBranch || noneSelected || busy}
+          onPress={() => void runCommitAction(true)}
+        />
+      </View>
     </FitSheet>
   );
 }
