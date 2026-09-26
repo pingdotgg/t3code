@@ -10,7 +10,7 @@ import { traceAuthenticatedRelayRequest, traceLocalHandlerWork } from "./traceRe
 const AUTHENTICATION = { startTime: 1_000n, endTime: 2_000n };
 
 describe("relay request tracing boundary", () => {
-  it.effect("exports a T3 Connect handler span but not its local work", () =>
+  it.effect("exports a T2 Connect handler span but not its local work", () =>
     Effect.gen(function* () {
       const productSpans: Array<string> = [];
       const localSpans: Array<string> = [];

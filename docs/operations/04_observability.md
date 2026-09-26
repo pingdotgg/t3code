@@ -52,7 +52,7 @@ vp run dev
 On macOS and Linux (not Windows), send `SIGUSR2` to the server PID from `server-runtime.json` (in the server's state dir beside `logs/`) to write `<logsDir>/server-<pid>-<timestamp>.heapsnapshot` for Chrome DevTools Memory tab:
 
 ```sh
-pid="$(jq .pid "${T2CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json")"
+pid="$(jq .pid "${T2CODE_HOME:-$HOME/.t2}/userdata/server-runtime.json")"
 ps -p "$pid" -o command=   # verify it is the T2 server—never signal desktop or launcher
 kill -USR2 "$pid"
 ```

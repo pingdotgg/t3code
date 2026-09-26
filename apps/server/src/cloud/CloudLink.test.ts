@@ -56,7 +56,7 @@ const layerTestServerEnvironment = Layer.succeed(
 const layerTestHttpServer = Layer.succeed(
   HttpServer.HttpServer,
   HttpServer.HttpServer.of({
-    address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+    address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3772),
     serve: () => Effect.void,
   }),
 );
@@ -299,7 +299,7 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
   ),
 );
 
-it.effect("mints a T3 Connect credential under the host's device approval setting", () =>
+it.effect("mints a T2 Connect credential under the host's device approval setting", () =>
   withService({}, ({ link, connectCredentialRequests, listSecretNames }) =>
     Effect.gen(function* () {
       const before = new Set(yield* listSecretNames());
@@ -358,7 +358,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
           })
           .pipe(Effect.flip);
         const mintError = yield* link.mintCredential({ proof: "unused-proof" }).pipe(Effect.flip);
-        assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
+        assert.equal(applyError.message, "Example Corp's policy does not allow T2 Connect.");
         assert.equal(mintError._tag, "ManagedPolicyRefusedError");
       }),
   ),
@@ -379,8 +379,8 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
               environmentId: "environment-1",
               cloudUserId: "cloud-user-2",
               endpoint: {
-                httpBaseUrl: "http://127.0.0.1:3773",
-                wsBaseUrl: "ws://127.0.0.1:3773",
+                httpBaseUrl: "http://127.0.0.1:3772",
+                wsBaseUrl: "ws://127.0.0.1:3772",
                 providerKind: "manual",
               },
               endpointRuntime: null,
