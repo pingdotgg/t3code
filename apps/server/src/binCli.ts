@@ -45,11 +45,8 @@ import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
-import {
-  extendConnectionAttemptTimeout,
-  keepOutboundFetchOnHttp1,
-  trustSystemCertificates,
-} from "./outboundHttp.ts";
+import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1, trustSystemCertificates } from "./outboundHttp.ts";
+import { execCommand, execProviderGlobalFlag } from "./cli/exec.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -59,7 +56,7 @@ const layerCliRuntime = Layer.mergeAll(
 );
 
 const connectPublicConfigMissingMessage =
-  "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";
+  "T2 Connect commands are unavailable: this build is missing T2 Connect public configuration.";
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {
@@ -70,7 +67,7 @@ class ConnectPublicConfigMissingError extends CliError.UserError {
 const connectUnavailableCommand = Command.make("connect", {
   command: Argument.String("command").pipe(Argument.variadic),
 }).pipe(
-  Command.withDescription("T3 Connect is unavailable in builds without public configuration."),
+  Command.withDescription("T2 Connect is unavailable in builds without public configuration."),
   Command.unlisted,
   Command.withHandler(() =>
     Effect.fail(
@@ -392,7 +389,8 @@ async function buildCli({
         Effect.flatMap(({ runDefaultServerCommand }) => runDefaultServerCommand(flags)),
       ),
     ),
-    Command.withSubcommands(subcommands),
+    Command.withGlobalFlags([execProviderGlobalFlag]),
+    Command.withSubcommands([...subcommands, execCommand]),
   );
 }
 
