@@ -1,7 +1,15 @@
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
-export function StartTruncatedPath({ path, className }: { path: string; className?: string }) {
+export function StartTruncatedPath({
+  path,
+  displayPath = path,
+  className,
+}: {
+  path: string;
+  displayPath?: string;
+  className?: string;
+}) {
   return (
     <SharedTooltipTrigger
       render={
@@ -16,7 +24,7 @@ export function StartTruncatedPath({ path, className }: { path: string; classNam
       label={path}
       variant="path"
     >
-      <bdi>{path}</bdi>
+      <bdi>{displayPath}</bdi>
     </SharedTooltipTrigger>
   );
 }
