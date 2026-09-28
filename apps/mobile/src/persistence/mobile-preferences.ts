@@ -143,6 +143,7 @@ export interface Preferences {
   /** Which hidden-by-default PR activity is shown: bot comments and resolved or dismissed ones. */
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
+  readonly gitFilesGroupByDirectory?: boolean;
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
@@ -272,6 +273,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestHideViewedFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
+    gitFilesGroupByDirectory?: boolean;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
@@ -365,6 +367,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
+  if (typeof parsed.gitFilesGroupByDirectory === "boolean") {
+    preferences.gitFilesGroupByDirectory = parsed.gitFilesGroupByDirectory;
+  }
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }
