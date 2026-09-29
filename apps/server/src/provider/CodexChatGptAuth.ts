@@ -497,7 +497,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       .pipe(
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
+            // oxlint-disable-next-line t2code/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
             new TransientExchangeError({
               detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
             }),
@@ -675,7 +675,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
               ? { prompt: "consent" }
               : {}),
           }
-        : { agent_name_hint: "T3 Code" }),
+        : { agent_name_hint: "T2 Code" }),
       ext_agent_host_id: hostId,
       response_type: "code",
       redirect_uri: redirectUri,
