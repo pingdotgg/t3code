@@ -148,7 +148,15 @@ import {
   toViewerSide,
 } from "./PullRequestReviewAnnotation";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
-import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
+import {
+  getFileViewedRange,
+  isFileDiffCollapsed,
+  isLineInFileDiff,
+  withFileDiffFold,
+  retainReviewDiffSlices,
+  type DiffFoldOverride,
+  type FileDiffFoldChoices,
+} from "./pullRequestDiff.logic";
 import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
 import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableState";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
@@ -693,9 +701,8 @@ function PullRequestCodeTab({
   useEffect(() => {
     if (appliedRefreshToken.current === refreshToken) return;
     appliedRefreshToken.current = refreshToken;
-    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
-    // An equal refetch keeps the answer's identity, so the emptied slices refill only if the
-    // applied page is forgotten too.
+    setSliceState((previous) => retainReviewDiffSlices(previous, scopeKey));
+    // An equal refetch keeps the answer's identity, so forget the applied page to reapply it.
     setAppliedPage(null);
     refreshFirstDiffPage();
     refreshWithheldFiles();
