@@ -1,3 +1,4 @@
+import { shouldApplyProactiveChangesScope } from "../components/ChatView.logic";
 import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -256,6 +257,7 @@ export function useProactivePanels(input: {
           : activeRunningTurnId,
     };
     if (diffAction !== "open" || newlyCompletedTurnId === null) return;
+    const alreadyReviewingDiff = openSurface?.kind === "diff";
     if (
       !panels.openProactive(
         threadRef,
@@ -265,7 +267,9 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
-    useDiffPanelStore.getState().selectDefaultScope(threadRef);
+    if (shouldApplyProactiveChangesScope({ openedDiff: true, alreadyReviewingDiff })) {
+      useDiffPanelStore.getState().selectDefaultScope(threadRef);
+    }
     onDiffPanelOpen?.();
   }, [
     activeLatestRun?.runId,
