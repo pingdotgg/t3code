@@ -3,6 +3,7 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   environmentContextRecord,
   environmentContextReference,
@@ -57,6 +58,8 @@ import {
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
+  shouldApplyProactiveChangesScope,
+  shouldResetDiffSelectionToChanges,
   createLocalDispatchSnapshot,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
@@ -245,6 +248,90 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
         threadError: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe("diff selection across agent turns", () => {
+  const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
+  const otherThreadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
+  const openThread = { threadKey: "env-1:thread-1", diffOpen: true };
+
+  it("keeps Uncommitted when the same thread refreshes", () => {
+    expect(
+      shouldResetDiffSelectionToChanges({
+        diffOpen: true,
+        activeThreadRef: threadRef,
+        explicitThreadRef: null,
+        previous: openThread,
+        threadKey: "env-1:thread-1",
+      }),
+    ).toBe(false);
+  });
+
+  it("shows Changes when the diff opens or the thread changes", () => {
+    expect(
+      shouldResetDiffSelectionToChanges({
+        diffOpen: true,
+        activeThreadRef: threadRef,
+        explicitThreadRef: null,
+        previous: { threadKey: "env-1:thread-1", diffOpen: false },
+        threadKey: "env-1:thread-1",
+      }),
+    ).toBe(true);
+    expect(
+      shouldResetDiffSelectionToChanges({
+        diffOpen: true,
+        activeThreadRef: otherThreadRef,
+        explicitThreadRef: null,
+        previous: openThread,
+        threadKey: "env-1:thread-2",
+      }),
+    ).toBe(true);
+    expect(
+      shouldResetDiffSelectionToChanges({
+        diffOpen: true,
+        activeThreadRef: threadRef,
+        explicitThreadRef: null,
+        previous: null,
+        threadKey: "env-1:thread-1",
+      }),
+    ).toBe(true);
+  });
+
+  it("leaves a timeline turn selection in place", () => {
+    expect(
+      shouldResetDiffSelectionToChanges({
+        diffOpen: true,
+        activeThreadRef: threadRef,
+        explicitThreadRef: threadRef,
+        previous: { threadKey: "env-1:thread-1", diffOpen: false },
+        threadKey: "env-1:thread-1",
+      }),
+    ).toBe(false);
+  });
+
+  it("does nothing while the diff is closed", () => {
+    expect(
+      shouldResetDiffSelectionToChanges({
+        diffOpen: false,
+        activeThreadRef: threadRef,
+        explicitThreadRef: null,
+        previous: openThread,
+        threadKey: "env-1:thread-1",
+      }),
+    ).toBe(false);
+  });
+
+  it("shows Changes only when a completed turn newly opens the diff", () => {
+    expect(
+      shouldApplyProactiveChangesScope({ openedDiff: true, alreadyReviewingDiff: false }),
+    ).toBe(true);
+    expect(shouldApplyProactiveChangesScope({ openedDiff: true, alreadyReviewingDiff: true })).toBe(
+      false,
+    );
+    expect(
+      shouldApplyProactiveChangesScope({ openedDiff: false, alreadyReviewingDiff: false }),
+    ).toBe(false);
   });
 });
 
