@@ -619,7 +619,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         assert.strictEqual(delivery?.returnUrl, request.returnUrl);
       }).pipe(
         Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, shell, listeners)),
-        Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
+        Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t2", link] : ["t2"]),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
         Effect.provideService(
