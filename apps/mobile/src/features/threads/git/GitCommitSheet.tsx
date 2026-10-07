@@ -341,13 +341,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                           }
                         >
                           <SymbolView
-                            name={
-                              checked === "mixed"
-                                ? "minus.square"
-                                : checked
-                                  ? "checkmark.square"
-                                  : "square"
-                            }
+                            name={checked === "mixed" ? "minus" : checked ? "checkmark" : "circle"}
                             size={20}
                             tintColorClassName="accent-foreground"
                           />
