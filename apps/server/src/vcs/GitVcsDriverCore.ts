@@ -11230,7 +11230,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])],
+        ["branch", "--", input.refName, ...((input.startPoint ?? input.baseRefName) ? [input.startPoint ?? input.baseRefName!] : [])],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",
