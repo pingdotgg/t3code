@@ -35,8 +35,8 @@ const wrapFailure = (detail: string) => (cause: unknown) =>
 
 /**
  * The pinned Cua Driver for a server that runs without the desktop app. The
- * desktop bundles the same release in its resources; a standalone `t3` server
- * downloads it into T3's home the first time a session needs it.
+ * desktop and Linux CLI bundle their driver. Other standalone servers download
+ * the pinned upstream release into T3's home when a session first needs it.
  */
 export class CuaDriverInstallation extends Context.Service<
   CuaDriverInstallation,
@@ -49,6 +49,7 @@ export class CuaDriverInstallation extends Context.Service<
 export const make = Effect.fn("CuaDriverInstallation.make")(function* (options: {
   readonly baseDir: string;
   readonly release?: CuaDriverRelease | null;
+  readonly bundledDir?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -221,6 +222,27 @@ export const make = Effect.fn("CuaDriverInstallation.make")(function* (options: 
 
   const executable = gate.withPermit(
     Effect.gen(function* () {
+      if (options.bundledDir !== undefined) {
+        for (const file of [
+          "cua-driver",
+          "libcua_driver_sdk.so",
+          "cua-cursor-theme",
+          "wayland-helper/winrects@cua/extension.js",
+        ]) {
+          const filePath = path.join(options.bundledDir, file);
+          if (
+            !(yield* fs.stat(filePath).pipe(
+              Effect.map((info) => info.type === "File"),
+              Effect.orElseSucceed(() => false),
+            ))
+          ) {
+            return yield* new CuaDriverInstallError({
+              detail: `The bundled Cua Driver is incomplete: ${filePath}. Reinstall T3 Code.`,
+            });
+          }
+        }
+        return path.join(options.bundledDir, "cua-driver");
+      }
       if (release === null) {
         return yield* new CuaDriverInstallError({
           detail: `Cua publishes no driver for ${platform}-${arch}.`,
@@ -240,6 +262,13 @@ export const layer = Layer.effect(
   CuaDriverInstallation,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    return yield* make({ baseDir: config.baseDir });
+    const path = yield* Path.Path;
+    const bundled = (yield* HostProcess.Platform) === "linux" && (yield* HostProcess.IsExecutable);
+    return yield* make({
+      baseDir: config.baseDir,
+      ...(bundled
+        ? { bundledDir: path.join(path.dirname(yield* HostProcess.ExecutablePath), "cua-driver") }
+        : {}),
+    });
   }),
 );
