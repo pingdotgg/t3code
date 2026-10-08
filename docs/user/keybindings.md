@@ -26,6 +26,8 @@ Configure whether `Enter` sends or requires `mod+Enter` in **Settings â†’ Chat â
 
 In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.
 
+The workspace menu also lists existing worktree folders.
+
 ## Copy pull request and thread references
 
 - `mod+shift+c`: Copies the open PR's URL (or copies a thread chip link when no PR is open).

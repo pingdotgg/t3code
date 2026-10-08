@@ -8,6 +8,8 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
+Choose an existing folder from the **Workspace** menu to work in that worktree, or **New worktree** for a separate checkout.
+
 ### Start without a project
 
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
