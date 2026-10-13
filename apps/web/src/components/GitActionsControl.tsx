@@ -1045,6 +1045,7 @@ function CheckoutGitActionsControl({
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+  const [isRefreshingQuickAction, setIsRefreshingQuickAction] = useState(false);
   const [isSplitCommitDialogOpen, setIsSplitCommitDialogOpen] = useState(false);
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
@@ -1433,30 +1434,65 @@ function CheckoutGitActionsControl({
     }
   };
 
-  const runQuickAction = () => {
-    if (quickAction.kind === "open_commit_dialog") {
+  const runQuickAction = async () => {
+    if (
+      activeEnvironmentId === null ||
+      gitCwd === null ||
+      !canWriteSourceControl ||
+      isGitActionRunning ||
+      isRefreshingQuickAction
+    ) {
+      return;
+    }
+
+    setIsRefreshingQuickAction(true);
+    const result = await refreshVcsStatus({
+      environmentId: activeEnvironmentId,
+      input: { cwd: gitCwd },
+    }).finally(() => setIsRefreshingQuickAction(false));
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Git status refresh failed`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
+        data: threadToastData,
+      });
+      return;
+    }
+
+    const status = result.value;
+    const refreshedQuickAction = resolveQuickAction(
+      status,
+      false,
+      status.isDefaultRef,
+      status.hasPrimaryRemote,
+    );
+    if (refreshedQuickAction.kind === "open_commit_dialog") {
       setExcludedFiles(new Set());
       setIsEditingFiles(false);
       setIsCommitDialogOpen(true);
       return;
     }
-    if (quickAction.kind === "create_branch") {
+    if (refreshedQuickAction.kind === "create_branch") {
       void runGitActionWithToast({
         action: "commit",
         featureBranch: true,
         skipDefaultBranchPrompt: true,
+        statusOverride: status,
       });
       return;
     }
-    if (quickAction.kind === "open_publish") {
+    if (refreshedQuickAction.kind === "open_publish") {
       setIsPublishDialogOpen(true);
       return;
     }
-    if (quickAction.kind === "open_push_dialog") {
+    if (refreshedQuickAction.kind === "open_push_dialog") {
       setIsForcePushDialogOpen(true);
       return;
     }
-    if (quickAction.kind === "run_pull") {
+    if (refreshedQuickAction.kind === "run_pull") {
       void (async () => {
         setInlineSuccess(null);
         const result = await pullAction.run();
@@ -1494,17 +1530,17 @@ function CheckoutGitActionsControl({
       })();
       return;
     }
-    if (quickAction.kind === "show_hint") {
+    if (refreshedQuickAction.kind === "show_hint") {
       toastManager.add({
         type: "info",
-        title: quickAction.label,
-        description: quickAction.hint,
+        title: refreshedQuickAction.label,
+        description: refreshedQuickAction.hint,
         data: threadToastData,
       });
       return;
     }
-    if (quickAction.action) {
-      void runGitActionWithToast({ action: quickAction.action });
+    if (refreshedQuickAction.action) {
+      void runGitActionWithToast({ action: refreshedQuickAction.action, statusOverride: status });
     }
   };
 
@@ -1808,7 +1844,7 @@ function CheckoutGitActionsControl({
                   size="xs"
                   part="primary"
                   panel
-                  disabled={!canWriteSourceControl || isGitActionRunning || quickAction.disabled}
+                  disabled={!canWriteSourceControl || isRefreshingQuickAction || isGitActionRunning || quickAction.disabled}
                   onClick={runQuickAction}
                 />
               }
