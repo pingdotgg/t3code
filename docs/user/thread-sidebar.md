@@ -69,6 +69,8 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 
 While the setting is off for a machine, its threads list as normal threads on every device, and its agents cannot see or change groups. The threads keep their groups, which show again when you turn the setting on. A group with threads on several machines shows only the threads from machines that have it on.
 
+New threads refresh their generated title after the first agent turn completes. Manually renaming or regenerating the title cancels that automatic refresh.
+
 Mobile cannot start a thread in a group, drag threads, add several selected threads to a group, or pin, settle, or snooze a whole group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
 ### Group threads by project (beta)
