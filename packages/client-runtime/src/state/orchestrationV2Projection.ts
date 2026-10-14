@@ -465,7 +465,8 @@ export function applyOrchestrationV2ProjectionEvent(
             : base.thread,
         providerThreads: upsertEntity(base.providerThreads, event.payload),
       };
-    case "provider-turn.updated":
+    case "provider-turn.updated": {
+      const current = base.providerTurns.find((turn) => turn.id === event.payload.id);
       return {
         ...base,
         providerTurns: upsertEntity(
@@ -473,6 +474,7 @@ export function applyOrchestrationV2ProjectionEvent(
           withPreviousProviderTurnUsage(base.providerTurns, event.payload),
         ),
       };
+    }
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
     case "message.updated":

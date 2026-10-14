@@ -10,6 +10,10 @@ export function withPreviousProviderTurnUsage(
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   next: OrchestrationV2ProviderTurn,
 ): OrchestrationV2ProviderTurn {
+  const generationSpeed = turns.find((turn) => turn.id === next.id)?.generationSpeed;
+  if (next.generationSpeed === undefined && generationSpeed !== undefined) {
+    next = { ...next, generationSpeed };
+  }
   if (next.tokenUsage !== undefined) return next;
   // OpenCode's final step report omits the context size if the session compacted after that step.
   if (

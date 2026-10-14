@@ -71,6 +71,12 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  runGenerationSpeedLabel,
+  GENERATION_SPEED_DESCRIPTION,
+} from "@t3tools/client-runtime/generation-speed";
+import { environmentThreadDetails } from "../../state/threads";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
@@ -2273,6 +2279,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
             {props.formatMessageTime(message.updatedAt)}
           </Text>
+          {message.projectedItem?.item.runId ? (
+            <AssistantGenerationSpeed environmentId={props.environmentId} sourceThreadId={message.projectedItem.sourceThreadId} runId={message.projectedItem.item.runId} />
+          ) : null}
         </View>
       ) : null}
     </Animated.View>
@@ -3569,6 +3578,35 @@ function DisclosureRow(props: {
     </Animated.View>
   );
 }
+
+function AssistantGenerationSpeed({
+  environmentId,
+  sourceThreadId,
+  runId,
+}: {
+  environmentId: EnvironmentId;
+  sourceThreadId: ThreadId;
+  runId: RunId;
+}) {
+  const label = useAtomValue(
+    environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, sourceThreadId)),
+    (thread) => runGenerationSpeedLabel(thread?.projection, runId),
+  );
+  if (label === null) return null;
+  return (
+    <Text
+      accessibilityLabel={`Generation speed ${label}. ${GENERATION_SPEED_DESCRIPTION}`}
+      className="font-t3-medium text-xs tabular-nums text-foreground-secondary"
+    >
+      {label}
+    </Text>
+  );
+}
+
+const THREAD_FEED_MAINTAIN_SCROLL_AT_END = {
+  animated: false,
+  on: { dataChange: true, itemLayout: true, layout: true },
+} as const;
 
 // A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
 // instead of at width 0 and again when the new feed's own layout reports the same width.

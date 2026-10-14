@@ -819,6 +819,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./generation-speed": {
+      "types": "./src/generationSpeed.ts",
+      "default": "./src/generationSpeed.ts"
     }
   },
   "scripts": {

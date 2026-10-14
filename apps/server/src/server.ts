@@ -1,3 +1,4 @@
+import * as GenerationSpeedHistory from "./usage/GenerationSpeedHistory.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
@@ -359,6 +360,7 @@ const layerBackground = BackgroundPolicy.layer.pipe(
 );
 
 const layerUsage = UsageService.layer.pipe(
+  Layer.provide(GenerationSpeedHistory.layer),
   Layer.provide(
     Layer.mergeAll(
       AntigravityUsage.layer,

@@ -1,4 +1,8 @@
 import * as Layer from "effect/Layer";
+import {
+  ClaudeGenerationSpeed,
+  generationSpeedMeasurement,
+} from "../../provider/GenerationSpeed.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -5888,6 +5892,7 @@ interface ActiveClaudeTurnContext {
   steersClosed: boolean;
   // Ledger growth of the steered segments; undefined once any segment's growth is unknown.
   steeredLedgerUsage: ClaudeLedgerUsage | undefined;
+  readonly generationSpeed: ClaudeGenerationSpeed;
   readonly rootModels: Set<string>;
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
   readonly subagentsByToolUseId: Map<string, ActiveClaudeSubagent>;
@@ -11402,6 +11407,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     completedAt: input.completedAt,
                   }),
                   ...(promptDropped ? { promptDropped: true as const } : {}),
+                  ...(input.context.generationSpeed.summary() === undefined
+                    ? {}
+                    : {
+                        generationSpeed: generationSpeedMeasurement(
+                          input.context.generationSpeed.summary(),
+                          input.context.input.modelSelection,
+                          "claude",
+                        ),
+                      }),
                   turnTokenUsage: normalizeClaudeTurnTokenUsage(
                     input.result,
                     input.context.subagentsByTaskId.size > 0 ||
@@ -12790,6 +12804,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
+            if (input.replayed !== true) {
+              if (event.type === "message_start") {
+                context.generationSpeed.startResponse(
+                  yield* Clock.currentTimeMillis,
+                  event.message.usage?.output_tokens ?? 0,
+                );
+              } else if (
+                event.type === "content_block_delta" &&
+                (event.delta.type === "text_delta" ||
+                  event.delta.type === "thinking_delta" ||
+                  event.delta.type === "input_json_delta")
+              ) {
+                context.generationSpeed.contentDelta(yield* Clock.currentTimeMillis);
+              } else if (event.type === "message_delta") {
+                context.generationSpeed.completeResponse(event.usage.output_tokens);
+              }
+            }
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
               reasoning.messageId = event.message.id;
@@ -16068,6 +16099,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               steersClosed: false,
               steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
               rootModels: new Set(),
+              generationSpeed: new ClaudeGenerationSpeed(),
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),
               promptUuid,

@@ -1,3 +1,4 @@
+import { GenerationSpeedStats } from "./GenerationSpeedStats";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -459,6 +460,7 @@ function UsageScreen(props: {
                             </View>
                           </SettingsSection>
                         ) : null}
+                        {metric === "tokens" ? <GenerationSpeedStats environments={selectedEnvironments} timeZone={window.timeZone} /> : null}
                       </UsageUpdating>
                     </>
                   )}
