@@ -2,9 +2,54 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProjectId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
-import { changeDraftProject, editDraft, DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskDraft";
+import { changeDraftProject, editDraft, DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft, createDraft } from "./scheduledTaskDraft";
+import { ProviderDriverKind } from "@t2code/contracts";
 
 describe("scheduleDraftForTask", () => {
+  it("round-trips a one-time schedule untouched so an edit never moves its send time", () => {
+    const schedule = { type: "once" as const, runAt: "2026-09-18T09:30:00.000Z" };
+    const draft = scheduleDraftForTask({ schedule });
+    expect(draft.mode).toBe("once");
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
+  });
+
+  it("opens legacy sub-minute schedules at the writable minimum", () => {
+    const draft = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 30_000 } });
+    expect(draft.intervalMinutes).toBe("1");
+    expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 60_000 });
+  });
+
+  it("round-trips dedupe settings and rejects invalid windows", () => {
+    const dedupe = {
+      replayKey: "{{headers.delivery-id}}",
+      coalesceKey: "{{body.id}}",
+      coalesceWindowSeconds: 3600,
+    };
+    const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
+    expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
+    expect(
+      scheduleFromDraft({
+        ...draft,
+        replayKey: " \n ",
+        coalesceKey: " \t ",
+        coalesceWindowSeconds: "",
+      }),
+    ).toMatchObject({ dedupe: {} });
+    expect(
+      scheduleFromDraft({
+        ...draft,
+        replayKey: `  ${dedupe.replayKey}  `,
+        coalesceKey: `\t${dedupe.coalesceKey}\n`,
+      }),
+    ).toMatchObject({ dedupe });
+    expect(
+      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
+    ).toMatchObject({ dedupe: {} });
+    for (const coalesceWindowSeconds of ["9", "3601", "1.5", "abc"]) {
+      expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds })).toBeNull();
+    }
+  });
+
   it("keeps a webhook signature on save without sending a secret", () => {
     const signature = {
       header: "x-hub-signature-256",
@@ -83,18 +128,29 @@ describe("scheduleFromDraft", () => {
   it.each([
     ["1.5", 90_000],
     ["2,5", 150_000],
+    [" 2,5 ", 150_000],
+    [String(60_001 / 60_000), 60_001],
   ])("preserves a valid %s minute interval when saving", (intervalMinutes, everyMs) => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes })).toEqual({
       type: "interval",
       everyMs,
     });
   });
-
   it.each(["0,5", ""])("rejects invalid interval minutes: %s", (intervalMinutes) => {
     expect(
       scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes }),
     ).toBeNull();
   });
+
+
+  it.each(["0,5", "2,5,0", "Infinity", "150119987580", ""])(
+    "rejects invalid interval minutes: %s",
+    (intervalMinutes) => {
+      expect(
+        scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes }),
+      ).toBeNull();
+    },
+  );
 });
 
 describe("scheduled task worktree base", () => {
@@ -121,6 +177,15 @@ describe("scheduled task worktree base", () => {
     lastRunError: null,
     runCount: 0,
   } satisfies ScheduledTask;
+
+  it("leaves the base automatic for new tasks and tasks without a worktree", () => {
+    expect(createDraft(ProjectId.make("project"), null).baseRef).toBe("");
+    expect(editDraft(rootTask).baseRef).toBe("");
+    expect(
+      editDraft({ ...rootTask, workspaceStrategy: { type: "worktree", baseRef: "release" } })
+        .baseRef,
+    ).toBe("release");
+  });
 
   it("clears the old project's base branch and checkout when the project changes", () => {
     const other = ProjectId.make("other");
