@@ -19,8 +19,12 @@ export function resolveThreadSidebarMinimumWidth(
 export function resolveThreadSidebarMaximumWidth(
   viewportWidth: number,
   minimumWidth = THREAD_SIDEBAR_MIN_WIDTH,
+  reservedLeftWidth = 0,
 ): number {
-  return Math.max(minimumWidth, Math.floor(viewportWidth) - THREAD_MAIN_CONTENT_MIN_WIDTH);
+  return Math.max(
+    minimumWidth,
+    Math.floor(viewportWidth) - reservedLeftWidth - THREAD_MAIN_CONTENT_MIN_WIDTH,
+  );
 }
 
 export function clampThreadSidebarWidth(

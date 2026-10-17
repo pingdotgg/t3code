@@ -53,7 +53,7 @@ Enable **Settings → Source control & issues → Automatically pull** to fast-f
 
 ## Scheduled tasks and webhooks
 
-Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desktop, and mobile).
+On web and desktop, open **Scheduled tasks** from the app rail or command palette. On mobile, open **Settings → Scheduled tasks**.
 
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).

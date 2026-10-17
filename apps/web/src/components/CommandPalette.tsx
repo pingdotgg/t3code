@@ -21,7 +21,7 @@ import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { AppWindowIcon, ArrowLeftIcon, BotIcon, BugIcon, ChartNoAxesColumnIcon, CheckIcon, ChevronRightIcon, CornerLeftUpIcon, FileSearchIcon, FolderGit2Icon, FolderIcon, FolderPlusIcon, MessageSquareDashedIcon, LinkIcon, MessageSquareIcon, PaletteIcon, RotateCcwIcon, SettingsIcon, MonitorIcon, PinIcon, PinOffIcon, PlugIcon, SquarePenIcon, TextSearchIcon, UserPlusIcon, WorkflowIcon } from "lucide-react";
+import { AppWindowIcon, ArrowLeftIcon, BotIcon, BugIcon, CalendarClockIcon, ChartNoAxesColumnIcon, CheckIcon, ChevronRightIcon, CornerLeftUpIcon, FileSearchIcon, FolderGit2Icon, FolderIcon, FolderPlusIcon, MessageSquareDashedIcon, LinkIcon, MessageSquareIcon, PaletteIcon, RotateCcwIcon, SettingsIcon, MonitorIcon, PinIcon, PinOffIcon, PlugIcon, SquarePenIcon, TextSearchIcon, UserPlusIcon, WorkflowIcon } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -1959,6 +1959,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:scheduled-tasks",
+    searchTerms: ["scheduled", "tasks", "automations", "recurring", "cron", "timer", "webhook"],
+    title: "Open scheduled tasks",
+    icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/scheduled-tasks" });
+    },
+  });
 
   actionItems.push({
     kind: "action",
