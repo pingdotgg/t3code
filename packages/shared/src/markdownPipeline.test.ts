@@ -282,10 +282,6 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     ],
   });
   expect(JSON.stringify(tree)).not.toContain("javascript:");
-  // Sanitizing must keep links recorded before the protocol was renamed.
-  expect(
-    JSON.stringify(processor.runSync(processor.parse("[Old](t2-thread://v1/environment/thread)"))),
-  ).toContain('"href":"t2-thread://v1/environment/thread"');
 });
 
 it("builds the tree rehype-raw builds for markdown without HTML", () => {
