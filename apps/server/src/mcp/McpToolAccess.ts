@@ -74,7 +74,11 @@ let handlersLayer: <Tools extends Record<string, Tool.Any>, EX, RX>(
   layer: Layer.Layer<Tool.HandlersFor<Tools>, EX, RX>,
 ) => HandlersLayer<Tools, EX, RX>;
 
-/** t2code/no-raw-mcp-registration confines Effect's unchecked registration API to McpHttpServer. */
+/**
+ * Effect's own registration functions accept any handler, so the
+ * `t2code/no-raw-mcp-registration` lint rule keeps Effect's `McpServer` inside
+ * McpHttpServer.
+ */
 export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
