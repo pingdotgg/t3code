@@ -13,16 +13,12 @@ import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
 
 export const THREAD_LINK_PROTOCOL = "t2-thread";
-/** Messages recorded before the rename still carry this spelling; parsing accepts both, writing uses only the current one. */
-export const LEGACY_THREAD_LINK_PROTOCOL = "t3-thread";
-
-const THREAD_LINK_PROTOCOLS = `${THREAD_LINK_PROTOCOL}|${LEGACY_THREAD_LINK_PROTOCOL}`;
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
 const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
-const THREAD_HREF = String.raw`(?:${THREAD_LINK_PROTOCOLS}):\/\/v[12]\/`;
+const THREAD_HREF = String.raw`${THREAD_LINK_PROTOCOL}:\/\/v[12]\/`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
 // Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
 const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n<\`])*`;
@@ -258,15 +254,12 @@ export function parseThreadLinkHref(
     return parseHostedThreadLinkPath(href.slice(HOSTED_PREFIX.length));
   }
   if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
-  const linkHref = href.startsWith(`${LEGACY_THREAD_LINK_PROTOCOL}://`)
-    ? `${THREAD_LINK_PROTOCOL}${href.slice(LEGACY_THREAD_LINK_PROTOCOL.length)}`
-    : href;
-  if (linkHref.startsWith(V1_PREFIX)) {
-    const threadId = Option.getOrNull(decodeThreadId(linkHref.slice(V1_PREFIX.length)));
+  if (href.startsWith(V1_PREFIX)) {
+    const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
     return threadId === null ? null : { environmentId: null, threadId };
   }
-  if (!linkHref.startsWith(V2_PREFIX)) return null;
-  const path = linkHref.slice(V2_PREFIX.length);
+  if (!href.startsWith(V2_PREFIX)) return null;
+  const path = href.slice(V2_PREFIX.length);
   const slash = path.indexOf("/");
   if (slash < 0) return null;
   const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
@@ -388,10 +381,7 @@ export function formatHostedThreadLink(
 }
 
 export function hasThreadLinks(markdown: string): boolean {
-  return (
-    THREAD_LINK_PROTOCOLS.split("|").some((protocol) => markdown.includes(`${protocol}://v`)) ||
-    markdown.includes(HOSTED_PREFIX)
-  );
+  return markdown.includes(`${THREAD_LINK_PROTOCOL}://v`) || markdown.includes(HOSTED_PREFIX);
 }
 
 /** Every thread the markdown's links can name, so their titles are keyed reads. */

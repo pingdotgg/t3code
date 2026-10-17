@@ -14,12 +14,7 @@ import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
-import {
-  isMicrophoneDevice,
-  type MicrophoneEntry,
-  type MicrophoneKind,
-  microphoneEntryKey,
-} from "../../lib/microphonePriority";
+import { isMicrophoneDevice, type MicrophoneEntry, type MicrophoneKind, microphoneEntryKey } from "../../lib/microphonePriority";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -27,32 +22,18 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import {
-  chooseVoiceDestination,
-  cloudVoiceConnectionAtom,
-  voiceConnectionAtom,
-  voiceGrantAtom,
-  hasEnvironmentVoiceCapture,
-} from "../voice-input/voiceDestination";
-import {
-  EnvironmentVoiceStatus,
-  LocalModelChoice,
-  ModelMemorySection,
-  VoiceStatusRow,
-} from "./VoiceModelSection";
+import { chooseVoiceDestination, cloudVoiceConnectionAtom, voiceConnectionAtom, voiceGrantAtom, hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
+import { EnvironmentVoiceStatus, LocalModelChoice, ModelMemorySection, VoiceStatusRow } from "./VoiceModelSection";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import {
-  deviceMicrophoneOrder,
-  localVoiceTranscriberAtom,
-} from "../voice-input/VoiceInputProvider";
+import { deviceMicrophoneOrder, localVoiceTranscriberAtom } from "../voice-input/VoiceInputProvider";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -357,7 +338,7 @@ export function SettingsVoiceRouteScreen() {
             footer={
               permission === "ask"
                 ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+                : gt`Turn on microphone access for ${{ product: "T2 Code" }} in Settings to use voice input.`
             }
           >
             <SettingsActionRow

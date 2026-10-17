@@ -4,25 +4,25 @@ project(t2highlights LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(T3_HIGHLIGHTS_ROOT "${CMAKE_SOURCE_DIR}/..")
+set(T2_HIGHLIGHTS_ROOT "${CMAKE_SOURCE_DIR}/..")
 
 add_library(
   t2highlights SHARED
   src/main/cpp/cpp-adapter.cpp
-  "${T3_HIGHLIGHTS_ROOT}/cpp/HybridT2Highlights.cpp"
-  "${T3_HIGHLIGHTS_ROOT}/cpp/Utf16ToUtf8.cpp"
-  "${T3_HIGHLIGHTS_ROOT}/cpp/t2_highlights.c"
-  "${T3_HIGHLIGHTS_ROOT}/Vendor/highlights/highlights.c"
-  "${T3_HIGHLIGHTS_ROOT}/Vendor/wasm2c/wasm-rt-impl.c"
-  "${T3_HIGHLIGHTS_ROOT}/Vendor/wasm2c/wasm-rt-mem-impl.c"
+  "${T2_HIGHLIGHTS_ROOT}/cpp/HybridT2Highlights.cpp"
+  "${T2_HIGHLIGHTS_ROOT}/cpp/Utf16ToUtf8.cpp"
+  "${T2_HIGHLIGHTS_ROOT}/cpp/t2_highlights.c"
+  "${T2_HIGHLIGHTS_ROOT}/Vendor/highlights/highlights.c"
+  "${T2_HIGHLIGHTS_ROOT}/Vendor/wasm2c/wasm-rt-impl.c"
+  "${T2_HIGHLIGHTS_ROOT}/Vendor/wasm2c/wasm-rt-mem-impl.c"
 )
 
 include(${CMAKE_SOURCE_DIR}/../nitrogen/generated/android/t2highlights+autolinking.cmake)
 
 target_include_directories(
   t2highlights
-  PRIVATE "${T3_HIGHLIGHTS_ROOT}/cpp" "${T3_HIGHLIGHTS_ROOT}/Vendor"
-          "${T3_HIGHLIGHTS_ROOT}/Vendor/highlights" "${T3_HIGHLIGHTS_ROOT}/Vendor/wasm2c"
+  PRIVATE "${T2_HIGHLIGHTS_ROOT}/cpp" "${T2_HIGHLIGHTS_ROOT}/Vendor"
+          "${T2_HIGHLIGHTS_ROOT}/Vendor/highlights" "${T2_HIGHLIGHTS_ROOT}/Vendor/wasm2c"
 )
 
 # Plain malloc memory with explicit bounds checks: no guard-page signal

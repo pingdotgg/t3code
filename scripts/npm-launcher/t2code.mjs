@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-// Share the installer's runtime cache; pre-0.0.41 services re-enter here over IPC.
+// The `@t2code/cli` npm package. Downloads this version's CLI archive from the GitHub
+// Release into <T2 home>/runtime/versions/<version> (the folder the install
+// scripts and `t2code update` use), verifies it against the release's SHA256SUMS,
+// then runs it. `dist/bin.mjs` re-enters here for background services
+// installed before 0.0.41, which start the npm package with Node and talk to
+// it over an IPC channel.
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -15,7 +20,7 @@ const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "w
 const TERMINATE_GRACE_MS = 5_000;
 
 function t2Home() {
-  const raw = (process.env.T3CODE_HOME || "").trim();
+  const raw = (process.env.T2CODE_HOME || "").trim();
   if (raw === "") return path.join(os.homedir(), ".t2");
   if (raw === "~") return os.homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
@@ -64,7 +69,7 @@ async function download(url, file) {
         shown = step;
         const percent = total ? ` ${step}%` : "";
         process.stderr.write(
-          `\r\x1b[2Kt3: downloading T3 Code ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
+          `\r\x1b[2Kt2: downloading T2 Code ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
         );
       }
     }
@@ -78,9 +83,9 @@ async function download(url, file) {
 const executable = (dir) => path.join(dir, process.platform === "win32" ? "t3.exe" : "t3");
 
 async function install(dir, key) {
-  const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
+  const archive = `t2-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
-    process.env.T2CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
+    process.env.T2CODE_RELEASE_BASE_URL || "https://github.com/ashutoshpw/t2code/releases/download"
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
@@ -179,8 +184,8 @@ async function main() {
   const key = `${process.platform}-${process.arch}`;
   if (!SUPPORTED.includes(key)) {
     throw new Error(
-      `no T3 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/pingdotgg/t3code/releases",
+      `no T2 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
+        "The desktop app is at https://github.com/ashutoshpw/t2code/releases",
     );
   }
   const dir = path.join(t2Home(), "runtime", "versions", version);
@@ -190,7 +195,7 @@ async function main() {
   const ipc = process.send !== undefined;
   const child = spawn(executable(dir), process.argv.slice(2), {
     stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
-    // The executable lives in the T3 home, so this is how it knows npm launched it.
+    // The executable lives in the T2 home, so this is how it knows npm launched it.
     env: { ...process.env, T2CODE_NPM_LAUNCHER_PATH: import.meta.filename },
   });
   if (ipc) {
@@ -247,7 +252,7 @@ function executableError(key, detail) {
 }
 
 function fail(error) {
-  process.stderr.write(`t3: ${error.message}\n`);
+  process.stderr.write(`t2code: ${error.message}\n`);
   process.exit(1);
 }
 
