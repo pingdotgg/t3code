@@ -2649,6 +2649,7 @@
   "6b02d0bb48326582": "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
   "8291edd601f8134e": "Project unavailable",
   "064fe3bf831fc9ef": "Choose a project in this environment.",
+  "db2afc64bbfc4cdf": "Update this environment",
   "aed7d9326b2354d5": "Could not save task",
   "39ca41c35271387c": "At a time",
   "c762ca23f1fbabe1": "Once",
@@ -2681,6 +2682,9 @@
   "9f0a7987478b5887": "Schedule",
   "686852c3d9caee81": "Time uses the environment's time zone, which may differ from your phone's.",
   "f2fa64d0e10aef83": "Time",
+  "08c2af20686b3157": "Days of the week",
+  "cd62185d9e197786": "Days of the month",
+  "3235e5b94a4873c6": "Only in some months",
   "65acb2ad23d2a8eb": "Date",
   "c5e83111413c49b7": "Minutes between runs",
   "8c5341faff9a2780": "Intervals must be at least 1 minute. Update this interval before saving.",
@@ -3299,8 +3303,6 @@
   "d1a4bc08377537c4": "Weekdays",
   "3ee11581d8862b41": "Choose days",
   "4ca0309557e3e88e": ["Once, ", ["date"], " at ", ["time"]],
-  "d233ff3336e524e0": [["days"], " at ", ["time"]],
-  "40a6e4f62efd2581": [["days"], " at ", ["time"], " ", ["zone"]],
   "652b56316179c8ac": "Every week",
   "dfa48ee9d2d04b19": [
     [
@@ -4859,6 +4861,30 @@
   "ea21c65daf87e2cb": "Enter a name for this view.",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
   "171d2bd28d10fcc1": "A view with this name already exists.",
+  "e833548ed12ffc84": "This environment runs an older T3 Code that can't run tasks on days of the month or in chosen months. Update it, or choose days of the week.",
+  "47425df766ffbc2d": [
+    [
+      "day",
+      "selectordinal",
+      {
+        "few": [["day"], "rd"],
+        "one": [["day"], "st"],
+        "other": [["day"], "th"],
+        "two": [["day"], "nd"]
+      }
+    ]
+  ],
+  "1155a17456e82d1e": ["At ", ["time"], " on the ", ["days"], " of ", ["months"]],
+  "f250aa3a610eb745": ["At ", ["time"], " on the ", ["days"], " of every month"],
+  "32dddf8be81d1efd": ["At ", ["time"], " on weekdays in ", ["months"]],
+  "fa2ca387c618ec0d": ["At ", ["time"], " on weekdays"],
+  "1f4a0a2ded3dfd9f": ["At ", ["time"], " on weekends in ", ["months"]],
+  "3fc0bc4ed8389f6a": ["At ", ["time"], " on weekends"],
+  "e8bfeac6db3d32d1": ["At ", ["time"], " on ", ["days"], " in ", ["months"]],
+  "198e3ef7f6c7ce8f": ["At ", ["time"], " on ", ["days"]],
+  "cb376ec212f928a8": ["At ", ["time"], " every day in ", ["months"]],
+  "971b8b149b2dc7e4": ["At ", ["time"], " every day"],
+  "778160fda8e90fa0": ["In months without a ", ["day"], ", it runs on the last day."],
   "e72bf3694ce42fdd": "equals",
   "128f0ff976464016": "does not equal",
   "5b87f053a6eade85": "is one of",
@@ -12104,6 +12130,7 @@
   "3c5185df378edef9": "Runs only when every filter matches. Other requests are logged as filtered. Separate “is one of” values with commas; a value can't contain a comma.",
   "d1a74724f70edb0b": "This task no longer exists.",
   "c191069dded46bcc": "This environment is disconnected. Reconnect before saving.",
+  "cbf2c5e72ae29460": "Only in some months",
   "0d15db4c81851479": "Requests with the same key run only once within 7 days.",
   "a5bbe09b0c89d86c": "Coalescing runs the latest payload when the window from the first delivery closes. Empty keys run normally.",
   "0e2233fb297f7c07": "Intervals must be at least 1 minute. Update this interval before saving.",

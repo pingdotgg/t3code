@@ -10,6 +10,14 @@ import {
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import {
+  describeFixedTimeSchedule,
+  describeMonthEndFallback,
+  MONTH_DAYS,
+  MONTH_DAYS_UNSUPPORTED,
+  MONTHS,
+  monthShortLabel,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -65,7 +73,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, Switch, TextBlock, ToggleRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -89,9 +97,11 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
+  formatTime,
   parseIntervalMinutes,
   scheduleFromDraft,
   type ScheduleDraft,
+  toggleChoice,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
 import {
@@ -101,6 +111,50 @@ import {
 } from "./ScheduledTaskPickers.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
+
+/** Many small choices at once, such as the days of a month, as rows of pills like the weekdays'. */
+function ChoiceGrid(props: {
+  readonly columns: number;
+  readonly options: ReadonlyArray<{ readonly value: number; readonly label: string }>;
+  readonly selected: ReadonlyArray<number>;
+  readonly disabled: boolean;
+  readonly onToggle: (value: number) => void;
+}) {
+  const theme = useTheme();
+  const rows: Array<typeof props.options> = [];
+  for (let start = 0; start < props.options.length; start += props.columns) {
+    rows.push(props.options.slice(start, start + props.columns));
+  }
+  return (
+    <View layout={{ gap: 8, paddingLeft: 14, paddingRight: 14, paddingTop: 4, paddingBottom: 12 }}>
+      {rows.map((row) => (
+        <View key={row[0]?.value} layout={{ flexDirection: "row", gap: 6 }}>
+          {row.map((option) => {
+            const on = props.selected.includes(option.value);
+            return (
+              <Pressable
+                key={option.value}
+                onPress={() => {
+                  if (!props.disabled) props.onToggle(option.value);
+                }}
+                layout={{ flex: 1, height: 32, justifyContent: "center", alignItems: "center" }}
+                style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
+              >
+                <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {/* Empty cells keep a short last row in the grid's columns. */}
+          {Array.from({ length: props.columns - row.length }, (_, index) => (
+            <View key={`empty-${index}`} layout={{ flex: 1 }} />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
 
 const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: msg("New thread each run"),
@@ -551,6 +605,15 @@ function ScheduledTaskEditor(props: {
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
+  const calendarSupported = config?.environment.capabilities.scheduledTaskMonthDays === true;
+  // A draft already using them keeps the controls, so switching to an older server can be undone.
+  const showCalendar =
+    calendarSupported || draft.schedule.dayMode === "month" || draft.schedule.limitMonths;
+  const draftSchedule =
+    draft.schedule.mode === "fixed_time" ? scheduleFromDraft(draft.schedule) : null;
+  const fixedSchedule = draftSchedule?.type === "fixed_time" ? draftSchedule : null;
+  const fixedScheduleFallback = fixedSchedule ? describeMonthEndFallback(fixedSchedule, m) : null;
+  const usesCalendar = Boolean(fixedSchedule?.monthDays?.length || fixedSchedule?.months?.length);
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -662,6 +725,17 @@ function ScheduledTaskEditor(props: {
         m(msg("Project unavailable")),
         m(msg("Choose a project in this environment.")),
       );
+      return;
+    }
+    if (
+      !calendarSupported &&
+      planned.type === "fixed_time" &&
+      (planned.monthDays?.length || planned.months?.length)
+    ) {
+      // Until the server config loads, wait instead of refusing.
+      if (config !== null) {
+        void showAlert(m(msg("Update this environment")), m(MONTH_DAYS_UNSUPPORTED));
+      }
       return;
     }
     const input: ScheduledTaskUpsertInput = {
@@ -1103,47 +1177,130 @@ function ScheduledTaskEditor(props: {
               disabled={disabled}
               onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
             />
-            <View
-              key="days"
-              layout={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                paddingLeft: 14,
-                paddingRight: 14,
-                paddingTop: 8,
-                paddingBottom: 12,
-              }}
-            >
-              {DAYS.map((day) => {
-                const on = draft.schedule.weekdays.includes(day);
-                return (
-                  <Pressable
-                    key={day}
-                    onPress={() => {
-                      if (disabled) return;
-                      updateDraft((current) => ({
-                        ...current,
-                        schedule: {
-                          ...current.schedule,
-                          weekdays: toggleWeekday(current.schedule.weekdays, day),
-                        },
-                      }));
-                    }}
-                    layout={{
-                      width: 40,
-                      height: 32,
-                      justifyContent: "center",
-                      alignItems: "center",
-                    }}
-                    style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
-                  >
-                    <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayShortLabel(day, locale)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {showCalendar ? (
+              <View
+                key="dayMode"
+                layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 4, paddingBottom: 8 }}
+              >
+                <SegmentedControl
+                  compact
+                  options={[
+                    { value: "week" as const, label: m(msg("Days of the week")) },
+                    { value: "month" as const, label: m(msg("Days of the month")) },
+                  ]}
+                  selected={draft.schedule.dayMode}
+                  onSelect={(dayMode) => {
+                    if (!disabled) updateSchedule({ dayMode });
+                  }}
+                />
+              </View>
+            ) : null}
+            {draft.schedule.dayMode === "week" ? (
+              <View
+                key="days"
+                layout={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  paddingTop: 8,
+                  paddingBottom: 12,
+                }}
+              >
+                {DAYS.map((day) => {
+                  const on = draft.schedule.weekdays.includes(day);
+                  return (
+                    <Pressable
+                      key={day}
+                      onPress={() => {
+                        if (disabled) return;
+                        updateDraft((current) => ({
+                          ...current,
+                          schedule: {
+                            ...current.schedule,
+                            weekdays: toggleWeekday(current.schedule.weekdays, day),
+                          },
+                        }));
+                      }}
+                      layout={{
+                        width: 40,
+                        height: 32,
+                        justifyContent: "center",
+                        alignItems: "center",
+                      }}
+                      style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
+                    >
+                      <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
+                        {weekdayShortLabel(day, locale)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <ChoiceGrid
+                key="monthDays"
+                columns={7}
+                options={MONTH_DAYS.map((day) => ({ value: day, label: String(day) }))}
+                selected={draft.schedule.monthDays}
+                disabled={disabled}
+                onToggle={(day) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    schedule: {
+                      ...current.schedule,
+                      monthDays: toggleChoice(current.schedule.monthDays, day),
+                    },
+                  }))
+                }
+              />
+            )}
+            {showCalendar ? (
+              <ToggleRow
+                key="limitMonths"
+                title={m(msg("Only in some months"))}
+                value={draft.schedule.limitMonths}
+                disabled={disabled}
+                onChange={(limitMonths) => updateSchedule({ limitMonths })}
+              />
+            ) : null}
+            {draft.schedule.limitMonths ? (
+              <ChoiceGrid
+                key="months"
+                columns={6}
+                options={MONTHS.map((month) => ({
+                  value: month,
+                  label: monthShortLabel(month, locale),
+                }))}
+                selected={draft.schedule.months}
+                disabled={disabled}
+                onToggle={(month) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    schedule: {
+                      ...current.schedule,
+                      months: toggleChoice(current.schedule.months, month),
+                    },
+                  }))
+                }
+              />
+            ) : null}
+            {fixedSchedule ? (
+              <View
+                key="summary"
+                layout={{ gap: 4, paddingLeft: 14, paddingRight: 14, paddingBottom: 12 }}
+              >
+                <Note>
+                  {describeFixedTimeSchedule(
+                    fixedSchedule,
+                    formatTime(fixedSchedule.timeOfDay),
+                    m,
+                    locale,
+                  )}
+                </Note>
+                {fixedScheduleFallback ? <Note>{fixedScheduleFallback}</Note> : null}
+              </View>
+            ) : null}
           </>
         ) : draft.schedule.mode === "once" ? (
           <ValueRow
@@ -1314,6 +1471,8 @@ function ScheduledTaskEditor(props: {
           disabled={
             disabled ||
             automaticBaseRefLoading ||
+            // The server config says whether days of the month and months can be saved.
+            (usesCalendar && config === null) ||
             // The server refuses an enabled webhook task under this policy.
             (draft.enabled && draft.schedule.mode === "webhook" && webhookDenial !== undefined)
           }

@@ -25,7 +25,12 @@ import { msg } from "gt-i18n";
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { buildModelOptions, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
-import { DEFAULT_SCHEDULE, scheduleDraftForTask, type ScheduleDraft } from "./scheduledTaskForm.ts";
+import {
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  type ScheduleDraft,
+  uniqueSorted,
+} from "./scheduledTaskForm.ts";
 
 export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree";
 
@@ -148,7 +153,11 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.mode,
     draft.schedule.timeOfDay,
     draft.schedule.runAt,
-    [...draft.schedule.weekdays].sort((a, b) => a - b),
+    draft.schedule.dayMode,
+    uniqueSorted(draft.schedule.weekdays),
+    uniqueSorted(draft.schedule.monthDays),
+    draft.schedule.limitMonths,
+    uniqueSorted(draft.schedule.months),
     draft.schedule.intervalMinutes,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
@@ -275,7 +284,9 @@ const WORKSPACE_FIELDS = ["workspace", "baseRef", "checkoutPath", "startFromOrig
 const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
   ["timeOfDay"],
   ["runAt"],
-  ["weekdays"],
+  // One choice of days: taking the server's day mode with local days would mix the two.
+  ["dayMode", "weekdays", "monthDays"],
+  ["limitMonths", "months"],
   ["intervalMinutes"],
   ["signature"],
   ["maxDeliveryAgeMinutes"],

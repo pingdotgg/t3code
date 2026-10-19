@@ -72,6 +72,8 @@ describe("scheduleDraftForTask", () => {
 describe("scheduleFromDraft", () => {
   it("rejects an empty day selection rather than silently scheduling every day", () => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, weekdays: [] })).toBeNull();
+    expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, dayMode: "month", monthDays: [] })).toBeNull();
+    expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, limitMonths: true, months: [] })).toBeNull();
   });
 
   it.each([
@@ -203,5 +205,40 @@ describe("scheduled task worktree base", () => {
     const moved = changeDraftProject(bound, other);
     expect(moved.threadId).toBeNull();
     expect(changeDraftProject(moved, rootTask.projectId).threadId).toBe("thread-bound");
+  });
+});
+
+describe("day-of-month schedules", () => {
+  it("round-trips days of the month limited to some months", () => {
+    const schedule = {
+      type: "fixed_time" as const,
+      timeOfDay: "09:00",
+      monthDays: [5],
+      months: [1, 4, 7, 10],
+    };
+    const draft = scheduleDraftForTask({ schedule });
+    expect(draft.dayMode).toBe("month");
+    expect(draft.limitMonths).toBe(true);
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
+    // Switching the limit off runs every month but keeps the choice for switching back.
+    expect(scheduleFromDraft({ ...draft, limitMonths: false })).toEqual({
+      type: "fixed_time",
+      timeOfDay: "09:00",
+      monthDays: [5],
+      months: [],
+    });
+  });
+
+  it("sends only the active day selection, and empty lists to clear", () => {
+    expect(
+      scheduleFromDraft({ ...DEFAULT_SCHEDULE, dayMode: "month", monthDays: [31, 4, 10] }),
+    ).toEqual({ type: "fixed_time", timeOfDay: "09:00", monthDays: [4, 10, 31], months: [] });
+    expect(scheduleFromDraft(DEFAULT_SCHEDULE)).toEqual({
+      type: "fixed_time",
+      timeOfDay: "09:00",
+      weekdays: [1, 2, 3, 4, 5],
+      monthDays: [],
+      months: [],
+    });
   });
 });

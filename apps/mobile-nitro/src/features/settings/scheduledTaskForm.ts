@@ -8,8 +8,8 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { describeFixedTimeSchedule, MONTHS } from "@t3tools/client-runtime/scheduled-task-schedule";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
   isWebhookDedupeTemplate,
   type ScheduledTask,
@@ -26,7 +26,12 @@ export type ScheduleDraft = WebhookDedupeDraft & {
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
+  readonly dayMode: "week" | "month";
   readonly weekdays: ReadonlyArray<number>;
+  readonly monthDays: ReadonlyArray<number>;
+  /** Off runs in every month; the month choices are kept so switching back restores them. */
+  readonly limitMonths: boolean;
+  readonly months: ReadonlyArray<number>;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
@@ -39,7 +44,11 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
   timeOfDay: "09:00",
   runAt: "",
+  dayMode: "week",
   weekdays: [1, 2, 3, 4, 5],
+  monthDays: [1],
+  limitMonths: false,
+  months: MONTHS,
   intervalMinutes: "15",
   signature: null,
   maxDeliveryAgeMinutes: "",
@@ -52,14 +61,20 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
 
 export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): ScheduleDraft {
   switch (task.schedule.type) {
-    case "fixed_time":
+    case "fixed_time": {
+      const months = task.schedule.months?.length ? uniqueSorted(task.schedule.months) : MONTHS;
       return {
         ...DEFAULT_SCHEDULE,
         timeOfDay: task.schedule.timeOfDay,
+        dayMode: task.schedule.monthDays?.length ? "month" : "week",
         weekdays: task.schedule.weekdays?.length
-          ? [...new Set(task.schedule.weekdays)].sort((a, b) => a - b)
+          ? uniqueSorted(task.schedule.weekdays)
           : [0, 1, 2, 3, 4, 5, 6],
+        monthDays: task.schedule.monthDays?.length ? uniqueSorted(task.schedule.monthDays) : [1],
+        limitMonths: months.length < 12,
+        months,
       };
+    }
     case "once":
       return { ...DEFAULT_SCHEDULE, mode: "once", runAt: task.schedule.runAt };
     case "interval":
@@ -147,48 +162,47 @@ export function scheduleFromDraft(
     const everyMs = Math.round(minutes * 60_000);
     return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
   }
-  const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
+  const weekdays = uniqueSorted(draft.weekdays);
+  const monthDays = uniqueSorted(draft.monthDays);
+  const months = draft.limitMonths ? uniqueSorted(draft.months) : MONTHS;
+  const days = draft.dayMode === "month" ? monthDays : weekdays;
+  const [minimum, maximum] = draft.dayMode === "month" ? [1, 31] : [0, 6];
   if (
     !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
-    weekdays.length === 0 ||
-    weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
+    days.length === 0 ||
+    days.some((day) => !Number.isInteger(day) || day < minimum || day > maximum) ||
+    months.length === 0 ||
+    months.some((month) => !Number.isInteger(month) || month < 1 || month > 12)
   ) {
     return null;
   }
   return {
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
-    ...(weekdays.length === 7 ? {} : { weekdays }),
+    ...(draft.dayMode === "week" && weekdays.length < 7 ? { weekdays } : {}),
+    // Sent even when empty: the server keeps stored month days and months a save omits.
+    monthDays: draft.dayMode === "month" && monthDays.length < 31 ? monthDays : [],
+    months: months.length < 12 ? months : [],
   };
+}
+
+export function uniqueSorted(values: ReadonlyArray<number>): number[] {
+  return [...new Set(values)].sort((a, b) => a - b);
 }
 
 /** Monday first, as apps/mobile lists them. */
 export const DAYS: ReadonlyArray<number> = [1, 2, 3, 4, 5, 6, 0];
 
-function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
-  const days = new Set(weekdays);
-  return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
-}
-
-export function repeatLabel(
-  weekdays: ReadonlyArray<number>,
-  resolve: MessageResolver,
-  locale: string,
-): string {
-  const days = new Set(weekdays);
-  if (days.size === 7) return resolve(msg("Every day"));
-  if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
-  return (
-    DAYS.filter((day) => days.has(day))
-      .map((day) => weekdayShortLabel(day, locale))
-      .join(", ") || resolve(msg("Choose days"))
-  );
-}
-
 export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): ReadonlyArray<number> {
   return weekdays.includes(day)
     ? weekdays.filter((entry) => entry !== day)
     : [...weekdays, day].sort((left, right) => left - right);
+}
+
+export function toggleChoice(values: ReadonlyArray<number>, value: number): ReadonlyArray<number> {
+  if (!values.includes(value)) return [...values, value];
+  // One choice always stays on; clearing the last would leave nothing to run on.
+  return values.length > 1 ? values.filter((item) => item !== value) : values;
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
@@ -225,14 +239,14 @@ export function describeSchedule(
   }
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
-  const days = task.schedule.weekdays?.length
-    ? repeatLabel(task.schedule.weekdays, resolve, locale)
-    : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
-  return zone === undefined
-    ? resolve(msg`${{ days }} at ${{ time }}`)
-    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
+  return describeFixedTimeSchedule(
+    task.schedule,
+    zone === undefined ? time : `${time} ${zone}`,
+    resolve,
+    locale,
+  );
 }
 
 const MINUTE = 60_000;
