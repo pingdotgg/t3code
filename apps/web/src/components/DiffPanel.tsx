@@ -121,7 +121,6 @@ import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
 import { observeIntersection } from "~/lib/observeIntersection";
-import { reviewDiffViewerKey } from "./diffs/reviewFileDiffRetention";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
@@ -503,7 +502,8 @@ export default function DiffPanel({
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}`
     : null;
 
-  const selectedGitSource = branchDiffPreview.data?.sources.find(
+  const preview = branchDiffPreview.isSuccess ? branchDiffPreview.data : null;
+  const selectedGitSource = preview?.sources.find(
     (source) =>
       source.kind ===
       (selectedGitScope === "unstaged"
@@ -563,7 +563,6 @@ export default function DiffPanel({
   const refreshDiffFromUserAction = refreshPreviewQuery;
 
   const threadFolderName = activeProject?.title ?? gt("Project folder");
-  const preview = branchDiffPreview.data;
   const gitDiff = selectedGitSource?.diff;
 
   const toolCallPreview =
@@ -588,7 +587,9 @@ export default function DiffPanel({
     : selectedTurn
       ? shownSections.length > 0
         ? shownSections.map((section) => section.diff).join("\n")
-        : activeCheckpointDiff.data?.diff
+        : activeCheckpointDiff.error === null
+          ? activeCheckpointDiff.data?.diff
+          : undefined
       : gitDiff;
   const isSelectedPatchTruncated =
     toolCallPreview?.truncated === true ||
@@ -728,6 +729,7 @@ export default function DiffPanel({
     remainingFileCount,
     loadNextFiles,
   } = useReviewFilePatches({
+    reviewKey: collapseScopeKey,
     environmentId: activeThread?.environmentId,
     cwd: branchDiffPreview.data?.cwd,
     source: lazySource,
@@ -1774,7 +1776,7 @@ export default function DiffPanel({
                     projectId={activeThread?.projectId}
                     viewerRef={attachCodeView}
                     onScroll={codeViewScroll.onScroll}
-                    codeViewKey={reviewDiffViewerKey(codeViewMountKey, lazySource ? filePatchFamily : null)}
+                    codeViewKey={`${codeViewMountKey}:${filePatchFamily}`}
                     className="h-full min-h-0 overflow-auto"
                     files={codeViewFiles}
                     pendingFiles={pendingFiles}

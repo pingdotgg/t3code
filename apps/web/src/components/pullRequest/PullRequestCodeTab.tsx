@@ -19,7 +19,7 @@ import type {
   FileDiffMetadata,
   SelectedLineRange,
 } from "@pierre/diffs";
-import type { CodeViewAnnotationArgs, CodeViewDiffItem } from "@pierre/diffs/react";
+import type { CodeViewAnnotationArgs, CodeViewDiffItem, CodeViewHandle } from "@pierre/diffs/react";
 import type {
   EnvironmentId,
   PullRequestDetailView,
@@ -49,8 +49,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
 } from "lucide-react";
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import {
   createContext,
@@ -226,6 +225,7 @@ const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePatch | null>>();
 // Cached parses keep a raw patch's reason untranslated; the view resolves it in the UI language.
 const keepMessage = ((message: string) => message) as MessageResolver;
+const fileContentVersions = new WeakMap<FileDiffMetadata, number>();
 
 function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolean) {
   let parses = sliceParses.get(slice.source);
@@ -534,7 +534,11 @@ function PullRequestCodeTab({
     readonly key: string;
     readonly cursor: string | null;
     readonly slices: ReadonlyArray<DiffSlice>;
-  }>({ key: "", cursor: null, slices: NO_SLICES });
+    readonly refreshing: ReadonlyArray<DiffSlice> | null;
+  }>({ key: "", cursor: null, slices: NO_SLICES, refreshing: null });
+  const [viewer, setViewer] = useState<CodeViewHandle<ReviewAnnotationGroup, undefined> | null>(
+    null,
+  );
 
   const referenceKey = pullRequestReviewKey(reference);
   // A commit opened from the timeline or left selected across a force-push may no longer be
@@ -553,11 +557,12 @@ function PullRequestCodeTab({
     setFolds(EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
-    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
+    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES, refreshing: null });
   }
 
   const loadedSlices = sliceState.key === scopeKey ? sliceState.slices : NO_SLICES;
   const cursor = sliceState.key === scopeKey ? sliceState.cursor : null;
+  const registry = use(RegistryContext);
   const diffQuery = useEnvironmentQuery(
     pullRequestEnvironment.diff({
       environmentId,
@@ -574,7 +579,7 @@ function PullRequestCodeTab({
     readonly cursor: string | null;
     readonly scopeKey: string;
   } | null>(null);
-  const data = diffQuery.data;
+  const data = diffQuery.isSuccess && !diffQuery.isPending ? diffQuery.data : null;
   if (
     data !== null &&
     (appliedPage?.data !== data ||
@@ -592,9 +597,19 @@ function PullRequestCodeTab({
         nextCursor: data.nextCursor,
         omittedFileStats: data.omittedFileStats ?? [],
       };
+      if (previous.key === scopeKey && previous.refreshing !== null) {
+        const index = previous.refreshing.findIndex((slice) => slice.cursor === cursor);
+        const refreshing = [
+          ...(index < 0 ? previous.refreshing : previous.refreshing.slice(0, index)),
+          next,
+        ];
+        return refreshing.length >= previous.slices.length || next.nextCursor === null
+          ? { key: scopeKey, cursor, slices: refreshing, refreshing: null }
+          : { ...previous, refreshing };
+      }
       const index = slices.findIndex((slice) => slice.cursor === cursor);
       if (index === -1) {
-        return { key: scopeKey, cursor, slices: [...slices, next] };
+        return { key: scopeKey, cursor, slices: [...slices, next], refreshing: null };
       }
       const existing = slices[index];
       if (
@@ -617,15 +632,22 @@ function PullRequestCodeTab({
         return previous;
       }
       // Drop later slices when replacing a changed page; their cursors target the old diff.
-      return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
+      return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next], refreshing: null };
     });
   }
-  const refreshFirstDiffPage = useAtomRefresh(
-    pullRequestEnvironment.diff({
-      environmentId,
-      input: { ...reference, ...(commit === null ? {} : { commit }) },
-    }),
-  );
+  const failedSliceIndex = loadedSlices.findIndex((slice) => slice.cursor === cursor);
+  if (
+    diffQuery.error !== null &&
+    !diffQuery.isPending &&
+    (sliceState.refreshing !== null || failedSliceIndex !== -1)
+  ) {
+    setAppliedPage(null);
+    setSliceState((previous) => ({
+      ...previous,
+      slices: previous.refreshing ?? previous.slices.slice(0, failedSliceIndex),
+      refreshing: null,
+    }));
+  }
   const reviewKey = referenceKey;
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
@@ -671,46 +693,69 @@ function PullRequestCodeTab({
   const refreshWithheldFiles = useEffectEvent(() => {
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
-  // Reread from the first page. It stays on screen so the reader does not jump; later pages
-  // belong to the snapshot being replaced, so they are fetched again. Each of those pages is
-  // its own cached query, so the walk asks for it again instead of replaying the old snapshot.
-  const refreshGeneration = useRef(0);
-  const refreshedCursor = useRef<string | null | undefined>(undefined);
-  const appliedRefreshToken = useRef(refreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices and refetches the first diff page and viewed files
+  const appliedRefresh = useRef({ refreshToken, backgroundRefreshToken });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes mounted review pages from the environment query cache
   useEffect(() => {
-    if (appliedRefreshToken.current === refreshToken) return;
-    appliedRefreshToken.current = refreshToken;
-    refreshGeneration.current += 1;
-    refreshedCursor.current = undefined;
-    setSliceState((previous) => retainReviewDiffSlices(previous, scopeKey));
-    // An equal refetch keeps the answer's identity, so forget the applied page to reapply it.
+    const previous = appliedRefresh.current;
+    appliedRefresh.current = { refreshToken, backgroundRefreshToken };
+    if (
+      previous.refreshToken === refreshToken &&
+      previous.backgroundRefreshToken === backgroundRefreshToken
+    )
+      return;
+    registry.refresh(
+      pullRequestEnvironment.diff({
+        environmentId,
+        input: { ...reference, ...(commit === null ? {} : { commit }) },
+      }),
+    );
+    refreshWithheldFiles();
     setAppliedPage(null);
-    refreshFirstDiffPage();
-    refreshWithheldFiles();
+    // Stage a fresh walk while all displayed pages keep the reader's scroll geometry.
+    setSliceState((current) => ({
+      ...retainReviewDiffSlices(current, scopeKey),
+      refreshing: [],
+    }));
     refreshFilesViewed();
-  }, [refreshToken, scopeKey, refreshFirstDiffPage, refreshFilesViewed]);
-  const appliedBackgroundRefreshToken = useRef(backgroundRefreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a background refresh token refetches the first diff page and viewed files while keeping slices
+  }, [
+    refreshToken,
+    backgroundRefreshToken,
+    environmentId,
+    reference,
+    commit,
+    scopeKey,
+    registry,
+    refreshFilesViewed,
+    refreshWithheldFiles,
+  ]);
   useEffect(() => {
-    if (appliedBackgroundRefreshToken.current === backgroundRefreshToken) return;
-    appliedBackgroundRefreshToken.current = backgroundRefreshToken;
-    refreshGeneration.current += 1;
-    refreshedCursor.current = undefined;
-    // Keeping slices mounted preserves scroll; the page merge invalidates changed pages.
-    setSliceState((previous) => ({ ...previous, cursor: null }));
-    refreshFirstDiffPage();
-    refreshWithheldFiles();
-    refreshFilesViewed();
-  }, [backgroundRefreshToken, refreshFirstDiffPage, refreshFilesViewed]);
-  useEffect(() => {
-    if (refreshGeneration.current === 0 || cursor === null) return;
-    if (refreshedCursor.current === cursor) return;
-    refreshedCursor.current = cursor;
-    diffQuery.refresh();
-  }, [cursor, diffQuery.refresh]);
-  const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
-
+    const last = sliceState.refreshing?.at(-1);
+    if (
+      !last ||
+      last.cursor !== cursor ||
+      last.nextCursor === null ||
+      diffQuery.isPending ||
+      diffQuery.error !== null
+    )
+      return;
+    registry.refresh(
+      pullRequestEnvironment.diff({
+        environmentId,
+        input: { ...reference, cursor: last.nextCursor, ...(commit === null ? {} : { commit }) },
+      }),
+    );
+    // oxlint-disable-next-line react/set-state-in-effect -- Advance only after invalidating the cached next page.
+    setSliceState((current) => ({ ...current, cursor: last.nextCursor }));
+  }, [
+    sliceState.refreshing,
+    cursor,
+    diffQuery.isPending,
+    diffQuery.error,
+    registry,
+    environmentId,
+    reference,
+    commit,
+  ]);
 
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
@@ -890,7 +935,7 @@ function PullRequestCodeTab({
       : null;
 
   const annotatedFiles = files.map((fileDiff) => {
-    const fileKey = buildFileDiffRenderKey(fileDiff);
+    const fileKey = buildFileDiffIdentityKey(fileDiff);
     const path = resolveFileDiffPath(fileDiff);
     const groups = new Map<string, MutableAnnotationGroup>();
     // Stacked view draws a context row once, so its old side shares the new side's annotation.
@@ -1033,6 +1078,11 @@ function PullRequestCodeTab({
   const items: CodeViewDiffItem<ReviewAnnotationGroup>[] = annotatedFiles.map(
     ({ fileKey, foldKey, path, fileDiff, annotations, annotationsVersion }) => {
       const group = foldGroup(path);
+      let contentVersion = fileContentVersions.get(fileDiff);
+      if (contentVersion === undefined) {
+        contentVersion = buildFileDiffContentVersion(fileDiff);
+        fileContentVersions.set(fileDiff, contentVersion);
+      }
       const collapsed = isFileDiffCollapsed(
         foldKey,
         group.override,
@@ -1048,7 +1098,9 @@ function PullRequestCodeTab({
         fileDiff,
         annotations,
         collapsed,
-        version: fnv1a32(`${collapsed ? "1" : "0"}:${viewedMark}:${annotationsVersion}`),
+        version: fnv1a32(
+          `${contentVersion}:${collapsed ? "1" : "0"}:${viewedMark}:${annotationsVersion}`,
+        ),
       };
     },
   );
@@ -1060,12 +1112,19 @@ function PullRequestCodeTab({
 
   // Do not re-arm the visible sentinel after failure; it would retry indefinitely.
   const canLoadNextSlice =
+    sliceState.refreshing === null &&
     nextCursor !== null &&
     nextCursor !== cursor &&
     !diffQuery.isPending &&
     diffQuery.error === null;
   const loadNextSlice = () => {
-    if (nextCursor === null) return;
+    if (nextCursor === null || sliceState.refreshing !== null) return;
+    registry.refresh(
+      pullRequestEnvironment.diff({
+        environmentId,
+        input: { ...reference, cursor: nextCursor, ...(commit === null ? {} : { commit }) },
+      }),
+    );
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
   const sentinelRef = (node: HTMLDivElement | null) => {
@@ -1149,7 +1208,7 @@ function PullRequestCodeTab({
     if (!range || !canSelectLines || withheldRefetching) return;
     const item = context.item;
     if (item.type !== "diff") return;
-    const file = files.find((candidate) => buildFileDiffRenderKey(candidate) === item.id);
+    const file = files.find((candidate) => buildFileDiffIdentityKey(candidate) === item.id);
     if (!file) return;
     // On a host without ranged comments a range collapses to its last line: one that silently
     // lost its first line there would be worse than one line.
@@ -2095,6 +2154,7 @@ function PullRequestCodeTab({
           {/* The viewer must own its scroll element to position virtual rows within it. */}
           <FileViewedToggleContext value={fileViewedToggle}>
             <StyledDiffCodeView<ReviewAnnotationGroup>
+              key={scopeKey}
               className="@container h-full overflow-auto [scrollbar-gutter:stable]"
               containerRef={(node) => {
                 // Pierre sets tabIndex -1 on this root and forwards no data attributes.
