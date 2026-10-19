@@ -232,6 +232,15 @@ const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePat
 const keepMessage = ((message: string) => message) as MessageResolver;
 const fileContentVersions = new WeakMap<FileDiffMetadata, number>();
 
+function fileContentVersion(file: FileDiffMetadata) {
+  let version = fileContentVersions.get(file);
+  if (version === undefined) {
+    version = buildFileDiffContentVersion(file);
+    fileContentVersions.set(file, version);
+  }
+  return version;
+}
+
 function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolean) {
   let parses = sliceParses.get(slice.source);
   if (parses === undefined) {
@@ -397,9 +406,9 @@ interface MutableAnnotationGroup {
 }
 
 interface DraftAnchor {
-  // A refresh re-keys every file's render key, so the draft finds its file by identity and content.
-  readonly identityKey: string;
-  readonly fileVersion: number;
+  readonly fileKey: string;
+  readonly contentVersion: number;
+  readonly scopeKey: string;
   readonly path: string;
   readonly oldPath: string | null;
   readonly position: PullRequestReviewPosition;
@@ -533,6 +542,8 @@ function PullRequestCodeTab({
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
     range: SelectedLineRange;
+    contentVersion: number;
+    scopeKey: string;
   } | null>(null);
   const [draft, setDraft] = useState<DraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
@@ -909,20 +920,31 @@ function PullRequestCodeTab({
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - files.length;
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
-  const draftFile =
-    draft === null
-      ? undefined
-      : loadedFiles.find((file) => buildFileDiffIdentityKey(file) === draft.identityKey);
-  const draftFileKey =
-    draftFile !== undefined && buildFileDiffContentVersion(draftFile) === draft?.fileVersion
-      ? buildFileDiffRenderKey(draftFile)
-      : null;
-  if (draft !== null && draftFileKey === null) {
-    // Never attach the draft to lines of a changed file; one missing mid-refresh may come back.
-    if (draftFile !== undefined || (loadedSlices.length > 0 && nextCursor === null)) {
-      setDraft(null);
-      setSelectedLines(null);
-    }
+  const contentVersions = new Map(
+    loadedFiles.map((file) => [buildFileDiffIdentityKey(file), fileContentVersion(file)]),
+  );
+  const isCurrentFile = (fileKey: string, version: number, anchorScopeKey: string) => {
+    const file = loadedFiles.find((candidate) => buildFileDiffIdentityKey(candidate) === fileKey);
+    if (file === undefined || anchorScopeKey !== scopeKey || contentVersions.get(fileKey) !== version)
+      return false;
+    const path = resolveFileDiffPath(file);
+    const group = foldGroup(path);
+    return !isFileDiffCollapsed(
+      buildFileDiffFoldKey(file),
+      group.override,
+      group.choices,
+      filesViewedEnabled && isFileViewed(path) && !isFileViewedStale(path),
+    );
+  };
+  // Stable viewer identities preserve scroll, but line coordinates belong to one file version.
+  if (draft !== null && !isCurrentFile(draft.fileKey, draft.contentVersion, draft.scopeKey)) {
+    setDraft(null);
+  }
+  if (
+    selectedLines !== null &&
+    !isCurrentFile(selectedLines.id, selectedLines.contentVersion, selectedLines.scopeKey)
+  ) {
+    setSelectedLines(null);
   }
   const filePaths = files.map((file) => resolveFileDiffPath(file));
   const omittedFileStats = new Map(
@@ -1003,7 +1025,7 @@ function PullRequestCodeTab({
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
     }
-    if (draft !== null && draftFileKey === fileKey) {
+    if (draft !== null && draft.fileKey === fileKey) {
       const anchor = getReviewPositionAnchor(draft.position);
       groupAt(anchor.side, anchor.line).draft = true;
     }
@@ -1105,11 +1127,7 @@ function PullRequestCodeTab({
   const items: CodeViewDiffItem<ReviewAnnotationGroup>[] = annotatedFiles.map(
     ({ fileKey, foldKey, path, fileDiff, annotations, annotationsVersion }) => {
       const group = foldGroup(path);
-      let contentVersion = fileContentVersions.get(fileDiff);
-      if (contentVersion === undefined) {
-        contentVersion = buildFileDiffContentVersion(fileDiff);
-        fileContentVersions.set(fileDiff, contentVersion);
-      }
+      const contentVersion = fileContentVersion(fileDiff);
       const collapsed = isFileDiffCollapsed(
         foldKey,
         group.override,
@@ -1246,7 +1264,12 @@ function PullRequestCodeTab({
     const item = context.item;
     if (item.type !== "diff") return;
     const file = files.find((candidate) => buildFileDiffIdentityKey(candidate) === item.id);
-    if (!file) return;
+    if (
+      !file ||
+      item.collapsed === true ||
+      !isCurrentFile(item.id, fileContentVersion(item.fileDiff), scopeKey)
+    )
+      return;
     // On a host without ranged comments a range collapses to its last line: one that silently
     // lost its first line there would be worse than one line.
     const path = resolveFileDiffPath(file);
@@ -1259,8 +1282,9 @@ function PullRequestCodeTab({
       resolveDiffReviewAnchor(file, range, rangeComments);
     if (anchor === null) return;
     setDraft({
-      identityKey: buildFileDiffIdentityKey(file),
-      fileVersion: buildFileDiffContentVersion(file),
+      fileKey: item.id,
+      contentVersion: fileContentVersion(file),
+      scopeKey,
       path,
       oldPath: previousPath === path ? null : previousPath,
       ...anchor,
@@ -1268,21 +1292,30 @@ function PullRequestCodeTab({
     });
   };
 
+  // Portals can retain a submit handler from before a refresh invalidated its draft.
+  const isCurrentDraft = useStableCallback(
+    (anchor: DraftAnchor) =>
+      draft === anchor &&
+      canCommentOnLines &&
+      isCurrentFile(anchor.fileKey, anchor.contentVersion, anchor.scopeKey),
+  );
   const finishSelection = (
     anchor: DraftAnchor,
     text: string,
     onFinish: (comment: ReviewCommentContext) => void,
   ) => {
+    if (!isCurrentDraft(anchor)) return;
+    const file = files.find((candidate) => buildFileDiffIdentityKey(candidate) === anchor.fileKey);
     const comment =
-      draftFile === undefined || draftFileKey === null
+      file === undefined
         ? null
         : buildDiffReviewComment({
-            id: `pull-request-selection:${diffReviewSelectionId(draftFileKey, anchor.range)}`,
+            id: `pull-request-selection:${diffReviewSelectionId(anchor.fileKey, anchor.range)}`,
             sectionId: `pull-request:${detail.number}`,
             // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
             sectionTitle: `PR #${detail.number} review`,
             filePath: anchor.path,
-            fileDiff: draftFile,
+            fileDiff: file,
             range: anchor.range,
             text,
           });
@@ -1546,6 +1579,7 @@ function PullRequestCodeTab({
             setSelectedLines(null);
           }}
           onComment={(body) => {
+            if (!isCurrentDraft(draft)) return;
             if (!canCommentOnLines) {
               if (onAddToAgentSelection) {
                 finishSelection(draft, body, (comment) =>
@@ -2222,7 +2256,15 @@ function PullRequestCodeTab({
               onScroll={codeViewScroll.onScroll}
               items={items}
               selectedLines={selectedLines}
-              onSelectedLinesChange={setSelectedLines}
+              onSelectedLinesChange={(selection) => {
+                const contentVersion =
+                  selection === null ? undefined : contentVersions.get(selection.id);
+                setSelectedLines(
+                  selection !== null && contentVersion !== undefined
+                    ? { ...selection, contentVersion, scopeKey }
+                    : null,
+                );
+              }}
               options={diffViewOptions}
               renderCodeViewFooter={renderCodeViewFooter}
               renderHeaderPrefix={renderHeaderPrefix}
