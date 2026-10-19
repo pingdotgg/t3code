@@ -9,6 +9,7 @@ import {
   type ScheduledTaskThreadMode,
 } from "@t3tools/contracts/scheduledTask";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { fixedTimeDaysSignature } from "@t3tools/client-runtime/scheduled-task-schedule";
 import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import * as Atom from "effect/reactivity/Atom";
@@ -114,7 +115,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.mode,
     draft.schedule.timeOfDay,
     draft.schedule.runAt,
-    [...draft.schedule.weekdays].sort((a, b) => a - b),
+    fixedTimeDaysSignature(draft.schedule),
     draft.schedule.intervalMinutes,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
@@ -241,7 +242,9 @@ const WORKSPACE_FIELDS = ["workspace", "baseRef", "checkoutPath", "startFromOrig
 const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
   ["timeOfDay"],
   ["runAt"],
-  ["weekdays"],
+  // One choice of days: taking the server's day mode with local days would mix the two.
+  ["dayMode", "weekdays", "monthDays"],
+  ["limitMonths", "months"],
   ["intervalMinutes"],
   ["signature"],
   ["maxDeliveryAgeMinutes"],

@@ -8,8 +8,14 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import {
+  DEFAULT_FIXED_TIME_DAYS,
+  describeFixedTimeSchedule,
+  fixedTimeDaysDraft,
+  fixedTimeDaysFromDraft,
+  type FixedTimeDaysDraft,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
   isWebhookDedupeTemplate,
   type ScheduledTask,
@@ -21,25 +27,24 @@ import { msg, part, plural, select } from "gt-i18n";
 import type { MessageResolver } from "../../i18n/messages.ts";
 
 /** apps/mobile's scheduledTaskDraft ScheduleDraft: every mode's fields, so switching modes keeps them. */
-export type ScheduleDraft = WebhookDedupeDraft & {
+export interface ScheduleDraft extends WebhookDedupeDraft, FixedTimeDaysDraft {
   readonly mode: "fixed_time" | "once" | "interval" | "webhook";
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
-  readonly weekdays: ReadonlyArray<number>;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+}
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
   timeOfDay: "09:00",
   runAt: "",
-  weekdays: [1, 2, 3, 4, 5],
+  ...DEFAULT_FIXED_TIME_DAYS,
   intervalMinutes: "15",
   signature: null,
   maxDeliveryAgeMinutes: "",
@@ -56,9 +61,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         timeOfDay: task.schedule.timeOfDay,
-        weekdays: task.schedule.weekdays?.length
-          ? [...new Set(task.schedule.weekdays)].sort((a, b) => a - b)
-          : [0, 1, 2, 3, 4, 5, 6],
+        ...fixedTimeDaysDraft(task.schedule),
       };
     case "once":
       return { ...DEFAULT_SCHEDULE, mode: "once", runAt: task.schedule.runAt };
@@ -147,43 +150,13 @@ export function scheduleFromDraft(
     const everyMs = Math.round(minutes * 60_000);
     return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
   }
-  const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
-  if (
-    !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
-    weekdays.length === 0 ||
-    weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
-  ) {
-    return null;
-  }
-  return {
-    type: "fixed_time",
-    timeOfDay: draft.timeOfDay,
-    ...(weekdays.length === 7 ? {} : { weekdays }),
-  };
+  const days = fixedTimeDaysFromDraft(draft);
+  if (days === null || !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay)) return null;
+  return { type: "fixed_time", timeOfDay: draft.timeOfDay, ...days };
 }
 
 /** Monday first, as apps/mobile lists them. */
 export const DAYS: ReadonlyArray<number> = [1, 2, 3, 4, 5, 6, 0];
-
-function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
-  const days = new Set(weekdays);
-  return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
-}
-
-export function repeatLabel(
-  weekdays: ReadonlyArray<number>,
-  resolve: MessageResolver,
-  locale: string,
-): string {
-  const days = new Set(weekdays);
-  if (days.size === 7) return resolve(msg("Every day"));
-  if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
-  return (
-    DAYS.filter((day) => days.has(day))
-      .map((day) => weekdayShortLabel(day, locale))
-      .join(", ") || resolve(msg("Choose days"))
-  );
-}
 
 export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): ReadonlyArray<number> {
   return weekdays.includes(day)
@@ -225,14 +198,14 @@ export function describeSchedule(
   }
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
-  const days = task.schedule.weekdays?.length
-    ? repeatLabel(task.schedule.weekdays, resolve, locale)
-    : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
-  return zone === undefined
-    ? resolve(msg`${{ days }} at ${{ time }}`)
-    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
+  return describeFixedTimeSchedule(
+    task.schedule,
+    zone === undefined ? time : `${time} ${zone}`,
+    resolve,
+    locale,
+  );
 }
 
 const MINUTE = 60_000;

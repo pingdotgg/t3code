@@ -14,6 +14,12 @@ import {
   type ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts/scheduledTask";
 import {
+  describeFixedTimeSchedule,
+  fixedTimeDaysDraft,
+  fixedTimeDaysFromDraft,
+  type FixedTimeDaysDraft,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
+import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
@@ -59,25 +65,14 @@ export function scheduleLabel(
       ? resolve(msg`Every ${{ minutes }} min`)
       : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
   }
-  const weekdays = [...new Set(schedule.weekdays ?? [])]
-    .filter((day) => day >= 0 && day <= 6)
-    .toSorted((a, b) => a - b);
   const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
   const zone = scheduleTimeZoneLabel(timeZone, runAt);
-  if (weekdays.length === 0 || weekdays.length === 7) {
-    return zone === undefined
-      ? resolve(msg`Daily at ${{ time }}`)
-      : resolve(msg`Daily at ${{ time }} ${{ zone }}`);
-  }
-  if (weekdays.length === 5 && weekdays.every((day) => day >= 1 && day <= 5)) {
-    return zone === undefined
-      ? resolve(msg`Weekdays at ${{ time }}`)
-      : resolve(msg`Weekdays at ${{ time }} ${{ zone }}`);
-  }
-  const days = weekdays.map((day) => weekdayShortLabel(day, locale)).join(", ");
-  return zone === undefined
-    ? resolve(msg`${{ days }} at ${{ time }}`)
-    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
+  return describeFixedTimeSchedule(
+    schedule,
+    zone === undefined ? time : `${time} ${zone}`,
+    resolve,
+    locale,
+  );
 }
 
 export function matchesScheduledTaskScope(
@@ -116,7 +111,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
 export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
-export interface DraftState extends WebhookDedupeDraft {
+export interface DraftState extends WebhookDedupeDraft, FixedTimeDaysDraft {
   readonly editingId: string | null;
   readonly title: string;
   readonly prompt: string;
@@ -128,7 +123,6 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly runAt: string;
   /** The stored ISO run time, sent back unchanged when the field was not edited. */
   readonly savedRunAt: string;
-  readonly weekdays: ReadonlySet<number>;
   readonly projectId: string;
   readonly threadId: string;
   /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
@@ -303,12 +297,8 @@ export function scheduleFromDraft(
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
     return { type: "interval", everyMs };
   }
-  const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
-  return {
-    type: "fixed_time",
-    timeOfDay: draft.timeOfDay,
-    ...(selectedEveryDay ? {} : { weekdays: [...draft.weekdays].toSorted() }),
-  };
+  const days = fixedTimeDaysFromDraft(draft);
+  return days && { type: "fixed_time", timeOfDay: draft.timeOfDay, ...days };
 }
 
 function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
@@ -323,10 +313,7 @@ function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
-  const weekdays =
-    schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
-      ? new Set(schedule.weekdays)
-      : new Set([0, 1, 2, 3, 4, 5, 6]);
+  const fixed = schedule.type === "fixed_time" ? schedule : null;
   return {
     editingId: task.id,
     title: task.title,
@@ -336,10 +323,10 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
-    timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
+    timeOfDay: fixed?.timeOfDay.padStart(5, "0") ?? "09:00",
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
-    weekdays,
+    ...fixedTimeDaysDraft(fixed ?? {}),
     projectId: task.projectId,
     threadId: task.threadId ?? "",
     savedThreadId: task.threadId ?? "",

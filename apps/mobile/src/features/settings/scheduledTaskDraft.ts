@@ -12,6 +12,13 @@ import {
 } from "@t3tools/contracts/scheduledTask";
 
 import {
+  DEFAULT_FIXED_TIME_DAYS,
+  fixedTimeDaysDraft,
+  fixedTimeDaysFromDraft,
+  fixedTimeDaysSignature,
+  type FixedTimeDaysDraft,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
+import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
@@ -22,25 +29,24 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 
-export type ScheduleDraft = WebhookDedupeDraft & {
+export interface ScheduleDraft extends WebhookDedupeDraft, FixedTimeDaysDraft {
   readonly mode: "fixed_time" | "once" | "interval" | "webhook";
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
-  readonly weekdays: ReadonlyArray<number>;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+}
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
   timeOfDay: "09:00",
   runAt: "",
-  weekdays: [1, 2, 3, 4, 5],
+  ...DEFAULT_FIXED_TIME_DAYS,
   intervalMinutes: "15",
   signature: null,
   maxDeliveryAgeMinutes: "",
@@ -57,9 +63,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         timeOfDay: task.schedule.timeOfDay,
-        weekdays: task.schedule.weekdays?.length
-          ? [...new Set(task.schedule.weekdays)].sort((a, b) => a - b)
-          : [0, 1, 2, 3, 4, 5, 6],
+        ...fixedTimeDaysDraft(task.schedule),
       };
     case "once":
       return { ...DEFAULT_SCHEDULE, mode: "once", runAt: task.schedule.runAt };
@@ -147,19 +151,9 @@ export function scheduleFromDraft(
     const everyMs = Math.round(minutes * 60_000);
     return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
   }
-  const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
-  if (
-    !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
-    weekdays.length === 0 ||
-    weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
-  ) {
-    return null;
-  }
-  return {
-    type: "fixed_time",
-    timeOfDay: draft.timeOfDay,
-    ...(weekdays.length === 7 ? {} : { weekdays }),
-  };
+  const days = fixedTimeDaysFromDraft(draft);
+  if (days === null || !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay)) return null;
+  return { type: "fixed_time", timeOfDay: draft.timeOfDay, ...days };
 }
 
 type Workspace = "worktree" | "root" | "existing_worktree";
@@ -197,7 +191,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.mode,
     draft.schedule.timeOfDay,
     draft.schedule.runAt,
-    [...draft.schedule.weekdays].sort((a, b) => a - b),
+    fixedTimeDaysSignature(draft.schedule),
     draft.schedule.intervalMinutes,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
