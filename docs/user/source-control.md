@@ -61,6 +61,14 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
   - GitHub, GitLab, and Azure DevOps support auto-merge; GitHub also supports approving fork workflows and opening revert PRs.
   - Azure DevOps comments must be edited on the host site; Bitbucket cannot reopen declined PRs.
 
+For stacked branches, T3 Code looks for the nearest published ancestor branch with an open
+review and generates the title and description from only the changes above it. The review
+still targets your usual base branch, such as `development`; its full diff on the hosting
+service is still measured against that target. If equally close branches have open reviews,
+choose the description comparison branch with
+`git config branch.<your-branch>.t3-description-base <parent-branch>`.
+This setting affects generated text only. Existing reviews keep their target and description.
+
 ### Review guides (beta)
 
 Turn on **Settings → Source control & issues → Review guides** to add a **Guide** tab to pull requests. Click **Write guide** to have Claude or Codex read the PR in a temporary read-only checkout and produce an ordered tour of the change (highlighting **Look closely** spots and grouping mechanical changes at the end).
