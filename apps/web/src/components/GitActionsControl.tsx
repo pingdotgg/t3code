@@ -122,6 +122,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { threadEnvironment } from "~/state/threads";
+import { gitEnvironment } from "~/state/git";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
 import { randomUUID } from "~/lib/utils";
@@ -1055,6 +1056,14 @@ function CheckoutGitActionsControl({
   const [isEditingFiles, setIsEditingFiles] = useState(false);
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
   const [isRewriteCommitMessagesDialogOpen, setIsRewriteCommitMessagesDialogOpen] = useState(false);
+  const [isRegeneratingDescription, setIsRegeneratingDescription] = useState(false);
+  const regenerateDescription = useAtomCommand(gitEnvironment.regeneratePullRequestDescription, {
+    reportFailure: false,
+  });
+  const canRegenerateDescription = useAtomValue(
+    gitEnvironment.regeneratePullRequestDescription.permissionAtom(activeEnvironmentId),
+  );
+  const projectId = owner?.projectId ?? null;
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [isForcePushDialogOpen, setIsForcePushDialogOpen] = useState(false);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
@@ -1185,10 +1194,57 @@ function CheckoutGitActionsControl({
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
-  const isGitActionRunning = useSourceControlActionRunning(
+  const isSourceControlActionRunning = useSourceControlActionRunning(
     sourceControlScope,
     RUNNING_SOURCE_CONTROL_ACTIONS,
   );
+  const isGitActionRunning = isSourceControlActionRunning || isRegeneratingDescription;
+  const runRegenerateDescription = async () => {
+    if (
+      !activeEnvironmentId ||
+      !gitCwd ||
+      !projectId ||
+      !canRegenerateDescription ||
+      isGitActionRunning
+    ) {
+      return;
+    }
+    setIsRegeneratingDescription(true);
+    const toastId = toastManager.add({
+      type: "loading",
+      title: `Regenerating ${changeRequestTerminology.shortLabel} description...`,
+    });
+    try {
+      const result = await regenerateDescription({
+        environmentId: activeEnvironmentId,
+        input: {
+          cwd: gitCwd,
+          projectId,
+          ...(owner?.threadId ? { threadId: owner.threadId } : {}),
+        },
+      });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) {
+          toastManager.close(toastId);
+          return;
+        }
+        const error = squashAtomCommandFailure(result);
+        toastManager.update(toastId, {
+          type: "error",
+          title: `Failed to regenerate ${changeRequestTerminology.shortLabel} description`,
+          description: error instanceof Error ? error.message : "An error occurred.",
+        });
+        return;
+      }
+      requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+      toastManager.update(toastId, {
+        type: "success",
+        title: `${changeRequestTerminology.shortLabel} description updated`,
+      });
+    } finally {
+      setIsRegeneratingDescription(false);
+    }
+  };
   const isDefaultRef = gitStatusForActions?.isDefaultRef ?? false;
 
   const gitActionMenuItems = buildMenuItems(
@@ -1730,6 +1786,26 @@ function CheckoutGitActionsControl({
       >
         <GitCommitIcon />
         <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}><T>Regenerate commit messages...</T></span>
+      </ThreadDetailsControl>
+      <ThreadDetailsControl
+        variant="ghost"
+        part="row"
+        panel
+        disabled={
+          !canRegenerateDescription ||
+          isGitActionRunning ||
+          !projectId ||
+          !gitStatusForActions?.refName ||
+          gitStatusForActions.pr?.state !== "open"
+        }
+        onClick={() => void runRegenerateDescription()}
+      >
+        <SourceControlIcon />
+        <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+          {isRegeneratingDescription
+            ? `Regenerating ${changeRequestTerminology.shortLabel} description...`
+            : `Regenerate ${changeRequestTerminology.shortLabel} description`}
+        </span>
       </ThreadDetailsControl>
       {canPublishRepository ? (
         <ThreadDetailsControl
