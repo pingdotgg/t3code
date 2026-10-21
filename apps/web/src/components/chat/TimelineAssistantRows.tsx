@@ -59,10 +59,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       ? gt`(empty response)`
       : text;
 
+  const isCommentary = row.assistantLabel === "Commentary";
+
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+      <div className={cn("relative min-w-0", isCommentary ? "border-s-2 border-border/70 py-0.5 ps-3 pe-1" : "mt-2 border-t border-border px-1 pt-3 pb-0.5")}>
+        <MessageAuthorHeading>{isCommentary ? gt`Commentary` : gt`Response`}</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
