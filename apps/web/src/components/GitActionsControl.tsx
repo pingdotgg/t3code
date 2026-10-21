@@ -2421,14 +2421,14 @@ export default function ThreadGitActionsControl({
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
-  const draftRefreshKey = isLocalDraftThread ? (draftId ?? activeThreadRef?.threadId ?? null) : null;
+  const threadRefreshKey = draftId ?? activeThreadRef?.threadId ?? null;
   const refreshDraftVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new draft must refresh cached Git status after external checkouts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switching threads must refresh shared cached Git status after external checkouts
   useEffect(() => {
-    if (draftRefreshKey !== null) {
+    if (threadRefreshKey !== null) {
       requestVcsStatusRefresh(refreshDraftVcsStatus, activeEnvironmentId, gitCwd);
     }
-  }, [activeEnvironmentId, draftRefreshKey, gitCwd, refreshDraftVcsStatus]);
+  }, [activeEnvironmentId, threadRefreshKey, gitCwd, refreshDraftVcsStatus]);
 
   const changesBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, activeThreadRef),
