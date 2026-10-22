@@ -558,6 +558,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           host: reference.host,
           repository: reference.repository,
           number: reference.number,
+          title: generated.title,
           body: generated.body,
         })
         .pipe(
@@ -566,13 +567,13 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
               new GitManagerError({
                 operation: "regeneratePullRequestDescription",
                 cwd: input.cwd,
-                detail: "Failed to update the change request description.",
+                detail: "Failed to update the change request title and description.",
                 cause,
               }),
           ),
         );
       yield* gitManager.invalidateRemoteStatus(input.cwd);
-      return { pullRequest: generated.pullRequest };
+      return { pullRequest: { ...generated.pullRequest, title: generated.title } };
     }),
     resolvePullRequest: routeGitManager(
       "GitWorkflowService.resolvePullRequest",
