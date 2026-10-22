@@ -1,10 +1,14 @@
+import * as References from "effect/References";
+
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -78,6 +82,151 @@ const requestMetadata = {
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
   (it) => {
+    it.effect("keeps stale session rejections quiet while warning about malformed credentials", () =>
+    Effect.gen(function* () {
+      const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const sessions = yield* SessionStore.SessionStore;
+      const revoked = yield* sessions.issue();
+      yield* sessions.revoke(revoked.sessionId);
+      const expired = yield* sessions.issue({ ttl: Duration.zero });
+      const rejections: Array<{ level: string; reason: unknown }> = [];
+      const logger = Logger.make(({ logLevel, fiber, message }) => {
+        const parts = Array.isArray(message) ? message : [message];
+        if (parts[0] === "Rejected authenticated session credential.") {
+          rejections.push({
+            level: logLevel,
+            reason: fiber.getRef(References.CurrentLogAnnotations).reason,
+          });
+        }
+      });
+      yield* Effect.gen(function* () {
+        for (const token of [revoked.token, expired.token, "malformed"]) {
+          const error = yield* serverAuth
+            .authenticateHttpRequest(makeCookieRequest(sessions.cookieName, token))
+            .pipe(Effect.flip);
+          expect(error._tag).toBe("ServerAuthInvalidCredentialError");
+        }
+      }).pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      );
+      expect(rejections).toEqual([
+        { level: "Debug", reason: "Session token revoked." },
+        { level: "Debug", reason: "Session token expired." },
+        { level: "Warn", reason: "Malformed session token." },
+      ]);
+    }).pipe(Effect.provide(layerEnvironmentAuth())),
+  );
+
+  it.effect("uses the reusable dev cookie without overriding a normal scoped cookie", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const token = "reusable-dev-auth-token-that-is-long-enough";
+        const devExchange = yield* serverAuth.createBrowserSession(token, requestMetadata);
+        const pairing = yield* serverAuth.issuePairingCredential({
+          scopes: ["orchestration:read"],
+        });
+        const scopedExchange = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        const request = {
+          cookies: {
+            [sessions.cookieName]: scopedExchange.sessionToken,
+            [devExchange.cookieName ?? "missing"]: devExchange.sessionToken,
+          },
+          headers: {},
+        } as unknown as Parameters<
+          EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
+        >[0];
+
+        const authenticated = yield* serverAuth.authenticateHttpRequest(request);
+        expect(devExchange.cookieName).toMatch(/^t3_dev_session_/);
+        expect(devExchange.expireNormalCookie).toBe(true);
+        expect(devExchange.response).toMatchObject(authScopeResponse(AuthStandardClientScopes));
+        expect(authenticated.scopes).toEqual(["orchestration:read"]);
+      }).pipe(
+        Effect.provide(
+          layerEnvironmentAuth({
+            mode: "web",
+            devUrl: new URL("http://127.0.0.1:5173"),
+            devAuthToken: Redacted.make("reusable-dev-auth-token-that-is-long-enough"),
+          }),
+        ),
+      ),
+    );
+
+    it.effect("does not fall back to the dev cookie after a normal cookie is rejected", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const token = "reusable-dev-auth-token-that-is-long-enough";
+        const devExchange = yield* serverAuth.createBrowserSession(token, requestMetadata);
+        const pairing = yield* serverAuth.issuePairingCredential({
+          scopes: ["orchestration:read"],
+        });
+        const scopedExchange = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        const scoped = yield* sessions.verify(scopedExchange.sessionToken);
+        yield* sessions.revoke(scoped.sessionId);
+        const request = {
+          cookies: {
+            [sessions.cookieName]: scopedExchange.sessionToken,
+            [devExchange.cookieName ?? "missing"]: devExchange.sessionToken,
+          },
+          headers: {},
+        } as unknown as Parameters<
+          EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
+        >[0];
+
+        const error = yield* Effect.flip(serverAuth.authenticateHttpRequest(request));
+        expect(error._tag).toBe("ServerAuthInvalidCredentialError");
+      }).pipe(
+        Effect.provide(
+          layerEnvironmentAuth({
+            mode: "web",
+            devUrl: new URL("http://127.0.0.1:5173"),
+            devAuthToken: Redacted.make("reusable-dev-auth-token-that-is-long-enough"),
+          }),
+        ),
+      ),
+    );
+
+    it.effect("does not use the dev cookie when Authorization is invalid or empty", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const token = "reusable-dev-auth-token-that-is-long-enough";
+        const devExchange = yield* serverAuth.createBrowserSession(token, requestMetadata);
+        for (const authorization of [
+          "Bearer invalid",
+          "bearer invalid",
+          "bEaReR invalid",
+          "Basic invalid",
+          "",
+        ] as const) {
+          const request = {
+            cookies: { [devExchange.cookieName ?? "missing"]: devExchange.sessionToken },
+            headers: { authorization },
+          } as unknown as Parameters<
+            EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
+          >[0];
+          const error = yield* Effect.flip(serverAuth.authenticateHttpRequest(request));
+          expect(EnvironmentAuth.isServerAuthCredentialError(error)).toBe(true);
+        }
+      }).pipe(
+        Effect.provide(
+          layerEnvironmentAuth({
+            mode: "web",
+            devUrl: new URL("http://127.0.0.1:5173"),
+            devAuthToken: Redacted.make("reusable-dev-auth-token-that-is-long-enough"),
+          }),
+        ),
+      ),
+    );
+
     it.effect("exchanges the reusable dev token for a local scoped OAuth session", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
