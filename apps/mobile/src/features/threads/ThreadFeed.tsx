@@ -2224,7 +2224,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
-      {!isCommentary ? <Text accessibilityRole="header" className="mb-2 font-t3-medium text-xs text-foreground"><T>Response</T></Text> : null}
+      {props.assistantLabel === "Incomplete response" ? <Text accessibilityRole="header" className="mb-2 font-t3-medium text-xs text-foreground"><T>Incomplete response</T></Text> : null}
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
