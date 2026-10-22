@@ -64,7 +64,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className={cn("relative min-w-0", isCommentary ? "border-s-2 border-border/70 py-0.5 ps-3 pe-1" : "mt-2 border-t border-border px-1 pt-3 pb-0.5")}>
-        <MessageAuthorHeading>{isCommentary ? gt`Commentary` : gt`Response`}</MessageAuthorHeading>
+        {isCommentary ? <MessageAuthorHeading>T3 Code</MessageAuthorHeading> : <h3 className="mb-2 select-none text-xs font-medium text-foreground" aria-label={gt`T3 Code: Response`}>{gt`Response`}</h3>}
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
