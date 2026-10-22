@@ -81,23 +81,28 @@ export const annotateEnvironmentRequest =
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
     const traceId = yield* currentEnvironmentTraceId;
+    const attributes = {
+      endpoint,
+      traceId,
+      method: request.method,
+      path: url._tag === "Some" ? url.value.pathname : "unknown",
+    };
 
-    // A client that drops the connection interrupts the request; that is not a failure.
-    yield* Effect.addFinalizer((exit) =>
-      exit._tag === "Failure" && !Cause.hasInterruptsOnly(exit.cause)
-        ? Effect.logWarning("environment api request failed", {
-            endpoint,
-            traceId,
+    yield* Effect.addFinalizer((exit) => {
+      if (exit._tag !== "Failure") return Effect.void;
+      return Cause.hasInterruptsOnly(exit.cause)
+        ? Effect.logDebug("environment api request cancelled", attributes)
+        : Effect.logWarning("environment api request failed", {
+            ...attributes,
             errorTag: causeErrorTag(exit.cause),
-            cause: exit.cause,
-          })
-        : Effect.void,
-    );
+            cause: Cause.pretty(exit.cause),
+          });
+    });
     yield* Effect.annotateLogsScoped({ "environment.endpoint": endpoint, traceId });
     yield* Effect.annotateCurrentSpan({
       "environment.endpoint": endpoint,
       "http.request.method": request.method,
-      "url.path": url._tag === "Some" ? url.value.pathname : "unknown",
+      "url.path": attributes.path,
     });
   });
 
