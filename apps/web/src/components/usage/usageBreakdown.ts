@@ -2,10 +2,16 @@ import type { UsageTokenTotals } from "@t3tools/contracts";
 import {
   isModelCostUnknown,
   type CategoryCost,
+  type DailyTotals,
   type ModelTotals,
   type SpeedCost,
 } from "@t3tools/shared/usageMerge";
-import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
+import {
+  formatDateTimeShort,
+  formatHourShort,
+  formatTokens,
+  formatUsd,
+} from "@t3tools/shared/usageFormat";
 
 import { msg } from "gt-react";
 
@@ -27,6 +33,25 @@ export function breakdownHourLabel(
   return endsCollide && (hourStart === first || hourStart === last)
     ? formatDateTimeShort(hourStart, timeZone, hour12, locale)
     : label(hourStart);
+}
+
+export function timeBreakdownMetric(metric: "cost" | "tokens", locale?: string) {
+  const formatCost = (totals: Pick<DailyTotals, "costUsd" | "totalTokens"> | undefined) =>
+    formatUsd(totals?.costUsd ?? 0, locale);
+  const formatTokenCount = (totals: Pick<DailyTotals, "costUsd" | "totalTokens"> | undefined) =>
+    formatTokens(totals?.totalTokens ?? 0);
+
+  return metric === "tokens"
+    ? {
+        formatValue: formatTokenCount,
+        secondaryLabel: msg("Cost"),
+        formatSecondaryValue: formatCost,
+      }
+    : {
+        formatValue: formatCost,
+        secondaryLabel: msg("Tokens"),
+        formatSecondaryValue: formatTokenCount,
+      };
 }
 
 export function sortModelsByTokens(models: readonly ModelTotals[]) {
