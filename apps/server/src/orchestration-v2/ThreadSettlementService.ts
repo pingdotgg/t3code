@@ -755,6 +755,17 @@ export const make = Effect.gen(function* () {
               (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
               () => Effect.void,
             ),
+            Effect.catchTags({
+              PullRequestUnavailableError: (error) =>
+                Effect.logWithLevel(error.reason === "provider-unsupported" ? "Debug" : "Warn")(
+                  "automatic thread settlement deferred; change request provider unavailable",
+                  {
+                    threadIds: group.map((thread) => thread.id),
+                    projectId: group[0]!.projectId,
+                    reason: error.reason,
+                  },
+                ).pipe(Effect.as(undefined)),
+            }),
           );
           if (pullRequest === undefined) return yield* settleDeferred(group);
           yield* Effect.forEach(
