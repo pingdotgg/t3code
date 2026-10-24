@@ -1,4 +1,7 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type {
+  OrchestrationV2HistoricalMessage,
+  ProviderVoiceSessionEvent,
+} from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -886,6 +889,14 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly mcpApps?: ProviderAdapterV2McpApps;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterV2McpSignIn;
+  /**
+   * Providers with realtime voice (Codex) hold a voice conversation on the
+   * thread. Interrupting the stream ends the conversation.
+   */
+  readonly startVoiceSession?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly offerSdp: string;
+  }) => Stream.Stream<ProviderVoiceSessionEvent, ProviderAdapterV2Error>;
   readonly rollbackThread: (
     input: ProviderAdapterV2RollbackThreadInput,
   ) => Effect.Effect<ProviderAdapterV2ThreadSnapshot, ProviderAdapterV2Error>;
