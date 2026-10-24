@@ -2,7 +2,7 @@ import { parseMarkdownFileLink } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "plan" | "default";
+export type ComposerSlashCommand = "model" | "plan" | "default" | "voice";
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
