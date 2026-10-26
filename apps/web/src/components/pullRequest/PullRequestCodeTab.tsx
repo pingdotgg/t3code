@@ -1296,7 +1296,8 @@ function PullRequestCodeTab({
   const isCurrentDraft = useStableCallback(
     (anchor: DraftAnchor) =>
       draft === anchor &&
-      canCommentOnLines &&
+      canSelectLines &&
+      !withheldRefetching &&
       isCurrentFile(anchor.fileKey, anchor.contentVersion, anchor.scopeKey),
   );
   const finishSelection = (
