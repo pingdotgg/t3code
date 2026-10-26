@@ -5,6 +5,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { HTML_RENDER_MEASURE_WIDTHS } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -455,6 +456,30 @@ describe("HtmlRender", () => {
 
       expect(error).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("measures pages that lay out at load as if each width loaded fresh", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const halfWidth = HTML_RENDER_MEASURE_WIDTHS.map((width) => [width, Math.ceil(width / 2)]);
+        for (const html of [
+          '<div style="aspect-ratio:2/1"></div>',
+          '<div id="box"></div><script>box.style.height = innerWidth / 2 + "px";</script>',
+        ]) {
+          const reference = yield* htmlRender.publish({
+            localImages: false,
+            threadId: ThreadId.make("thread-html-measure"),
+            html,
+            title: "Box",
+            height: 400,
+          });
+          expect(reference.heights).toEqual(halfWidth);
+        }
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
   );
 
   it.live("keeps every local file but the page itself out of the browser", (ctx) =>
