@@ -73,7 +73,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/t2-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Reject repository-owned PR assets
@@ -328,7 +328,7 @@ jobs:
           path: ${{ runner.temp }}/desktop-launch-check
           if-no-files-found: ignore
 
-  # Everything except `t3` (apps/server) and the web app, which has its own job
+# Everything except `t2` (apps/server) and the web app, which has its own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
   # applies by default: these `test` tasks declare no `dependsOn` and resolve
   # workspace deps from source, so ordering only bought us idle runners between
@@ -351,8 +351,17 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/t2-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      # The ACP process-tree live tests compile a small pthread fixture with `cc`
+      # and soft-skip when it is missing. Install build-essential so that path
+      # always runs in CI instead of silently no-oping.
+      - name: Install C toolchain for process-tree fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential
+          command -v cc
 
       - uses: ./.github/actions/setup-apt-mirrors
         if: >-
@@ -429,8 +438,7 @@ jobs:
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
-          set -o pipefail
-          filters=(--filter '!t3' --filter '!@t2code/monorepo' --filter '!@t2code/web')
+          filters=(--filter '!t2' --filter '!@t2code/monorepo' --filter '!@t2code/web')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
@@ -509,7 +517,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/t2-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -598,7 +606,7 @@ jobs:
             !/assets/nightly/
             !/docs/*
             /docs/README.md
-            /docs/user/t3-connect-troubleshooting.md
+            /docs/user/t2-connect-troubleshooting.md
             !/evals/*
             /evals/package.json
             !/infra/relay/*
@@ -617,7 +625,7 @@ jobs:
           install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
 
-      # No Electron setup here: `t3` (apps/server) has no Electron dependency
+      # No Electron setup here: `@t2code/cli` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @t2code/desktop, needs the download.
       # Cache the pinned browser and skip apt unless shared libraries are missing.
@@ -841,7 +849,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/t2-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
