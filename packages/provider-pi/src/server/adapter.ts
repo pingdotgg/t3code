@@ -3499,7 +3499,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const model = liveModelOf(live);
           if (stateSessionFile(live) !== sessionFile || model === undefined) return;
           const liveSessionId = recordString(live, "sessionId");
-          const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-suggestion-" });
+          const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-pi-suggestion-" });
           const copied = yield* snapshotSessionFile(sessionFile, dir);
           if (copied === null) return;
           const guard = path.join(dir, "suggestion-guard.ts");
@@ -3574,7 +3574,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           let handed = false;
           const compactionsAtCopy = nativeCompactions;
           const helper = Effect.gen(function* () {
-            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
+            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-pi-compaction-" });
             const copied = yield* snapshotSessionFile(sessionFile, dir);
             if (copied === null) return null;
             const { bytes, end } = copied;
