@@ -191,6 +191,10 @@ export function MediaVideoPlayer({
             const video = event.currentTarget;
             prepareVideoFirstFrame(video);
             if (video.videoWidth > 0 && video.videoHeight > 0) {
+              video.style.setProperty(
+                "--video-aspect",
+                `${video.videoWidth} / ${video.videoHeight}`,
+              );
               onNaturalDimensions?.({ width: video.videoWidth, height: video.videoHeight });
             }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
