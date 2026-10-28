@@ -8,7 +8,11 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  createModelCapabilities,
+  resolveSelectableModel,
+  withoutPlanAgentOption,
+} from "@t3tools/shared/model";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
@@ -98,27 +102,6 @@ export function getProviderModelCapabilities(
     return caps;
   }
   return withoutPlanAgentOption(caps);
-}
-
-function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
-  return {
-    ...caps,
-    optionDescriptors: (caps.optionDescriptors ?? []).flatMap((descriptor) => {
-      if (descriptor.type !== "select" || descriptor.id !== "agent") {
-        return [descriptor];
-      }
-      const options = descriptor.options.filter((option) => option.id !== "plan");
-      if (options.length === 0) {
-        return [];
-      }
-      const { currentValue: storedValue, ...rest } = descriptor;
-      const currentValue =
-        storedValue && options.some((option) => option.id === storedValue)
-          ? storedValue
-          : options.find((option) => option.isDefault)?.id;
-      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
-    }),
-  };
 }
 
 export function getDefaultServerModel(

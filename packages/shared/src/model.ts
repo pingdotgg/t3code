@@ -600,3 +600,25 @@ export function applyClaudePromptEffortPrefix(
   }
   return `Ultrathink:\n${trimmed}`;
 }
+
+/** Drops the `plan` choice from an `agent` select (plan mode under another name). */
+export function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
+  return {
+    ...caps,
+    optionDescriptors: (caps.optionDescriptors ?? []).flatMap((descriptor) => {
+      if (descriptor.type !== "select" || descriptor.id !== "agent") {
+        return [descriptor];
+      }
+      const options = descriptor.options.filter((option) => option.id !== "plan");
+      if (options.length === 0) {
+        return [];
+      }
+      const { currentValue: storedValue, ...rest } = descriptor;
+      const currentValue =
+        storedValue && options.some((option) => option.id === storedValue)
+          ? storedValue
+          : options.find((option) => option.isDefault)?.id;
+      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
+    }),
+  };
+}

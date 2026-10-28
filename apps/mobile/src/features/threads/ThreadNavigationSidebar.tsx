@@ -591,6 +591,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             thread={thread}
             variant={item.item.variant}
             outline={item.item.outline}
+            nested={item.item.nested}
+            isLastStep={item.item.isLastStep}
+            stepStatus={item.item.stepStatus}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
