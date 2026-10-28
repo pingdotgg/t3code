@@ -139,6 +139,24 @@ describe("startup agent activity", () => {
       assert.equal(publications[0]?.replay, true);
     }),
   );
+  it.each([30_000, 120_000])(
+    "uses the current time for snoozes in a delayed backfill: elapsed=%s",
+    (elapsed) => {
+      const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
+      const input = {
+        environmentId: EnvironmentId.make("relay-env"),
+        startedAt,
+        now: startedAt + elapsed,
+        projects: [{ id: PROJECT_ID, title: "Project" }],
+        threads: [shell({ snoozedUntil: DateTime.makeUnsafe(startedAt + 60_000) })],
+      };
+      assert.deepEqual(
+        AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds(input),
+        elapsed < 60_000 ? [] : [THREAD_ID],
+      );
+    },
+  );
+
   it("publishes active work and older unsettled completions after startup", () => {
     const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
     const oldCompleted = ThreadId.make("old-completed");
@@ -147,7 +165,7 @@ describe("startup agent activity", () => {
     const newFailed = ThreadId.make("new-failed");
     const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
       environmentId: EnvironmentId.make("relay-env"),
-      startedAt,
+      now: startedAt,
       projects: [{ id: PROJECT_ID, title: "Project" }],
       threads: [
         shell(),
@@ -187,6 +205,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly backfillThread?: OrchestrationV2ThreadShell;
   } = {},
 ) {
   const values = new Map<string, Uint8Array>(
@@ -219,7 +238,9 @@ const makeTestRelay = Effect.fnUntraced(function* (
     remove: (name) => Effect.sync(() => void values.delete(name)),
     getOrCreateRandom: unused,
   });
-  const currentShell = yield* Ref.make<OrchestrationV2ThreadShell | null>(shell());
+  const currentShell = yield* Ref.make<OrchestrationV2ThreadShell | null>(
+    options.backfillThread ?? shell(),
+  );
   const shellReads: ThreadId[] = [];
   const catchUp = { activitySnapshotReads: 0 };
   const threads = ThreadManagementService.ThreadManagementService.of({
@@ -229,7 +250,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       threadId === undefined
         ? Effect.sync(() => {
             catchUp.activitySnapshotReads += 1;
-            return { threads: options.catchUpThreads ?? [] };
+            return { threads: options.catchUpThreads ?? (options.backfillThread ? [options.backfillThread] : []) };
           })
         : Effect.sync(() => shellReads.push(threadId)).pipe(
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
@@ -733,6 +754,85 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications.at(-1)?.state?.unread, true);
         assert.equal(publications.at(-1)?.replay, true);
       }),
+  );
+
+  it.effect("restores a snoozed result after startup backfill without an unsnooze event", () =>
+    Effect.gen(function* () {
+      const { relay, publications } = yield* makeTestRelay({
+        backfillThread: shell({ status: "completed", snoozedUntil: DateTime.makeUnsafe(60_000) }),
+      });
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications.length, 0);
+      yield* TestClock.adjust("59 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+      assert.equal(publications.at(-1)?.replay, true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reschedules a changed snooze deadline and ignores the old deadline", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const completed = shell({ status: "completed", snoozedUntil: DateTime.makeUnsafe(60_000) });
+      yield* Ref.set(currentShell, completed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      yield* Ref.set(currentShell, { ...completed, snoozedUntil: DateTime.makeUnsafe(120_000) });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      const before = publications.length;
+      yield* TestClock.adjust("50 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, before);
+      yield* TestClock.adjust("60 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+    }),
+  );
+
+  it.effect("restores a snoozed result at expiry without another domain event or alert", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const completed = shell({ status: "completed" });
+      yield* Ref.set(currentShell, completed);
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+      yield* Ref.set(currentShell, {
+        ...completed,
+        snoozedUntil: DateTime.makeUnsafe(60_000),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state, null);
+      yield* TestClock.adjust("55 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+      assert.equal(publications.at(-1)?.replay, true);
+    }),
+  );
+
+  it.effect("does not mistake two untimestamped completions for the same result", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      for (let run = 0; run < 2; run++) {
+        yield* Ref.set(currentShell, shell());
+        yield* relay.publishThread(THREAD_ID);
+        yield* Ref.set(currentShell, shell({ status: "completed", latestRunCompletedAt: null }));
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      }
+      const completions = publications.filter(
+        (publication) => publication.state?.phase === "completed",
+      );
+      assert.equal(completions.length, 2);
+      assert.isTrue(completions.every((publication) => publication.replay === false));
+    }),
   );
 
   it.effect("does not alert again when a completed thread is settled then reopened", () =>
