@@ -1,6 +1,8 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
+  ProjectId,
   SourceControlProviderKind,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -9,6 +11,8 @@ import {
   appendPullRequestListPage,
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  findPullRequestProjectGroup,
+  pullRequestProjectGroups,
   mergePullRequestListEntries,
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
@@ -60,6 +64,110 @@ function page(
     errors: [],
   };
 }
+
+describe("mobile PR project choices", () => {
+  function project(
+    id: string,
+    environmentId: string,
+    canonicalKey: string | null,
+  ): EnvironmentProject {
+    return {
+      id: ProjectId.make(id),
+      environmentId: EnvironmentId.make(environmentId),
+      title: "T3 Code",
+      workspaceRoot: `/work/${id}`,
+      repositoryIdentity: canonicalKey
+        ? {
+            canonicalKey,
+            displayName: "T3 Code",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: `https://${canonicalKey}.git`,
+            },
+          }
+        : null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-10-01T00:00:00Z",
+      updatedAt: "2026-10-01T00:00:00Z",
+    };
+  }
+
+  it("shows one repository choice across machines and keeps a saved checkout selected", () => {
+    const projects = [
+      project("main", "laptop", "github.com/org/repo"),
+      project("worktree", "laptop", "github.com/org/repo"),
+      project("remote", "server", "github.com/org/repo"),
+    ];
+    const groups = pullRequestProjectGroups(projects);
+    expect(groups.map((group) => group.label)).toEqual(["T3 Code"]);
+    expect(groups[0]?.memberProjectRefs).toEqual(
+      projects.map((project) => ({ environmentId: project.environmentId, projectId: project.id })),
+    );
+    expect(
+      findPullRequestProjectGroup(groups, {
+        ...DEFAULT_PR_LIST_CONTROLS,
+        projectId: "worktree",
+        projectEnvironmentId: "laptop",
+      }),
+    ).toBe(groups[0]);
+    expect(findPullRequestProjectGroup(groups, DEFAULT_PR_LIST_CONTROLS)).toBeUndefined();
+    expect(
+      pullRequestProjectGroups(projects.filter((project) => project.environmentId === "server")),
+    ).toHaveLength(1);
+  });
+
+  it("keeps same-named repositories and unknown identities separate and excludes Scratch", () => {
+    const projects = [
+      project("main", "laptop", "github.com/org/repo"),
+      project("fork", "server", "github.com/other/repo"),
+      project("enterprise", "server", "git.example.com/org/repo"),
+      project("unknown", "laptop", null),
+      project("unknown", "server", null),
+    ];
+    const groups = pullRequestProjectGroups([
+      ...projects,
+      { ...project("scratch", "laptop", null), isScratch: true },
+    ]);
+    expect(groups).toHaveLength(5);
+    expect(new Set(groups.map((group) => group.label)).size).toBe(5);
+    expect(groups.map((group) => group.memberProjectRefs.length)).toEqual([1, 1, 1, 1, 1]);
+  });
+});
+
+describe("recycled PR list rows", () => {
+  const scopedEntry = (patch: Partial<PullRequestListEntry> = {}) => ({
+    ...entry(1, patch),
+    environmentId: EnvironmentId.make("env-one"),
+  });
+
+  it("updates navigation and commands when a duplicate moves to another environment", () => {
+    const original = scopedEntry();
+    expect(
+      pullRequestListRowsAreEqual(original, {
+        ...original,
+        environmentId: EnvironmentId.make("env-two"),
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("pullRequestListDiffStatsLabel", () => {
+  it.each([
+    { additions: 1, deletions: 1, summary: "1 addition, 1 deletion" },
+    { additions: 1, deletions: 2, summary: "1 addition, 2 deletions" },
+    { additions: 2, deletions: 1, summary: "2 additions, 1 deletion" },
+    { additions: 0, deletions: 0, summary: "0 additions, 0 deletions" },
+  ])("announces diff stats for $additions added and $deletions deleted", (fixture) => {
+    expect(
+      pullRequestListDiffStatsLabel({
+        additions: fixture.additions,
+        deletions: fixture.deletions,
+      }),
+    ).toBe(fixture.summary);
+  });
+});
 
 describe("mobile PR list pagination", () => {
   it("continues only the repositories that have more, preserving the query and filters", () => {
@@ -217,6 +325,41 @@ describe("mobile PR scan and filters", () => {
     expect(pick(new Set(["server"]))).toEqual(["server"]);
     expect(pick(new Set(["laptop", "server"]))).toEqual(["laptop"]);
     expect(pick(new Set())).toEqual(["laptop"]);
+    const projectRefs = [
+      { environmentId: EnvironmentId.make("laptop"), projectId: ProjectId.make("project") },
+      { environmentId: EnvironmentId.make("server"), projectId: ProjectId.make("remote") },
+      { environmentId: EnvironmentId.make("server"), projectId: ProjectId.make("worktree") },
+    ];
+    expect(
+      pullRequestListInput(
+        { ...DEFAULT_PR_LIST_CONTROLS, projectId: "project", projectEnvironmentId: "laptop" },
+        "draft:false fix",
+        { environmentId: EnvironmentId.make("server"), projectRefs },
+      ),
+    ).toEqual({
+      state: "open",
+      involvement: "all",
+      filters: { draft: "hide" },
+      limit: PR_LIST_PAGE_SIZE,
+      query: "fix",
+      projectIds: ["remote", "worktree"],
+    });
+    expect(
+      filterPullRequestList(
+        [
+          rows[0]!,
+          { ...rows[1]!, projectId: ProjectId.make("remote") },
+          { ...entry(2), environmentId: "server" },
+        ],
+        { ...DEFAULT_PR_LIST_CONTROLS, projectId: "project", projectEnvironmentId: "laptop" },
+        {},
+        "",
+        new Set(),
+        new Set(["server"]),
+        undefined,
+        projectRefs,
+      ).map((row) => [row.environmentId, row.projectId, row.number]),
+    ).toEqual([["server", "remote", 1]]);
 
     // An offline environment's cached rows for a repository a connected environment listed are
     // stale (merged or closed PRs linger). Repositories that failed, live only offline, or sit in
