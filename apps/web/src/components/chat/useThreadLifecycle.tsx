@@ -722,6 +722,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (!threadTriagePermitted(environmentId)) return false;
       // A held key would toggle back on every repeat; act on the first press only.
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      // A pipeline step settles with its run; the sidebar knows whether it is nested under one.
+      if (
+        activeThreadShell.pipeline?.stepId != null &&
+        !activeThreadSettled &&
+        settleAndAdvance(activeThreadRef)
+      )
+        return;
       if (activeThreadSettled) {
         void handleUnsettleActiveThread();
         return;

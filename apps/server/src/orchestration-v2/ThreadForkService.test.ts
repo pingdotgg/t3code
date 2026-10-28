@@ -7,6 +7,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  PipelineRunId,
   ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
@@ -194,6 +195,23 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       threadId: sourceThreadId,
       runId: sourceRunId,
     });
+  }),
+);
+
+it.effect("does not copy the source thread's pipeline membership", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sourceProjection = {
+      ...makeSourceProjection(sourceRun),
+      thread: {
+        ...makeSourceThread(),
+        pipeline: { runId: PipelineRunId.make("pipeline-run:source"), stepId: null },
+      },
+    };
+    const result = yield* planFork(sourceRun, sourceProjection);
+
+    assert.notProperty(result.targetThread, "pipeline");
+    assert.isDefined(sourceProjection.thread.pipeline);
   }),
 );
 
