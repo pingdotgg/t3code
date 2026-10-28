@@ -10877,7 +10877,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : new ProviderAdapter.ProviderAdapterProtocolError({
                       driver: CODEX_PROVIDER,
                       detail:
-                        cause._tag === "CodexVoiceSessionError" ? cause.detail : cause.message,
+                        cause._tag === "CodexVoiceSessionError"
+                          ? cause.detail
+                          : "Voice conversation failed.",
                       payload: cause,
                     }),
               ),
