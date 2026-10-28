@@ -76,6 +76,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.pipelinesSubscribe
   | typeof WS_METHODS.pipelineRunsSubscribe
+  | typeof WS_METHODS.pipelineRunsSubscribeLive
   | typeof WS_METHODS.serverGetStorageCleanupReport
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.subscribeTerminalMetadata

@@ -862,11 +862,7 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
 // Servers without native resume dispatch command.text verbatim; newer ones clear
 // it when manualContinuationOfRunId is set.
 const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
-/**
- * Maps a draft's bootstrap (existing branch/worktree) or worktree preparation
- * request to the thread-launch workspace strategy. Shared by thread starts and
- * pipeline run starts so both resolve a draft identically.
- */
+
 export function draftWorkspaceStrategy(
   bootstrap:
     | Pick<NonNullable<StartThreadBootstrap["createThread"]>, "branch" | "worktreePath">
