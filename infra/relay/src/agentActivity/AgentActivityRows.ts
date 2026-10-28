@@ -199,9 +199,13 @@ const make = Effect.gen(function* () {
           or(
             and(
               sql`${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed')`,
+              sql`COALESCE(${relayAgentActivityRows.stateJson} ->> 'retained', 'false') != 'true'`,
               lt(relayAgentActivityRows.updatedAt, terminalBefore),
             ),
-            lt(relayAgentActivityRows.updatedAt, expiredBefore),
+            and(
+              sql`COALESCE(${relayAgentActivityRows.stateJson} ->> 'retained', 'false') != 'true'`,
+              lt(relayAgentActivityRows.updatedAt, expiredBefore),
+            ),
           ),
         );
     }).pipe(

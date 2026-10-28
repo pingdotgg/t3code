@@ -115,11 +115,31 @@ function waitingChild(
 }
 
 const PublishPayload = Schema.Struct({ state: Schema.NullOr(RelayAgentActivityState) });
+const PublishPayload = Schema.Struct({
+  state: Schema.NullOr(RelayAgentActivityState),
+  replay: Schema.optional(Schema.Boolean),
+});
 const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(PublishPayload));
 const unused = () => Effect.die("Unexpected test dependency call");
 
 describe("startup agent activity", () => {
-  it("publishes active work and only terminal runs completed after startup", () => {
+  it.effect("backfills pre-start completions silently", () =>
+    Effect.gen(function* () {
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: () =>
+          Effect.succeed(
+            shell({
+              status: "completed",
+              latestRunCompletedAt: DateTime.makeUnsafe("1969-12-31T00:00:00.000Z"),
+            }),
+          ),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.equal(publications[0]?.replay, true);
+    }),
+  );
+  it("publishes active work and older unsettled completions after startup", () => {
     const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
     const oldCompleted = ThreadId.make("old-completed");
     const newCompleted = ThreadId.make("new-completed");
@@ -155,7 +175,7 @@ describe("startup agent activity", () => {
         shell({ id: ThreadId.make("missing-project"), projectId: ProjectId.make("missing") }),
       ],
     });
-    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
+    assert.deepStrictEqual(ids, [THREAD_ID, oldCompleted, newCompleted, oldFailed, newFailed]);
   });
 });
 
@@ -270,6 +290,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
   const publications: Array<{
     readonly url: string;
     readonly authorization: string | null;
+    readonly replay?: boolean;
     readonly state: RelayAgentActivityState | null;
   }> = [];
   const fetch: typeof globalThis.fetch = Object.assign(
@@ -288,6 +309,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
         url: String(input),
         authorization: new Headers(init?.headers).get("authorization"),
         state: payload.state,
+        replay: payload.replay ?? false,
       });
       try {
         return Promise.resolve(
@@ -562,6 +584,64 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("publishes secure-input transitions without sending the secret prompt", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      const request = {
+        id: RuntimeRequestId.make("secret-input"),
+        kind: "user_input" as const,
+        createdAt: now,
+        blocking: true,
+      };
+      for (const waiting of [true, false]) {
+        yield* Ref.set(currentShell, shell({ pendingRuntimeRequest: waiting ? request : null }));
+        yield* Queue.offer(events, {
+          id: EventId.make(`secret-event-${waiting}`),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          runId: RunId.make("secret-run"),
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("secret-input"),
+            type: "secret_request",
+            threadId: THREAD_ID,
+            runId: RunId.make("secret-run"),
+            nodeId: NodeId.make("secret-node"),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            title: null,
+            startedAt: now,
+            completedAt: waiting ? null : now,
+            updatedAt: now,
+            status: waiting ? "waiting" : "completed",
+            label: "PRIVATE_LABEL",
+            reason: "PRIVATE_REASON",
+            secretStatus: waiting ? "pending" : "saved",
+          },
+        });
+        yield* Queue.take(pulls);
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state?.phase, waiting ? "waiting_for_input" : "running");
+      }
+      assert.equal(publications.length, 3);
+      assert.isFalse(JSON.stringify(publications).includes("PRIVATE_LABEL"));
+      assert.isFalse(JSON.stringify(publications).includes("PRIVATE_REASON"));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("deduplicates state and republishes title changes", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
@@ -625,6 +705,36 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
+  it.effect(
+    "publishes reading and marking unread immediately without another completion alert",
+    () =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        yield* relay.publishThread(THREAD_ID);
+        const completedAt = DateTime.makeUnsafe("1970-01-01T00:00:01.000Z");
+        const completed = shell({
+          status: "completed",
+          latestRunCompletedAt: completedAt,
+          lastVisitedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
+        });
+        yield* Ref.set(currentShell, completed);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state?.unread, true);
+        yield* Ref.set(currentShell, { ...completed, lastVisitedAt: completedAt });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 3);
+        assert.equal(publications.at(-1)?.state?.unread, false);
+        assert.equal(publications.at(-1)?.replay, true);
+        yield* Ref.set(currentShell, completed);
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 4);
+        assert.equal(publications.at(-1)?.state?.unread, true);
+        assert.equal(publications.at(-1)?.replay, true);
+      }),
+  );
+
   it.effect("holds a completion through a continuation gap, then publishes it once", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
@@ -652,7 +762,7 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("still publishes a completion when the thread settles during the hold", () =>
+  it.effect("removes a thread settled during a completion hold without publishing Done", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
       yield* relay.publishThread(THREAD_ID);
@@ -670,14 +780,31 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase ?? null),
-        ["running", "completed"],
+        ["running", null],
       );
 
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase ?? null),
-        ["running", "completed", null],
+        ["running", null],
+      );
+    }),
+  );
+
+  it.effect("drops a held completion when a queued continuation hides the thread", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "queued" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.notInclude(
+        publications.map((publication) => publication.state?.phase ?? null),
+        "completed",
       );
     }),
   );
@@ -706,7 +833,7 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase ?? null),
-        ["running", "completed", "completed"],
+        ["running", "completed", null],
       );
 
       yield* TestClock.adjust("5 seconds");
