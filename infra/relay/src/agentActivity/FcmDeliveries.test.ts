@@ -255,7 +255,81 @@ describe("Android delivery routing", () => {
     },
   );
 
-  it.effect.each(["completed", "waiting_for_approval"] as const)(
+  it.effect(
+    "a per-thread replay does not consume another thread's pending completion alert",
+    () => {
+      const h = harness();
+      h.current.otherStates = [secondState];
+      return Effect.gen(function* () {
+        const delivery = yield* FcmDeliveries.FcmDeliveries;
+        yield* delivery.process(h.job);
+        h.current.otherStates = [{ ...secondState, phase: "completed", unread: true }];
+        const baseline = h.current.target.last_aggregate_json;
+        yield* delivery.process({ ...h.job, replay: true });
+        expect(h.current.target.last_aggregate_json).toBe(baseline);
+        yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+        expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
+
+  it("expires an Android card immediately after its last result is read", () => {
+    const read = { ...state, phase: "completed" as const, unread: false, retained: true };
+    expect(androidActivityData(aggregateFor([read]), 60_000)).toMatchObject({
+      active: "false",
+      activity_expires_at: "0",
+    });
+  });
+
+  it.effect("filters disabled event types before counting a group", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
+    h.current.target.preferences_json = encodeJson({ ...preferences, notifyOnApproval: false });
+    h.current.state = { ...state, phase: "waiting_for_approval" };
+    h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[0]?.data).toMatchObject({
+        alert_title: "Second thread",
+        alert_body: "Input: Project",
+        alert_path: "/threads/env/second-thread",
+      });
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("excludes already delivered attention and stale completions from groups", () => {
+    const h = harness();
+    h.current.state = { ...state, phase: "waiting_for_approval" };
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([h.current.state, secondState]));
+    h.current.otherStates = [
+      { ...secondState, phase: "completed", updatedAt: "1969-12-31T23:57:00.000Z" },
+    ];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent.every((message) => !message.alert)).toBe(true);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("prioritizes attention over simultaneous completions like iOS", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
+    h.current.state = { ...state, phase: "completed" };
+    h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[0]?.data).toMatchObject({
+        alert_title: "Second thread",
+        alert_body: "Input: Project",
+      });
+      yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+      expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect.each(["completed", "waiting_for_approval", "waiting_for_input", "failed"] as const)(
     "deleting one thread preserves another thread's %s alert",
     (phase) => {
       const h = harness();

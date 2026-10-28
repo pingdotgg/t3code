@@ -444,6 +444,11 @@ export const make = Effect.gen(function* () {
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
   const subagentRequests = new Map<ThreadId, SubagentRequest>();
+  // Tombstones remove published rows; reopening must still recognize an already announced result.
+  const publishedCompletions = new Map<
+    ThreadId,
+    Pick<RelayAgentActivityState, "phase" | "completedAt">
+  >();
 
   const readSecretString = (name: string) =>
     secrets
@@ -653,9 +658,10 @@ export const make = Effect.gen(function* () {
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const previous = publishedStateByThread.get(threadId);
+    const previousCompletion = publishedCompletions.get(threadId);
     const sameCompletion =
-      previous?.state?.phase === snapshot.state?.phase &&
-      previous?.state?.completedAt === snapshot.state?.completedAt;
+      previousCompletion?.phase === snapshot.state?.phase &&
+      previousCompletion?.completedAt === snapshot.state?.completedAt;
     const replay =
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       (sameCompletion ||
@@ -770,6 +776,12 @@ export const make = Effect.gen(function* () {
     }).pipe(withRelayClientTracing);
     if (state !== null && childRequestId !== undefined) {
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
+    }
+    if (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") {
+      publishedCompletions.set(threadId, {
+        phase: snapshot.state.phase,
+        completedAt: snapshot.state.completedAt,
+      });
     }
     publishConfirmDeadlines.delete(threadId);
     heldCompletions.delete(threadId);
