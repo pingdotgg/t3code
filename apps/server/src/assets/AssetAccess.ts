@@ -190,6 +190,8 @@ export type ResolvedAsset =
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
       readonly mcpAppDocumentProof?: string;
+      /** Resolver-guaranteed immutable bytes, identified by their unquoted hexadecimal content digest. */
+      readonly immutableDigest?: string;
     }
   | {
       readonly kind: "bytes";
