@@ -11,7 +11,13 @@ import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contrac
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
+import {
+  buildFileDiffContentVersion,
+  fnv1a32,
+  resolveFileDiffPath,
+  resolveFileDiffPreviousPath,
+} from "~/lib/diffRendering";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   buildDiffReviewComment,
   relocateDiffReviewComment,
@@ -21,6 +27,7 @@ import {
 
 import { nextFileCommentId } from "../files/fileCommentAnnotations";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
+import { isDiffCommentAnchorCurrent, type DiffCommentAnchor } from "./AnnotatableCodeView.logic";
 import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "./StyledDiffCodeView";
 
 interface DiffCommentAnnotationEntry {
@@ -154,6 +161,7 @@ export function AnnotatableCodeView({
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
     range: SelectedLineRange;
+    anchor: DiffCommentAnchor;
   } | null>(null);
   const [draft, setDraft] = useState<{
     fileKey: string;
@@ -165,28 +173,23 @@ export function AnnotatableCodeView({
   const [draftText, setDraftText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
-  if (
-    draft !== null &&
-    !filesByKey.has(draft.fileKey) &&
-    // Lazy placeholders have provisional change types, so match both paths instead.
-    !pendingFiles.some(
-      (file) =>
-        resolveFileDiffPath(file) === draft.filePath &&
-        resolveFileDiffPreviousPath(file) === draft.previousFilePath,
-    )
-  ) {
-    setDraft(null);
-    setDraftText("");
-    setSelectedLines(null);
-  }
-  const draftFile = draft ? filesByKey.get(draft.fileKey) : undefined;
-  if (draft && draftFile && draftFile.fileVersion !== draft.fileVersion) {
-    // A refresh can move the quoted lines; keep the draft on them, not on their old line numbers.
-    const moved = relocateDiffReviewComment(draftFile.fileDiff, draft.comment);
-    setDraft({ ...draft, fileVersion: draftFile.fileVersion, comment: moved ?? draft.comment });
-    if (moved?.selection && selectedLines?.id === draft.fileKey) {
-      setSelectedLines({ id: draft.fileKey, range: moved.selection });
+  if (draft !== null && !isDiffCommentAnchorCurrent(draft, filesByKey, pendingFiles)) {
+    const file = filesByKey.get(draft.fileKey);
+    const relocated = file ? relocateDiffReviewComment(file.fileDiff, draft.comment) : null;
+    if (file && relocated?.selection) {
+      const anchor = { ...draft, fileVersion: file.fileVersion };
+      setDraft({ ...anchor, comment: relocated });
+      setSelectedLines({ id: file.fileKey, range: relocated.selection, anchor });
+    } else {
+      setDraft(null);
+      setDraftText("");
+      setSelectedLines(null);
     }
+  } else if (
+    selectedLines !== null &&
+    !isDiffCommentAnchorCurrent(selectedLines.anchor, filesByKey, pendingFiles)
+  ) {
+    setSelectedLines(null);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
@@ -266,19 +269,19 @@ export function AnnotatableCodeView({
     }
   };
 
-  const submitEntry = (entryId: string, text: string) => {
-    if (draft?.comment.id !== entryId) return;
+  const submitEntry = useStableCallback((entryId: string, text: string) => {
+    if (draft?.comment.id !== entryId || filesByKey.get(draft.fileKey)?.fileVersion !== draft.fileVersion) return;
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
     setDraftText("");
-  };
+  });
 
-  const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
+  const beginComment = useStableCallback((range: SelectedLineRange | null, context: DiffSelectionContext) => {
     if (!range) return;
     const item = context.item;
     const file = filesByKey.get(item.id);
-    if (item.type !== "diff" || !file) return;
+    if (item.type !== "diff" || !file || file.fileVersion !== buildFileDiffContentVersion(item.fileDiff)) return;
     const id = nextFileCommentId();
     const filePath = resolveFileDiffPath(item.fileDiff);
     const comment = buildDiffReviewComment({
@@ -299,7 +302,7 @@ export function AnnotatableCodeView({
       fileVersion: file.fileVersion,
       comment,
     });
-  };
+  });
 
   return (
     <StyledDiffCodeView<DiffCommentAnnotationGroup>
@@ -317,7 +320,22 @@ export function AnnotatableCodeView({
       {...(renderCodeViewFooter ? { renderCodeViewFooter } : {})}
       items={items}
       selectedLines={selectedLines}
-      onSelectedLinesChange={setSelectedLines}
+      onSelectedLinesChange={(selection) => {
+        const file = selection === null ? undefined : filesByKey.get(selection.id);
+        setSelectedLines(
+          selection !== null && file !== undefined
+            ? {
+                ...selection,
+                anchor: {
+                  fileKey: file.fileKey,
+                  fileVersion: file.fileVersion,
+                  filePath: file.filePath,
+                  previousFilePath: resolveFileDiffPreviousPath(file.fileDiff),
+                },
+              }
+            : null,
+        );
+      }}
       options={{
         ...options,
         enableGutterUtility: draft === null,
