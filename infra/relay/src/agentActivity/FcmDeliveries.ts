@@ -278,19 +278,21 @@ const make = Effect.gen(function* () {
             !isExpiredAgentActivityState(state, now.epochMilliseconds)
               ? state
               : null;
-          alert = hiddenCurrentState
-            ? androidAlertForState(hiddenCurrentState, preferences.value, now.epochMilliseconds)
-            : androidAlertForAggregate({
-                previousAggregate,
-                nextAggregate: {
-                  ...aggregate,
-                  activities: aggregate.activities.filter((row) =>
-                    allowedEnvironments.has(row.environmentId),
-                  ),
-                },
-                preferences: preferences.value,
-                nowMs: now.epochMilliseconds,
-              });
+          alert =
+            androidAlertForAggregate({
+              previousAggregate,
+              nextAggregate: {
+                ...aggregate,
+                activities: aggregate.activities.filter((row) =>
+                  allowedEnvironments.has(row.environmentId),
+                ),
+              },
+              preferences: preferences.value,
+              nowMs: now.epochMilliseconds,
+            }) ??
+            (hiddenCurrentState
+              ? androidAlertForState(hiddenCurrentState, preferences.value, now.epochMilliseconds)
+              : null);
         } else if (
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
