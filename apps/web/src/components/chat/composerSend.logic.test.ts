@@ -1,9 +1,17 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, PipelineId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { composerDraftContentChanged, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  activeDraftPipelineId,
+  composerDraftContentChanged,
+  commandIdForPipelineSend,
+  multipleModelSendBlock,
+  PIPELINE_TEXT_ONLY_HINT,
+  pipelineSendBlock,
+  pipelineSendRetryKey,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
@@ -94,5 +102,46 @@ describe("multipleModelSendBlock", () => {
     { selectionCount: 0 },
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
+  });
+});
+
+describe("activeDraftPipelineId", () => {
+  const pipelineId = PipelineId.make("pipeline-1");
+  const remote = EnvironmentId.make("remote");
+  it("applies only in the environment it was chosen in", () => {
+    expect(activeDraftPipelineId({ environmentId: local, pipelineId }, local)).toBe(pipelineId);
+    expect(activeDraftPipelineId({ environmentId: local, pipelineId }, remote)).toBeNull();
+    expect(activeDraftPipelineId(null, local)).toBeNull();
+  });
+});
+
+describe("pipelineSendBlock", () => {
+  it("allows text only", () => {
+    expect(pipelineSendBlock({ attachmentCount: 0, hasContext: false })).toBeNull();
+    expect(pipelineSendBlock({ attachmentCount: 1, hasContext: false })).toBe(
+      PIPELINE_TEXT_ONLY_HINT,
+    );
+    expect(pipelineSendBlock({ attachmentCount: 0, hasContext: true })).toBe(
+      PIPELINE_TEXT_ONLY_HINT,
+    );
+  });
+});
+
+describe("commandIdForPipelineSend", () => {
+  const key = (text: string) =>
+    pipelineSendRetryKey({
+      routeKey: "r",
+      pipelineId: "p",
+      projectId: "proj",
+      workspaceStrategy: { type: "root" },
+      text,
+    });
+  it("reuses the id for the same attempt and mints a new one when the text changes", () => {
+    const commands = new Map<string, string>();
+    let next = 0;
+    const make = () => `cmd-${(next += 1)}`;
+    expect(commandIdForPipelineSend(commands, key("a"), make)).toBe("cmd-1");
+    expect(commandIdForPipelineSend(commands, key("a"), make)).toBe("cmd-1");
+    expect(commandIdForPipelineSend(commands, key("b"), make)).toBe("cmd-2");
   });
 });
