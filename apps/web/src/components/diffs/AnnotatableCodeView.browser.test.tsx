@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileDiffIdentityKey } from "~/lib/diffRendering";
+import { buildFileDiffContentVersion, buildFileDiffIdentityKey } from "~/lib/diffRendering";
 
 type ViewerProps = Omit<ComponentProps<typeof StyledDiffCodeView<unknown>>, "options"> & {
   options: {
@@ -75,7 +75,7 @@ function file(
     fileDiff,
     filePath: name,
     fileKey: buildFileDiffIdentityKey(fileDiff),
-    fileVersion,
+    fileVersion: buildFileDiffContentVersion(fileDiff),
     collapsed: false,
   };
 }
@@ -141,11 +141,11 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
 describe("diff comment drafts", () => {
   it("keeps the text and selected line through refresh and a provisional lazy patch", async () => {
     using _drafts = setup();
-    const original = file("shared.ts", 1, "rename-pure", "old.ts");
+    const original = file("shared.ts", "rename-pure", "old.ts");
     await using screen = await render(view([original]), { container });
     await click("Comment on shared.ts");
     await typeComment("Keep this draft");
-    const refreshed = file("shared.ts", 2, "rename-pure", "old.ts");
+    const refreshed = file("shared.ts", "rename-pure", "old.ts");
     await screen.rerender(view([refreshed], "refreshed"));
     expect(editor().value).toBe("Keep this draft");
     expect(container.querySelector("mark")?.textContent).toBe("Line 1");
