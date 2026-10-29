@@ -74,6 +74,8 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.sourceControlSignInStart]: () => ({ feature: "source_control.sign_in" }),
   [WS_METHODS.serverUpsertKeybinding]: () => ({ feature: "keybinding.customize" }),
   [WS_METHODS.guestShareCreate]: () => ({ feature: "guest_share.create" }),
+  [WS_METHODS.spacesSharesCreate]: () => ({ feature: "page_share.create" }),
+  [WS_METHODS.spacesSharesStop]: () => ({ feature: "page_share.stop" }),
 };
 
 /** The feature a dispatched command uses, or undefined when it is not a tracked feature. */
