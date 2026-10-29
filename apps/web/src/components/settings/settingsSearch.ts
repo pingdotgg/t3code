@@ -639,6 +639,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta share guest invite link teammate watch t2 connect tunnel")],
   },
   {
+    id: "page-links",
+    title: "Page links",
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: ["beta share page spaces link read only public t2 connect tunnel"],
+  },
+  {
     id: "app-rail",
     title: msg("App rail"),
     to: "/settings/general",
