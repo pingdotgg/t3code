@@ -7,6 +7,7 @@ import * as Mime from "effect/http/Mime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
+import { SPACE_PAGE_SHARE_ROUTE_PREFIX } from "@t2code/contracts";
 import { isDevProxiedPath } from "@t2code/shared/devProxy";
 import { injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap, MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
 import { FILE_PREVIEW_SCROLL_SCRIPT, HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_FULLSCREEN_PARAM, HTML_RENDER_SELECTION_PARAM, HTML_RENDER_SELECTION_SCRIPT } from "@t2code/shared/htmlRender";
@@ -825,7 +826,12 @@ const isAssetBearerPath = (url: string) => {
     .replace(/\/{2,}/g, "/")
     .split("/", 5);
   // Decode only static prefix segments; decodeURI preserves the router's encoded-separator boundaries.
-  return [ASSET_ROUTE_PREFIX, ATTACHMENT_UPLOAD_ROUTE_PREFIX, SPACES_UPLOAD_ROUTE_PREFIX].some(
+  return [
+    ASSET_ROUTE_PREFIX,
+    ATTACHMENT_UPLOAD_ROUTE_PREFIX,
+    SPACES_UPLOAD_ROUTE_PREFIX,
+    SPACE_PAGE_SHARE_ROUTE_PREFIX,
+  ].some(
     (prefix) =>
       prefix.split("/").every((part, index) => {
         try {

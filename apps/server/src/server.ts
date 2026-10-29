@@ -195,6 +195,7 @@ import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as HealthTelemetry from "./telemetry/HealthTelemetry.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as SpacePageShareHttp from "./spaces/pageShareHttp.ts";
 import * as SpacePageShareService from "./spaces/PageShareService.ts";
 import * as SpacesService from "./spaces/SpacesService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -1037,6 +1038,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.projectFileUploadRouteLayer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    SpacePageShareHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
