@@ -5,7 +5,6 @@ import { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -43,9 +42,8 @@ import {
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
-  type AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import { extractFxSubagentUpdate, withFxSubagentHooks } from "./subagents.ts";
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
 
@@ -224,7 +222,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     capabilities: FxProviderCapabilitiesV2,
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
-        Effect.map(withFxSessionMode),
+        Effect.map((runtime) => withFxSubagentHooks(withFxSessionMode(runtime))),
         Effect.tap((runtime) => Effect.sync(() => runtimeCwds.set(runtime, input.cwd))),
       ),
     applyModelSelection: ({ runtime, modelSelection }) => {
