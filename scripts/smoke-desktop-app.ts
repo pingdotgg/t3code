@@ -6,6 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser } from "playwright-core";
@@ -33,9 +34,20 @@ if (!executable)
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-desktop-launch-"));
-const t2Home = NodePath.join(home, "t3");
+const t2Home = NodePath.join(home, "t2");
 NodeFS.mkdirSync(NodePath.join(t2Home, "userdata"), { recursive: true });
-NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t2Home, "userdata/statev2.sqlite"));
+const fixtureCopy = NodePath.join(t2Home, "userdata/statev2.sqlite");
+NodeFS.copyFileSync(FIXTURE_DB, fixtureCopy);
+// The snapshot ages while it sits on main, and the settlement service files
+// threads under the collapsed Settled group once they are a few days stale,
+// which is not what this check is about. Keep the copied threads active; the
+// committed snapshot itself stays a faithful old build.
+const seededThreads = new NodeSqlite.DatabaseSync(fixtureCopy);
+seededThreads.exec(`
+  UPDATE orchestration_v2_projection_threads
+  SET payload_json = json_set(payload_json, '$.autoSettleDisabledAt', '2020-01-01T00:00:00.000Z')
+`);
+seededThreads.close();
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.
