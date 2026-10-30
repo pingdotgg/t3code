@@ -2849,6 +2849,304 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
+  it.effect.each([false, true])(
+    "replays the committed delegation selection after settings and modes change (cross-project: %s)",
+    (crossProject) =>
+      Effect.gen(function* () {
+        const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const destinationId = crossProject ? ProjectId.make("project:destination") : projectId;
+        const selection = {
+          instanceId: crossProject ? altInstanceId : codexInstanceId,
+          model: "gpt-5.4",
+          options: [{ id: "effort", value: "high" }],
+        };
+        const snapshots = [codexInstanceId, altInstanceId].map((instanceId) => ({
+          ...providerSnapshot({
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: selection.model,
+          }),
+          supportedRuntimeModes: ["approval-required", "full-access"] as const,
+          models: [
+            {
+              slug: selection.model,
+              name: selection.model,
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Reasoning",
+                    type: "select" as const,
+                    options: [{ id: "high", label: "High" }],
+                  },
+                ],
+              },
+            },
+          ],
+        }));
+        const catalog = yield* Ref.make<ReadonlyArray<ServerProvider>>(snapshots);
+        const accepted = yield* Ref.make(false);
+        const limited = yield* Ref.make(false);
+        const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          childThreadId,
+          providerInstanceId: selection.instanceId,
+          model: selection.model,
+          modelSelection: selection,
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const input = {
+            task: "Summarize the diff.",
+            mode: "async" as const,
+            runtimeMode: "full-access" as const,
+            clientRequestId: "accepted-selection",
+            target: {
+              providerInstanceId: selection.instanceId,
+              model: selection.model,
+              options: selection.options,
+              ...(crossProject ? { projectId: destinationId } : {}),
+            },
+          };
+          assert.equal((yield* service.delegateTask(scope, input)).status, "running");
+          yield* Ref.set(
+            catalog,
+            snapshots.map((provider) => ({
+              ...provider,
+              supportedRuntimeModes: ["approval-required"] as const,
+              models: [],
+            })),
+          );
+          assert.equal((yield* service.delegateTask(scope, input)).status, "running");
+          const requests = yield* Ref.get(commands);
+          assert.lengthOf(requests, 2);
+          for (const request of requests) {
+            assert.equal(request.type, "delegated_task.request");
+            if (request.type === "delegated_task.request")
+              assert.deepEqual(request.modelSelection, selection);
+          }
+          yield* Ref.set(limited, true);
+          const error = yield* service.delegateTask(scope, input).pipe(Effect.flip);
+          assert.equal(error.code, "runtime_mode_escalation_denied");
+          assert.lengthOf(yield* Ref.get(commands), 2);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: snapshots,
+              adapterInstanceIds: [codexInstanceId, altInstanceId],
+              wrapProviderRegistry: (real) => ({
+                ...real,
+                getProviders: Ref.get(catalog),
+                refreshInstance: () => Ref.get(catalog),
+              }),
+              wrapProjects: (real) => ({
+                ...real,
+                getById: () =>
+                  Effect.succeedSome(
+                    makeProject({ id: destinationId, workspaceRoot: "/destination" }),
+                  ),
+              }),
+              wrapThreads: (real) => ({
+                ...real,
+                hasReceipt: () => Ref.get(accepted),
+                getThreadShell: () =>
+                  Effect.succeed({
+                    ...liveThreadShell(childThreadId),
+                    projectId: destinationId,
+                    providerInstanceId: selection.instanceId,
+                    modelSelection: selection,
+                  }),
+                getThreadRecords: (id) =>
+                  id === parentThreadId
+                    ? Effect.gen(function* () {
+                        const parent = parentProjection((yield* Ref.get(accepted)) ? [task] : []);
+                        return {
+                          ...parent,
+                          thread: {
+                            ...parent.thread,
+                            runtimeMode: (yield* Ref.get(limited))
+                              ? ("approval-required" as const)
+                              : ("full-access" as const),
+                          },
+                        };
+                      })
+                    : Effect.succeed(childProjection),
+                isProviderInstanceEnabledForProject: () =>
+                  Ref.get(accepted).pipe(Effect.map((value) => !value)),
+                dispatch: (command) =>
+                  Ref.update(commands, (previous) => [...previous, command]).pipe(
+                    Effect.andThen(Ref.set(accepted, true)),
+                    Effect.as({ sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] }),
+                  ),
+              }),
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect.each(["missing", "fenced"] as const)(
+    "rejects a %s cross-project delegation before starting work",
+    (reason) =>
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const error = yield* service
+          .delegateTask(scope, {
+            task: "Inspect the other project.",
+            target: { projectId: ProjectId.make("project:other") },
+            mode: "async",
+          })
+          .pipe(Effect.flip);
+        assert.equal(error.code, reason === "fenced" ? "capability_denied" : "invalid_request");
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapThreads: (real) => ({
+              ...real,
+              getThreadRecords: () =>
+                Effect.succeed({
+                  ...parentProjection([]),
+                  thread: {
+                    ...parentProjection([]).thread,
+                    ...(reason === "fenced"
+                      ? {
+                          linkOrigin: {
+                            sessionId: "linked",
+                            label: "Linked caller",
+                            access: "auto" as const,
+                          },
+                        }
+                      : {}),
+                  },
+                }),
+            }),
+            wrapProjects: (real) => ({
+              ...real,
+              getById: () =>
+                reason === "missing"
+                  ? Effect.succeedNone
+                  : Effect.succeedSome(
+                      makeProject({
+                        id: ProjectId.make("project:other"),
+                        workspaceRoot: "/destination",
+                      }),
+                    ),
+            }),
+          }),
+        ),
+      ),
+  );
+
+  it.effect.each(["shared", "worktree"] as const)(
+    "selects the destination project's provider and workspace for %s isolation",
+    (isolation) =>
+      Effect.gen(function* () {
+        const destinationId = ProjectId.make("project:destination");
+        const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          childThreadId,
+          providerInstanceId: altInstanceId,
+        });
+        let delegated = false;
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { projectId: destinationId, driverKind: ProviderDriverKind.make("codex") },
+            isolation,
+            mode: "async",
+            clientRequestId: `destination-${isolation}`,
+          });
+          assert.equal(result.status, "running");
+          const request = (yield* Ref.get(commands))[0]!;
+          assert.equal(request.type, "delegated_task.request");
+          if (request.type !== "delegated_task.request") return;
+          assert.equal(request.projectId, destinationId);
+          assert.equal(request.modelSelection.instanceId, altInstanceId);
+          assert.deepEqual(
+            request.workspaceStrategy,
+            isolation === "shared"
+              ? undefined
+              : {
+                  type: "worktree",
+                  baseRef: "target-sha",
+                  startFromOrigin: false,
+                },
+          );
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [codexInstanceId, altInstanceId].map((instanceId) =>
+                providerSnapshot({
+                  instanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+              ),
+              adapterInstanceIds: [codexInstanceId, altInstanceId],
+              wrapThreadLaunch: (real) => ({
+                ...real,
+                isNonGitProject: () => Effect.succeed(false),
+              }),
+              wrapProjects: (real) => ({
+                ...real,
+                getById: (id) => {
+                  assert.equal(id, destinationId);
+                  return Effect.succeedSome(makeProject({ id, workspaceRoot: "/destination" }));
+                },
+              }),
+              wrapGit: (real) => ({
+                ...real,
+                resolvePrimaryRemoteName: (cwd) => {
+                  assert.equal(cwd, "/destination");
+                  return Effect.succeed("upstream");
+                },
+                resolveDefaultBranchName: () => Effect.succeed("trunk"),
+                resolveCommit: ({ cwd, revision }) => {
+                  assert.equal(cwd, "/destination");
+                  assert.equal(revision, "refs/remotes/upstream/trunk");
+                  return Effect.succeed({ commitSha: "target-sha" });
+                },
+              }),
+              wrapThreads: (real) => ({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (id) =>
+                  Effect.succeed(
+                    id === parentThreadId
+                      ? parentProjection(delegated ? [task] : [])
+                      : childProjection,
+                  ),
+                isProviderInstanceEnabledForProject: ({ projectId: checked, instanceId }) => {
+                  assert.equal(checked, destinationId);
+                  return Effect.succeed(instanceId !== codexInstanceId);
+                },
+                dispatch: (command) =>
+                  Ref.update(commands, (previous) => [...previous, command]).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        delegated = true;
+                      }),
+                    ),
+                    Effect.as({ sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] }),
+                  ),
+              }),
+            }),
+          ),
+        );
+      }),
+  );
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");
@@ -4073,7 +4371,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: peerId, model: inherited.model },
           },
           {
-            name: "a retry resolves the default from the provider's own order, not the user's star",
+            name: "a retry keeps its committed default instead of following the user's star",
             retry: true,
             settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
             target: { providerInstanceId: peerId },
@@ -4245,6 +4543,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
                     hasReceipt: () => Effect.succeed("retry" in testCase),
+                    getThreadShell: () =>
+                      Effect.succeed({
+                        ...liveThreadShell(childThreadId),
+                        projectId,
+                        providerInstanceId: testCase.expected.instanceId,
+                        modelSelection: testCase.expected,
+                      }),
                     assertProviderInstanceEnabled: () => Effect.void,
                     getThreadRecords: (threadId) =>
                       Effect.succeed(

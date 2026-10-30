@@ -16,6 +16,7 @@ import {
   ThreadId,
   ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
+import { prepareDeletionFence } from "./DelegationDeletionFence.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -565,7 +566,11 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        const checkDeletionFence = yield* prepareDeletionFence(
+          storedEvents.map((stored) => stored.event),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         yield* projectionStore.applyStoredEvents(storedEvents);
+        yield* checkDeletionFence;
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
