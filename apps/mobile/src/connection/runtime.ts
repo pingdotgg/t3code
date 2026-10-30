@@ -16,6 +16,7 @@ import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import { appAtomRegistry } from "../state/atom-registry";
+import * as FocusFilter from "../features/focus-filter/focusFilter";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
 
@@ -53,7 +54,8 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivity.layerObserver
-  | typeof BackgroundActivity.layerReporter;
+  | typeof BackgroundActivity.layerReporter
+  | typeof FocusFilter.layer;
 
 const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(layerSnapshotLoader),
@@ -69,6 +71,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
       pingInterval: "10 seconds",
       // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
       pingTimeout: "20 seconds",
+      initialFocusAllowlist: FocusFilter.initialAllowlist,
     }),
   ),
   Layer.provideMerge(
@@ -80,7 +83,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   ),
 );
 
-const layerConnection = BackgroundActivity.layerReporter.pipe(
+const layerConnection = Layer.mergeAll(BackgroundActivity.layerReporter, FocusFilter.layer).pipe(
   Layer.provideMerge(layerProvidedClientConnection),
 );
 
