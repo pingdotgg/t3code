@@ -14,6 +14,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   limitPageWindows,
+  formatSpend,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -243,6 +244,11 @@ function PoolWindowRow({
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  // With several accounts, each account screen carries its own amounts.
+  const spent = pool.members.length === 1 ? formatSpend(pool.members[0]!.window) : null;
+  const spentLine = spent ? (
+    <Text className="text-xs tabular-nums text-foreground-muted">{gt`${{ spent }} spent`}</Text>
+  ) : null;
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
       accountKey: account.key,
@@ -552,6 +558,7 @@ function PoolWindowRow({
         <View className="w-44 gap-1">{summary}</View>
         <View className="min-w-0 flex-1 gap-1">
           {bar}
+          {spentLine}
           {inlineLabels ? null : legend}
         </View>
       </View>
@@ -561,6 +568,7 @@ function PoolWindowRow({
     <View className="gap-2">
       {summary}
       {bar}
+      {spentLine}
       {legend}
     </View>
   );
@@ -858,6 +866,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 )}
               </Text>
+              {formatSpend(window) ? (
+                <Text selectable className="text-sm tabular-nums text-foreground-muted">
+                  {gt`${{ spent: formatSpend(window) ?? "" }} spent`}
+                </Text>
+              ) : null}
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
