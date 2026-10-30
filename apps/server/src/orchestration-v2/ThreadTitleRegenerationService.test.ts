@@ -494,9 +494,6 @@ describe("ThreadTitleRegenerationService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each([{ name: "its first message", followUp: true }])(
-    "titles a fork with $name from the source history up to the fork point",
-    ({ followUp }) =>
   it.effect("titles a thread without messages from the supplied source text", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
@@ -537,6 +534,9 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
+  it.effect.each([{ name: "its first message", followUp: true }])(
+    "titles a fork with $name from the source history up to the fork point",
+    ({ followUp }) =>
       Effect.gen(function* () {
         const harness = makeHarness();
         yield* Effect.gen(function* () {
