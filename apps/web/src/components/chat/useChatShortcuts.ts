@@ -17,6 +17,7 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { isFromEmbeddedChat } from "./backgroundThread";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   shouldTypeToFocusComposer,
@@ -124,6 +125,16 @@ interface ChatShortcutsInput {
   readonly fallback: (command: KeybindingCommand) => ChatShortcutHandler | undefined;
 }
 
+/** Commands aimed at the focused chat's composer or thread; an embedded chat's keys skip them. */
+function targetsFocusedChat(command: KeybindingCommand): boolean {
+  return (
+    command.startsWith("composer.") ||
+    command.startsWith("thread.") ||
+    command === "modelPicker.toggle" ||
+    command === "chat.find"
+  );
+}
+
 /**
  * The chat's keyboard shortcuts, plus Escape closing thread find, for the window that shows the
  * chat: a thread pop-out and the main window never take each other's keys. Listeners attach
@@ -183,8 +194,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       }
       return cachedShortcutContext;
     };
+    const fromEmbeddedChat = isFromEmbeddedChat(event);
 
-    if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
+    if (!inSideChatPane && !fromEmbeddedChat && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
       const claimsCiteSelection =
         (event.view?.document ?? document).querySelector(
@@ -213,7 +225,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
             input.fallback(candidate) !== undefined,
       readContext: getShortcutContext,
     });
-    if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (
+      !command ||
+      (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command)) ||
+      (fromEmbeddedChat && targetsFocusedChat(command))
+    ) {
+      return;
+    }
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
@@ -246,7 +264,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen(view) ||
-      (sideChatOwnerFor(event.target) !== null) !== embedded
+      (sideChatOwnerFor(event.target) !== null) !== embedded ||
+      // The page's own chat leaves keys pressed in an embedded chat to it.
+      (!embedded && isFromEmbeddedChat(event))
     )
       return;
     if (input.threadFindActive) {

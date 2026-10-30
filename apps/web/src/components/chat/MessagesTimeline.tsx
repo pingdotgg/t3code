@@ -334,6 +334,7 @@ interface MessagesTimelineProps {
     readonly open?: () => void;
   } | null;
   workflowOpening?: WorkflowOpening | null;
+  onSendFeedback?: (quote: string) => void;
   onForkFromRun?: (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
@@ -454,6 +455,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   parentThreadLink = null,
   workflowOpening = null,
   onForkFromRun,
+  onSendFeedback,
   supportsConversationRollback,
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
@@ -1462,6 +1464,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     turnItemSource,
     workflowOpening,
     onForkFromRun,
+    onSendFeedback,
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,
@@ -1851,6 +1854,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   ? { onAskInSideChat: onAskAssistantTextInSideChat }
                   : {})}
                 {...(readFromHere ? { readFromHere } : {})}
+                onSendFeedback={onSendFeedback}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>

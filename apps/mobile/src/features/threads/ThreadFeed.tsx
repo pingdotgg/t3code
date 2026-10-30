@@ -218,6 +218,7 @@ import {
 } from "../../lib/clipboardWriteObserver";
 import { useDeadlinePassed } from "../../lib/clock";
 import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { formatMessageTime } from "../../lib/time";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
@@ -508,6 +509,8 @@ export interface ThreadFeedProps {
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
+  /** Set on pipeline step threads: assistant messages get a Send feedback button. */
+  readonly onSendFeedback?: (messageText: string) => void;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -556,6 +559,26 @@ function UserMessageCopyButton(props: {
     >
       {button}
     </Menu>
+  );
+}
+
+function AssistantFeedbackButton(props: {
+  readonly text: string;
+  readonly iconColor: ColorValue;
+  readonly onSendFeedback: (messageText: string) => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Send feedback"
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onSendFeedback(props.text);
+      }}
+      className="h-7 w-7 items-center justify-center"
+    >
+      <SymbolView name="text.bubble" size={13} tintColor={props.iconColor} type="monochrome" />
+    </Pressable>
   );
 }
 
@@ -2134,6 +2157,7 @@ function renderFeedEntry(
     | "onOpenAgents"
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
+    | "onSendFeedback"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -2977,6 +3001,13 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
+            {props.onSendFeedback ? (
+              <AssistantFeedbackButton
+                text={renderedText}
+                iconColor={iconSubtleColor}
+                onSendFeedback={props.onSendFeedback}
+              />
+            ) : null}
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
               {props.formatMessageTime(message.updatedAt)}
             </Text>
@@ -5046,6 +5077,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
+            onSendFeedback: props.onSendFeedback,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,

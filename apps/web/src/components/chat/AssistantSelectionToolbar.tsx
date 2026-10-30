@@ -5,8 +5,9 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { feedbackQuoteExcerpt } from "@t3tools/client-runtime/pipeline-run-presentation";
 import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+import { MessageSquareIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
@@ -35,6 +36,7 @@ export function AssistantSelectionToolbar({
   getShortcutContext,
   onAskInSideChat,
   readFromHere,
+  onSendFeedback,
 }: {
   viewport: HTMLElement | null;
   isWorking: boolean;
@@ -48,6 +50,8 @@ export function AssistantSelectionToolbar({
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
+  /** In a pipeline step's thread: sends the selected text as feedback to the pipeline. */
+  onSendFeedback?: ((quote: string) => void) | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -252,7 +256,13 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
+  const sendFeedback = () => {
+    if (onSendFeedback === undefined) return;
+    onSendFeedback(feedbackQuoteExcerpt(selection.citation.text));
+    view.getSelection()?.removeAllRanges();
+    dismiss();
+  };
+  if (!onCite && !onAskInSideChat && !readable && !onSendFeedback) return null;
   return createPortal(
     <div
       ref={toolbarRef}
@@ -295,6 +305,18 @@ export function AssistantSelectionToolbar({
         <Button type="button" size="sm" variant="ghost" onClick={read}>
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
+        </Button>
+      ) : null}
+      {onSendFeedback ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label="Send selection as feedback to the pipeline"
+          onClick={sendFeedback}
+        >
+          <MessageSquareIcon aria-hidden="true" />
+          Send feedback
         </Button>
       ) : null}
     </div>,
