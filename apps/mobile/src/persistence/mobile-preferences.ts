@@ -207,6 +207,8 @@ export interface Preferences {
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
+  /** Pipeline parents, as `environmentId:threadId`, that list all their steps. */
+  readonly threadListExpandedPipelines?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -317,6 +319,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
+    threadListExpandedPipelines?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -553,6 +556,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.threadListToggledGroups)) {
     preferences.threadListToggledGroups = uniqueKeys(parsed.threadListToggledGroups);
+  }
+  if (Array.isArray(parsed.threadListExpandedPipelines)) {
+    preferences.threadListExpandedPipelines = uniqueKeys(parsed.threadListExpandedPipelines);
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

@@ -308,13 +308,6 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect.each([
-    {
-      url: "https://VCS.example.com/review/123456?view=files#comments",
-      host: "vcs.example.com",
-    },
-    { url: "http://VCS.example.com:8080/review/123456", host: "vcs.example.com:8080" },
-  ])("preserves an unrecognised URL $url with an explicit repository and number", ({ url, host }) =>
   it.effect("asks a pipeline step to end with its PR report after it links", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -330,6 +323,13 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
+  it.effect.each([
+    {
+      url: "https://VCS.example.com/review/123456?view=files#comments",
+      host: "vcs.example.com",
+    },
+    { url: "http://VCS.example.com:8080/review/123456", host: "vcs.example.com:8080" },
+  ])("preserves an unrecognised URL $url with an explicit repository and number", ({ url, host }) =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ project: makeProject(null) });
       const result = yield* harness.call("link_pull_request", {
