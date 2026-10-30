@@ -27,6 +27,15 @@ export function installSidebarTree(root: HTMLElement) {
   const visibleRows = () =>
     Array.from(root.querySelectorAll<HTMLElement>(ROW)).filter(isVisibleRow);
 
+  // A row whose click opens it (a pipeline's parent) expands through its own toggle instead.
+  const toggle = (row: HTMLElement) => {
+    const id = row.dataset.sidebarRow;
+    const control = id
+      ? root.querySelector<HTMLElement>(`[data-sidebar-toggle-for="${CSS.escape(id)}"]`)
+      : null;
+    (control ?? row).click();
+  };
+
   const ownerRow = (element: HTMLElement) => {
     const row = element.closest<HTMLElement>(ROW);
     if (row) return row;
@@ -125,7 +134,7 @@ export function installSidebarTree(root: HTMLElement) {
         target = rows.at(-1);
         break;
       case "ArrowRight":
-        if (row.getAttribute("aria-expanded") === "false") row.click();
+        if (row.getAttribute("aria-expanded") === "false") toggle(row);
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarParent === row.dataset.sidebarRow,
@@ -133,7 +142,7 @@ export function installSidebarTree(root: HTMLElement) {
         break;
       case "ArrowLeft":
         if (row.getAttribute("aria-expanded") === "true" && !row.hasAttribute(FIXED_EXPANDED)) {
-          row.click();
+          toggle(row);
         } else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarRow === row.dataset.sidebarParent,
