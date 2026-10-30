@@ -8,6 +8,7 @@ import { macCapturedWindow, type ActiveWindow } from "./ActiveWindow.ts";
 
 const MAC_SCREEN_CAPTURE_PATH = "/usr/sbin/screencapture";
 const MAC_SCREEN_CAPTURE_TIMEOUT_MS = 15_000;
+const MAC_REGION_SELECTION_TIMEOUT_MS = 120_000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export type MacSnapShotSource = {
@@ -15,22 +16,45 @@ export type MacSnapShotSource = {
   readonly name: string;
 };
 
-function macSnapShotArguments(windowId: number, outputPath: string): string[] {
-  return ["-l", String(windowId), "-o", "-x", "-t", "png", outputPath];
+function runMacScreenCapture(args: ReadonlyArray<string>, timeout: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    NodeChildProcess.execFile(MAC_SCREEN_CAPTURE_PATH, args, { timeout }, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
 }
 
-function runMacSnapShot(windowId: number, outputPath: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    NodeChildProcess.execFile(
-      MAC_SCREEN_CAPTURE_PATH,
-      macSnapShotArguments(windowId, outputPath),
-      { timeout: MAC_SCREEN_CAPTURE_TIMEOUT_MS },
-      (error) => {
-        if (error) reject(error);
-        else resolve();
-      },
-    );
-  });
+async function readMacCapture(outputPath: string) {
+  const png = await NodeFSP.readFile(outputPath);
+  if (
+    png.length < PNG_SIGNATURE.length ||
+    !png.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  ) {
+    throw new Error("macOS returned an invalid snapshot.");
+  }
+  const image = Electron.nativeImage.createFromBuffer(png);
+  if (image.isEmpty()) throw new Error("macOS returned an invalid snapshot.");
+  return { image, png, size: image.getSize() };
+}
+
+async function fitMacCapture(
+  outputPath: string,
+  { image, png, size }: Awaited<ReturnType<typeof readMacCapture>>,
+  maxSize: Electron.Size,
+  maxScale = 1,
+): Promise<Buffer> {
+  const scale = Math.min(maxScale, maxSize.width / size.width, maxSize.height / size.height, 1);
+  if (scale === 1) return png;
+  const resized = image
+    .resize({
+      width: Math.max(1, Math.round(size.width * scale)),
+      height: Math.max(1, Math.round(size.height * scale)),
+      quality: "best",
+    })
+    .toPNG();
+  await NodeFSP.writeFile(outputPath, resized);
+  return resized;
 }
 
 export async function captureMacWindowSnapshot(
@@ -42,42 +66,40 @@ export async function captureMacWindowSnapshot(
   readonly source: MacSnapShotSource;
   readonly png: Buffer;
 }> {
-  await runMacSnapShot(requested.id, outputPath);
-  const capturedPng = await NodeFSP.readFile(outputPath);
-  if (
-    capturedPng.length < PNG_SIGNATURE.length ||
-    !capturedPng.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
-  ) {
-    throw new Error("macOS returned an invalid snapshot.");
-  }
-  const image = Electron.nativeImage.createFromBuffer(capturedPng);
-  if (image.isEmpty()) throw new Error("macOS returned an invalid snapshot.");
-  const size = image.getSize();
+  await runMacScreenCapture(
+    ["-l", String(requested.id), "-o", "-x", "-t", "png", outputPath],
+    MAC_SCREEN_CAPTURE_TIMEOUT_MS,
+  );
+  const capture = await readMacCapture(outputPath);
   const scaleFactorAt = (bounds: Electron.Rectangle) =>
     Electron.screen.getDisplayMatching(bounds).scaleFactor;
-  const active = macCapturedWindow(requested, size, scaleFactorAt);
-  const scale = Math.min(
-    1 / scaleFactorAt(active.bounds),
-    maxSize.width / size.width,
-    maxSize.height / size.height,
-    1,
-  );
-  const png =
-    scale < 1
-      ? image
-          .resize({
-            width: Math.max(1, Math.round(size.width * scale)),
-            height: Math.max(1, Math.round(size.height * scale)),
-            quality: "best",
-          })
-          .toPNG()
-      : capturedPng;
-  if (png !== capturedPng) await NodeFSP.writeFile(outputPath, png);
+  const active = macCapturedWindow(requested, capture.size, scaleFactorAt);
   return {
     active,
     source: {
       name: active.title.trim() || active.owner.name.trim() || "Window",
     },
-    png,
+    png: await fitMacCapture(outputPath, capture, maxSize, 1 / scaleFactorAt(active.bounds)),
+  };
+}
+
+/** Resolves `undefined` when the user cancels the selection. */
+export async function captureMacRegionSnapshot(
+  outputPath: string,
+  maxSize: Electron.Size,
+): Promise<{ readonly source: MacSnapShotSource; readonly png: Buffer } | undefined> {
+  await runMacScreenCapture(
+    ["-i", "-s", "-x", "-t", "png", outputPath],
+    MAC_REGION_SELECTION_TIMEOUT_MS,
+  );
+  // Escape exits successfully without writing the file.
+  const selected = await NodeFSP.access(outputPath).then(
+    () => true,
+    () => false,
+  );
+  if (!selected) return undefined;
+  return {
+    source: { name: "Screen region" },
+    png: await fitMacCapture(outputPath, await readMacCapture(outputPath), maxSize),
   };
 }
