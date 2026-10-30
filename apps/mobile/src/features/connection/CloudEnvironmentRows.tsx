@@ -31,7 +31,11 @@ import { availableCloudEnvironmentPresentation } from "../cloud/cloudEnvironment
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
-import { environmentStatusText } from "./environmentStatusText";
+import {
+  PAUSED_SWITCH_OPACITY,
+  environmentStatusText,
+  offStatusText,
+} from "./environmentStatusText";
 import { type RelayEnvironmentView, useConnectionController } from "./useConnectionController";
 
 interface CloudEnvironmentRowsProps {
@@ -190,7 +194,7 @@ function ConnectedCloudEnvironmentRow(props: {
   readonly onOpen?: (() => void) | undefined;
   readonly onToggleError: () => void;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );
@@ -233,8 +237,9 @@ function ConnectedCloudEnvironmentRow(props: {
         ? diagnosis
           ? { statusText: diagnosis.headline }
           : {}
-        : { statusText: gt({ context: "environment is switched off" })`Off` })}
-      value={enabled}
+        : { statusText: offStatusText(props.environment, m) })}
+      dimmed={props.environment.isPausedByFocus}
+      value={(enabled || props.environment.isPausedByFocus) && !unsupported}
     />
   );
 }
@@ -292,6 +297,7 @@ function CloudEnvironmentRowShell(props: {
   /** Waiting on the host to approve this device: say so plainly, not as a failure. */
   readonly awaitingApproval?: boolean;
   readonly disabled?: boolean;
+  readonly dimmed?: boolean;
   readonly errorExpanded: boolean;
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
@@ -451,7 +457,7 @@ function CloudEnvironmentRowShell(props: {
       {props.opensDetails ? <View className="h-6 w-px bg-border-subtle" /> : null}
       <ThemedSwitch
         accessibilityLabel={gt`Enable ${{ environment: props.label }}`}
-        style={{ alignSelf: "center" }}
+        style={{ alignSelf: "center", opacity: props.dimmed ? PAUSED_SWITCH_OPACITY : 1 }}
         disabled={props.disabled}
         onValueChange={props.onValueChange}
         value={props.value}
