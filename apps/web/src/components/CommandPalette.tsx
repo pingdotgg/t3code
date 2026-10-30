@@ -89,6 +89,7 @@ import {
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { openPipelineCoordinator } from "./chat/openPipelineCoordinator";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -1823,6 +1824,20 @@ function OpenCommandPaletteDialog(props: {
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
+      },
+    });
+  }
+
+  if (activeThread?.pipeline != null && activeThread.pipeline.stepId !== null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-pipeline-coordinator",
+      searchTerms: ["pipeline", "coordinator", "feedback", "run", "chat"],
+      title: "Open pipeline coordinator",
+      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openPipelineCoordinator(threadRef);
       },
     });
   }

@@ -50,6 +50,11 @@ const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
+const PipelineCoordinatorPanel = lazy(() =>
+  import("./PipelineCoordinatorPanel").then((module) => ({
+    default: module.PipelineCoordinatorPanel,
+  })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -290,6 +295,15 @@ export function RightPanelSurfaceContent(props: {
           }
           onClose={() => onCloseSurface(surface)}
         />
+      );
+    case "pipeline-coordinator":
+      return (
+        <Suspense fallback={null}>
+          <PipelineCoordinatorPanel
+            stepThreadRef={threadRef}
+            parentPanel={props.sideChatParentPanel}
+          />
+        </Suspense>
       );
     case "device":
       return (

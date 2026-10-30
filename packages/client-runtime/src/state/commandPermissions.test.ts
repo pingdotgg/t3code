@@ -152,6 +152,7 @@ describe("command permissions", () => {
     WS_METHODS.scheduledTasksDelete,
     WS_METHODS.pipelinesUpsert,
     WS_METHODS.pipelineRunsCancel,
+    WS_METHODS.pipelineRunsRevise,
   ])(
     "uses the target grant for both availability and execution of %s",
     (method) =>

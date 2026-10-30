@@ -4,8 +4,9 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { feedbackQuoteExcerpt } from "@t3tools/client-runtime/pipeline-run-presentation";
 import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+import { MessageSquareIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -29,6 +30,7 @@ export function AssistantSelectionToolbar({
   onCite,
   onAskInSideChat,
   readFromHere,
+  onSendFeedback,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
@@ -40,6 +42,8 @@ export function AssistantSelectionToolbar({
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
+  /** In a pipeline step's thread: sends the selected text as feedback to the pipeline. */
+  onSendFeedback?: ((quote: string) => void) | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -58,7 +62,7 @@ export function AssistantSelectionToolbar({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
-    const toolbar = toolbarRef.current;
+    const toolbar = wrapperRef.current;
     if (!toolbar || !selection) return;
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
@@ -156,7 +160,7 @@ export function AssistantSelectionToolbar({
     };
     const actions = observeSelectionActions({
       element: viewport,
-      getActionElement: () => toolbarRef.current,
+      getActionElement: () => wrapperRef.current,
       restoreAfterScroll: true,
       immediateMultiClick: true,
       onSelection: update,
@@ -164,7 +168,7 @@ export function AssistantSelectionToolbar({
     });
     actionsRef.current = actions;
     const focusActions = (event: KeyboardEvent) => {
-      const toolbar = toolbarRef.current;
+      const wrapper = wrapperRef.current;
       if (
         event.key !== "Tab" ||
         event.shiftKey ||
@@ -173,8 +177,8 @@ export function AssistantSelectionToolbar({
         event.metaKey ||
         event.isComposing ||
         event.defaultPrevented ||
-        !toolbar ||
-        toolbar.contains(event.target as Node)
+        !wrapper ||
+        wrapper.contains(event.target as Node)
       ) {
         return;
       }
@@ -220,7 +224,13 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
+  const sendFeedback = () => {
+    if (onSendFeedback === undefined) return;
+    onSendFeedback(feedbackQuoteExcerpt(selection.citation.text));
+    view.getSelection()?.removeAllRanges();
+    dismiss();
+  };
+  if (!onCite && !onAskInSideChat && !readable && !onSendFeedback) return null;
   return createPortal(
     <div
       ref={toolbarRef}
@@ -261,6 +271,18 @@ export function AssistantSelectionToolbar({
         <Button type="button" size="sm" variant="ghost" onClick={read}>
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
+        </Button>
+      ) : null}
+      {onSendFeedback ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label="Send selection as feedback to the pipeline"
+          onClick={sendFeedback}
+        >
+          <MessageSquareIcon aria-hidden="true" />
+          Send feedback
         </Button>
       ) : null}
     </div>,
