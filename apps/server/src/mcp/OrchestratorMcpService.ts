@@ -133,6 +133,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -164,6 +165,7 @@ import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTit
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { assertNotLinked } from "./linkOrigin.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -2329,13 +2331,12 @@ const make = Effect.gen(function* () {
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
+    readonly projectId?: ProjectId;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
-    /** The model can leave the catalog after its command was accepted. Only for a retry that starts no run. */
-    readonly skipAdvertisedModelCheck?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2368,7 +2369,7 @@ const make = Effect.gen(function* () {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
+            projectId: input.projectId ?? input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
         if (enabledForProject) {
@@ -2434,11 +2435,7 @@ const make = Effect.gen(function* () {
       requestedModel === undefined
         ? undefined
         : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (
-      requestedModel !== undefined &&
-      optionCatalogModel === undefined &&
-      input.skipAdvertisedModelCheck !== true
-    ) {
+    if (requestedModel !== undefined && optionCatalogModel === undefined) {
       yield* requireAdvertisedModel(provider, model);
     }
     const advertised = advertisedModel(provider, model);
@@ -2476,7 +2473,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       options = savedModelOptions(
-        resolveProjectSettings(settings, input.parent.thread.projectId).settings,
+        resolveProjectSettings(settings, input.projectId ?? input.parent.thread.projectId).settings,
         provider,
         model,
       );
@@ -3768,14 +3765,11 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, "delegate_task");
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
+      const projectId = input.target?.projectId ?? parent.thread.projectId;
+      const crossProject = projectId !== parent.thread.projectId;
+      if (crossProject) {
+        yield* assertNotLinked({ scope, caller: parent.thread }, "delegate to another project");
+        yield* requireProject(projectId);
       }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
@@ -3798,15 +3792,33 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target: input.target,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-        skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
-      });
+      const committedChild = isRetryOfAcceptedDelegation
+        ? yield* threadManagement
+            .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
+            .pipe(Effect.mapError(threadManagementFailure))
+        : null;
+      if (isRetryOfAcceptedDelegation && committedChild === null) {
+        return yield* failure(
+          "orchestration_error",
+          "The accepted delegated task's child thread was not found.",
+        );
+      }
+      const target =
+        committedChild === null
+          ? yield* resolveTargetRechecking({
+              parent,
+              projectId,
+              target: input.target,
+              providers,
+              cwd: crossProject
+                ? (yield* requireProject(projectId)).workspaceRoot
+                : yield* parentWorkspaceCwd(parent),
+            })
+          : {
+              modelSelection: committedChild.modelSelection,
+              // Receipt replays start no work; only the parent-mode ceiling applies.
+              supportedRuntimeModes: undefined,
+            };
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3820,8 +3832,8 @@ const make = Effect.gen(function* () {
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
+            projectId,
+            parentWorktreePath: crossProject ? null : parent.thread.worktreePath,
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3834,39 +3846,69 @@ const make = Effect.gen(function* () {
         if (repositories === undefined) return {};
         // At the project root these are every repository, picked because the agent cannot name
         // them; a parent's task folder holds ones someone chose.
-        return parent.thread.worktreePath === null
+        return crossProject || parent.thread.worktreePath === null
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+        (yield* threadLaunch.isNonGitProject(projectId))
       ) {
         const repositories = yield* childRepositories();
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
+          baseRef: crossProject ? "HEAD" : (parent.thread.branch ?? "HEAD"),
           ...repositories,
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-        const project = yield* requireProject(parent.thread.projectId);
+        const project = yield* requireProject(projectId);
+        let revision = "HEAD";
+        if (crossProject) {
+          const defaultRef = yield* gitDriver.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
+            Effect.flatMap((remote) =>
+              gitDriver
+                .resolveDefaultBranchName(project.workspaceRoot, remote)
+                .pipe(
+                  Effect.map((branch) =>
+                    branch === null ? null : `refs/remotes/${remote}/${branch}`,
+                  ),
+                ),
+            ),
+            Effect.mapError(() =>
+              failure("invalid_request", "Unable to resolve the target project's default branch."),
+            ),
+          );
+          if (defaultRef === null)
+            return yield* failure(
+              "invalid_request",
+              "The target project's default branch was not found.",
+            );
+          revision = defaultRef;
+        }
         const base = yield* gitDriver
           .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
-            revision: "HEAD",
+            cwd: crossProject
+              ? project.workspaceRoot
+              : (parent.thread.worktreePath ?? project.workspaceRoot),
+            revision,
           })
           .pipe(
             Effect.mapError(() =>
-              failure("invalid_request", "Unable to resolve the parent checkout commit."),
+              failure(
+                "invalid_request",
+                crossProject
+                  ? "Unable to resolve the target default branch commit."
+                  : "Unable to resolve the parent checkout commit.",
+              ),
             ),
           );
         // Launch preparation creates the worktree from the project root, so a
         // parent checkout in another repository (such as a Git folder inside
         // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
+        if (!crossProject && parent.thread.worktreePath !== null) {
           yield* gitDriver
             .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
             .pipe(
@@ -3880,7 +3922,7 @@ const make = Effect.gen(function* () {
         }
         // Other repositories in the project can only match a branch name, so name the
         // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
+        const branch = crossProject ? null : parent.thread.branch;
         const branchAtBase =
           branch !== null &&
           (yield* gitDriver
@@ -3895,7 +3937,9 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
           // Past its cap the launch's default selection takes no nested repository. A parent in a
           // worktree keeps the launch default: its saved selection may name untracked folders.
-          ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
+          ...(crossProject || parent.thread.worktreePath === null
+            ? yield* childRepositories()
+            : {}),
         };
       }
       const parentNodeId = parentRun.rootNodeId;
@@ -3912,6 +3956,7 @@ const make = Effect.gen(function* () {
               createdBy: "agent",
               creationSource: "mcp",
               commandId,
+              ...(crossProject ? { projectId } : {}),
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,

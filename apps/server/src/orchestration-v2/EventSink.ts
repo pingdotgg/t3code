@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { needsDeletionFence, prepareDeletionFence } from "./DelegationDeletionFence.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -872,7 +873,11 @@ const layerBase: Layer.Layer<
         storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
         trailingWrites: ReadonlyArray<Statement.Statement<unknown>> = [],
       ) {
+        const checkDeletionFence = yield* prepareDeletionFence(
+          storedEvents.map((stored) => stored.event),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         yield* projectionStore.applyStoredEvents(storedEvents, trailingWrites);
+        yield* checkDeletionFence;
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
@@ -909,6 +914,7 @@ const layerBase: Layer.Layer<
         events.length === 0 ||
         events.some(
           (event) =>
+            needsDeletionFence(event) ||
             ProjectionStore.projectionReadsStoredRow(event) ||
             (!normalized && normalizationReadsStoredRow(event, input.keepStoredContextUsage)),
         )
