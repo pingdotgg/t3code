@@ -11414,7 +11414,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.childThreadId === child.id &&
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
-    if (original === undefined || original.result === null) return;
+    // PR watch wakes can queue before the original task publishes its result.
+    if (
+      original === undefined ||
+      (original.result === null && command.notification?.source.kind !== "monitor")
+    )
+      return;
     const openFollowup = parent.subagents.find(
       (task) =>
         task.id === latestFollowupId &&
