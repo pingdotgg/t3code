@@ -37,6 +37,7 @@ function presentation(
     connection: { phase: "connected", error: null, traceId: null },
     serverConfig,
     refusedRouteIds: [],
+    pausedByFocus: false,
   };
 }
 
@@ -171,6 +172,7 @@ describe("remote environment projections", () => {
               connection: { phase: "connected", error: null, traceId: null },
               serverConfig: null,
               refusedRouteIds: [],
+              pausedByFocus: false,
             };
       }),
     );

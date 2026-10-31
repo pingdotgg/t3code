@@ -6,7 +6,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import {
+  shouldConnect,
+  type ConnectionCatalogEntry,
+  type FocusAllowlist,
+} from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
@@ -24,13 +28,15 @@ import {
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;
   readonly entries: ReadonlyMap<EnvironmentIdType, ConnectionCatalogEntry>;
+  /** Absent, like `null`, when no Focus filter restricts connections. */
+  readonly focusAllowlist?: FocusAllowlist;
 }
 
 export function* enabledEnvironmentIds(
   catalog: EnvironmentCatalogState,
 ): Generator<EnvironmentIdType> {
   for (const [environmentId, entry] of catalog.entries) {
-    if (entry.enabled && entry.unsupportedReason === undefined) {
+    if (shouldConnect(entry, catalog.focusAllowlist ?? null)) {
       yield environmentId;
     }
   }
@@ -47,6 +53,7 @@ export function environmentTurnedOff(
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({
   isReady: false,
   entries: new Map(),
+  focusAllowlist: null,
 });
 
 export function createCheckHttpOriginCommand<R, E>(
@@ -79,9 +86,11 @@ export function createEnvironmentCatalogAtoms<R, E>(
       EnvironmentRegistry.EnvironmentRegistry.pipe(
         Effect.map((registry) =>
           SubscriptionRef.changes(registry.entries).pipe(
-            Stream.map((entries) => ({
+            Stream.zipLatest(SubscriptionRef.changes(registry.focusAllowlist)),
+            Stream.map(([entries, focusAllowlist]): EnvironmentCatalogState => ({
               isReady: true,
               entries,
+              focusAllowlist,
             })),
           ),
         ),
