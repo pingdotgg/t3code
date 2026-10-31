@@ -46,6 +46,7 @@ export const SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS: ReadonlyArray<ConnectedEnvir
     isRelayManaged: true,
     isEnabled: true,
     isPinned: false,
+    isPausedByFocus: false,
     connectionState: "connected",
     connectionError: null,
     connectionErrorTraceId: null,

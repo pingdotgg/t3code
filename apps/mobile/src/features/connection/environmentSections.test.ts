@@ -17,6 +17,7 @@ function connectedEnvironment(
     isRelayManaged: input.isRelayManaged,
     isEnabled: input.isEnabled ?? true,
     isPinned: input.isPinned ?? false,
+    isPausedByFocus: input.isPausedByFocus ?? false,
     connectionState: input.connectionState ?? "connected",
     connectionError: input.connectionError ?? null,
     connectionErrorTraceId: input.connectionErrorTraceId ?? null,
