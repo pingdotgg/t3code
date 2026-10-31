@@ -97,6 +97,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { withPullRequestWatchNote } from "../orchestration-v2/DelegatedPullRequestWatchNote.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -2238,7 +2239,10 @@ const make = Effect.gen(function* () {
         },
         run,
       ).text;
-    const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
+    const derivedResult =
+      summaryRun === undefined
+        ? task.result
+        : withPullRequestWatchNote(resultText(summaryRun), childControls.thread);
     const latestTerminalSummary =
       latestSummaryRun === undefined ? null : resultText(latestSummaryRun);
     const resultTransfers = childControls.contextTransfers.filter(
