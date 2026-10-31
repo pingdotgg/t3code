@@ -173,6 +173,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
     readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
     readonly beforeSetRoutes?: Effect.Effect<void>;
+    readonly beforeConnectivityStatus?: Effect.Effect<void>;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -322,7 +323,9 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   });
   const networkStatus = yield* SubscriptionRef.make<"unknown" | "offline" | "online">("online");
   const connectivity = Connectivity.Connectivity.of({
-    status: SubscriptionRef.get(networkStatus),
+    status: (options?.beforeConnectivityStatus ?? Effect.void).pipe(
+      Effect.andThen(SubscriptionRef.get(networkStatus)),
+    ),
     changes: SubscriptionRef.changes(networkStatus),
   });
   const profileStore = ConnectionProfileStore.ConnectionProfileStore.of({
@@ -1309,6 +1312,38 @@ describe("EnvironmentRegistry", () => {
         yield* awaitConnectionState(registry, paused, (state) => state.phase === "connected");
         expect(yield* registry.state(switchedOff)).toMatchObject({ desired: false });
         expect(yield* Ref.get(harness.storedDisabled)).toEqual(new Set([switchedOff]));
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("a Focus change while a supervisor is being created still reaches it", () =>
+    Effect.gen(function* () {
+      const environmentId = RELAY_TARGET.environmentId;
+      const gated = yield* Ref.make(false);
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness([RELAY_TARGET], [], [], {
+        beforeConnectivityStatus: Effect.gen(function* () {
+          if (!(yield* Ref.get(gated))) return;
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+        }),
+      });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* Ref.set(gated, true);
+        const creating = yield* registry.state(environmentId).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* registry.setFocusAllowlist(new Set());
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(creating);
+
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => !state.desired && state.phase === "available",
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );
