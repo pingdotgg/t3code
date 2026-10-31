@@ -15,6 +15,7 @@ function connectingEnvironment(
     isRelayManaged: false,
     isEnabled: true,
     isPinned: false,
+    isPausedByFocus: false,
     connectionState,
     connectionError,
     connectionErrorTraceId: null,
