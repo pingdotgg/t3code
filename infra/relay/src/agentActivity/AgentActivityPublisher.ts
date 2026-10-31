@@ -107,6 +107,14 @@ const make = Effect.gen(function* () {
           aggregate: liveActivityAggregate,
           state: input.deliveryUser.notificationsEnabled ? input.state : null,
           nowMs: input.nowMs,
+          ...(input.replay && input.state
+            ? {
+                replayThread: {
+                  environmentId: input.state.environmentId,
+                  threadId: input.state.threadId,
+                },
+              }
+            : {}),
           replay: input.replay ?? false,
         });
       }),
