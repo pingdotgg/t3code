@@ -451,10 +451,11 @@ export const make = Effect.gen(function* () {
           const initialPreferredRouteId = Option.fromUndefinedOr(
             (yield* Ref.get(lastConnectedRoutes)).get(environmentId),
           );
+          const initiallyDesired = shouldConnect(entry, yield* SubscriptionRef.get(focusAllowlist));
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
-            initiallyDesired: shouldConnect(entry, yield* SubscriptionRef.get(focusAllowlist)),
+            initiallyDesired,
             initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
@@ -471,6 +472,11 @@ export const make = Effect.gen(function* () {
             next.set(environmentId, { entry, supervisor, scope });
             return next;
           });
+          // setFocusAllowlist skips supervisors that are not published yet.
+          const desired = shouldConnect(entry, yield* SubscriptionRef.get(focusAllowlist));
+          if (desired !== initiallyDesired) {
+            yield* desired ? supervisor.connect : supervisor.disconnect;
+          }
           yield* SubscriptionRef.changes(supervisor.state).pipe(
             Stream.runForEach((state) =>
               state.phase === "blocked" && state.lastFailure?.reason === "unsupported"
