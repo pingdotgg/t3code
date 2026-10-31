@@ -2978,7 +2978,6 @@ export default function ChatView(props: ChatViewProps) {
     pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
-    embedded,
     diffAvailable,
     browserAvailable,
     canOperatePreview,
