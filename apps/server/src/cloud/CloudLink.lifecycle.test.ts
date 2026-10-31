@@ -5,7 +5,6 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -26,12 +25,6 @@ import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfigModule from "../config.ts";
-import { writeServiceState } from "../serviceLauncher.ts";
-import {
-  SERVICE_LAUNCHER_PROTOCOL,
-  SERVICE_STATE_FILE,
-  type ServiceUpdateRecord,
-} from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
@@ -97,7 +90,7 @@ describe("consumeCloudReplayGuards", () => {
   );
 });
 
-describe("releaseManagedTunnelOnShutdown", () => {
+describe("managed tunnel recovery", () => {
   const cliToken: CliTokenManager.PersistedToken = {
     accessToken: "cli-access-token",
     refreshToken: "cli-refresh-token",
@@ -135,21 +128,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     return { store, values };
   }
 
-  const writeLauncherState = (update: ServiceUpdateRecord) =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const config = yield* ServerConfigModule.ServerConfig;
-      const statePath = path.join(config.baseDir, "runtime", SERVICE_STATE_FILE);
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "0.0.30",
-          update,
-        }),
-      );
-    });
-
-  function makeReleaseHarness(
+  function makeRecoveryHarness(
     secrets: Iterable<readonly [string, string]> = [],
     options: {
       readonly onRequest?: () => Effect.Effect<void>;
@@ -276,7 +255,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   it.effect.each([{ direction: "ahead", skewSeconds: 600 }])(
     "signs a link proof accepted at relay time when the host clock is $direction",
     ({ skewSeconds }) => {
-      const { store, run } = makeReleaseHarness();
+      const { store, run } = makeRecoveryHarness();
       const relayNow = 1_800_000_000;
 
       return Effect.gen(function* () {
@@ -366,7 +345,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   ] as const;
 
   it.effect("does not recreate a link that was unlinked while startup registration retried", () => {
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(managedLinkSecrets);
+    const { values, applyConfigCalls, requests, run } = makeRecoveryHarness(managedLinkSecrets);
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -379,70 +358,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
-  it.effect("stops the connector, releases the relay tunnel, and drops the dead token", () => {
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(managedLinkSecrets);
-
-    return Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const released = yield* link.releaseManagedTunnelOnShutdown();
-
-      expect(released).toBe(true);
-      expect(applyConfigCalls).toEqual([null]);
-      expect(requests).toHaveLength(1);
-      const request = requests[0]!;
-      expect(request.method).toBe("DELETE");
-      expect(request.url).toBe(
-        "https://relay.example.test/v1/client/environment-links/env_123/tunnel",
-      );
-      expect(request.headers.authorization).toBe("Bearer cli-access-token");
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
-      expect(values.has(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)).toBe(false);
-    }).pipe(run);
-  });
-
-  it.effect("leaves the tunnel of a web/mobile-installed link untouched", () => {
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness([
-      [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
-      [RELAY_URL_SECRET, "https://relay.example.test"],
-    ]);
-
-    return Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const released = yield* link.releaseManagedTunnelOnShutdown();
-
-      expect(released).toBe(false);
-      expect(applyConfigCalls).toEqual([]);
-      expect(requests).toEqual([]);
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
-    }).pipe(run);
-  });
-
-  it.effect("keeps the tunnel when shutdown hands off to a pending update", () => {
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(managedLinkSecrets);
-
-    return Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      yield* writeLauncherState({
-        id: "update-1",
-        fromVersion: "0.0.30",
-        targetVersion: "0.0.31",
-        dbPath: "/tmp/state.sqlite",
-        status: "pending",
-      });
-
-      const released = yield* link.releaseManagedTunnelOnShutdown();
-
-      expect(released).toBe(false);
-      expect(applyConfigCalls).toEqual([]);
-      expect(requests).toEqual([]);
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
-    }).pipe(run);
-  });
-
   it.effect("registers an existing tunnel and starts the confirmed connector", () => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness([tunnelSecret, ...linkSecrets], {
-      respond: () => Response.json({ status: "ready" }),
-    });
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness(
+      [tunnelSecret, ...linkSecrets],
+      {
+        respond: () => Response.json({ status: "ready" }),
+      },
+    );
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -471,7 +393,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect("registers and starts a managed tunnel at the bound IPv6 loopback address", () => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness([], {
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness([], {
       address: NetAddress.inetAddressFromIpStringUnsafe("::1", 4884),
       respond: () => Response.json({ status: "ready" }),
     });
@@ -500,7 +422,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect("marks a link the relay rejects as revoked without dropping or replacing it", () => {
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
+    const { values, applyConfigCalls, requests, run } = makeRecoveryHarness(
       [tunnelSecret, ...linkSecrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"]],
       {
         respond: () =>
@@ -532,7 +454,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
   it.effect("keeps a newer link's revoked flag when a stale recovery succeeds", () => {
     const cfg = '{"providerKind":"cloudflare_tunnel","connectorToken":"t","tunnelId":"old"}';
-    const { values, applyConfigCalls, run } = makeReleaseHarness(
+    const { values, applyConfigCalls, run } = makeRecoveryHarness(
       [
         [CLOUD_ENDPOINT_RUNTIME_CONFIG, cfg],
         [RELAY_URL_SECRET, "https://relay.example.test"],
@@ -594,7 +516,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     },
   ])("$name", ({ revoked, startup, cloudUserId, partialDrop }) => {
     let awarenessLinkForgets = 0;
-    const { values, run } = makeReleaseHarness(
+    const { values, run } = makeRecoveryHarness(
       [
         [RELAY_URL_SECRET, "https://relay.example.test"],
         ...(partialDrop ? [] : [[CLOUD_LINKED_USER_ID, "user-123"] as const]),
@@ -677,7 +599,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
   it.effect("a relink that fails partway leaves the machine unlinked, not half replaced", () => {
     let storageFails = true;
-    const { values, run } = makeReleaseHarness(
+    const { values, run } = makeRecoveryHarness(
       [
         [RELAY_URL_SECRET, "https://relay.example.test"],
         [CLOUD_LINKED_USER_ID, "user-123"],
@@ -722,7 +644,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   it.effect(
     "starts a connector with a marker for the current origin without contacting relay",
     () => {
-      const { applyConfigCalls, requests, run } = makeReleaseHarness([
+      const { applyConfigCalls, requests, run } = makeRecoveryHarness([
         tunnelSecret,
         confirmedOriginSecret,
       ]);
@@ -741,7 +663,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     { name: "stale", marker: [confirmedOriginSecret], origin: "http://127.0.0.1:4884" },
     { name: "moved-host", marker: [confirmedOriginSecret], origin: "http://[::1]:3773" },
   ])("does not start a connector with a $name origin marker", ({ marker, origin }) => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness([tunnelSecret, ...marker]);
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness([tunnelSecret, ...marker]);
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -753,7 +675,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
   // regression: an unconfirmed fallback published whatever held the confirmed origin's old port
   it.effect("has no mode that starts the stored connector without a confirmed origin", () => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness([tunnelSecret]);
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness([tunnelSecret]);
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -770,7 +692,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect("requests startup recovery for a legacy config without a recorded tunnel ID", () => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness([
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness([
       [
         CLOUD_ENDPOINT_RUNTIME_CONFIG,
         '{"providerKind":"cloudflare_tunnel","connectorToken":"token"}',
@@ -807,7 +729,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       connectorToken: "new-token",
       tunnelId: "new-tunnel",
     } as const;
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
+    const { values, applyConfigCalls, requests, run } = makeRecoveryHarness(
       [[CLOUD_ENDPOINT_RUNTIME_CONFIG, oldConfig], ...linkSecrets, [CLOUD_LINK_REVOKED, "true"]],
       {
         respond: () =>
@@ -858,7 +780,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect("ignores recovery requests for a tunnel that has already been replaced", () => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness([
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness([
       [
         CLOUD_ENDPOINT_RUNTIME_CONFIG,
         '{"providerKind":"cloudflare_tunnel","connectorToken":"current-token","tunnelId":"current-tunnel"}',
@@ -891,7 +813,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       connectorToken: "relinked-token",
       tunnelId: "relinked-tunnel",
     } as const;
-    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
+    const { values, applyConfigCalls, requests, run } = makeRecoveryHarness(
       [[CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(first)], ...linkSecrets],
       {
         onRequest: () =>
@@ -949,7 +871,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       rejection: "unauthorized",
     },
   ])("preserves a permanent $status relay recovery failure", ({ status, body, rejection }) => {
-    const { applyConfigCalls, requests, run } = makeReleaseHarness(
+    const { applyConfigCalls, requests, run } = makeRecoveryHarness(
       [[CLOUD_ENDPOINT_RUNTIME_CONFIG, "old-config"], ...linkSecrets],
       {
         respond: () => Response.json(body, { status }),
@@ -968,7 +890,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect("retries a relay link proof rejected as expired", () => {
-    const { run } = makeReleaseHarness(
+    const { run } = makeRecoveryHarness(
       [[CLOUD_ENDPOINT_RUNTIME_CONFIG, "old-config"], ...linkSecrets],
       {
         respond: () =>
