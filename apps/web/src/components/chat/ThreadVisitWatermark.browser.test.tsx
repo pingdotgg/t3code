@@ -35,13 +35,14 @@ const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(At
 const NOW = Date.parse("2026-01-04T00:00:00.000Z");
 const ENVIRONMENT = EnvironmentId.make("environment-visit-watermark");
 
-function setShell(ref: ScopedThreadRef, updatedAt: string) {
+function setShell(ref: ScopedThreadRef, updatedAt: string, snoozedUntil: string | null = null) {
   appAtomRegistry.set(shellAtom(shellKey(ref)), {
     environmentId: ref.environmentId,
     id: ref.threadId,
     updatedAt,
     lastVisitedAt: "2026-01-01T00:00:00.000Z",
     latestRun: null,
+    snoozedUntil,
   });
 }
 
@@ -96,4 +97,36 @@ it("does not mark a run that finishes in a background window as seen", async () 
   window.dispatchEvent(new Event("focus"));
 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
+});
+
+it("records the visit of the next thread at once after switching threads", async () => {
+  mocks.visitRun.mockReset();
+  mocks.visitRun.mockReturnValue(Effect.void);
+  setShell(threadA, "2026-01-02T00:00:00.000Z");
+  const wokeAt = "2026-01-03T12:00:00.000Z";
+  setShell(threadB, "2026-01-03T00:00:00.000Z", wokeAt);
+  using _timers = fakeTimers();
+  vi.setSystemTime(NOW);
+  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
+  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ThreadVisitWatermark threadRef={threadA} />
+    </AppAtomRegistryProvider>,
+  );
+  expect(visitedThreadIds()).toEqual(["a"]);
+
+  await screen.rerender(
+    <AppAtomRegistryProvider>
+      <ThreadVisitWatermark threadRef={threadB} />
+    </AppAtomRegistryProvider>,
+  );
+
+  // Thread A's throttle must not hold back B's first watermark: leaving B
+  // within the throttle window would otherwise keep it unread.
+  expect(visitedThreadIds()).toEqual(["a", "b"]);
+  expect(mocks.visitRun.mock.calls.at(-1)?.[1]).toMatchObject({
+    input: { threadId: threadB.threadId, visitedAt: wokeAt },
+  });
 });
