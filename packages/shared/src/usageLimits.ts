@@ -117,6 +117,8 @@ export function exhaustedUsageWindow(
     case "claudeAgent":
       return exhausted.find((window) => windowLimitsModel(window, model));
     case "cursor": {
+      const spend = exhausted.find((window) => window.id === "spendLimit");
+      if (spend) return spend;
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       const total =
@@ -216,6 +218,11 @@ export const CURSOR_USAGE_WINDOWS = [
     id: "apiPercentUsed",
     label: "Other Models",
     description: "Usage allowance for third-party models such as Claude, GPT, and Gemini.",
+  },
+  {
+    id: "spendLimit",
+    label: "Spend",
+    description: "Spending this billing cycle against your Cursor spend limit.",
   },
 ] as const;
 
