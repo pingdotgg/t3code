@@ -40,15 +40,86 @@ describe("Cursor usage limits", () => {
         },
       ]),
     );
+    const withSpendLimit = cursorUsageResponseToLimits(
+      {
+        billingCycleEnd: "1789876386000",
+        planUsage: { totalPercentUsed: 72.4, autoPercentUsed: 69.5, apiPercentUsed: 100 },
+        spendLimitUsage: { individualLimit: 5000, individualUsed: 100 },
+      },
+      checkedAt,
+    );
+    expect(withSpendLimit.windows).toEqual(limits.windows);
   });
 
   it("links to usage when an Enterprise response has no plan usage", () => {
     expect(cursorUsageResponseToLimits({ billingCycleEnd: "1793495876373" }, checkedAt)).toMatchObject({
       windows: [],
-      unavailable: { reason: "unsupported", message: "Cursor doesn't report usage limits for this account. Open Cursor's dashboard with the same account to see its usage." },
+      unavailable: { reason: "unsupported", message: "Cursor doesn't report a personal spend limit for this account. Open Cursor's dashboard with the same account to see its usage." },
       externalUsage: { label: "Cursor usage", url: "https://cursor.com/dashboard?tab=usage" },
     });
   });
+
+  it.effect("shows Enterprise spend against the personal spend limit", () =>
+    Effect.gen(function* () {
+      const limits = yield* readCursorUsageLimits(
+        { apiEndpoint: "" },
+        { CURSOR_AUTH_TOKEN: "token" },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            expect(
+              request.body._tag === "Uint8Array" && new TextDecoder().decode(request.body.body),
+            ).toBe('{"includePooledUsage":true}');
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  billingCycleStart: "1793491200000",
+                  billingCycleEnd: "1796083200000",
+                  displayThreshold: 50,
+                  planUsage: { totalPercentUsed: 0, autoPercentUsed: 0, apiPercentUsed: 0 },
+                  spendLimitUsage: {
+                    limitType: "team",
+                    overallLimit: 50000,
+                    overallUsed: 3211,
+                    overallRemaining: 46789,
+                    pooledLimit: "3000000",
+                    pooledUsed: 0,
+                    pooledRemaining: "3000000",
+                  },
+                  displayMessage: "You've used 6% of your included usage",
+                }),
+              ),
+            );
+          }),
+        ),
+      );
+      expect(limits).toEqual({
+        checkedAt: expect.any(String),
+        windows: [
+          {
+            id: "spendLimit",
+            kind: "monthly",
+            label: "Spend",
+            usedPercent: 6.422,
+            resetsAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
+      });
+      // Without includePooledUsage, Cursor reports start = end = now instead of the cycle.
+      expect(
+        cursorUsageResponseToLimits(
+          {
+            billingCycleStart: "1793491200000",
+            billingCycleEnd: "1793491200000",
+            spendLimitUsage: { individualLimit: "2000", individualUsed: "500" },
+          },
+          checkedAt,
+        ).windows,
+      ).toEqual([{ id: "spendLimit", kind: "monthly", label: "Spend", usedPercent: 25 }]);
+    }),
+  );
 
   it.effect("exchanges an API key to read its account limits", () =>
     Effect.gen(function* () {
