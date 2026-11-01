@@ -45,7 +45,7 @@ describe("Cursor usage limits", () => {
   it("links to usage when an Enterprise response has no plan usage", () => {
     expect(cursorUsageResponseToLimits({ billingCycleEnd: "1793495876373" }, checkedAt)).toMatchObject({
       windows: [],
-      unavailable: { reason: "unsupported", message: "Cursor doesn't report usage limits for this account. Open Cursor's dashboard with the same account to see its spend." },
+      unavailable: { reason: "unsupported", message: "Cursor doesn't report usage limits for this account. Open Cursor's dashboard with the same account to see its usage." },
       externalUsage: { label: "Cursor usage", url: "https://cursor.com/dashboard?tab=usage" },
     });
   });
