@@ -3212,6 +3212,9 @@ export default function ChatView(props: ChatViewProps) {
     const fallbackWindow = fallback
       ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
       : null;
+    const fallbackProvider = providerStatuses.find(
+      (provider) => provider.instanceId === fallbackSelection?.instanceId,
+    );
     const fallbackItems: ComposerBannerStackItem[] =
       fallback &&
       fallbackSelection &&
