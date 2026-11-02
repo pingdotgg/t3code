@@ -116,6 +116,14 @@ export function withCreationProvenance(
       return { ...rest, ...provenance };
     }
     case "runtime-request.respond":
+      return {
+        ...command,
+        ...provenance,
+        creationSource:
+          provenance.createdBy === "user" && provenance.creationSource !== "mobile"
+            ? "web"
+            : provenance.creationSource,
+      };
     case "message.dispatch":
     case "runtime-request.respond":
     case "thread.fork":
