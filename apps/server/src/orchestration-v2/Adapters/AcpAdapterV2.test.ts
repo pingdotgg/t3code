@@ -8154,6 +8154,238 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "projects changed full results in the completed-root finalization window once per result",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const path = yield* Path.Path;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const baseClock = yield* Clock.Clock;
+        const finalizationClockRead = yield* Deferred.make<void>();
+        const releaseFinalizationClockRead = yield* Deferred.make<void>();
+        let blockNextClockRead = false;
+        const blockingClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillis: Effect.suspend(() => {
+            if (!blockNextClockRead) return baseClock.currentTimeMillis;
+            blockNextClockRead = false;
+            return Deferred.succeed(finalizationClockRead, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFinalizationClockRead)),
+              Effect.andThen(baseClock.currentTimeMillis),
+            );
+          }),
+        };
+        yield* Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make("acp-test");
+          const firstChildSessionId = "mock-child-session-finalize-window-first";
+          const secondChildSessionId = "mock-child-session-finalize-window-second";
+          let firstSubagentStatus: "running" | "completed" = "running";
+          let secondSubagentStatus: "waiting" | "completed" = "waiting";
+          let secondSubagentResult: string | null = "SECOND_DONE";
+          type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+          let sessionUpdateHandler:
+            | Parameters<RuntimeService["handleSessionUpdate"]>[0]
+            | undefined;
+          const promptSettled = yield* Deferred.make<void>();
+          const adapter = yield* makeAcpAdapterV2({
+            testHooks: {
+              afterPromptSettledWithBackgroundWork: () =>
+                Deferred.succeed(promptSettled, undefined).pipe(Effect.asVoid),
+            },
+            instanceId,
+            flavor: {
+              driver: ACP_TEST_DRIVER,
+              capabilities: AcpProviderCapabilitiesV2,
+              deferFinalizeForBackgroundWork: true,
+              enablePostSettleContinuation: true,
+              extractSubagentUpdate: (toolCall) => {
+                if (toolCall.toolCallId === "tool-call-generic-1") {
+                  return {
+                    nativeTaskId: "task-finalize-window-first",
+                    prompt: "first background subagent",
+                    title: "first background subagent",
+                    model: null,
+                    status: firstSubagentStatus,
+                    childSessionId: firstChildSessionId,
+                    result: firstSubagentStatus === "completed" ? "FIRST_DONE" : null,
+                    suppressNormalTool: true,
+                  };
+                }
+                if (toolCall.toolCallId === "tool-call-generic-2") {
+                  return {
+                    nativeTaskId: "task-finalize-window-second",
+                    prompt: "second background subagent",
+                    title: "second background subagent",
+                    model: null,
+                    status: secondSubagentStatus,
+                    childSessionId: secondChildSessionId,
+                    result: secondSubagentStatus === "completed" ? secondSubagentResult : null,
+                    suppressNormalTool: true,
+                  } as AcpAdapterV2SubagentUpdate;
+                }
+                return undefined;
+              },
+              makeRuntime: makeMockRuntime({
+                childProcessSpawner,
+                mockAgentPath,
+                environment: { T3_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
+                wrapRuntime: (runtime) => ({
+                  ...runtime,
+                  handleSessionUpdate: (handler) =>
+                    Effect.sync(() => {
+                      sessionUpdateHandler = handler;
+                    }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                }),
+              }),
+            },
+            selfInvocation,
+            continuationRequests: { offer: () => Effect.void },
+          });
+          const threadId = ThreadId.make("thread-acp-subagent-finalize-window");
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          });
+          const modelSelection = { instanceId, model: "default" } as const;
+          const runtime = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(
+              "provider-session-acp-subagent-finalize-window",
+            ),
+            modelSelection,
+            runtimePolicy,
+          });
+          if (runtime.hasPendingBackgroundWork === undefined) {
+            return yield* Effect.die(
+              "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+            );
+          }
+          const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          yield* runtime.events.pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection,
+            runtimePolicy,
+          });
+          const now = yield* DateTime.now;
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now }),
+          );
+          yield* Deferred.await(promptSettled);
+          yield* TestClock.adjust("1 second");
+          assert.isDefined(sessionUpdateHandler, "session update handler must be wired");
+
+          firstSubagentStatus = "completed";
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tool-call-generic-1",
+              title: "first background subagent",
+              kind: "other",
+              status: "completed",
+              rawOutput: { content: "FIRST_DONE" },
+            },
+          }).pipe(Effect.provideService(Clock.Clock, blockingClock));
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tool-call-generic-2",
+              title: "second background subagent",
+              kind: "other",
+              status: "in_progress",
+              rawOutput: {},
+            },
+          });
+          assert.isTrue(yield* hasPendingBackgroundWork);
+
+          blockNextClockRead = true;
+          const adjustFiber = yield* TestClock.adjust("3 seconds").pipe(Effect.forkScoped);
+          yield* Deferred.await(finalizationClockRead);
+          secondSubagentStatus = "completed";
+          yield* sessionUpdateHandler!({
+            sessionId: secondChildSessionId,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tool-call-generic-2",
+              title: "second background subagent",
+              kind: "other",
+              status: "completed",
+              rawOutput: { content: "SECOND_DONE" },
+            },
+          });
+          for (const result of ["SECOND_FULL_RESULT", "SECOND_FULL_RESULT", null]) {
+            secondSubagentResult = result;
+            yield* sessionUpdateHandler!({
+              sessionId: secondChildSessionId,
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "tool-call-generic-2",
+                title: "second background subagent",
+                kind: "other",
+                status: "completed",
+                rawOutput: { content: result },
+              },
+            });
+          }
+          yield* Deferred.succeed(releaseFinalizationClockRead, undefined);
+          yield* Fiber.join(adjustFiber);
+
+          const providerTurnId = idAllocator.derive.providerTurn({
+            driver: ACP_TEST_DRIVER,
+            nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+          });
+          const observed = yield* Stream.fromQueue(events).pipe(
+            Stream.takeUntil(
+              (event) => event.type === "turn.terminal" && event.providerTurnId === providerTurnId,
+            ),
+            Stream.runCollect,
+          );
+          const terminal = observed.at(-1);
+          assert.equal(
+            terminal?.type === "turn.terminal" ? terminal.status : undefined,
+            "completed",
+          );
+          const results = observed.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.nativeItemRef?.nativeId === "task-finalize-window-second" &&
+            event.turnItem.status === "completed"
+              ? [event.turnItem.result]
+              : [],
+          );
+          assert.deepEqual(results, ["SECOND_DONE", "SECOND_FULL_RESULT"]);
+          const childUpdates = observed.flatMap((event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "task-finalize-window-second" &&
+            event.subagent.status === "completed"
+              ? [event.subagent]
+              : [],
+          );
+          assert.deepEqual(
+            childUpdates.map(({ result }) => result),
+            results,
+          );
+          assert.equal(childUpdates[1]?.completedAt, childUpdates[0]?.completedAt);
+          assert.isFalse(
+            yield* hasPendingBackgroundWork,
+            "finalize-window terminal must clear the carryover pin",
+          );
+        }).pipe(Effect.provideService(Clock.Clock, blockingClock));
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
