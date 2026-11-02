@@ -1,5 +1,5 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
@@ -13,8 +13,17 @@ import {
 
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");
-const input = (recordingFrameRate: number) =>
-  ({ profiles: [], defaultProfileId: "default", recordingFrameRate }) as unknown as ProfileReport;
+const profiles: ProfileReport["profiles"] = [];
+const input = (
+  recordingFrameRate: number,
+  projectProfileIds: ProfileReport["projectProfileIds"] = {},
+) =>
+  ({
+    profiles,
+    defaultProfileId: "default",
+    recordingFrameRate,
+    projectProfileIds,
+  }) as unknown as ProfileReport;
 
 describe("takeDueProfileReports", () => {
   it("reports each environment once per session generation and input", () => {
@@ -26,9 +35,9 @@ describe("takeDueProfileReports", () => {
     ]);
 
     expect(
-      takeDueProfileReports(reported, targets, settings).map((due) => due.environmentId),
+      takeDueProfileReports(reported, targets, () => settings).map((due) => due.environmentId),
     ).toEqual([first, second]);
-    expect(takeDueProfileReports(reported, new Map(targets), settings)).toEqual([]);
+    expect(takeDueProfileReports(reported, new Map(targets), () => settings)).toEqual([]);
 
     expect(
       takeDueProfileReports(
@@ -37,7 +46,7 @@ describe("takeDueProfileReports", () => {
           [first, 2],
           [second, 1],
         ]),
-        settings,
+        () => settings,
       ).map((due) => due.environmentId),
     ).toEqual([first]);
   });
@@ -58,23 +67,23 @@ describe("takeDueProfileReports", () => {
     };
 
     // First attempt is in-flight; duplicate tick while pending does not re-dispatch.
-    const firstRun = dispatchDueProfileReports(reported, targets, initial, send);
-    expect(dispatchDueProfileReports(reported, targets, initial, send)).toEqual([]);
+    const firstRun = dispatchDueProfileReports(reported, targets, () => initial, send);
+    expect(dispatchDueProfileReports(reported, targets, () => initial, send)).toEqual([]);
     expect(sent).toHaveLength(1);
 
     // First attempt fails -> next tick retries the same input in the same session.
     pending[0]!.resolve(AsyncResult.failure(Cause.fail(new Error("transient"))));
     await Promise.all(firstRun);
 
-    const retryRun = dispatchDueProfileReports(reported, targets, initial, send);
+    const retryRun = dispatchDueProfileReports(reported, targets, () => initial, send);
     expect(sent).toHaveLength(2);
 
     // Newer report supersedes retryRun (including reverting back to `initial`) and succeeds first.
-    const updatedRun = dispatchDueProfileReports(reported, targets, updated, send);
+    const updatedRun = dispatchDueProfileReports(reported, targets, () => updated, send);
     pending[2]!.resolve(AsyncResult.success(undefined));
     await Promise.all(updatedRun);
 
-    const revertedRun = dispatchDueProfileReports(reported, targets, initial, send);
+    const revertedRun = dispatchDueProfileReports(reported, targets, () => initial, send);
     pending[3]!.resolve(AsyncResult.success(undefined));
     await Promise.all(revertedRun);
     expect(sent).toHaveLength(4);
@@ -83,7 +92,24 @@ describe("takeDueProfileReports", () => {
     pending[1]!.resolve(AsyncResult.failure(Cause.fail(new Error("stale failure"))));
     await Promise.all(retryRun);
 
-    expect(dispatchDueProfileReports(reported, targets, initial, send)).toEqual([]);
+    expect(dispatchDueProfileReports(reported, targets, () => initial, send)).toEqual([]);
     expect(sent).toHaveLength(4);
+  });
+
+  it("reports only the environment whose project profiles changed", () => {
+    const reported: ReportedProfiles = new Map();
+    const targets = new Map([
+      [first, 1],
+      [second, 1],
+    ]);
+    const project = ProjectId.make("project-1");
+    const firstOnly = (environmentId: EnvironmentId) =>
+      input(10, environmentId === first ? { [project]: "work" } : {});
+    takeDueProfileReports(reported, targets, () => input(10, { [project]: "work" }));
+
+    expect(
+      takeDueProfileReports(reported, targets, firstOnly).map((due) => due.environmentId),
+    ).toEqual([second]);
+    expect(takeDueProfileReports(reported, targets, firstOnly)).toEqual([]);
   });
 });
