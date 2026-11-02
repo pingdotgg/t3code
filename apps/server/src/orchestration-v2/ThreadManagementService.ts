@@ -115,6 +115,7 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
+    case "runtime-request.respond":
     case "message.dispatch":
     case "runtime-request.respond":
     case "thread.fork":

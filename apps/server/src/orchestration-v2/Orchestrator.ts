@@ -13379,10 +13379,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
+      const responseProvenance =
+        command.createdBy !== undefined && command.creationSource !== undefined
+          ? { createdBy: command.createdBy, creationSource: command.creationSource }
+          : undefined;
+      const messageProvenance = responseProvenance ?? {
+        createdBy: "system" as const,
+        creationSource: "server" as const,
+      };
       const resolvedRequest = {
         ...runtimeRequest,
         status: "resolved" as const,
         resolvedAt: now,
+        ...(responseProvenance === undefined ? {} : { responseProvenance }),
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
@@ -13396,8 +13405,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {
               messageId: MessageId.make(`approval-feedback:${command.requestId}`),
               text: command.feedback,
-              createdBy: "user" as const,
-              creationSource: "server" as const,
+              ...messageProvenance,
             }
           : runtimeRequest.responseCapability.type === "live" &&
               replies.length > 0 &&
@@ -13584,8 +13592,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
-          createdBy: "user" as const,
-          creationSource: "server" as const,
+          ...messageProvenance,
           ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
