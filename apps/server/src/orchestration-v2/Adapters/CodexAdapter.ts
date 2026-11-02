@@ -51,6 +51,7 @@ import {
   type AgentFeedbackMode,
   codexMcpToolApprovalKey,
   CodexSettings,
+  MessageId,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
@@ -3199,6 +3200,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (openingNativeThreadId != null && startingMcpServers.delete(openingNativeThreadId)) {
             yield* reportStartupPhase();
           }
+          yield* voice.registerTurn(input.turnInput.message.messageId, input.nativeTurnId);
           const providerTurnId = idAllocator.derive.providerTurn({
             driver: CODEX_PROVIDER,
             nativeTurnId: input.nativeTurnId,
@@ -8744,8 +8746,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 voiceResubmit.session !== undefined &&
                 voiceResubmit.session === (yield* Ref.get(voiceSession))
               ) {
-                yield* voice.expectSpokenTurn(voiceResubmit.text);
+                const messageId = MessageId.make(`voice:${payload.threadId}:${payload.turn.id}`);
+                yield* voice.expectSpokenTurn(messageId);
                 yield* continuationRequests.offer({
+                  messageId,
                   threadId: voiceResubmit.providerThread.appThreadId ?? input.threadId,
                   providerThreadId: voiceResubmit.providerThread.id,
                   driver: CODEX_PROVIDER,
