@@ -40,6 +40,7 @@ import {
 import {
   type AgentFeedbackMode,
   CodexSettings,
+  MessageId,
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
@@ -3038,6 +3039,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           if (openingNativeThreadId != null && startingMcpServers.delete(openingNativeThreadId)) {
             yield* reportStartupPhase();
           }
+          yield* voice.registerTurn(input.turnInput.message.messageId, input.nativeTurnId);
           const providerTurnId = idAllocator.derive.providerTurn({
             driver: CODEX_PROVIDER,
             nativeTurnId: input.nativeTurnId,
@@ -8299,8 +8301,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 voiceResubmit.session !== undefined &&
                 voiceResubmit.session === (yield* Ref.get(voiceSession))
               ) {
-                yield* voice.expectSpokenTurn(voiceResubmit.text);
+                const messageId = MessageId.make(`voice:${payload.threadId}:${payload.turn.id}`);
+                yield* voice.expectSpokenTurn(messageId);
                 yield* continuationRequests.offer({
+                  messageId,
                   threadId: voiceResubmit.providerThread.appThreadId ?? input.threadId,
                   providerThreadId: voiceResubmit.providerThread.id,
                   driver: CODEX_PROVIDER,
