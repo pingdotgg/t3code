@@ -369,6 +369,11 @@ export interface ProjectionCheckpointCaptureContext {
   readonly preservedCheckpointOrdinals: ReadonlyArray<number>;
   /** Side chats share their parent's worktree and never snapshot it. */
   readonly sideChat: boolean;
+  /**
+   * The run is a `/compact` T3 Code sent on its own. It can run while another thread edits the
+   * same worktree, so it must not claim those edits.
+   */
+  readonly serverCompaction: boolean;
   /** What resolves the tracked folders the thread reaches. */
   readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath"> | undefined;
   /** Every repository scope the thread has recorded so far. */
@@ -7664,6 +7669,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               runRows[0] === undefined
                 ? undefined
                 : yield* decodeRunPayload(runRows[0].payload_json);
+            const userMessageRows =
+              run === undefined
+                ? []
+                : yield* sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${threadId} AND message_id = ${run.userMessageId}`;
+            const userMessage =
+              userMessageRows[0] === undefined
+                ? undefined
+                : yield* decodeMessagePayload(userMessageRows[0].payload_json);
             const preservedCheckpoint = sql`(status = 'ready' OR (status IN ('missing', 'error') AND run_id IS NOT NULL))`;
             const [
               nodeRows,
@@ -7717,6 +7731,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : yield* decodeProviderThreadPayload(providerRows[0].payload_json),
               preservedCheckpointOrdinals: preservedRows.map(({ ordinal }) => ordinal),
               sideChat: threadRows[0].side_chat === 1,
+              serverCompaction:
+                userMessage !== undefined && idleCompactionOf(userMessage) !== undefined,
               thread: {
                 projectId: threadRows[0].project_id,
                 worktreePath: threadRows[0].worktree_path,
