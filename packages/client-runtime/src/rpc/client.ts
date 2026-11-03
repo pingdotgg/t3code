@@ -44,6 +44,7 @@ export interface EnvironmentRpcRequestObservation {
   readonly environmentId: string;
   readonly environmentLabel: string;
   readonly method: string;
+  readonly input: unknown;
 }
 
 export class EnvironmentRpcRequestObserver extends Context.Reference<{
@@ -249,6 +250,7 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
       environmentId: supervisor.target.environmentId,
       environmentLabel: supervisor.target.label,
       method: tag,
+      input,
     });
     return yield* method(input).pipe(Effect.ensuring(completeObservation));
   },
