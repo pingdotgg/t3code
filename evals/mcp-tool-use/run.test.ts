@@ -29,6 +29,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { pipelineHandoffInstructions } from "../../apps/server/src/pipelines/pipelineTemplate.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -324,6 +325,32 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
   assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
   assert.notEqual(prompt?.text, childCase.prompt);
+});
+
+it("puts a step's handoff instructions on its first prompt, as T3 does", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const instructions = pipelineHandoffInstructions({ stepNumber: 3, stepCount: 5, stepName: "QA" });
+  const step = { number: 3, count: 5, name: "QA" };
+  const texts = (testCase: McpToolUseCase) =>
+    buildMessages(makeSample(testCase, base))
+      .flatMap((message) => message.content)
+      .flatMap((block) => (block.type === "text" ? [block.text] : []));
+  const followUp = texts({
+    ...childCase,
+    setup: {
+      role: "top",
+      pipelineStep: step,
+      priorTurns: [
+        { role: "user", text: "Check the export." },
+        { role: "assistant", text: "Checked." },
+      ],
+    },
+    prompt: "Fix it.",
+  });
+  assert.include(followUp, `Check the export.\n\n${instructions}`);
+  assert.include(followUp, "Fix it.");
+  const first = texts({ ...childCase, setup: { role: "top", pipelineStep: step } });
+  assert.include(first, `${childCase.prompt}\n\n${instructions}`);
 });
 
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
