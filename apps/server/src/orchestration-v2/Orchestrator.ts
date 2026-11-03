@@ -13468,7 +13468,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (task.result !== null) {
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        return;
       }
       const owesStop =
         task.status === "cancelled" ||
@@ -13597,6 +13598,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    return task.runId ?? undefined;
   });
 
   /** Runs a pending remote task: the queued run there that carries it started. */
@@ -20864,7 +20866,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
       case "delegated_task.remote.complete":
-        yield* dispatchRemoteDelegatedTaskComplete(command, events);
+        updateDelegatedCompletionOnlyRunId = yield* dispatchRemoteDelegatedTaskComplete(
+          command,
+          events,
+        );
         break;
       case "delegated_task.remote.start":
         yield* dispatchRemoteDelegatedTaskStart(command, events);
