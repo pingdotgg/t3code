@@ -8,6 +8,8 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadPipeline,
+  PipelineRunId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -105,7 +107,11 @@ const pullRequest = (number: number) => ({
   number,
 });
 
-const createWatchingThread = (threadId: ThreadId, number: number) =>
+const createWatchingThread = (
+  threadId: ThreadId,
+  number: number,
+  pipeline?: OrchestrationV2ThreadPipeline,
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* orchestrator.dispatch({
@@ -121,6 +127,7 @@ const createWatchingThread = (threadId: ThreadId, number: number) =>
       worktreePath: null,
       createdBy: "user",
       creationSource: "web",
+      ...(pipeline === undefined ? {} : { pipeline }),
     });
     yield* watch(threadId, number);
   });
@@ -981,6 +988,34 @@ it.effect(
         "queued:held",
         "queued:held",
       ]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "thread.stop ends an idle pipeline step's watches and accepts a thread with nothing to stop",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:stop-idle");
+      // A pipeline step may watch; the pipeline runner relies on Stop ending that watch.
+      yield* createWatchingThread(threadId, 3, {
+        runId: PipelineRunId.make("pipeline-run:stop-idle"),
+        stepId: "review",
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop-idle"),
+        threadId,
+      });
+      assert.deepEqual(yield* threadState(threadId), { runs: [], watched: [] });
+
+      const again = yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop-idle-again"),
+        threadId,
+      });
+      assert.lengthOf(again.storedEvents, 0);
     }).pipe(Effect.provide(layerTest)),
 );
 
