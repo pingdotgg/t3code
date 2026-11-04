@@ -1,4 +1,6 @@
-import { UserButton, useAuth } from "@clerk/react";
+import { UserButton } from "@clerk/react";
+import { useConnectAuth as useAuth } from "../../cloud/connectAuth";
+import { Button } from "../ui/button";
 import { T, useMessages } from "gt-react";
 import { LogInIcon, RotateCwIcon } from "lucide-react";
 
@@ -21,10 +23,21 @@ export function T3ConnectSidebarAvatar() {
 }
 
 function ConfiguredT3ConnectSidebarAvatar() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn, mode, identity, openAccount } = useAuth();
   const m = useMessages();
 
   if (!isLoaded || !isSignedIn) return null;
+  if (mode === "native")
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => openAccount()}
+        title={identity ?? "T3 Connect account"}
+      >
+        Account
+      </Button>
+    );
 
   return (
     <UserButton
@@ -51,9 +64,9 @@ function ConfiguredT3ConnectSidebarAvatar() {
 }
 
 function ConfiguredT3ConnectSidebarSignIn() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn, canSignIn } = useAuth();
+  const { authPrompt, openAuthPrompt } = useT3ConnectAuthPrompt();
   const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
 
   if (loadFailed) {
     return (
@@ -72,15 +85,22 @@ function ConfiguredT3ConnectSidebarSignIn() {
   if (!isLoaded || isSignedIn) return null;
 
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <SidebarMenuButton onClick={openAuthPrompt}>
-          <LogInIcon />
-          <span>
-            <T>Sign in to T3 Connect</T>
-          </span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    </SidebarMenu>
+    <>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            onClick={openAuthPrompt}
+            disabled={!canSignIn}
+            title={
+              !canSignIn ? "This connection needs Manage relay permission to sign in." : undefined
+            }
+          >
+            <LogInIcon />
+            <span><T>Sign in to T3 Connect</T></span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+      {authPrompt}
+    </>
   );
 }

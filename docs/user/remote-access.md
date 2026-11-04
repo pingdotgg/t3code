@@ -145,3 +145,5 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 ## Troubleshooting
 
 See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+
+In a locally hosted browser, use **Sign in to T3 Connect** in the Settings sidebar to connect your account and add another computer from **Settings → Connections**. This signs in the browser; remote access to the local host is configured separately.

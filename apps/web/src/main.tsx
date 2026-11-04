@@ -1,4 +1,5 @@
 import "./i18n/initializeI18n";
+import { isHostedStaticApp } from "./hostedPairing";
 import React from "react";
 import ReactDOM from "react-dom/client";
 
@@ -27,7 +28,9 @@ const app = <AppRoot router={router} />;
 const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
   ? isElectron
     ? import("./components/clerk/ElectronManagedAuthShell")
-    : import("./components/clerk/BrowserManagedAuthShell")
+    : isHostedStaticApp() || clerkPublishableKey?.startsWith("pk_test_")
+      ? import("./components/clerk/BrowserManagedAuthShell")
+      : import("./components/clerk/LocalManagedAuthShell")
   : null;
 
 const initialRouteLoad = router.load();
