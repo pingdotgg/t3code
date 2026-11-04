@@ -81,6 +81,16 @@ Turn on **Settings → Source control & issues → Review guides** to add a **Gu
 - On web, select lines in any stop to add review comments or ask an agent about that stop.
 - Agents can also generate guides for multiple PRs when asked. Choose **Rewrite guide** from the PR's **⋯** menu after new pushes.
 
+Use **Split into logical commits** to arrange uncommitted changes or existing branch commits by
+responsibility and dependency. It uses the model and writing style from **Settings → Source Control**,
+including project overrides, and runs independently as a quick action without chat history.
+Existing branch history requires a clean feature branch; leave the base branch blank to use the
+repository default. The workflow reads `.t3code/commit-message.md` and is instructed to build in a
+separate worktree, check intermediate states, preserve the final contents, and keep a backup ref.
+The dialog stays open while it runs and shows the result when it finishes. Use **Cancel** to stop
+the action. Nothing is pushed.
+
+
 ### Pull request sharing across environments
 
 Disabled by default. In **Settings → Environments → Pull request sharing** (**Pull request routing** on mobile), opt in trusted environments to **Read PRs** or **Read and act** so review reads/actions can route through another connected environment signed into the same account on the same host (credentials never leave their machines). Enable on both source and target environments; only grant **Read and act** to environments you control.

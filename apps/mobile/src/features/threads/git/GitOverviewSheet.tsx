@@ -436,6 +436,22 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
+      <ListSection>
+        <ListRow
+          icon="arrow.branch"
+          label={gt`Split into logical commits`}
+          sublabel="Build a dependency-ordered history using your Source Control settings"
+          disabled={!canWriteSourceControl || !canChangeThreadBranch || busy || !isRepo}
+          onPress={() =>
+            navigation.navigate("GitCommit", {
+              environmentId: String(environmentId),
+              threadId: String(threadId),
+              workflow: true,
+              ...(repository === undefined ? {} : { repository }),
+            })
+          }
+        />
+      </ListSection>
       {repository === undefined && linkedPrLines.length > 0 ? (
         <ListSection
           title={gt`${select(

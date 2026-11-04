@@ -1,3 +1,8 @@
+import { CommandId, type GitStartCommitWorkflowInput } from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { gitEnvironment } from "../../../state/git";
+import { useAtomCommand } from "../../../state/use-atom-command";
+import { uuidv4 } from "../../../lib/uuid";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { FitSheet } from "../../../components/ui/FitSheet";
@@ -5,7 +10,7 @@ import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, Var } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -35,6 +40,7 @@ type GitCommitSheetProps = StaticScreenProps<
   {
     readonly environmentId: string;
     readonly threadId: string;
+    readonly workflow?: boolean;
   } & GitRepositoryRouteParams
 >;
 
@@ -52,6 +58,7 @@ const retainedCommitDraftAtom = Atom.make<
 >(new Map()).pipe(Atom.keepAlive);
 
 export function GitCommitSheet(props: GitCommitSheetProps) {
+  const isWorkflow = props.route.params.workflow === true;
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
   const navigation = useNavigation();
@@ -155,11 +162,119 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const groupedRows = useMemo(() => flattenCommitFileTree(tree, collapsed), [tree, collapsed]);
 
 
+  const [workflowScope, setWorkflowScope] = useState<"working_tree" | "branch">("working_tree");
+  const [baseRef, setBaseRef] = useState("");
+  const [startingWorkflow, setStartingWorkflow] = useState(false);
+  const [workflowError, setWorkflowError] = useState<string | null>(null);
+  const [workflowResult, setWorkflowResult] = useState<string | null>(null);
+  const [cancellingWorkflow, setCancellingWorkflow] = useState(false);
+  const workflowRequest = useRef<{ key: string; input: GitStartCommitWorkflowInput } | null>(null);
+  const startWorkflow = useAtomCommand(gitEnvironment.startCommitWorkflow, {
+    reportFailure: false,
+  });
+  const cancelWorkflow = useAtomCommand(gitEnvironment.cancelCommitWorkflow, {
+    reportFailure: false,
+  });
+  const inFlight = useRef<Parameters<typeof startWorkflow>[0] | null>(null);
+  useEffect(
+    () => () => {
+      const active = inFlight.current;
+      if (active)
+        void cancelWorkflow({
+          environmentId: active.environmentId,
+          input: {
+            commandId: active.input.commandId,
+            cwd: active.input.cwd,
+          },
+        });
+    },
+    [cancelWorkflow],
+  );
+  const canStartWorkflow = useAtomValue(
+    gitEnvironment.startCommitWorkflow.permissionAtom(selectedThread?.environmentId ?? null),
+  );
+
   const selectedFiles = allFiles.filter((file) => !excludedFiles.has(file.path));
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
   const selectedInsertions = selectedFiles.reduce((sum, file) => sum + file.insertions, 0);
   const selectedDeletions = selectedFiles.reduce((sum, file) => sum + file.deletions, 0);
+
+  const workflowUnavailable =
+    selectedThread?.id !== props.route.params.threadId ||
+    selectedThread?.environmentId !== props.route.params.environmentId ||
+    !commitStatus?.refName ||
+    (workflowScope === "working_tree"
+      ? noneSelected
+      : isDefaultRef || commitStatus?.hasWorkingTreeChanges !== false);
+  const runWorkflow = async () => {
+    if (
+      !selectedThread ||
+      !selectedThreadCwd ||
+      !canStartWorkflow ||
+      startingWorkflow ||
+      workflowUnavailable ||
+      !commitStatus?.refName
+    )
+      return;
+    const payload = {
+      threadId: selectedThread.id,
+      cwd: selectedThreadCwd,
+      expectedBranch: commitStatus.refName,
+      scope:
+        workflowScope === "branch"
+          ? { type: "branch" as const, ...(baseRef.trim() ? { baseRef: baseRef.trim() } : {}) }
+          : {
+              type: "working_tree" as const,
+              ...(!allSelected ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
+            },
+      ...(dialogCommitMessage.trim() ? { instructions: dialogCommitMessage.trim() } : {}),
+    };
+    const key = JSON.stringify(payload);
+    if (workflowRequest.current?.key !== key)
+      workflowRequest.current = {
+        key,
+        input: {
+          ...payload,
+          commandId: CommandId.make(uuidv4()),
+        },
+      };
+    setStartingWorkflow(true);
+    setWorkflowError(null);
+    const target = {
+      environmentId: selectedThread.environmentId,
+      input: workflowRequest.current.input,
+    };
+    inFlight.current = target;
+    const result = await startWorkflow(target);
+    inFlight.current = null;
+    setStartingWorkflow(false);
+    if (result._tag === "Failure") {
+      const cause = squashAtomCommandFailure(result);
+      setWorkflowError(cause instanceof Error ? cause.message : "Could not split commits.");
+      return;
+    }
+    setWorkflowResult(result.value.summary);
+  };
+
+  const cancelPendingWorkflow = async () => {
+    if (!selectedThread || !workflowRequest.current || cancellingWorkflow) return;
+    setCancellingWorkflow(true);
+    const result = await cancelWorkflow({
+      environmentId: selectedThread.environmentId,
+      input: {
+        commandId: workflowRequest.current.input.commandId,
+        cwd: workflowRequest.current.input.cwd,
+      },
+    });
+    setCancellingWorkflow(false);
+    if (result._tag === "Failure") {
+      const cause = squashAtomCommandFailure(result);
+      setWorkflowError(
+        cause instanceof Error ? cause.message : "Could not cancel commit splitting.",
+      );
+    } else workflowRequest.current = null;
+  };
 
   const runCommitAction = async (featureBranch: boolean) => {
     if (
@@ -213,7 +328,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     <FitSheet
       header={
         <SheetHeader
-          title={gt`Commit changes`}
+          title={isWorkflow ? gt`Split into logical commits` : gt`Commit changes`}
           subtitle={[
             repository?.name,
             commitStatus !== null ? (commitStatus.refName ?? gt`(detached HEAD)`) : null,
@@ -229,6 +344,50 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       automaticallyAdjustKeyboardInsets
       contentContainerClassName="px-5 pt-4 gap-5"
     >
+          {isWorkflow && (
+            <View className="gap-3 bg-card p-4 android:rounded-[20px] ios:rounded-[22px]">
+              <Text className="text-foreground-secondary text-sm">
+                Build and check a dependency-ordered commit sequence using your Source Control
+                settings, independently without chat history. Final contents and a backup of the
+                original history are preserved. Nothing is pushed.
+              </Text>
+              {(["working_tree", "branch"] as const).map((scope) => (
+                <Pressable
+                  key={scope}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: workflowScope === scope }}
+                  disabled={startingWorkflow}
+                  onPress={() => setWorkflowScope(scope)}
+                  className="min-h-12 flex-row items-center gap-2"
+                >
+                  <Text className="text-foreground text-sm">
+                    {workflowScope === scope ? "●" : "○"}{" "}
+                    {scope === "working_tree" ? "Uncommitted changes" : "Existing branch commits"}
+                  </Text>
+                </Pressable>
+              ))}
+              {workflowScope === "branch" && (
+                <>
+                  <TextInput
+                    accessibilityLabel="Base branch"
+                    value={baseRef}
+                    onChangeText={setBaseRef}
+                    maxLength={256}
+                    placeholder="Repository default branch"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    className="min-h-12 rounded-xl bg-subtle px-4"
+                    editable={!startingWorkflow}
+                  />
+                  {workflowUnavailable && (
+                    <Text className="text-warning-foreground text-sm">
+                      Use a feature branch with a clean working tree to rebuild existing commits.
+                    </Text>
+                  )}
+                </>
+              )}
+            </View>
+          )}
       {isDefaultRef ? (
         <Text className="text-sm text-warning-foreground">
           <T>You’re on the default branch. You can create a new branch when committing.</T>
@@ -236,22 +395,22 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       ) : null}
       <View className="gap-2">
         <Text className="text-sm font-t3-medium text-foreground">
-          <T>Commit message</T>
+          {isWorkflow ? <T>Additional instructions (optional)</T> : <T>Commit message</T>}
         </Text>
         <TextInput
           multiline
-          accessibilityLabel={gt`Commit message`}
+          accessibilityLabel={isWorkflow ? gt`Additional instructions` : gt`Commit message`}
           value={dialogCommitMessage}
           onChangeText={setDialogCommitMessage}
-          placeholder={gt`Describe your changes…`}
+          placeholder={isWorkflow ? gt`Describe the desired commit sequence…` : gt`Describe your changes…`}
           textAlignVertical="top"
           className="min-h-24 rounded-xl bg-subtle px-4 py-3 text-base"
         />
         <Text className="text-xs text-foreground-muted">
-          <T>Leave empty to generate a message automatically.</T>
+          {isWorkflow ? <T>Leave empty to use Source Control settings.</T> : <T>Leave empty to generate a message automatically.</T>}
         </Text>
       </View>
-      <View>
+      <View style={isWorkflow && workflowScope === "branch" ? { display: "none" } : undefined}>
         <View className="flex-row items-center justify-between gap-2 pb-2">
           <View className="flex-1 gap-1">
             <Text className="text-base font-t3-bold text-foreground">
@@ -483,6 +642,32 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           })
         )}
       </View>
+          {isWorkflow ? (
+            <View className="gap-2">
+              {workflowError && <Text className="text-destructive">{workflowError}</Text>}
+              {workflowResult && <Text>{workflowResult}</Text>}
+              {startingWorkflow && (
+                <Button
+                  label="Cancel splitting"
+                  disabled={cancellingWorkflow}
+                  onPress={() => void cancelPendingWorkflow()}
+                />
+              )}
+              <Button
+                label={
+                  workflowResult
+                    ? "Done"
+                    : startingWorkflow
+                      ? "Splitting…"
+                      : "Split into logical commits"
+                }
+                tone="primary"
+                fullWidth
+                disabled={!canStartWorkflow || workflowUnavailable || startingWorkflow}
+                onPress={() => (workflowResult ? navigation.goBack() : void runWorkflow())}
+              />
+            </View>
+          ) : (
       <View className="gap-2">
         <Button
           label={gt`Commit changes`}
@@ -500,7 +685,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           disabled={!canWriteSourceControl || !canCreateFeatureBranch || noneSelected || busy}
           onPress={() => void runCommitAction(true)}
         />
-      </View>
+      </View>          )}
+
     </FitSheet>
   );
 }
