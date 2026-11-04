@@ -14,6 +14,9 @@ import { useSyncExternalStore } from "react";
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 import { vcsActionManager } from "./vcs";
+import { gitEnvironment } from "./git";
+import { useAtomCommand } from "./use-atom-command";
+import { CommandId } from "@t3tools/contracts";
 
 export function useVcsActionState(target: VcsActionTarget): VcsActionState {
   return useAtomValue(vcsActionManager.stateAtom(target));
@@ -97,6 +100,7 @@ export interface GitActionProgress {
   readonly label: string | null;
   readonly description: string | null;
   readonly prUrl?: string;
+  readonly onCancel?: () => void;
 }
 
 const subscribeNever = () => () => {};
@@ -137,11 +141,13 @@ export function useGitActionProgress(
     cwd: repositoryCwd,
   });
   const actionState = repositoryState.isRunning ? repositoryState : threadFolderState;
+  const actionTarget = repositoryState.isRunning ? { environmentId: threadRef?.environmentId ?? null, cwd: repositoryCwd } : target;
   const resultKey = threadRef === null ? null : gitActionResultKey(threadRef);
   const result = useAtomValue(gitActionResultsAtom, (results) =>
     resultKey === null ? undefined : results.get(resultKey)?.notification,
   );
   const resolve = useMessages();
+  const cancelSplit = useAtomCommand(gitEnvironment.cancelCommitWorkflow, { reportFailure: true });
 
   // Only a running action shows elapsed time, so only it subscribes to the second tick.
   const nowMs = useSyncExternalStore(
@@ -161,6 +167,20 @@ export function useGitActionProgress(
       phase: "running",
       label: vcsActionLabelText(actionState, resolve),
       description,
+      ...(actionState.operation === "split_commits" &&
+      actionState.actionId &&
+      actionTarget.environmentId &&
+      actionTarget.cwd
+        ? {
+            onCancel: () => {
+              if (!actionState.actionId || !actionTarget.environmentId || !actionTarget.cwd) return;
+              void cancelSplit({
+                environmentId: actionTarget.environmentId,
+                input: { commandId: CommandId.make(actionState.actionId), cwd: actionTarget.cwd },
+              });
+            },
+          }
+        : {}),
     };
   }
 

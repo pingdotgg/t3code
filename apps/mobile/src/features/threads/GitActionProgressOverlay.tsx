@@ -50,6 +50,7 @@ export function GitActionProgressOverlay(props: {
         }
         busy={progress.phase === "running"}
         action={
+          progress.onCancel ? { label: gt`Cancel`, onPress: progress.onCancel } :
           progress.prUrl
             ? {
                 label: gt({ context: "verb, opens the pull request" })`View`,
