@@ -32,6 +32,7 @@ export * from "./settings.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";
 export * from "./git.ts";
+export * from "./gitCommitWorkflow.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";
 export * from "./projectClone.ts";
