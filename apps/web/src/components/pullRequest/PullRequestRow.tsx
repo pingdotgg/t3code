@@ -115,7 +115,7 @@ function PullRequestRowImpl({
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         selected
-          ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+          ? "bg-accent text-accent-foreground [--contrast-muted-foreground:var(--contrast-accent-foreground)] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "hover:bg-accent/60",
       )}
     >
