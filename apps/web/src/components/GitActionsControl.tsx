@@ -9,6 +9,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  CommandId,
   SourceControlProviderKind,
   type ProjectId,
   type ScopedThreadRef,
@@ -240,7 +241,12 @@ function requestVcsStatusRefresh(
   }
   void refresh({ environmentId, input: { cwd, omitResult: true } });
 }
-const RUNNING_SOURCE_CONTROL_ACTIONS = ["runStackedAction", "pull", "publishRepository"] as const;
+const RUNNING_SOURCE_CONTROL_ACTIONS = [
+  "runStackedAction",
+  "pull",
+  "publishRepository",
+  "splitCommits",
+] as const;
 
 const PUBLISH_PROVIDER_OPTIONS = sourceControlClients.definitions.map((definition) => ({
   value: definition.kind,
@@ -1034,7 +1040,10 @@ function CheckoutGitActionsControl({
   const messages = useMessages();
   const progressLabelId = useId();
   const gitCwd = target?.cwd ?? null;
-  const panelAnchorRef = useRef<HTMLDivElement | null>(null);
+  const cancelCommitWorkflow = useAtomCommand(
+    gitEnvironment.cancelCommitWorkflow,
+    "cancel commit splitting",
+  );
   const activeEnvironmentId = activeThreadRef?.environmentId ?? null;
   const canWriteSourceControl = useEnvironmentScope(
     activeEnvironmentId,
@@ -1922,6 +1931,27 @@ function CheckoutGitActionsControl({
         </div>
       )}
 
+      {vcsActionState.isRunning &&
+        vcsActionState.operation === "split_commits" &&
+        vcsActionState.actionId &&
+        activeEnvironmentId &&
+        gitCwd && (
+          <ThreadDetailsControl
+            variant="ghost"
+            size="sm"
+            part="row"
+            disabled={!canWriteSourceControl}
+            onClick={() => {
+              if (!vcsActionState.actionId) return;
+              void cancelCommitWorkflow({
+                environmentId: activeEnvironmentId,
+                input: { cwd: gitCwd, commandId: CommandId.make(vcsActionState.actionId) },
+              });
+            }}
+          >
+            Cancel split
+          </ThreadDetailsControl>
+        )}
       {showChanges && isRepo && !quietEmptyDraft ? (
         <Tooltip>
           <TooltipTrigger
