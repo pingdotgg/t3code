@@ -5,10 +5,10 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 ## Roll out a policy
 
 1. Author a JSON policy (see [Write a policy](#write-a-policy)). Do **not** include secrets—all local users can read the policy.
-2. Validate it: `t3 policy check policy.json`.
+2. Validate it: `t2 policy check policy.json`.
 3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
 4. Restart T2 Code on the machine (policies load at startup only).
-5. Verify with `t3 policy show`.
+5. Verify with `t2 policy show`.
 
 ## Write a policy
 
