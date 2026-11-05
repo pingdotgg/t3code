@@ -67,3 +67,25 @@ export function limitRecoveryCommand(
     creationSource: "server",
   };
 }
+
+/** Whether the recovery sweep will resume this thread's usage-limited run without anyone acting. */
+export function limitResumeExpected(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  autoResume: boolean,
+  nowMs: number,
+): boolean {
+  // Without snooze, the sweep only arms a recovery that auto-resumes, or sends the resume itself.
+  if (limitRecoveryCommand(thread, autoResume, nowMs) !== null) return true;
+  // Armed and waiting for its reset or its snooze to end; the sweep returns null until then.
+  const recovery = thread.limitRecovery;
+  return (
+    thread.status === "failed" &&
+    thread.lastErrorClass === "usage_limit" &&
+    thread.archivedAt === null &&
+    thread.settledOverride !== "settled" &&
+    thread.pendingRuntimeRequest === null &&
+    recovery?.autoResume === true &&
+    recovery.runId === thread.latestRunId &&
+    recovery.resetAt === thread.usageLimitResetAt
+  );
+}
