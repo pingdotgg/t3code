@@ -24,6 +24,19 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 - **Send and go to next** (web/desktop): Press the same shortcut in an existing idle thread to send and open the next thread in the list. After the last thread, it opens a new thread. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`.
 - **Same prompt, multiple models** (web/desktop, Git projects): `Shift`-click models in a new thread's model picker to select several. Sending starts a separate thread and worktree for each model.
 
+## Change an existing thread's workspace
+
+On web and desktop, open thread details and use **Change workspace** to choose a
+project or an existing worktree in the same environment. On mobile, use **Change
+workspace** in the Git menu; load the worktrees, then reopen the menu to choose one.
+Add a newly created folder as a project before selecting it. Use the branch picker
+or Git inspector to change branches in the selected checkout.
+
+Stop the current turn and cancel queued turns before switching. The conversation
+stays in the same thread, and the next turn runs in the selected workspace.
+Changing projects starts from that project's checkout. Files stay where they are.
+
+
 ## Move a thread on the same machine
 
 Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them.
