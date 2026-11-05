@@ -5180,6 +5180,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
       });
     }
+    const projectChanged =
+      command.type === "thread.metadata.update" &&
+      command.projectId !== undefined &&
+      command.projectId !== thread.projectId;
+    const metadataWorkspaceChanged =
+      command.type === "thread.metadata.update" &&
+      (projectChanged ||
+        (command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath));
+    if (metadataWorkspaceChanged) {
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"])
+        .pipe(mapDispatchError(command));
+      if (
+        (projectChanged ||
+          (command.type === "thread.metadata.update" && command.expectedIdle === true)) &&
+        records.runs.some((run) => isBlockingRun(run) || run.status === "queued")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Stop the current turn and cancel queued turns before changing workspace.",
+        });
+      }
+      if (isProviderNativeSubagentThread(thread)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A provider-managed subagent cannot change workspace.",
+        });
+      }
+    }
+    if (projectChanged && command.type === "thread.metadata.update") {
+      const project = yield* projects.get(command.projectId!).pipe(mapDispatchError(command));
+      if (Option.isNone(project)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The destination project does not exist.",
+        });
+      }
+    }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
       const records = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs"])
@@ -5472,8 +5513,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
     } else if (command.type === "thread.metadata.update") {
-      workspaceChanged =
-        command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+      workspaceChanged = metadataWorkspaceChanged;
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
@@ -5951,6 +5991,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(projectChanged
+              ? {
+                  projectId: command.projectId!,
+                  branch: null,
+                  worktreePath: null,
+                  branchPullRequest: null,
+                }
+              : {}),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
