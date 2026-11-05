@@ -1,3 +1,4 @@
+import { ThreadWorkspaceControl } from "./ThreadWorkspaceControl";
 import type {
   EditorId,
   EnvironmentId,
@@ -235,11 +236,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             />
           ) : null,
           workspace: show.workspace ? (
-            <BranchToolbar
-              {...runContextProps}
-              panelSection="workspace"
-              machineRowHidden={!show.environment}
-            />
+            <>
+              {!props.draftId ? <ThreadWorkspaceControl environmentId={props.environmentId} threadId={props.threadId} /> : null}
+              <BranchToolbar {...runContextProps} panelSection="workspace" machineRowHidden={!show.environment} />
+            </>
           ) : null,
           openIn: show.openIn ? (
             <OpenInPicker
