@@ -22,6 +22,7 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
+import * as AgentWidgetRefresh from "./AgentWidgetRefresh.ts";
 
 export type AgentActivityPublishError =
   | FcmDeliveries.FcmDeliveryError
@@ -58,6 +59,7 @@ export class AgentActivityPublisher extends Context.Service<
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
+      readonly replay?: boolean;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
@@ -75,14 +77,25 @@ const make = Effect.gen(function* () {
   const liveActivities = yield* LiveActivities.LiveActivities;
   const apnsDeliveries = yield* ApnsDeliveries.ApnsDeliveries;
   const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
+  const widgets = yield* AgentWidgetRefresh.AgentWidgetRefresh;
 
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
     readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
     readonly state: RelayAgentActivityState | null;
     readonly nowMs: number;
+    readonly replay?: boolean;
+    readonly refreshWidget: boolean;
   }) {
     const { targets } = input;
+    const widgetDeliveries = input.refreshWidget
+      ? yield* widgets.notify({ userId: input.deliveryUser.userId }).pipe(
+          Effect.tapError((cause) => Effect.logWarning("Widget refresh enqueue failed", { cause })),
+          Effect.orElseSucceed(() => []),
+        )
+      : [];
+    if (!input.deliveryUser.notificationsEnabled && !input.deliveryUser.liveActivitiesEnabled)
+      return widgetDeliveries;
     // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
     // so skip the per-user activity query otherwise.
     const liveActivityAggregate =
@@ -94,21 +107,31 @@ const make = Effect.gen(function* () {
             nowMs: input.nowMs,
           })
         : null;
-    return yield* Effect.forEach(
+    const deliveriesByTarget = yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return yield* fcmDeliveries.enqueue({ target, state: input.state });
+          return [
+            yield* fcmDeliveries.enqueue({
+              target,
+              state: input.state,
+              replay: input.replay ?? false,
+            }),
+          ];
         }
-        return yield* apnsDeliveries.sendForTarget({
-          target,
-          aggregate: liveActivityAggregate,
-          state: input.deliveryUser.notificationsEnabled ? input.state : null,
-          nowMs: input.nowMs,
-        });
+        return [
+          yield* apnsDeliveries.sendForTarget({
+            target,
+            aggregate: liveActivityAggregate,
+            state: input.deliveryUser.notificationsEnabled ? input.state : null,
+            nowMs: input.nowMs,
+            replay: input.replay ?? false,
+          }),
+        ];
       }),
       { concurrency: 4 },
     );
+    return [...deliveriesByTarget.flat(), ...widgetDeliveries];
   });
 
   return AgentActivityPublisher.of({
@@ -205,9 +228,10 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
+      let changed = true;
       if (input.state) {
-        // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-        yield* rows.upsert({
+        // Inbox rows are removed by settlement or archival, not by elapsed time.
+        changed = yield* rows.upsert({
           environmentPublicKey: input.environmentPublicKey,
           state: input.state,
         });
@@ -222,6 +246,7 @@ const make = Effect.gen(function* () {
       const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
         environmentId: input.environmentId,
         environmentPublicKey: input.environmentPublicKey,
+        includeDisabled: true,
       });
       const now = yield* DateTime.now;
       const deliveriesByUser = yield* Effect.forEach(
@@ -231,7 +256,9 @@ const make = Effect.gen(function* () {
             deliveryUser,
             targets,
             state: input.state,
+            replay: input.replay ?? false,
             nowMs: now.epochMilliseconds,
+            refreshWidget: !input.replay || changed,
           }),
         { concurrency: 4 },
       );

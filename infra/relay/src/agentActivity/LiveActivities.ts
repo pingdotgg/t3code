@@ -160,6 +160,7 @@ export class LiveActivities extends Context.Service<
     readonly listDeliveryTargetsForEnvironment: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
+      readonly includeDisabled?: boolean;
     }) => Effect.Effect<
       ReadonlyArray<DeliveryTargetsForUser>,
       LiveActivityEnvironmentTargetListPersistenceError

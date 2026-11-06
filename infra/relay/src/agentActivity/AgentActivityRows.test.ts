@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -49,6 +50,31 @@ describe("AgentActivityRows", () => {
         "recent-completed",
         "waiting",
       ]);
+    }),
+  );
+  it.effect("reports only inserts and changed payloads as changed", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makePgliteRelayDb;
+      const rows = yield* Effect.service(AgentActivityRows.AgentActivityRows).pipe(
+        Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layer))),
+      );
+      const state: RelayAgentActivityState = {
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make("thread"),
+        projectTitle: "Project",
+        threadTitle: "Thread",
+        modelTitle: "Model",
+        phase: "running",
+        headline: "Working",
+        updatedAt: "1970-01-01T00:00:00.000Z",
+        deepLink: "/threads/env/thread",
+      };
+      const input = { environmentPublicKey: "key", state };
+      expect(yield* rows.upsert(input)).toBe(true);
+      expect(yield* rows.upsert(input)).toBe(false);
+      const completed = { ...state, phase: "completed", headline: "Done" } as const;
+      expect(yield* rows.upsert({ ...input, state: completed })).toBe(true);
+      expect(yield* rows.upsert({ ...input, state: { ...state, headline: "Done", phase: "completed" } })).toBe(false);
     }),
   );
 });

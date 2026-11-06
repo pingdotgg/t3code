@@ -133,7 +133,7 @@ function harness() {
       clearExpiredAggregates: Effect.void,
     }),
     Layer.succeed(AgentActivityRows.AgentActivityRows, {
-      upsert: () => Effect.void,
+      upsert: () => Effect.succeed(true),
       remove: () => Effect.void,
       prune: Effect.void,
       listForUser: () =>
