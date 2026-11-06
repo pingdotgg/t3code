@@ -41,7 +41,6 @@ import {
   FileDiffIcon,
   GitBranchPlusIcon,
   GitCommitIcon,
-  InfoIcon,
   LockIcon,
   GlobeIcon,
   TriangleAlertIcon,
@@ -62,7 +61,6 @@ import {
   type GitActionProgressPresentation,
   type GitActionIconName,
   type GitActionMenuItem,
-  type GitQuickAction,
   type DefaultBranchConfirmableAction,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
@@ -92,7 +90,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Textarea } from "~/components/ui/textarea";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -132,11 +129,8 @@ import { randomUUID } from "~/lib/utils";
 import { joinDiffFilePath } from "~/diffFileActions";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
-  THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
-  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
-  THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./chat/threadDetailsPanelStyles";
 import { getSourceControlPresentation, sourceControlIcon } from "~/sourceControlPresentation";
 import {
@@ -2268,12 +2262,14 @@ function CheckoutGitActionsControl({
           onClose={() => setRegenerateSelection(null)}
         />
       ) : null}
+      {isRewriteCommitMessagesDialogOpen ? (
       <RewriteCommitMessagesDialog
         open={isRewriteCommitMessagesDialogOpen}
         environmentId={activeEnvironmentId}
         cwd={gitCwd}
         onOpenChange={setIsRewriteCommitMessagesDialogOpen}
       />
+      ) : null}
       {isCommitWorkflowDialogOpen && activeThreadRef && owner?.threadId && gitCwd && (
         <CommitWorkflowDialog
           key={JSON.stringify([activeEnvironmentId, gitCwd, owner?.threadId])}
@@ -2318,7 +2314,7 @@ function CheckoutGitActionsControl({
               branch.
             </DialogDescription>
           </DialogHeader>
-          <DialogPanel className="space-y-3">
+          <DialogPanel>
             <div className="rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1">
                 <span className="text-muted-foreground">Branch</span>
