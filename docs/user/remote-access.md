@@ -76,6 +76,12 @@ restart the server. For the background service, set it in
 missing, or non-executable path fails without downloading the default browser. Maintain the
 configured browser's Playwright compatibility, libraries, and security updates.
 
+Follow your Chromium package's sandbox setup instructions. On Linux hosts that restrict user
+namespaces, the browser needs a usable sandbox helper or an AppArmor profile that permits user
+namespaces for its executable path. [Chromium's sandbox guide](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)
+explains those requirements. `t3 browser setup` and the startup profile check only cover T3 Code's
+managed browser path.
+
 ## Link another environment
 
 Link two T3 Code machines (beta) so agents on one can launch, message, delegate to, and manage threads on the other.
