@@ -296,6 +296,12 @@ export class GitManager extends Context.Service<
     readonly preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
     ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
+    readonly createFeatureBranch: (input: {
+      readonly cwd: string;
+      readonly expectedBranch: string | null;
+      readonly filePaths?: readonly string[];
+      readonly settings: SourceControlTextGenerationSettings;
+    }) => Effect.Effect<string, GitManagerServiceError>;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitRunStackedActionOptions,
@@ -5415,6 +5421,29 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const createFeatureBranch: GitManager["Service"]["createFeatureBranch"] = Effect.fn(
+    "GitManager.createFeatureBranch",
+  )(function* (input) {
+    const status = yield* gitCore.statusDetailsLocal(input.cwd);
+    if (status.branch !== input.expectedBranch) {
+      return yield* new GitManagerError({
+        operation: "createFeatureBranch",
+        cwd: input.cwd,
+        detail: "The branch changed. Reopen the commit dialog and try again.",
+      });
+    }
+    const result = yield* runFeatureBranchStep(
+      input.settings,
+      input.cwd,
+      input.expectedBranch,
+      () => Effect.void,
+      Effect.void,
+      undefined,
+      input.filePaths,
+    );
+    return result.branchStep.name;
+  });
+
   const readCommitObject = Effect.fn("readCommitObject")(function* (cwd: string, sha: string) {
     const result = yield* gitCore.execute({
       operation: "GitManager.readCommitObject",
@@ -6272,6 +6301,7 @@ export const make = Effect.gen(function* () {
   return GitManager.of({
     createWorktree,
     updateWorktreeSubmodules,
+    createFeatureBranch,
     localStatus,
     remoteStatus,
     status,

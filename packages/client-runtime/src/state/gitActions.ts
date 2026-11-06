@@ -18,6 +18,7 @@ export interface GitActionMenuItem {
   icon: GitActionIconName;
   kind: "open_dialog" | "open_pr";
   dialogAction?: GitDialogAction;
+  action?: GitStackedAction;
 }
 
 export interface GitQuickAction {
@@ -69,14 +70,15 @@ export function buildMenuItems(
   const canPush =
     !isBusy &&
     hasBranch &&
-    !hasChanges &&
-    gitStatus.aheadCount > 0 &&
-    (isBehind ? gitStatus.hasUpstream : gitStatus.hasUpstream || canPushWithoutUpstream);
+    (gitStatus.aheadCount > 0 || hasChanges) &&
+    (isBehind
+      ? !hasChanges && gitStatus.hasUpstream
+      : gitStatus.hasUpstream || canPushWithoutUpstream);
   const canCreatePr =
     !isBusy &&
     hasBranch &&
     !hasOpenPr &&
-    (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 &&
+    ((gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 || hasChanges) &&
     !isBehind &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canOpenPr = !isBusy && hasOpenPr;
@@ -92,7 +94,8 @@ export function buildMenuItems(
     },
     {
       id: "push",
-      label: resolve(msg({ context: "verb, git action" })`Push`),
+    label: hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`),
+    action: "commit_push",
       disabled: !canPush,
       icon: "push",
       kind: "open_dialog",
@@ -108,7 +111,8 @@ export function buildMenuItems(
         }
       : {
           id: "pr",
-          label: resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
+      label: hasChanges ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`) : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
+      action: "commit_push_pr",
           disabled: !canCreatePr,
           icon: "pr",
           kind: "open_dialog",
@@ -353,9 +357,6 @@ export function getGitActionDisabledReason(
     if (!hasBranch) {
       return resolve(msg("Detached HEAD: checkout a branch before pushing."));
     }
-    if (hasChanges) {
-      return resolve(msg("Commit or stash local changes before pushing."));
-    }
     if (isBehind) {
       return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
     }
@@ -397,7 +398,7 @@ export function getGitActionDisabledReason(
       )}`,
     );
   }
-  if ((gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) <= 0) {
+  if (!hasChanges && (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) <= 0) {
     return resolve(
       msg`${select(
         { kind: changeRequestKind(terminology) },

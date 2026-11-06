@@ -272,6 +272,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           threadId: String(threadId),
           ...repositoryParams,
           confirmAction: confirmableAction,
+          branchName,
+          includesCommit: String(
+            (input.action === "commit_push" || input.action === "commit_push_pr") &&
+              gitStatus.data?.hasWorkingTreeChanges === true,
+          ),
         }),
       );
       return;
@@ -325,11 +330,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         );
         return;
       }
-      await runActionWithPrompt({ action: "push" });
+      await runActionWithPrompt({ action: item.action ?? "commit_push" });
       return;
     }
     if (item.dialogAction === "create_pr") {
-      await runActionWithPrompt({ action: "create_pr" });
+      await runActionWithPrompt({ action: item.action ?? "commit_push_pr" });
     }
   };
 
