@@ -58,7 +58,9 @@ const retainedCommitDraftAtom = Atom.make<
 >(new Map()).pipe(Atom.keepAlive);
 
 export function GitCommitSheet(props: GitCommitSheetProps) {
-  const isWorkflow = props.route.params.workflow === true;
+  const rewriteHistory = props.route.params.workflow === true;
+  const [commitMode, setCommitMode] = useState("single");
+  const isWorkflow = rewriteHistory || commitMode === "logical";
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
   const navigation = useNavigation();
@@ -162,8 +164,9 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const groupedRows = useMemo(() => flattenCommitFileTree(tree, collapsed), [tree, collapsed]);
 
 
-  const [workflowScope, setWorkflowScope] = useState<"working_tree" | "branch">("working_tree");
+  const workflowScope = rewriteHistory ? "branch" : "working_tree";
   const [baseRef, setBaseRef] = useState("");
+  const [workflowInstructions, setWorkflowInstructions] = useState("");
   const submittedWorkflow = useRef(false);
   const startWorkflow = useAtomCommand(gitEnvironment.startCommitWorkflow, {
     reportFailure: false,
@@ -208,7 +211,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               type: "working_tree" as const,
               ...(!allSelected ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
             },
-      ...(dialogCommitMessage.trim() ? { instructions: dialogCommitMessage.trim() } : {}),
+      ...(workflowInstructions.trim() ? { instructions: workflowInstructions.trim() } : {}),
     };
     submittedWorkflow.current = true;
     const completion = startWorkflow({
@@ -280,7 +283,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     <FitSheet
       header={
         <SheetHeader
-          title={isWorkflow ? gt`Split into logical commits` : gt`Commit changes`}
+          title={rewriteHistory ? gt`Rewrite commits` : gt`Commit changes`}
           subtitle={[
             repository?.name,
             commitStatus !== null ? (commitStatus.refName ?? gt`(detached HEAD)`) : null,
@@ -296,6 +299,24 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       automaticallyAdjustKeyboardInsets
       contentContainerClassName="px-5 pt-4 gap-5"
     >
+          {!rewriteHistory && (
+            <View accessibilityRole="radiogroup" accessibilityLabel="Commit mode" className="gap-2">
+              {(["single", "logical"] as const).map((mode) => (
+                <Pressable
+                  key={mode}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: commitMode === mode }}
+                  onPress={() => setCommitMode(mode)}
+                  className="min-h-12 flex-row items-center gap-2"
+                >
+                  <Text className="text-foreground text-sm">
+                    {commitMode === mode ? "●" : "○"}{" "}
+                    {mode === "single" ? "Single commit" : "Logical commits"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           {isWorkflow && (
             <View className="gap-3 bg-card p-4 android:rounded-[20px] ios:rounded-[22px]">
               <Text className="text-foreground-secondary text-sm">
@@ -304,20 +325,6 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                 history are preserved. Tests run only if requested in additional instructions.
                 Nothing is pushed.
               </Text>
-              {(["working_tree", "branch"] as const).map((scope) => (
-                <Pressable
-                  key={scope}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: workflowScope === scope }}
-                  onPress={() => setWorkflowScope(scope)}
-                  className="min-h-12 flex-row items-center gap-2"
-                >
-                  <Text className="text-foreground text-sm">
-                    {workflowScope === scope ? "●" : "○"}{" "}
-                    {scope === "working_tree" ? "Uncommitted changes" : "Existing branch commits"}
-                  </Text>
-                </Pressable>
-              ))}
               {workflowScope === "working_tree" && gitStatus.data?.refName === null && (
                 <Text className="text-foreground-secondary text-sm">
                   Commits will be created on detached HEAD. Any paused rebase will stay paused.
@@ -356,8 +363,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         <TextInput
           multiline
           accessibilityLabel={isWorkflow ? gt`Additional instructions` : gt`Commit message`}
-          value={dialogCommitMessage}
-          onChangeText={setDialogCommitMessage}
+          value={isWorkflow ? workflowInstructions : dialogCommitMessage}
+          onChangeText={isWorkflow ? setWorkflowInstructions : setDialogCommitMessage}
           placeholder={isWorkflow ? gt`Describe the desired commit sequence…` : gt`Describe your changes…`}
           textAlignVertical="top"
           className="min-h-24 rounded-xl bg-subtle px-4 py-3 text-base"
@@ -600,7 +607,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       </View>
           {isWorkflow ? (
             <Button
-              label="Split into logical commits"
+              label={rewriteHistory ? "Rebuild history" : "Create logical commits"}
               icon="arrow.branch"
               tone="primary"
               fullWidth
