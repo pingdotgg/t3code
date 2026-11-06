@@ -764,8 +764,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   // Only drafts can choose a workspace; started server threads keep their checkout.
-  const canSelectWorkspace =
-    !isServerThread && !envModeLocked && !forceNewWorktree;
+  const canSelectWorkspace = !isServerThread && !envModeLocked && !forceNewWorktree;
   const [workspacePickerRequested, setWorkspacePickerRequested] = useState(false);
   const {
     data: worktreesData,

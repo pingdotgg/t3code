@@ -476,7 +476,6 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const [publishResult, setPublishResult] = useState<SourceControlPublishRepositoryResult | null>(
     null,
   );
-  const pendingThreadBranchSyncRef = useRef<PendingThreadBranchSync | null>(null);
   const sourceControlScope = {
     environmentId: props.environmentId,
     cwd: props.gitCwd,
@@ -1059,6 +1058,7 @@ function CheckoutGitActionsControl({
   const [isForcePushDialogOpen, setIsForcePushDialogOpen] = useState(false);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
+  const pendingThreadBranchSyncRef = useRef<PendingThreadBranchSync | null>(null);
   const sourceControlScope = { environmentId: activeEnvironmentId, cwd: gitCwd };
   const vcsActionState = useAtomValue(vcsActionManager.stateAtom(sourceControlScope));
   const inlineSuccessExpired = useDeadlinePassed(inlineSuccess?.expiresAtMs ?? null);
@@ -1672,7 +1672,6 @@ function CheckoutGitActionsControl({
         <MenuItemLabel>Split into logical commits...</MenuItemLabel>
       </MenuItem>
       <MenuItem
-        density={presentation === "menu" ? "touch" : "default"}
         disabled={
           !canWriteSourceControl ||
           isGitActionRunning ||

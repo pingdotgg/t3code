@@ -10129,18 +10129,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
-          terminateCommand: (input) =>
-            Effect.gen(function* () {
+          terminateCommand: Effect.fn("CodexAdapter.terminateCommand")(
+            function* (input) {
               const nativeThreadId = yield* getNativeThreadId(input.providerThread);
               yield* terminateBackgroundTerminal(nativeThreadId, input.processId);
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapterProtocolError({
-                    driver: CODEX_PROVIDER,
-                    detail: "Failed to stop a Codex background command.",
-                    cause: normalizeCodexCause(cause),
-                  }),
+            },
+            (effect) =>
+              effect.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CODEX_PROVIDER,
+                      detail: "Failed to stop a Codex background command.",
+                      cause,
+                    }),
+                ),
               ),
             ),
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(

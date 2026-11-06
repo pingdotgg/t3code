@@ -684,7 +684,6 @@ export default function DiffPanel({
       ? reviewEnvironment.branchCommits({
           environmentId: activeThread.environmentId,
           input: {
-            threadId: activeThread.id,
             cwd: gitCwd,
             ...(rememberedBaseRef ? { baseRef: rememberedBaseRef } : {}),
           },
