@@ -61,13 +61,20 @@ Browser tabs belong to the host environment so you and your agents share them fr
 
 ### Browser host setup
 
-The first server browser tab downloads ~120 MB headless Chromium (shared with [HTML renders](./html-renders.md)). On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host:
+By default, the first server browser tab downloads headless Chromium (~120 MB), which [HTML renders](./html-renders.md) also use. On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host for this managed browser:
 
 ```sh
 sudo t3 browser setup
 ```
 
 This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the T3 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
+
+To use a system-managed Chromium for server tabs and HTML previews, set
+`T3CODE_BROWSER_EXECUTABLE_PATH` to its absolute executable path in the server environment and
+restart the server. For the background service, set it in
+[`service.env`](./background-service.md#configure-the-service-environment). An empty, relative,
+missing, or non-executable path fails without downloading the default browser. Maintain the
+configured browser's Playwright compatibility, libraries, and security updates.
 
 ## Link another environment
 
