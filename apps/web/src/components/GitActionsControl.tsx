@@ -46,7 +46,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { RadioGroup } from "~/components/ui/radio-group";
+import { Radio, RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
@@ -143,8 +143,8 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { CommitFileSelection } from "./CommitFileSelection";
-import { RewriteCommitMessagesDialog } from "./RewriteCommitMessagesDialog";
-import { CommitWorkflowDialog } from "./CommitWorkflowDialog";
+import { RewriteCommitsDialog } from "./RewriteCommitsDialog";
+import { CommitWorkflowForm } from "./CommitWorkflowForm";
 import { RegeneratePullRequestsDialog } from "./RegeneratePullRequestsDialog";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
@@ -294,7 +294,7 @@ function getPublishProviderReadiness(
 
 const COMMIT_DIALOG_TITLE = msg("Commit changes");
 const COMMIT_DIALOG_DESCRIPTION = msg(
-  "Review and confirm your commit. Leave the message blank to auto-generate one.",
+  "Choose files and create a single commit or a sequence of logical commits. Nothing is pushed.",
 );
 
 function GitActionItemIcon({
@@ -1053,7 +1053,7 @@ function CheckoutGitActionsControl({
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
   const [isRefreshingQuickAction, setIsRefreshingQuickAction] = useState(false);
-  const [isCommitWorkflowDialogOpen, setIsCommitWorkflowDialogOpen] = useState(false);
+  const [commitMode, setCommitMode] = useState("single");
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
@@ -1061,9 +1061,9 @@ function CheckoutGitActionsControl({
   } | null>(null);
   const [isEditingFiles, setIsEditingFiles] = useState(false);
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
-  const [isRewriteCommitMessagesDialogOpen, setIsRewriteCommitMessagesDialogOpen] = useState(false);
+  const [isRewriteCommitsDialogOpen, setIsRewriteCommitsDialogOpen] = useState(false);
   const [isRegeneratingDescription, setIsRegeneratingDescription] = useState(false);
-  const regenerateScopeKey = `${successScopeKey}\u0000${threadRefreshKey ?? ""}`;
+  const regenerateScopeKey = JSON.stringify([activeEnvironmentId, gitCwd, activeThreadRef?.threadId]);
   const [regenerateSelection, setRegenerateSelection] = useState<{
     readonly scopeKey: string;
     readonly candidates: ReadonlyArray<RegeneratePullRequestCandidate>;
@@ -1150,14 +1150,14 @@ function CheckoutGitActionsControl({
     : null;
 
   const commitFilesStatusQuery = useEnvironmentQuery(
-    (isCommitDialogOpen || isCommitWorkflowDialogOpen) && activeEnvironmentId !== null && gitCwd !== null
+    (isCommitDialogOpen) && activeEnvironmentId !== null && gitCwd !== null
       ? vcsEnvironment.status({
           environmentId: activeEnvironmentId,
           input: { cwd: gitCwd, omitWorkingTreeFiles: false },
         })
       : null,
   );
-  const fullCommitFilesStatus = (isCommitDialogOpen || isCommitWorkflowDialogOpen) ? commitFilesStatusQuery.data : null;
+  const fullCommitFilesStatus = (isCommitDialogOpen) ? commitFilesStatusQuery.data : null;
   // Retained full-file status can lag behind slim status across the idle TTL after a branch change.
   const hasStaleBranchFullStatus =
     fullCommitFilesStatus !== null &&
@@ -1184,11 +1184,11 @@ function CheckoutGitActionsControl({
       setExcludedFiles(new Set());
     }
   }
-  const rawCommitFilesError = (isCommitDialogOpen || isCommitWorkflowDialogOpen)
+  const rawCommitFilesError = (isCommitDialogOpen)
     ? (commitFilesStatusQuery.error ?? (!hasFullCommitFiles ? gitStatusError : null) ?? null)
     : null;
   const isCommitFilesLoading =
-    (isCommitDialogOpen || isCommitWorkflowDialogOpen) &&
+    (isCommitDialogOpen) &&
     ((Boolean(commitFilesStatusQuery.isPending) &&
       (!hasFullCommitFiles || rawCommitFilesError !== null)) ||
       (commitFilesStatus !== null && !hasFullCommitFiles && rawCommitFilesError === null));
@@ -1242,53 +1242,50 @@ function CheckoutGitActionsControl({
     });
     const failures: Array<{ url: string; message: string }> = [];
     let updatedCount = 0;
-    try {
-      for (const candidate of candidates) {
-        const result = await regenerateDescription({
-          environmentId: activeEnvironmentId,
-          input: {
-            cwd: gitCwd,
-            projectId,
-            reference: candidate.url,
-            ...(owner?.threadId ? { threadId: owner.threadId } : {}),
-          },
+    for (const candidate of candidates) {
+      const result = await regenerateDescription({
+        environmentId: activeEnvironmentId,
+        input: {
+          cwd: gitCwd,
+          projectId,
+          reference: candidate.url,
+          ...(owner?.threadId ? { threadId: owner.threadId } : {}),
+        },
+      });
+      if (result._tag === "Failure") {
+        const error = squashAtomCommandFailure(result);
+        failures.push({
+          url: candidate.url,
+          message: `${candidate.repository} #${candidate.number}: ${error instanceof Error ? error.message : "An error occurred."}`,
         });
-        if (result._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
-          failures.push({
-            url: candidate.url,
-            message: `${candidate.repository} #${candidate.number}: ${error instanceof Error ? error.message : "An error occurred."}`,
-          });
-        } else {
-          updatedCount += 1;
-        }
+      } else {
+        updatedCount += 1;
       }
-      if (updatedCount > 0) {
-        requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
-      }
-      toastManager.update(
-        toastId,
-        failures.length > 0
-          ? {
-              type: "error",
-              title:
-                updatedCount > 0
-                  ? `Updated ${updatedCount} of ${candidates.length} ${label} titles and descriptions`
-                  : `Failed to regenerate ${label} titles and descriptions`,
-              description: failures.map((failure) => failure.message).join("\n"),
-            }
-          : {
-              type: "success",
-              title:
-                candidates.length === 1
-                  ? `${label} title and description updated`
-                  : `Updated ${candidates.length} ${label} titles and descriptions`,
-            },
-      );
-      return failures;
-    } finally {
-      setIsRegeneratingDescription(false);
     }
+    if (updatedCount > 0) {
+      requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+    }
+    toastManager.update(
+      toastId,
+      failures.length > 0
+        ? {
+            type: "error",
+            title:
+              updatedCount > 0
+                ? `Updated ${updatedCount} of ${candidates.length} ${label} titles and descriptions`
+                : `Failed to regenerate ${label} titles and descriptions`,
+            description: failures.map((failure) => failure.message).join("\n"),
+          }
+        : {
+            type: "success",
+            title:
+              candidates.length === 1
+                ? `${label} title and description updated`
+                : `Updated ${candidates.length} ${label} titles and descriptions`,
+          },
+    );
+    setIsRegeneratingDescription(false);
+    return failures;
   };
   const isDefaultRef = gitStatusForActions?.isDefaultRef ?? false;
 
@@ -1737,73 +1734,76 @@ function CheckoutGitActionsControl({
       );
     })();
   };
-  const gitItems = (
-    <>
-      {gitActionMenuItems.map((item) => {
-        const disabledReason = getMenuActionDisabledReason(
-          {
-            item,
-            gitStatus: gitStatusForActions,
-            isBusy: isGitActionRunning,
-            hasPrimaryRemote,
-          },
-          messages,
-        );
-        if (item.disabled && disabledReason) {
-          return (
-            <Popover key={`${item.id}-${item.label}`}>
-              <PopoverTrigger
-                openOnHover
-                nativeButton={false}
-                render={<span className="block w-full cursor-not-allowed" />}
-              >
-                <ThreadDetailsControl variant="ghost" part="row" panel className="w-full" disabled>
-                  <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
-                  <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{item.label}</span>
-                </ThreadDetailsControl>
-              </PopoverTrigger>
-              <PopoverPopup tooltipStyle side="left" align="center">
-                {disabledReason}
-              </PopoverPopup>
-            </Popover>
-          );
-        }
-
-        return (
-          <ThreadDetailsControl
-            variant="ghost"
-            part="row"
-            panel
-            key={`${item.id}-${item.label}`}
-            disabled={!canWriteSourceControl || item.disabled}
-            onClick={() => {
-              runMenuItem(item);
-            }}
+  const renderGitMenuItem = (item: GitActionMenuItem) => {
+    const disabledReason = getMenuActionDisabledReason({
+      item,
+      gitStatus: gitStatusForActions,
+      isBusy: isGitActionRunning,
+      hasPrimaryRemote,
+    }, messages);
+    if (item.disabled && disabledReason) {
+      return (
+        <Popover key={`${item.id}-${item.label}`}>
+          <PopoverTrigger
+            openOnHover
+            nativeButton={false}
+            render={<span className="block w-full cursor-not-allowed" />}
           >
-            <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
-            <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{item.label}</span>
-          </ThreadDetailsControl>
-        );
-      })}
+            <ThreadDetailsControl variant="ghost" part="row" panel className="w-full" disabled>
+              <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
+              <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{item.label}</span>
+            </ThreadDetailsControl>
+          </PopoverTrigger>
+          <PopoverPopup tooltipStyle side="left" align="center">
+            {disabledReason}
+          </PopoverPopup>
+        </Popover>
+      );
+    }
+
+    return (
       <ThreadDetailsControl
         variant="ghost"
         part="row"
         panel
-        disabled={
-          !canWriteSourceControl ||
-          isGitActionRunning ||
-          !gitStatusForActions?.isRepo ||
-          !owner?.threadId
-        }
+        key={`${item.id}-${item.label}`}
+        disabled={!canWriteSourceControl || item.disabled}
         onClick={() => {
-          setExcludedFiles(new Set());
-          setIsEditingFiles(false);
-          setIsCommitWorkflowDialogOpen(true);
+          runMenuItem(item);
         }}
       >
-        <GitCommitIcon />
-        <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}><T>Split into logical commits...</T></span>
+        <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
+        <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{item.label}</span>
       </ThreadDetailsControl>
+    );
+  };
+  const closeCommitDialog = () => {
+    setIsCommitDialogOpen(false);
+    setDialogCommitMessage("");
+    setExcludedFiles(new Set());
+    setIsEditingFiles(false);
+  };
+  const commitModeControls = (
+    <RadioGroup
+      aria-label="Commit mode"
+      value={activeServerThread ? commitMode : "single"}
+      onValueChange={(value) => setCommitMode(value === "logical" ? "logical" : "single")}
+    >
+      <label className="flex items-center gap-2 text-sm">
+        <Radio value="single" />
+        Single commit
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <Radio value="logical" disabled={!activeThreadRef || !activeServerThread} />
+        Logical commits
+      </label>
+    </RadioGroup>
+  );
+  const gitItems = (
+    <>
+      {gitActionMenuItems
+        .filter((item) => item.id !== "push" && item.id !== "pr")
+        .map(renderGitMenuItem)}
       <ThreadDetailsControl
         variant="ghost"
         part="row"
@@ -1811,13 +1811,16 @@ function CheckoutGitActionsControl({
         disabled={
           !canWriteSourceControl ||
           isGitActionRunning ||
-          !canRewriteCommitMessages(gitStatusForActions)
+          (!activeServerThread && !canRewriteCommitMessages(gitStatusForActions))
         }
-        onClick={() => setIsRewriteCommitMessagesDialogOpen(true)}
+        onClick={() => setIsRewriteCommitsDialogOpen(true)}
       >
         <GitCommitIcon />
-        <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}><T>Regenerate commit messages...</T></span>
+        <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}><T>Rewrite commits...</T></span>
       </ThreadDetailsControl>
+      {gitActionMenuItems
+        .filter((item) => item.id === "push" || item.id === "pr")
+        .map(renderGitMenuItem)}
       <ThreadDetailsControl
         variant="ghost"
         part="row"
@@ -2020,12 +2023,7 @@ function CheckoutGitActionsControl({
       <Dialog
         open={isCommitDialogOpen}
         onOpenChange={(open) => {
-          if (!open) {
-            setIsCommitDialogOpen(false);
-            setDialogCommitMessage("");
-            setExcludedFiles(new Set());
-            setIsEditingFiles(false);
-          }
+          if (!open) closeCommitDialog();
         }}
       >
         <DialogPopup>
@@ -2033,7 +2031,33 @@ function CheckoutGitActionsControl({
             <DialogTitle>{messages(COMMIT_DIALOG_TITLE)}</DialogTitle>
             <DialogDescription>{messages(COMMIT_DIALOG_DESCRIPTION)}</DialogDescription>
           </DialogHeader>
+          {commitMode === "logical" && activeThreadRef && owner?.threadId && gitCwd ? (
+            <CommitWorkflowForm
+              threadRef={activeThreadRef}
+              cwd={gitCwd}
+              scope="working_tree"
+              controls={commitModeControls}
+              hasChanges={hasCurrentCommitFiles && (commitFilesStatus?.hasWorkingTreeChanges ?? false)}
+              isDefaultRef={commitDialogIsDefaultRef}
+              branch={commitFilesStatus?.refName ?? null}
+              {...(!allSelected ? { filePaths: selectedFiles.map((file) => file.path) } : {})}
+              fileSelection={
+                <CommitFileSelection
+                  files={allFiles}
+                  excludedFiles={excludedFiles}
+                  isEditing={isEditingFiles}
+                  onExcludedFilesChange={setExcludedFiles}
+                  onEditingChange={setIsEditingFiles}
+                  onOpenFile={openChangedFileInEditor}
+                  canOpenFile={canOperateThread && workingTreeRoot !== null}
+                />
+              }
+              onClose={closeCommitDialog}
+            />
+          ) : (
+            <>
           <DialogPanel>
+            {commitModeControls}
             <div className="space-y-3 rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
                 <span className="text-muted-foreground">
@@ -2248,6 +2272,8 @@ function CheckoutGitActionsControl({
               <T context="verb">Commit</T>
             </Button>
           </DialogFooter>
+            </>
+          )}
         </DialogPopup>
       </Dialog>
 
@@ -2262,37 +2288,26 @@ function CheckoutGitActionsControl({
           onClose={() => setRegenerateSelection(null)}
         />
       ) : null}
-      {isRewriteCommitMessagesDialogOpen ? (
-      <RewriteCommitMessagesDialog
-        open={isRewriteCommitMessagesDialogOpen}
-        environmentId={activeEnvironmentId}
-        cwd={gitCwd}
-        onOpenChange={setIsRewriteCommitMessagesDialogOpen}
-      />
-      ) : null}
-      {isCommitWorkflowDialogOpen && activeThreadRef && owner?.threadId && gitCwd && (
-        <CommitWorkflowDialog
+      {isRewriteCommitsDialogOpen && gitCwd ? (
+        <RewriteCommitsDialog
           key={JSON.stringify([activeEnvironmentId, gitCwd, owner?.threadId])}
-          threadRef={activeThreadRef}
+          environmentId={activeEnvironmentId}
           cwd={gitCwd}
-          hasChanges={gitStatusForActions?.hasWorkingTreeChanges ?? false}
-          isDefaultRef={gitStatusForActions?.isDefaultRef ?? false}
-          branch={gitStatusForActions?.refName ?? null}
-          {...(!allSelected ? { filePaths: selectedFiles.map((file) => file.path) } : {})}
-          fileSelection={
-            <CommitFileSelection
-              files={allFiles}
-              excludedFiles={excludedFiles}
-              isEditing={isEditingFiles}
-              onExcludedFilesChange={setExcludedFiles}
-              onEditingChange={setIsEditingFiles}
-              onOpenFile={openChangedFileInEditor}
-              canOpenFile={canOperateThread}
-            />
+          workflow={
+            activeThreadRef && owner?.threadId
+              ? {
+                  threadRef: activeThreadRef,
+                  cwd: gitCwd,
+                  hasChanges: gitStatusForActions?.hasWorkingTreeChanges ?? false,
+                  isDefaultRef,
+                  branch: gitStatusForActions?.refName ?? null,
+                  onClose: () => setIsRewriteCommitsDialogOpen(false),
+                }
+              : null
           }
-          onClose={() => setIsCommitWorkflowDialogOpen(false)}
+          onClose={() => setIsRewriteCommitsDialogOpen(false)}
         />
-      )}
+      ) : null}
       {/* Its discovery query should stop when the Git actions row that opens it is hidden. */}
       {showActions ? (
         <PublishRepositoryDialog
