@@ -146,17 +146,21 @@ export function evaluatePullRequestWatch(
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
+    // Pending reruns do not undo a pass already reported for this head; a failed gate does.
+    if (gate.some(isFailedCheck)) {
+      passed = false;
+      passedChecks = [];
+    }
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
     // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
-    const owed =
-      passedNow && passed
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
-        : [];
+    const owed = passed
+      ? checks
+          .filter((check) => check.required !== true && owedChecks.includes(check.name))
+          .map((check) => check.name)
+      : [];
     const settled =
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
@@ -196,13 +200,11 @@ export function evaluatePullRequestWatch(
         });
       }
     }
-    passed = passedNow;
-    // Without required checks, told names add up, so a varying check list cannot wake twice.
-    passedChecks = !passedNow
-      ? []
-      : required.length > 0
-        ? gateNames
-        : [...new Set([...told, ...gateNames])];
+    if (passedNow) {
+      passed = true;
+      // Without required checks, told names add up, so a varying check list cannot wake twice.
+      passedChecks = required.length > 0 ? gateNames : [...new Set([...told, ...gateNames])];
+    }
   }
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
