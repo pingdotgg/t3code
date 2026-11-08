@@ -142,7 +142,7 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
-import { useThreadShell } from "../../state/entities";
+import { useThreadShell, useThreadWaitingForHostAdmission } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -806,6 +806,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 
 const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
+  queued: ClockIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
   input: MessageCircleQuestionIcon,
@@ -843,7 +844,13 @@ export function resolveThreadStatusPresentation(
         icon: "working" as const,
         className: "text-info-foreground",
       }
-    : input.status === "waiting"
+    : input.status === "queued"
+      ? {
+          label: gt({ context: "thread status: waiting for the host" })`Queued`,
+          icon: "queued" as const,
+          className: "text-muted-foreground",
+        }
+      : input.status === "waiting"
       ? {
           label: gt({ context: "thread status" })`Waiting`,
           icon: "waiting" as const,
