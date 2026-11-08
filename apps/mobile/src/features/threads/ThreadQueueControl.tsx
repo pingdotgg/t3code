@@ -6,6 +6,7 @@ import {
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { hostAdmissionWaitReason } from "@t3tools/client-runtime/host-admission-presentation";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -47,7 +48,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
-  resolveAdmissionWaitReason,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -213,7 +213,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const result =
       action === "remove"
         ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-        : workflow?.canSendNow || queuedRuns[index]!.run.admissionWait !== undefined
+        : workflow?.canSendNow
           ? await resume({ ...target, input: { threadId: target.threadId, runId } })
           : workflow?.activeRun && workflow.canPromoteToSteer
             ? await promote({
@@ -283,7 +283,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map(({ run, text, attachments, context, message, canStartNow }, index) => {
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
@@ -291,17 +291,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          // A run held for the host can start now whatever its thread is doing.
-          canSendNow:
-            !workspaceMissing &&
-            (workflow?.canSendNow === true || run.admissionWait !== undefined),
+          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
           text,
         });
-        const admissionReason = resolveAdmissionWaitReason(run.admissionWait, hostAdmission);
-        const canStartNow = run.admissionWait !== undefined;
+        const admissionReason = hostAdmissionWaitReason(run.admissionWait, hostAdmission);
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
@@ -317,7 +313,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow || canStartNow
+                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
                       ? [
                           {
                             id: "steer",
@@ -394,7 +390,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow || canStartNow ? (
+                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"

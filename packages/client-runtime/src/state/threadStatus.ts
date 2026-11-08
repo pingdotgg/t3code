@@ -1,4 +1,8 @@
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadConnectionStatus,
+  threadRuntimeAwaitsTurn,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -69,8 +73,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (thread.runtime?.status === "preparing") {
     return "preparing";
   }
-  // Nothing of the thread is running, so only the host's admission holds its queued run back.
-  if (thread.runtime?.status === "queued" && thread.runtime.activeRunId === null) {
+  if (threadRuntimeAwaitsTurn(thread.runtime)) {
     return "queued";
   }
   if (

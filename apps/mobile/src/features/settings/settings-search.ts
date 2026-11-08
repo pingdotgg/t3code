@@ -139,6 +139,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,
     msg({ context: "settings search keyword" })`thread behavior`,
+    msg({ context: "settings search keyword" })`host capacity`,
+    msg({ context: "settings search keyword" })`pace new turns`,
+    msg({ context: "settings search keyword" })`host load`,
+    msg({ context: "settings search keyword" })`limit running turns`,
+    msg({ context: "settings search keyword" })`maximum running turns`,
   ],
   SettingsFollowUp: [
     msg({ context: "settings search keyword" })`follow-ups`,

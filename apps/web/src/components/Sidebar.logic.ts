@@ -3,6 +3,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
+  threadRuntimeAwaitsTurn,
 } from "@t3tools/client-runtime/state/models";
 import {
   aggregatePipelineStepStatus,
@@ -857,8 +858,6 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
-  /** The thread's queued run waits for the host to admit it. */
-  waitingForHostAdmission?: boolean | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -1361,7 +1360,7 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (thread.runtime?.status === "queued" && thread.waitingForHostAdmission === true) {
+  if (threadRuntimeAwaitsTurn(thread.runtime)) {
     return {
       label: msg("Queued", { $context: "thread status: waiting for the host" }),
       colorClass: "text-sidebar-muted-foreground",
