@@ -382,12 +382,17 @@ export function layerWithRegistry<Error>(
       runSetupOnce: (_worktreePath, setup) => setup,
     }),
   );
+  // Exported only with host capacity: callers that provide their own settings must not get this one.
+  const layerHostCapacitySettings: Layer.Layer<ServerSettings.ServerSettingsService> =
+    options.hostCapacity === undefined
+      ? (Layer.empty as Layer.Layer<ServerSettings.ServerSettingsService>)
+      : layerServerSettings;
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
     RuntimeLayer.layerEventSink,
     // The orchestrator's own instance: layers memoize by reference.
     RuntimeLayer.layerHostAdmission,
-    layerServerSettings,
+    layerHostCapacitySettings,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.
     PreviewAgentActivity.layer,
