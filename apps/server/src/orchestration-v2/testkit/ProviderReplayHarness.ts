@@ -382,8 +382,8 @@ export function layerWithRegistry<Error>(
       runSetupOnce: (_worktreePath, setup) => setup,
     }),
   );
-  // Exported only with host capacity: callers that provide their own settings must not get this one.
-  const layerHostCapacitySettings: Layer.Layer<ServerSettings.ServerSettingsService> =
+  // Exported only with host admission options: callers that provide their own settings must not get this one.
+  const layerHostAdmissionSettings: Layer.Layer<ServerSettings.ServerSettingsService> =
     options.hostAdmission === undefined
       ? (Layer.empty as Layer.Layer<ServerSettings.ServerSettingsService>)
       : layerServerSettings;
@@ -392,7 +392,7 @@ export function layerWithRegistry<Error>(
     RuntimeLayer.layerEventSink,
     // The orchestrator's own instance: layers memoize by reference.
     RuntimeLayer.layerHostAdmission,
-    layerHostCapacitySettings,
+    layerHostAdmissionSettings,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.
     PreviewAgentActivity.layer,
