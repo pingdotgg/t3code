@@ -191,6 +191,7 @@ export function fromRunner(
         changeRequestTemplate: input.changeRequestTemplate,
         threadContext: input.threadContext,
         producedBy: input.producedBy,
+        additionalContext: input.additionalContext,
       }),
     });
     return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };

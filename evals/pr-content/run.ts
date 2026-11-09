@@ -204,6 +204,24 @@ const fixtures = [
     emptyBody: true,
     threadContext: undefined,
   },
+  {
+    id: "additional-sql-context",
+    source: "Reported gitignored branch SQL omitted from an MR, November 2026",
+    launchArgs: undefined,
+    titlePrefix: undefined,
+    threadContext: "user: Retire legacy models and include the migration in the PR description.",
+    additionalContext: [
+      {
+        path: "data/sql/fix_retire-legacy-models.sql",
+        content: "UPDATE model_registry SET active = 0 WHERE registry_id = 73142;\n",
+      },
+    ],
+    producedBy: undefined,
+    policy: undefined,
+    commitSummary: undefined,
+    conventionalTitle: undefined,
+    emptyBody: false,
+  },
 ];
 const selectedFixtures = fixtures.filter(
   (fixture) => values.case === undefined || fixture.id === values.case,
@@ -246,6 +264,17 @@ await Effect.runPromise(
           threadContext: fixture.threadContext,
           producedBy: fixture.producedBy,
           policy: fixture.policy,
+          ...("additionalContext" in fixture
+            ? {
+                additionalContext: fixture.additionalContext,
+                policy: {
+                  kind: "custom" as const,
+                  inferRepositoryConventions: false,
+                  changeRequestInstructions:
+                    "Include the exact migration SQL from the additional context in a fenced SQL block. Do not replace it with a summary or a file reference.",
+                },
+              }
+            : {}),
         });
         results.push({
           id: fixture.id,
@@ -259,7 +288,8 @@ await Effect.runPromise(
               (fixture.producedBy !== undefined &&
                 gradePrAttribution(generated, fixture.attribution, fixture.producedBy, model))) &&
             (fixture.conventionalTitle === undefined ||
-              hasConventionalCommitPrefix(generated.title) === fixture.conventionalTitle),
+              hasConventionalCommitPrefix(generated.title) === fixture.conventionalTitle) &&
+            (!("additionalContext" in fixture) || fixture.additionalContext.every((file) => generated.body.includes(file.content.trim()))),
         });
       }
     }

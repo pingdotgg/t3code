@@ -58,6 +58,9 @@ export interface PrContentGenerationInput {
   changeRequestTemplate?: string | undefined;
   threadContext?: string | undefined;
   producedBy?: ReadonlyArray<ChangeProducer> | undefined;
+  additionalContext?:
+    | ReadonlyArray<{ readonly path: string; readonly content: string | null }>
+    | undefined;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
