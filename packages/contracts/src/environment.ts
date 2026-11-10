@@ -253,6 +253,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   /** Server answers pipelines.* and pipelineRuns.*. */
   pipelines: Schema.optionalKey(Schema.Boolean),
+  /** Server keeps attachments and context on a pipeline start; older servers drop them silently. */
+  pipelineAttachments: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 
