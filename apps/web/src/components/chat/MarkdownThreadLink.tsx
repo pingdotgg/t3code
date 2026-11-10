@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 import {
@@ -15,28 +14,25 @@ import { unknownThreadLinkLabel } from "@t3tools/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 
 import { configuredHostedAppUrl } from "../../hostedPairing";
-import { useThreadRefs } from "../../state/entities";
+import { linkedThreadShellAtom, useThreadRefs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentThreadShells } from "../../state/threads";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { UnresolvedChip } from "../contextChipParts";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title;
 const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.projectId;
 
 function useThreadLinkShellSummary(ref: ScopedThreadRef | null) {
-  const shellAtom =
-    ref === null ? NO_THREAD_SHELL : environmentThreadShells.quietThreadShellAtom(ref);
+  const shellAtom = linkedThreadShellAtom(ref);
   const title = useAtomValue(shellAtom, selectShellTitle);
   const projectId = useAtomValue(shellAtom, selectShellProjectId);
   return title === null ? null : { title, projectId };

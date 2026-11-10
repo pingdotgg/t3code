@@ -13,10 +13,9 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { readThreadShell, useProject } from "~/state/entities";
+import { linkedThreadShellAtom, readThreadShell, useProject } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
-import { environmentThreadShells } from "~/state/threads";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
@@ -37,7 +36,7 @@ export function ThreadContextChip(props: {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
   const threadRef = { environmentId, threadId };
-  const shellAtom = environmentThreadShells.quietThreadShellAtom(threadRef);
+  const shellAtom = linkedThreadShellAtom(threadRef);
   const shellTitle = useAtomValue(shellAtom, selectShellTitle);
   const shellProjectId = useAtomValue(shellAtom, selectShellProjectId);
   const lookup = useEnvironmentQuery(
