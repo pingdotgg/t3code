@@ -31,9 +31,24 @@ import {
   deriveMessagesTimelineRows,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
+  isQuotableAssistantMessage,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
 } from "./MessagesTimeline.logic";
+
+describe("isQuotableAssistantMessage", () => {
+  it("does not offer quotes on Claude thinking shown as a reply", () => {
+    const ref = (driver: string, nativeId: string) => ({
+      driver: ProviderDriverKind.make(driver),
+      nativeId,
+      strength: "strong" as const,
+    });
+    expect(isQuotableAssistantMessage(ref("claudeAgent", "msg_01:thinking:1"))).toBe(false);
+    expect(isQuotableAssistantMessage(ref("claudeAgent", "6b1f0c2e-uuid"))).toBe(true);
+    expect(isQuotableAssistantMessage(ref("codex", "msg_01:thinking:1"))).toBe(true);
+    expect(isQuotableAssistantMessage(null)).toBe(true);
+  });
+});
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
