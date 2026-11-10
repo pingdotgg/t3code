@@ -294,6 +294,8 @@ interface ChatMarkdownProps {
   sourceControlMedia?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  /** The change request's host, so a self-hosted forge's media loads through the server too. */
+  sourceControlMediaHost?: string | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -639,6 +641,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1221,6 +1224,7 @@ function useChatMarkdownState(
     fileLinkChip,
     sourceControlMedia,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
     renderContextReference,
     headingLevelOffset,
     homeDirectory,
@@ -1864,6 +1868,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       sourceControlMedia,
       sourceControlMediaRepository,
+      sourceControlMediaHost,
       homeDirectory,
       imageBaseDir,
       mediaSizes,
@@ -1944,8 +1949,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const hostMediaUrl =
       directUri === null
         ? null
-        : (sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(directUri))?.fetchUrl ??
-          null);
+        : (sourceControlClients.mediaUrl(
+            resolveProtocolRelativeMediaUrl(directUri),
+            sourceControlMedia ? sourceControlMediaHost : undefined,
+          )?.fetchUrl ?? null);
     if (
       sourceControlMedia &&
       cwd !== undefined &&
@@ -1961,6 +1968,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             cwd,
             url: hostMediaUrl,
             ...(sourceControlMediaRepository ? { repository: sourceControlMediaRepository } : {}),
+            ...(sourceControlMediaHost ? { host: sourceControlMediaHost } : {}),
           }}
           alt={altText}
           kind={kind}
