@@ -148,8 +148,10 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
-  /** A draft that starts a pipeline: the steps pick their own models, and the prompt is text only. */
+  /** A draft that starts a pipeline: the steps pick their own models. */
   readonly pipelineDraft?: boolean;
+  /** The server keeps attachments and context on a pipeline start; older ones take text only. */
+  readonly pipelineAttachments?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
@@ -986,7 +988,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }}
           >
             <View className="flex-row items-end">
-              {props.pipelineDraft ? (
+              {props.pipelineDraft && props.pipelineAttachments !== true ? (
                 <View className="w-3 shrink-0" />
               ) : (
                 <ComposerAttachmentButton
