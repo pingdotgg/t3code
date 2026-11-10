@@ -347,6 +347,7 @@ function pullRequestMarkdownContext(
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    host: url === null ? null : (URL.parse(url)?.host.toLowerCase() ?? null),
   };
 }
 
