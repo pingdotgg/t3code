@@ -474,8 +474,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
             !canWriteSourceControl ||
             busy ||
             !isRepo ||
-            !gitStatus.data?.hasWorkingTreeChanges ||
-            ((!gitStatus.data.refName || isDefaultRef) && !canChangeThreadBranch)
+            ((!gitStatus.data?.refName || isDefaultRef) && !canChangeThreadBranch)
           }
           onPress={() =>
             void gitActions.onRunSelectedThreadGitAction({
@@ -486,7 +485,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         />
         <ListRow
           icon="arrow.branch"
-          label={gt`Rewrite commits…`}
+          label={gt`Rewrite commits`}
           description="Split and regroup existing branch commits"
           disabled={!canWriteSourceControl || !canChangeThreadBranch || busy || !isRepo}
           onPress={() =>
