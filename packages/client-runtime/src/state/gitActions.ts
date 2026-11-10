@@ -68,7 +68,7 @@ export function buildMenuItems(
   const hasOpenPr = gitStatus.pr?.state === "open";
   const isBehind = gitStatus.behindCount > 0;
   const canPushWithoutUpstream = hasOriginRemote && !gitStatus.hasUpstream;
-  const canCommit = !isBusy && hasChanges;
+  const canCommit = !isBusy;
   const canPush =
     !isBusy &&
     hasOriginRemote &&
@@ -111,7 +111,7 @@ export function buildMenuItems(
     },
     {
       id: "push",
-    label: hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`),
+    label: resolve(msg("Commit & push")),
     action: "commit_push",
       ...(needsFeatureBranch ? { featureBranch: true } : {}),
       disabled: !canPush,
@@ -129,7 +129,7 @@ export function buildMenuItems(
         }
       : {
           id: "pr",
-      label: hasChanges ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`) : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
+      label: resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`),
       action: "commit_push_pr",
       ...(needsFeatureBranch ? { featureBranch: true } : {}),
           disabled: !canCreatePr,
