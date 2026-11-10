@@ -2071,6 +2071,14 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       providerTurnId,
     );
     const child = yield* projections.getThreadRecords(childThreadId, ["runs", "contextTransfers"]);
+    const [receipt] = yield* sql<{ readonly result_metadata: string | null }>`
+      SELECT result_metadata FROM orchestration_command_receipts WHERE command_id = ${"delegate-long-parent"}
+    `;
+    assert.deepEqual(JSON.parse(receipt!.result_metadata!), {
+      taskId: task.id,
+      childThreadId,
+      childRunId: child.runs[0]!.id,
+    });
     const spawnPoint = child.contextTransfers[0]?.sourcePoint;
     assert.deepEqual(
       [spawnPoint?.providerThreadRef, spawnPoint?.providerTurnRef],
