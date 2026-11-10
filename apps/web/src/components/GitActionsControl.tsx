@@ -1573,7 +1573,7 @@ function CheckoutGitActionsControl({
     }
     if (refreshedQuickAction.kind === "create_branch") {
       void runGitActionWithToast({
-        action: "commit",
+        action: "create_branch",
         featureBranch: true,
         skipDefaultBranchPrompt: true,
         statusOverride: status,
@@ -1643,12 +1643,15 @@ function CheckoutGitActionsControl({
   const runMenuItem = (item: GitActionMenuItem) => {
     if (item.disabled) return;
     if (item.kind === "run_action" && item.action) {
-      void runGitActionWithToast({ action: item.action });
+      void runGitActionWithToast({
+        action: item.action,
+        featureBranch: item.featureBranch === true,
+      });
       return;
     }
     if (item.dialogAction === "create_branch") {
       void runGitActionWithToast({
-        action: "commit",
+        action: "create_branch",
         featureBranch: true,
         skipDefaultBranchPrompt: true,
       });
@@ -1659,11 +1662,17 @@ function CheckoutGitActionsControl({
         setIsForcePushDialogOpen(true);
         return;
       }
-      void runGitActionWithToast({ action: item.action ?? "commit_push" });
+      void runGitActionWithToast({
+        action: item.action ?? "commit_push",
+        featureBranch: item.featureBranch === true,
+      });
       return;
     }
     if (item.dialogAction === "create_pr") {
-      void runGitActionWithToast({ action: item.action ?? "commit_push_pr" });
+      void runGitActionWithToast({
+        action: item.action ?? "commit_push_pr",
+        featureBranch: item.featureBranch === true,
+      });
       return;
     }
     setIsEditingFiles(false);
@@ -1767,7 +1776,9 @@ function CheckoutGitActionsControl({
         part="row"
         panel
         key={`${item.id}-${item.label}`}
-        disabled={!canWriteSourceControl || item.disabled}
+        disabled={
+          !canWriteSourceControl || item.disabled || (item.featureBranch && !canChangeThreadBranch)
+        }
         onClick={() => {
           runMenuItem(item);
         }}
@@ -1863,23 +1874,19 @@ function CheckoutGitActionsControl({
           <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}><T>Publish repository...</T></span>
         </ThreadDetailsControl>
       ) : null}
-      {isDetachedHead && (
-        <p className="px-2 py-1.5 text-xs text-warning">
-          {gt`Detached HEAD: create and check out a branch to enable push and ${select(
-            { term: changeRequestTermKind(changeRequestTerminology) },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )} actions.`}
-        </p>
-      )}
-      {isCleanAndBehind && (
-        <p className="px-2 py-1.5 text-xs text-warning">
-          <T>Behind upstream. Pull/rebase first.</T>
-        </p>
-      )}
+      {gitStatusForActions &&
+        (gitStatusForActions.refName === null || gitStatusForActions.isDefaultRef) && (
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">
+            {gt`Commit, Push, and Create ${{ shortLabel: changeRequestTerminology.shortLabel }} create a feature branch first. Commit dialog can also commit directly to the current checkout.`}
+          </p>
+        )}
+      {gitStatusForActions &&
+        gitStatusForActions.refName !== null &&
+        !gitStatusForActions.hasWorkingTreeChanges &&
+        gitStatusForActions.behindCount > 0 &&
+        gitStatusForActions.aheadCount === 0 && (
+          <p className="px-2 py-1.5 text-xs text-warning">{gt`Behind upstream. Pull/rebase first.`}</p>
+        )}
       {gitStatusError && <p className="px-2 py-1.5 text-xs text-destructive">{gitStatusError}</p>}
     </>
   );
