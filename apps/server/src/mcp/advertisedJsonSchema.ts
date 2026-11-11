@@ -145,6 +145,16 @@ const compact = (
         : (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches));
     result = Predicate.isObject(only) ? { ...only, ...rest } : { ...rest, anyOf: branches };
   }
+  // A filtered Record's toJsonSchema override wraps the advertised object in a single-branch
+  // allOf; flatten it or top-level `properties` (strictness and tool listings) read as absent.
+  if (
+    Array.isArray(result.allOf) &&
+    result.allOf.length === 1 &&
+    Predicate.isObject(result.allOf[0])
+  ) {
+    const { allOf: _allOf, ...rest } = result;
+    result = { ...result.allOf[0], ...rest };
+  }
   return result;
 };
 
