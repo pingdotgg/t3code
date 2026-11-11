@@ -151,9 +151,10 @@ export function evaluatePullRequestWatch(
       passed = false;
       passedChecks = [];
     }
-    const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    // A watch saved before passedChecks existed takes this read's gate as what it was told.
+    if (passed && passedChecks.length === 0) passedChecks = gateNames;
     // Checks can start and finish between sweeps; a new name in the gate is news.
-    const gateGrew = gateNames.some((name) => !told.includes(name));
+    const gateGrew = gateNames.some((name) => !passedChecks.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
     // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
     const owed = passed
@@ -203,7 +204,7 @@ export function evaluatePullRequestWatch(
     if (passedNow) {
       passed = true;
       // Without required checks, told names add up, so a varying check list cannot wake twice.
-      passedChecks = required.length > 0 ? gateNames : [...new Set([...told, ...gateNames])];
+      passedChecks = required.length > 0 ? gateNames : [...new Set([...passedChecks, ...gateNames])];
     }
   }
 
