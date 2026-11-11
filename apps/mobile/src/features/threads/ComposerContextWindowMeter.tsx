@@ -1,7 +1,7 @@
 import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
-} from "@t3tools/client-runtime/context-window";
+} from "@t3tools/client-runtime/state/context-window";
 import { memo, useMemo } from "react";
 import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";

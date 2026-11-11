@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   CommandId,
+  type EnvironmentId,
   type MessageId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -79,6 +80,7 @@ export async function rewindUserMessage(
   threadRef: ScopedThreadRef,
   messageId: MessageId,
   confirm: () => Promise<boolean | null>,
+  linkedEnvironments?: ReadonlyMap<EnvironmentId, string>,
 ): Promise<boolean> {
   const key = scopedThreadKey(threadRef);
   if (
@@ -103,6 +105,7 @@ export async function rewindUserMessage(
       threadRef.environmentId,
       getComposerDraftSnapshot(key),
       new AbortController().signal,
+      linkedEnvironments,
     );
     const currentTarget = readRewindTarget(threadRef, messageId);
     if (

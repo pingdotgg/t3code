@@ -1,296 +1,257 @@
-import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
-  NodeId,
-  TurnItemId,
-  ProviderSessionId,
-  ProviderDriverKind,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   MessageId,
+  NodeId,
   RunId,
+  ThreadId,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts";
-import {
-  deriveMessageRevertTargets,
-  deriveRevertTargets,
-  supportsThreadRollback,
-} from "./threadCheckpoints.js";
-import { v2Projection } from "./orchestrationV2TestFixtures.js";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
 
-const runId = RunId.make("run-8");
-const messageId = MessageId.make("message-8");
-const entries = [
-  { runId: RunId.make("run-3") },
-  { runId, userMessage: { id: messageId, inputIntent: "turn_start" } },
-];
+import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
 
-describe("rewind targets", () => {
-  it("uses the ready predecessor's identity across ordinal gaps", () => {
-    const targets = deriveRevertTargets({
-      entries,
-      checkpoints: [{ runId: RunId.make("run-3"), checkpointTurnCount: 3, status: "ready" }],
-      threadStartCheckpointReady: true,
-    });
-    expect(targets.get(messageId)).toBe(3);
-  });
-
-  it("excludes steer, inherited and unsettled messages and missing predecessors", () => {
-    for (const entry of [
-      { ...entries[1]!, inherited: true },
-      { runId, userMessage: { id: messageId, inputIntent: "steer" } },
-      { runId, userMessage: { id: messageId, inputIntent: undefined } },
-    ]) {
-      expect(
-        deriveRevertTargets({ entries: [entry], checkpoints: [], threadStartCheckpointReady: true })
-          .size,
-      ).toBe(0);
-    }
-    expect(
-      deriveRevertTargets({ entries, checkpoints: [], threadStartCheckpointReady: true }).size,
-    ).toBe(0);
-    expect(
-      deriveRevertTargets({
-        entries: [entries[1]!],
-        checkpoints: [],
-        threadStartCheckpointReady: true,
-        unsettledRunId: runId,
-      }).size,
-    ).toBe(0);
-  });
-
-  it("honors provider and session rollback capabilities", () => {
-    expect(supportsThreadRollback(v2Projection, { supportsConversationRollback: false })).toBe(
-      false,
-    );
-    expect(supportsThreadRollback(v2Projection, undefined)).toBe(false);
-    expect(supportsThreadRollback(v2Projection, {})).toBe(true);
-  });
-});
-
-function run(
-  ordinal: number,
-  status: OrchestrationV2Run["status"] = "completed",
-): OrchestrationV2Run {
+function checkpoint(
+  run: string,
+  overrides: Partial<OrchestrationV2Checkpoint> = {},
+): OrchestrationV2Checkpoint {
   return {
-    id: RunId.make(`run-${ordinal}`),
-    ordinal,
-    threadId: v2Projection.thread.id,
-    providerInstanceId: v2Projection.thread.providerInstanceId,
-    modelSelection: v2Projection.thread.modelSelection,
-    providerThreadId: null,
-    userMessageId: MessageId.make(`message-${ordinal}`),
-    rootNodeId: null,
-    activeAttemptId: RunAttemptId.make(`attempt-${ordinal}`),
-    status,
-    requestedAt: v2Projection.updatedAt,
-    startedAt: v2Projection.updatedAt,
-    completedAt: v2Projection.updatedAt,
-    checkpointId: null,
-    contextHandoffId: null,
-  };
-}
-function checkpoint(ordinal: number): OrchestrationV2Checkpoint {
-  return {
-    id: CheckpointId.make(`checkpoint-${ordinal}`),
+    id: CheckpointId.make(`checkpoint-${run}`),
+    threadId: ThreadId.make("thread"),
     scopeId: CheckpointScopeId.make("scope"),
-    runId: ordinal === 0 ? null : RunId.make(`run-${ordinal}`),
-    appRunOrdinal: ordinal === 0 ? null : ordinal,
-    ordinalWithinScope: ordinal,
-    threadId: v2Projection.thread.id,
-    nodeId: NodeId.make("node"),
+    runId: RunId.make(run),
+    nodeId: NodeId.make(`node-${run}`),
     parentCheckpointId: null,
-    ref: CheckpointRef.make(`refs/t3/${ordinal}`),
+    ordinalWithinScope: 1,
+    appRunOrdinal: 1,
+    ref: CheckpointRef.make(`ref-${run}`),
     status: "ready",
     files: [],
-    capturedAt: v2Projection.updatedAt,
+    capturedAt: DateTime.makeUnsafe("2026-10-26T09:30:00.123+11:00"),
+    ...overrides,
   };
 }
-function userMessage(
-  ordinal: number,
-  inputIntent: "turn_start" | "queued_turn" | "steer" = "turn_start",
-) {
-  const item: OrchestrationV2TurnItem = {
-    id: TurnItemId.make(`item-${ordinal}`),
-    threadId: v2Projection.thread.id,
-    runId: RunId.make(`run-${ordinal}`),
+
+function message(
+  run: string,
+  id: string,
+  overrides: Partial<OrchestrationV2ConversationMessage> = {},
+): OrchestrationV2ConversationMessage {
+  return {
+    id: MessageId.make(id),
+    threadId: ThreadId.make("thread"),
+    runId: RunId.make(run),
     nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal,
-    type: "user_message",
-    status: "completed",
-    title: "Prompt",
-    startedAt: v2Projection.updatedAt,
-    completedAt: v2Projection.updatedAt,
-    updatedAt: v2Projection.updatedAt,
-    text: "Prompt",
+    role: "assistant",
+    text: "Answer",
     attachments: [],
-    messageId: MessageId.make(`message-${ordinal}`),
-    createdBy: "user",
-    creationSource: "mobile",
-    inputIntent,
-  };
-  return {
-    visibility: "local" as const,
-    position: ordinal,
-    sourceThreadId: v2Projection.thread.id,
-    sourceItemId: item.id,
-    item,
+    streaming: false,
+    createdBy: "agent",
+    creationSource: "provider",
+    createdAt: DateTime.makeUnsafe("2026-10-26T00:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-10-26T00:00:00.000Z"),
+    ...overrides,
   };
 }
 
-function rewindProjection() {
-  const providerThreadId = ProviderThreadId.make("provider-thread");
-  return {
-    ...v2Projection,
-    thread: { ...v2Projection.thread, activeProviderThreadId: providerThreadId },
-    providerThreads: [
-      {
-        id: providerThreadId,
-        providerInstanceId: v2Projection.thread.providerInstanceId,
-        providerSessionId: ProviderSessionId.make("session"),
-        driver: ProviderDriverKind.make("codex"),
-        appThreadId: v2Projection.thread.id,
-        ownerNodeId: null,
-        nativeThreadRef: null,
-        nativeConversationHeadRef: null,
-        status: "idle" as const,
-        firstRunOrdinal: 3,
-        lastRunOrdinal: 8,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: v2Projection.updatedAt,
-        updatedAt: v2Projection.updatedAt,
-      },
-    ],
-    providerTurns: [3, 8].map((ordinal) => ({
-      id: ProviderTurnId.make(`turn-${ordinal}`),
-      providerThreadId,
-      runAttemptId: RunAttemptId.make(`attempt-${ordinal}`),
-      ordinal,
-      nodeId: NodeId.make("node"),
-      nativeTurnRef: null,
-      status: "completed" as const,
-      startedAt: v2Projection.updatedAt,
-      completedAt: v2Projection.updatedAt,
-    })),
-    checkpointScopes: [
-      {
-        id: CheckpointScopeId.make("scope"),
-        kind: "root_run" as const,
-        advancesAppRunCount: true,
-        parentScopeId: null,
-        threadId: v2Projection.thread.id,
-        runId: null,
-        nodeId: NodeId.make("node"),
-        providerThreadId,
-        ordinalWithinParent: 0,
-        cwd: "/workspace",
-        createdAt: v2Projection.updatedAt,
-      },
-    ],
-  };
-}
+describe("deriveThreadCheckpointSummaries", () => {
+  it("preserves checkpoint order, status, file references and ISO dates while filtering null keys", () => {
+    const files = Object.freeze([
+      { path: "src/one.ts", kind: "modified", additions: 10, deletions: 2 },
+    ]);
+    const eligible = ["stale", "error", "missing", "ready"].map((status, index) =>
+      checkpoint(`run-${index}`, {
+        status: status as OrchestrationV2Checkpoint["status"],
+        appRunOrdinal: 4 - index,
+        files,
+      }),
+    );
+    const checkpoints = Object.freeze([
+      checkpoint("no-ordinal", { appRunOrdinal: null }),
+      ...eligible.slice(0, 2),
+      checkpoint("no-run", { runId: null }),
+      ...eligible.slice(2),
+    ]);
+    const summaries = deriveThreadCheckpointSummaries({ checkpoints, messages: [] });
 
-describe("projected message rewind targets", () => {
-  it("does not treat the first loaded run as thread start when earlier history is unknown", () => {
-    const projection = {
-      ...rewindProjection(),
-      runs: [run(8)],
-      checkpoints: [checkpoint(0), checkpoint(8)],
-      visibleTurnItems: [userMessage(8)],
-    };
-    expect(deriveMessageRevertTargets(projection).size).toBe(0);
-  });
-  it("uses complete run metadata when the preceding message is outside the bounded timeline", () => {
-    const previous = checkpoint(3);
-    const projection = {
-      ...rewindProjection(),
-      runs: [run(1, "rolled_back"), run(3), run(8)],
-      checkpoints: [checkpoint(0), previous, checkpoint(8)],
-      visibleTurnItems: [userMessage(8, "queued_turn")],
-    };
-    expect(deriveMessageRevertTargets(projection).get(MessageId.make("message-8"))).toBe(previous);
-    for (const change of [
-      { visibleTurnItems: [userMessage(8, "steer")] },
-      { visibleTurnItems: [{ ...userMessage(8), visibility: "inherited" as const }] },
-      { runs: [run(3), run(8, "running")] },
-      { runs: [run(3), run(8, "queued")] },
-      { checkpoints: [checkpoint(0), { ...previous, status: "missing" as const }] },
-      { providerThreads: [] },
-      { providerTurns: [] },
-    ])
-      expect(deriveMessageRevertTargets({ ...projection, ...change }).size).toBe(0);
+    expect(summaries).toEqual(
+      eligible.map((entry) => ({
+        checkpointId: entry.id,
+        scopeId: entry.scopeId,
+        runId: entry.runId,
+        checkpointTurnCount: entry.appRunOrdinal,
+        checkpointRef: entry.ref,
+        status: entry.status,
+        files,
+        assistantMessageId: null,
+        completedAt: "2026-10-25T22:30:00.123Z",
+      })),
+    );
+    for (const summary of summaries) expect(summary.files).toBe(files);
   });
 
-  it("uses thread start for the first remaining run after an earlier rewind", () => {
-    const start = checkpoint(0);
+  it("selects the last assistant in array order across interleaved runs and duplicate checkpoints", () => {
+    const newer = DateTime.makeUnsafe("2026-10-26T01:00:00.000Z");
+    const messages = Object.freeze([
+      message("a", "newer-timestamp", { createdAt: newer, updatedAt: newer }),
+      message("b", "b-first"),
+      message("a", "last-in-array"),
+      message("b", "b-last"),
+      message("a", "user-tail", { role: "user" }),
+      message("a", "system-tail", { role: "system" }),
+      message("a", "unscoped-tail", { runId: null }),
+    ]);
+    const summaries = deriveThreadCheckpointSummaries({
+      checkpoints: [checkpoint("b"), checkpoint("a"), checkpoint("b", { appRunOrdinal: 3 })],
+      messages,
+    });
+
+    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([
+      "b-last",
+      "last-in-array",
+      "b-last",
+    ]);
+    expect(messages.map((entry) => entry.id)).toEqual([
+      "newer-timestamp",
+      "b-first",
+      "last-in-array",
+      "b-last",
+      "user-tail",
+      "system-tail",
+      "unscoped-tail",
+    ]);
+  });
+
+  it("returns null for absent runs and runs containing only user or system messages", () => {
+    const summaries = deriveThreadCheckpointSummaries({
+      checkpoints: [checkpoint("absent"), checkpoint("user-only"), checkpoint("system-only")],
+      messages: [
+        message("other", "other-assistant"),
+        message("user-only", "user", { role: "user" }),
+        message("system-only", "system", { role: "system" }),
+      ],
+    });
+    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([null, null, null]);
+  });
+
+  it.each([null, undefined])("does not fall back past a last assistant with ID %s", (id) => {
+    const { id: _id, ...withoutId } = message("a", "last");
+    // Preserve the runtime fallback even for legacy objects outside the decoded schema.
+    const last = (
+      id === undefined ? withoutId : { ...withoutId, id }
+    ) as OrchestrationV2ConversationMessage;
+    const summaries = deriveThreadCheckpointSummaries({
+      checkpoints: [checkpoint("a"), checkpoint("a")],
+      messages: [message("a", "earlier-valid-id"), last],
+    });
+    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([null, null]);
+  });
+
+  it.each([
+    { checkpoints: [] },
+    {
+      checkpoints: [
+        checkpoint("no-ordinal", { appRunOrdinal: null }),
+        checkpoint("no-run", { runId: null }),
+      ],
+    },
+  ])("does not read messages with no eligible checkpoints: %j", ({ checkpoints }) => {
     expect(
-      deriveMessageRevertTargets(
-        {
-          ...rewindProjection(),
-          runs: [run(1, "rolled_back"), run(8)],
-          checkpoints: [start, checkpoint(8)],
-          visibleTurnItems: [userMessage(8)],
+      deriveThreadCheckpointSummaries({
+        checkpoints,
+        get messages(): ReadonlyArray<OrchestrationV2ConversationMessage> {
+          throw new Error("Ineligible checkpoints must not read message history");
         },
-        { historyComplete: true },
-      ).get(MessageId.make("message-8")),
-    ).toBe(start);
+      }),
+    ).toEqual([]);
   });
 
-  it("honors both session capability flags", () => {
-    for (const [canRollbackThread, providerCanRollbackConversation] of [
-      [true, true],
-      [false, true],
-      [true, false],
-    ]) {
-      const session = {
-        id: ProviderSessionId.make("session"),
-        providerInstanceId: v2Projection.thread.providerInstanceId,
-        capabilities: {
-          threads: { canRollbackThread },
-          checkpointing: { providerCanRollbackConversation },
-        },
-      } as OrchestrationV2ProviderSession;
-      expect(supportsThreadRollback({ ...v2Projection, providerSessions: [session] }, {})).toBe(
-        canRollbackThread && providerCanRollbackConversation,
-      );
-    }
+  it("rebuilds associations for message and checkpoint replacements without retaining stale IDs", () => {
+    const original = message("a", "original");
+    const checkpoints = [checkpoint("a")];
+    const first = deriveThreadCheckpointSummaries({ checkpoints, messages: [original] });
+    expect(first[0]?.assistantMessageId).toBe("original");
+    expect(
+      deriveThreadCheckpointSummaries({
+        checkpoints,
+        messages: [original, message("a", "replacement")],
+      })[0]?.assistantMessageId,
+    ).toBe("replacement");
+    expect(
+      deriveThreadCheckpointSummaries({ checkpoints, messages: [] })[0]?.assistantMessageId,
+    ).toBeNull();
+    expect(
+      deriveThreadCheckpointSummaries({
+        checkpoints: [checkpoint("b")],
+        messages: [original, message("b", "new-checkpoint")],
+      })[0]?.assistantMessageId,
+    ).toBe("new-checkpoint");
+    expect(first[0]?.assistantMessageId).toBe("original");
   });
-});
 
-it("ignores nested-scope baselines when rewinding the first message", () => {
-  const start = checkpoint(0);
-  const nested = {
-    ...start,
-    id: CheckpointId.make("nested-start"),
-    scopeId: CheckpointScopeId.make("nested-scope"),
-  };
-  const projection = rewindProjection();
-  const targets = deriveMessageRevertTargets({
-    ...projection,
-    runs: [run(1)],
-    checkpoints: [start, nested],
-    visibleTurnItems: [userMessage(1)],
-    checkpointScopes: [
-      ...projection.checkpointScopes,
-      {
-        ...projection.checkpointScopes[0]!,
-        id: nested.scopeId,
-        kind: "subagent",
-        advancesAppRunCount: false,
-        parentScopeId: start.scopeId,
+  it("stops at the newest requested assistant when only tail checkpoints are needed", () => {
+    const history = Array.from({ length: 1_000 }, (_, index) => ({
+      ...message(`old-${index}`, `old-${index}`),
+      get runId(): RunId {
+        throw new Error("Tail checkpoints must not traverse older history");
       },
-    ],
+    }));
+    const summaries = deriveThreadCheckpointSummaries({
+      checkpoints: [checkpoint("latest"), checkpoint("latest")],
+      messages: [...history, message("latest", "latest-answer")],
+    });
+    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([
+      "latest-answer",
+      "latest-answer",
+    ]);
   });
-  expect(targets.get(MessageId.make("message-1"))).toBe(start);
+
+  it("does not index assistant IDs from unrelated runs", () => {
+    const unrelated = Array.from({ length: 1_000 }, (_, index) => ({
+      ...message(`other-${index}`, `other-${index}`),
+      get id(): MessageId {
+        throw new Error("Unrequested runs must not be indexed");
+      },
+    }));
+    const summaries = deriveThreadCheckpointSummaries({
+      checkpoints: [checkpoint("requested")],
+      messages: [message("requested", "requested-answer"), ...unrelated],
+    });
+    expect(summaries[0]?.assistantMessageId).toBe("requested-answer");
+  });
+
+  it.each([20, 100, 1_000])(
+    "visits message run metadata at most once for %i eligible checkpoints",
+    (count) => {
+      let metadataVisits = 0;
+      const messages = Array.from({ length: count }, (_, index) => [
+        message(`run-${index}`, `user-${index}`, { role: "user" }),
+        message(`run-${index}`, `assistant-${index}`),
+      ])
+        .flat()
+        .concat(message("active-run", "active-assistant"))
+        .map((entry) => ({
+          ...entry,
+          get runId() {
+            metadataVisits++;
+            return entry.runId;
+          },
+          get text(): string {
+            throw new Error("Checkpoint summaries must not read message bodies");
+          },
+        }));
+      const summaries = deriveThreadCheckpointSummaries({
+        checkpoints: Array.from({ length: count }, (_, index) => checkpoint(`run-${index}`)),
+        messages,
+      });
+
+      expect(summaries.map((summary) => summary.assistantMessageId)).toEqual(
+        Array.from({ length: count }, (_, index) => `assistant-${index}`),
+      );
+      expect(metadataVisits).toBeLessThanOrEqual(messages.length);
+    },
+  );
 });

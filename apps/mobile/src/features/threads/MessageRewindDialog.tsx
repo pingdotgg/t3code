@@ -11,11 +11,8 @@ export function useMessageRewindConfirmation(threadKey: string) {
     readonly resolve: (restoreFiles: boolean | null) => void;
   } | null>(null);
 
-  useEffect(() => {
-    if (pending !== null && pending.threadKey !== threadKey) setPending(null);
-    // A route change must release the rewind lock just like dismissing the dialog.
-    return () => pending?.resolve(null);
-  }, [pending, threadKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- settles the pending confirm() promise on unmount, so leaving the thread releases the rewind lock like dismissing the dialog
+  useEffect(() => () => pending?.resolve(null), [pending]);
 
   const finish = (restoreFiles: boolean | null) => {
     pending?.resolve(restoreFiles);

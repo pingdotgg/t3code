@@ -1,11 +1,33 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import {
-  formatContextWindowPercentage,
-  formatContextWindowTokens,
-} from "@t3tools/client-runtime/context-window";
 
-// Same threshold as the web meter, which turns red past 90%.
 const OVERLOADED_PERCENTAGE = 90;
+
+function formatContextWindowTokens(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "0";
+  }
+  if (value < 1_000) {
+    return `${Math.round(value)}`;
+  }
+  if (value < 10_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  if (value < 999_500) {
+    return `${Math.round(value / 1_000)}k`;
+  }
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+/** Keeps one decimal below 10% so an early, nearly empty window still reads as non-zero. */
+function formatContextWindowPercentage(value: number | null): string | null {
+  if (value === null || !Number.isFinite(value)) {
+    return null;
+  }
+  if (value < 10) {
+    return `${value.toFixed(1).replace(/\.0$/, "")}%`;
+  }
+  return `${Math.round(value)}%`;
+}
 
 export const COMPACT_CONTEXT_ACTION_ID = "compact-context";
 

@@ -10,8 +10,6 @@ describe("mobileApplicationActiveWakeup", () => {
   });
 
   it("replaces the session once the hold ended before the return", () => {
-    expect(mobileApplicationActiveWakeup(20_000, 700_000, 620_000)).toBe(
-      "application-active-reconnect",
-    );
+    expect(mobileApplicationActiveWakeup(20_000, 700_000, 620_000)).toBe("application-active-long");
   });
 });
