@@ -366,6 +366,7 @@ import {
   offersWorkspaceModes,
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
+  resolveWorkspaceMode,
   shouldShowComposerContextStrip,
   shouldShowEnvironmentIndicator,
 } from "./BranchToolbar.logic";
@@ -431,6 +432,7 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
+import { useWorkspaceModeNoticeBanner } from "./chat/useWorkspaceModeNoticeBanner";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -872,6 +874,7 @@ export default function ChatView(props: ChatViewProps) {
   const [pendingServerThreadEnvModeEntry, setPendingServerThreadEnvModeEntry] = useState<{
     readonly threadId: ThreadId;
     readonly mode: DraftThreadEnvMode;
+    readonly checkoutBranch: boolean;
   } | null>(null);
   const [pendingServerThreadBranchEntry, setPendingServerThreadBranchEntry] = useState<{
     readonly threadId: ThreadId;
@@ -2549,6 +2552,13 @@ export default function ChatView(props: ChatViewProps) {
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
       : (activeThread?.branch ?? null);
+  const checkoutBranch =
+    envMode === "worktree" &&
+    (isLocalDraftThread
+      ? (draftThread?.checkoutBranch ?? false)
+      : canOverrideServerThreadEnvMode &&
+        pendingServerThreadEnvModeEntry?.threadId === activeThread?.id &&
+        pendingServerThreadEnvModeEntry?.checkoutBranch === true);
   const startFromOrigin = isLocalDraftThread
     ? (draftThread?.startFromOrigin ?? false)
     : canOverrideServerThreadEnvMode
@@ -3257,7 +3267,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
-    onEnvModeChangeStable,
+    onWorkspaceModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,
     openProviderSetupStable,
@@ -3280,6 +3290,24 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
+  const workspaceModeNoticeItem = useWorkspaceModeNoticeBanner({
+    enabled:
+      isGitRepo &&
+      multipleModelSelections === null &&
+      activeWorktreePath === null &&
+      (isLocalDraftThread || canOverrideServerThreadEnvMode),
+    environmentId,
+    projectRef: activeProjectRef,
+    projectRoot: activeProject?.workspaceRoot ?? null,
+    threadId,
+    mode: resolveWorkspaceMode({ envMode, activeWorktreePath, checkoutBranch }),
+    branch: activeThreadBranch,
+    onWorkspaceModeChange: onWorkspaceModeChangeStable,
+  });
+  const visibleComposerBannerItems =
+    workspaceModeNoticeItem === null
+      ? composerBannerItems
+      : [...composerBannerItems, workspaceModeNoticeItem];
   const { onResume, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
@@ -3323,6 +3351,7 @@ export default function ChatView(props: ChatViewProps) {
     sendEnvMode,
     worktreeRepositories,
     startFromOrigin,
+    checkoutBranch,
     localCheckoutBranchMismatch,
     logicalProjectEnvironments,
     providerInstanceEntries,
@@ -3488,7 +3517,11 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     if (sendEnvMode !== "local") {
-      setDraftThreadContext(composerDraftTarget, { envMode: "local", startFromOrigin: false });
+      setDraftThreadContext(composerDraftTarget, {
+        envMode: "local",
+        startFromOrigin: false,
+        checkoutBranch: false,
+      });
       return;
     }
     resendAfterWorkLocallyStable();
@@ -4109,9 +4142,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={
-                                  isDraftHeroState || composerBannerItems.length === 0
+                                  isDraftHeroState || visibleComposerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS
-                                    : composerBannerItems
+                                    : visibleComposerBannerItems
                                 }
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}
@@ -4238,7 +4271,8 @@ export default function ChatView(props: ChatViewProps) {
                                   showGitControls={workspaceModesOffered}
                                   showBranchControls={isGitRepo}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
-                                  onEnvModeChange={onEnvModeChangeStable}
+                                  onWorkspaceModeChange={onWorkspaceModeChangeStable}
+                                  checkoutBranch={checkoutBranch}
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
                                   envMode={envMode}
@@ -4294,11 +4328,11 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </div>
                       </ComposerSurface.Shell>
-                      {isDraftHeroState && composerBannerItems.length > 0 ? (
+                      {isDraftHeroState && visibleComposerBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
                         <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                          <ComposerBannerStack items={composerBannerItems} detached />
+                          <ComposerBannerStack items={visibleComposerBannerItems} detached />
                         </div>
                       ) : null}
                     </div>
@@ -4375,7 +4409,8 @@ export default function ChatView(props: ChatViewProps) {
                   {...(canChangeEnvironment
                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                     : {})}
-                  onEnvModeChange={onEnvModeChangeStable}
+                  onWorkspaceModeChange={onWorkspaceModeChangeStable}
+                  checkoutBranch={checkoutBranch}
                   envMode={envMode}
                   {...(canOverrideServerThreadEnvMode
                     ? {
