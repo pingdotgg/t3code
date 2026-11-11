@@ -267,7 +267,7 @@ export function buildMenuItems(
 
   const pushItem: GitActionMenuItem = {
     id: "push",
-    label: resolve(msg("Commit & push")),
+    label: hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`),
     action: "commit_push",
     ...(needsFeatureBranch ? { featureBranch: true } : {}),
     disabled: !canPush,
@@ -286,7 +286,11 @@ export function buildMenuItems(
     pushItem,
     {
       id: "pr",
-      label: resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`),
+      label: hasChanges
+        ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`)
+        : needsFeatureBranch || !gitStatus.hasUpstream || gitStatus.aheadCount > 0
+          ? resolve(msg`Push & create ${{ shortLabel: terminology.shortLabel }}`)
+          : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
       action: "commit_push_pr",
       ...(needsFeatureBranch ? { featureBranch: true } : {}),
       disabled: !canCreatePr,
