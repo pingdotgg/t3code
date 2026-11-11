@@ -20,6 +20,7 @@ usage so far and updates when a turn ends. Hover over it for the cost by token t
 usage recorded within the thread's own provider conversations. If the provider starts a fresh
 conversation after a failed resume, earlier usage may be missing. The row needs a server that
 supports thread-level usage, usage read access, and records that identify the provider conversation.
+Pi usage records do not identify that conversation.
 
 ## Custom model prices and filtering
 
