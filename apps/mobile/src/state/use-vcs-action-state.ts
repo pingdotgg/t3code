@@ -184,6 +184,9 @@ export function useGitActionProgress(
     };
   }
 
+  if (actionState.error)
+    return { phase: "error", label: "Source control failed", description: actionState.error };
+
   if (result) {
     return {
       phase: result.type,

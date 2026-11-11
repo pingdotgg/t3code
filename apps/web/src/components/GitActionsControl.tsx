@@ -98,7 +98,6 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useOpenInPreferredEditor } from "~/editorPreferences";
 import {
   useGitStackedAction,
-  useSourceControlActionRunning,
   useSourceControlPublishRepositoryAction,
   useVcsInitAction,
   useVcsPullAction,
@@ -235,12 +234,6 @@ function requestVcsStatusRefresh(
   }
   void refresh({ environmentId, input: { cwd, omitResult: true } });
 }
-const RUNNING_SOURCE_CONTROL_ACTIONS = [
-  "runStackedAction",
-  "pull",
-  "publishRepository",
-  "splitCommits",
-] as const;
 
 const PUBLISH_PROVIDER_OPTIONS = sourceControlClients.definitions.map((definition) => ({
   value: definition.kind,
@@ -1212,7 +1205,7 @@ function CheckoutGitActionsControl({
     sourceControlScope,
     RUNNING_SOURCE_CONTROL_ACTIONS,
   );
-  const isGitActionRunning = isSourceControlActionRunning || isRegeneratingDescription;
+  const isGitActionRunning = isSourceControlActionRunning || vcsActionState.isRunning || isRegeneratingDescription;
   const regenerationThread = useQuietThreadShell(activeThreadRef);
   const availableRegenerateCandidates = resolveRegeneratePullRequestCandidates(
     gitStatusForActions,
@@ -1918,11 +1911,25 @@ function CheckoutGitActionsControl({
                 </div>
               ) : null}
             </div>
-          ) : visibleInlineSuccess ? (
-            <ThreadDetailsControl variant="ghost" multiline disabled part="row" panel><GitActionSuccessButtonContent success={visibleInlineSuccess} /></ThreadDetailsControl>
+          ) : !vcsActionState.error && visibleInlineSuccess ? (
+            <ThreadDetailsControl variant="ghost" multiline disabled part="row" panel>
+              <GitActionSuccessButtonContent success={visibleInlineSuccess} />
+            </ThreadDetailsControl>
+          ) : null}
+          {!vcsActionState.isRunning && vcsActionState.error ? (
+            <p role="alert" className="px-2 py-1.5 text-xs text-destructive">
+              {vcsActionState.error}
+            </p>
           ) : null}
           {quickAction.kind === "run_pull" || quickAction.kind === "create_branch" ? (
-            <ThreadDetailsControl variant="ghost" part="row" panel disabled={!canWriteSourceControl || isRefreshingQuickAction || isGitActionRunning || quickAction.disabled} title={quickActionDisabledReason ?? undefined} onClick={runQuickAction}>
+            <ThreadDetailsControl
+              variant="ghost"
+              part="row"
+              panel
+              disabled={!canWriteSourceControl || isRefreshingQuickAction || isGitActionRunning || quickAction.disabled}
+              title={quickActionDisabledReason ?? undefined}
+              onClick={runQuickAction}
+            >
               <GitQuickActionIcon quickAction={quickAction} SourceControlIcon={SourceControlIcon} className={THREAD_DETAILS_PANEL_ICON_CLASS} />
               <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{quickAction.label}</span>
             </ThreadDetailsControl>
