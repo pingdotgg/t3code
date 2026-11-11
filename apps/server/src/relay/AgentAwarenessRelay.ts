@@ -1005,7 +1005,11 @@ export const make = Effect.gen(function* () {
       environmentId,
       now: nowMs,
       projects: projectSnapshot.projects,
-      threads: activitySnapshot.threads,
+      // Publish waiting children before their parent so the first update includes their request.
+      threads: [
+        ...activitySnapshot.threads.filter((thread) => waitingUser(thread) !== null),
+        ...activitySnapshot.threads.filter((thread) => waitingUser(thread) === null),
+      ],
     });
     if (activeThreadIds.length === 0) {
       yield* Effect.logDebug("agent activity snapshot has no publishable threads");
