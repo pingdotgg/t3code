@@ -61,7 +61,7 @@ const retainedCommitDraftAtom = Atom.make<
 
 export function GitCommitSheet(props: GitCommitSheetProps) {
   const rewriteHistory = props.route.params.workflow === true;
-  const [commitMode, setCommitMode] = useState("single");
+  const [commitMode, setCommitMode] = useState("logical");
   const isWorkflow = rewriteHistory || commitMode === "logical";
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
