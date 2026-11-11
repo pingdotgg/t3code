@@ -35,6 +35,8 @@ CODEX_HOME=~/.codex_personal codex login
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
 
+If the account is missing from the picker, check the provider home paths and logins and refresh provider status. T3 Code moves conflicting shadow copies of shared files into `.t3-shadow-conflicts` in the shadow directory and links the shared entries.
+
 ## Connect a ChatGPT account
 
 T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open **Settings → Providers → Add provider → Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
