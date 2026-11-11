@@ -1,3 +1,4 @@
+import { useGitActionProgress } from "../../../state/use-vcs-action-state";
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import {
@@ -24,6 +25,7 @@ import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../../components/ui/AppBar";
+import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListSection } from "../../../components/ui/ListSection";
 import { groupedListInsets } from "../../../components/ui/listMetrics";
@@ -177,6 +179,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const currentWorktreePath = repository === undefined ? selectedThreadWorktreePath : null;
   const gitOperationLabel = gitState.gitOperationLabel;
   const busy = gitOperationLabel !== null;
+  const progress = useGitActionProgress({ environmentId, cwd: selectedThreadCwd }, { environmentId, threadId });
   const hasPrimaryRemote = gitStatus.data?.hasPrimaryRemote ?? false;
   const isDefaultRef = gitStatus.data?.isDefaultRef ?? false;
 
@@ -285,9 +288,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       return;
     }
 
-    // Close a sheet so the thread shows the action's progress.
     if (!isInspector) navigation.goBack();
-    else closeInspectorSheet?.();
     await gitActions.onRunSelectedThreadGitAction(input);
   };
 
@@ -454,6 +455,18 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
+      {progress.phase !== "idle" ? (
+        <ListSection>
+          <ListRowLayout
+            icon="info.circle"
+            label={progress.label ?? gt`Source control`}
+            description={progress.description ?? undefined}
+          />
+          {progress.onCancel ? (
+            <ListRow icon="xmark" label={gt`Cancel split`} onPress={progress.onCancel} />
+          ) : null}
+        </ListSection>
+      ) : null}
       <ListSection>
         {sheetMenuItems
           .filter(({ item }) => item.id === "branch")
@@ -477,12 +490,13 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
             !gitStatus.data?.hasWorkingTreeChanges ||
             ((!gitStatus.data?.refName || isDefaultRef) && !canChangeThreadBranch)
           }
-          onPress={() =>
+          onPress={() => {
+            if (!isInspector) navigation.goBack();
             void gitActions.onRunSelectedThreadGitAction({
               action: "commit",
               featureBranch: !gitStatus.data?.refName || isDefaultRef,
-            })
-          }
+            });
+          }}
         />
         <ListRow
           icon="arrow.branch"
