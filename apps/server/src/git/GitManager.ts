@@ -90,6 +90,7 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { sanitizeCommitSubject } from "@t3tools/provider-core/server/textGenerationUtils";
 import {
   conventionalCommitsTextGenerationPolicy,
   customTextGenerationPolicy,
@@ -798,21 +799,15 @@ function sanitizeCommitMessage(
   body: string;
   branch?: string | undefined;
 } {
-  const rawSubject = generated.subject.trim().split(/\r?\n/g)[0]?.trim() ?? "";
-  const trimmedSubject = rawSubject.replace(/[.]+$/g, "").trim();
+  const trimmedSubject = sanitizeCommitSubject(generated.subject);
   const subject = conventionalCommits
     ? trimmedSubject.replace(
         CONVENTIONAL_CAPITALIZED_DESCRIPTION,
         (_, prefix: string, word: string) => prefix + word.toLowerCase(),
       )
     : trimmedSubject;
-  const safeSubject =
-    subject
-      .slice(0, 72)
-      .replace(/[\uD800-\uDBFF]$/u, "")
-      .trimEnd() || "Update project files";
   return {
-    subject: safeSubject,
+    subject,
     body: generated.body.trim(),
     ...(generated.branch !== undefined ? { branch: generated.branch } : {}),
   };
