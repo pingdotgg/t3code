@@ -5,8 +5,10 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type ThreadId,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
+import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
 import {
   type LimitPace,
   type LimitPoolWindow,
@@ -17,7 +19,7 @@ import {
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -25,10 +27,12 @@ import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { useThreadUsage } from "../../state/usage";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { costTypeSegments } from "../usage/usageBreakdown";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -244,6 +248,93 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   );
 }
 
+/**
+ * What the thread's model usage would cost at API prices, as the Usage tab prices it. A figure,
+ * not a meter, so it has no bar. Renders nothing until the server reports usage for the thread.
+ */
+export function ThreadDetailsCost({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const usage = useThreadUsage({ environmentId, threadId });
+  if (usage === null || usage.records === 0) return null;
+  return (
+    <ThreadDetailsSection headingId="thread-details-cost-heading" title="Cost" showHeading={false}>
+      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+        <CostRow usage={usage} />
+      </div>
+    </ThreadDetailsSection>
+  );
+}
+
+function CostRow({ usage }: { readonly usage: NonNullable<ReturnType<typeof useThreadUsage>> }) {
+  const m = useMessages();
+  const { unpricedShare } = usage.costQuality;
+  if (unpricedShare >= 1) {
+    return (
+      <UsageRow
+        label="Cost"
+        fill={null}
+        tone={null}
+        value="Unpriced"
+        tooltip={
+          <>
+            <span className="text-foreground">Cost: no known price for this model</span>
+            <span className="text-muted-foreground">
+              {formatContextWindowTokens(usage.totalTokens)} tokens
+            </span>
+          </>
+        }
+      />
+    );
+  }
+  const value = formatCost(usage.costUsd);
+  // A part that rounds to no cents says nothing next to the total.
+  const parts = costTypeSegments(usage.categoryCost).filter((part) => part.value >= 0.005);
+  return (
+    <UsageRow
+      label="Cost"
+      fill={null}
+      tone={null}
+      dimValue={false}
+      value={value}
+      tooltip={
+        <>
+          <span className="text-foreground">Cost: {value} · API estimate</span>
+          {parts.length > 0 ? (
+            <span className="my-1 grid grid-cols-[1fr_auto] gap-x-6 gap-y-0.5">
+              {parts.map((part) => (
+                <Fragment key={part.label}>
+                  <span className="text-muted-foreground">{m(part.label)}</span>
+                  <span className="text-end text-foreground tabular-nums">
+                    {formatUsd(part.value)}
+                  </span>
+                </Fragment>
+              ))}
+            </span>
+          ) : null}
+          <span className="text-muted-foreground">
+            {formatContextWindowTokens(usage.totalTokens)} tokens
+          </span>
+          {unpricedShare > 0 ? (
+            <span className="text-muted-foreground">
+              Excludes {formatPercent(unpricedShare)} unpriced records
+            </span>
+          ) : null}
+        </>
+      }
+    />
+  );
+}
+
+/** A cost that rounds to no cents still cost something. */
+function formatCost(usd: number): string {
+  return usd > 0 && usd < 0.005 ? "<$0.01" : formatUsd(usd);
+}
+
 function LimitRow({
   window,
   now,
@@ -366,6 +457,7 @@ export function UsageRow({
   tooltip,
   muted = false,
   opensUsage = false,
+  dimValue,
 }: {
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
@@ -378,6 +470,8 @@ export function UsageRow({
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
   readonly opensUsage?: boolean;
+  /** A row without a bar dims its value, as a notice. False keeps it a figure. */
+  readonly dimValue?: boolean;
 }) {
   const gt = useGT();
   const rowProps = {
@@ -434,7 +528,7 @@ export function UsageRow({
               ? "text-error-foreground"
               : tone === "warning"
                 ? "text-warning-foreground"
-                : fill === null
+                : (dimValue ?? fill === null)
                   ? "text-muted-foreground"
                   : "text-foreground/80",
           )}
