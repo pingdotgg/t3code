@@ -44,6 +44,13 @@ describe("git action copy", () => {
       kind: "run_action",
       action: "push",
     });
+    const emptyDefault = buildMenuItems(
+      status({ refName: "development", isDefaultRef: true, aheadCount: 0, aheadOfDefaultCount: 0 }),
+      false,
+    );
+    for (const id of ["branch", "push", "pr"]) {
+      expect(emptyDefault.find((item) => item.id === id)?.disabled).toBe(true);
+    }
     for (const refName of [null, "main"]) {
       const items = buildMenuItems(
         status({
