@@ -17,7 +17,7 @@ import {
 } from "./textGenerationPrompts.ts";
 import {
   sanitizeCommitSubject,
-  sanitizeCommitPlan,
+  normalizeCommitPlan,
   sanitizePrTitle,
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
@@ -172,7 +172,7 @@ export function fromRunner(
         policy: input.policy,
       }),
     });
-    return { commits: sanitizeCommitPlan(generated.commits) };
+    return yield* normalizeCommitPlan(generated);
   });
 
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
