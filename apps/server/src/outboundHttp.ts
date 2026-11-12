@@ -56,7 +56,14 @@ export function installHttp1FetchDispatcher(env: NodeJS.ProcessEnv = process.env
   const nodeUsesEnvProxy = undici.getGlobalDispatcher().constructor.name === "EnvHttpProxyAgent";
   const autoEnvProxy = !nodeUsesEnvProxy && shouldUseEnvProxy(env);
   undici.setGlobalDispatcher(
-    makeHttp1Dispatcher(undici, {}, autoEnvProxy ? {} : undefined),
+    makeHttp1Dispatcher(
+      undici,
+      {},
+      // A proxy the user never opted Node into must not swallow local server and preview probes.
+      autoEnvProxy
+        ? { noProxy: env.no_proxy ?? env.NO_PROXY ?? "localhost,127.0.0.1,::1" }
+        : undefined,
+    ),
   );
 }
 
