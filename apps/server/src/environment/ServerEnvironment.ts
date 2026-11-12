@@ -24,6 +24,7 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as BackgroundRelayConfig from "../relay/BackgroundRelayConfig.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -189,6 +190,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const backgroundRelay = yield* BackgroundRelayConfig.BackgroundRelayConfig;
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
@@ -323,7 +325,7 @@ export const make = Effect.gen(function* () {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
     const read = Deferred.makeUnsafe<boolean>();
     pendingRead = read;
-    return readAgentActivityPublishingActive(secrets).pipe(
+    return readAgentActivityPublishingActive(secrets, backgroundRelay !== null).pipe(
       Effect.tap((active) =>
         Effect.sync(() => {
           lastAgentActivityPublishing = active;
@@ -360,4 +362,5 @@ export const layerIdentity = Layer.effect(ServerEnvironmentIdentity, makeIdentit
 export const layer = Layer.effect(ServerEnvironment, make).pipe(
   Layer.provideMerge(layerIdentity),
   Layer.provide(ProcessRunner.layer),
+  Layer.provide(BackgroundRelayConfig.layer),
 );
