@@ -27,6 +27,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+// Menu options need real layout to be clickable.
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import { useClosedViewStore } from "~/closedViewStore";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
