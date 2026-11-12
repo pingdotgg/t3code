@@ -354,7 +354,7 @@ const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
 ];
 
 const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
-  { id: "unsnooze", title: msg("Wake thread"), image: "clock" },
+  { id: "unsnooze", title: msg("Wake thread"), image: "bell.badge" },
   {
     id: "delete",
     title: msg({ context: "verb, thread action" })`Delete`,
@@ -1370,11 +1370,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozed: snoozedRow,
   });
   const snoozePresets =
-    swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
+    (swipeActions.secondary === "snooze" || snoozedRow) &&
+    props.snoozePresetMinute &&
+    props.resolvedSnoozePresets
       ? props.resolvedSnoozePresets
       : resolveThreadListV2SnoozePresets(
           {
             secondary: swipeActions.secondary,
+            snoozed: snoozedRow,
             now: props.snoozePresetMinute ?? snoozeGateNow,
             presets: props.snoozePresets,
           },
@@ -1549,7 +1552,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       return layoutThreadListV2RowMenuActions(
         {
           nested,
-          direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!)],
+          direct: [
+            ...direct,
+            localized(SNOOZED_MENU_ACTIONS[0]!),
+            {
+              id: "snooze",
+              title: gt`Reschedule`,
+              image: "clock",
+              subactions: snoozePresetActions,
+            },
+          ],
           reorder: [],
           pin: [],
           secondary: [
@@ -1760,7 +1772,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (swipeActions.primary === "unsnooze") {
       return {
         accessibilityLabel: gt`Wake ${{ title: thread.title }} now`,
-        icon: "clock" as const,
+        icon: "bell.badge" as const,
         label: gt({ context: "verb, thread action" })`Wake`,
         swipeHint: gt`Opens the thread. Swipe left to wake.`,
         swipeSnoozeHint: gt`Opens the thread. Swipe left for wake and snooze actions.`,
