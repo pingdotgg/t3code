@@ -333,6 +333,7 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
   const rawByPath = new Map<string, ParsedReviewRawMeta>();
   const binaryPaths = new Set<string>();
   const files: ReviewDiffFileStat[] = [];
+  const statuses = new Map<string, NonNullable<ReviewDiffFileStat["status"]>>();
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index]!;
     if (field.startsWith(":")) {
@@ -350,6 +351,16 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
           status,
         });
       }
+      statuses.set(
+        filePath,
+        status[0] === "A" || status[0] === "C"
+          ? "added"
+          : status[0] === "D"
+            ? "deleted"
+            : status[0] === "R"
+              ? "renamed"
+              : "modified",
+      );
       continue;
     }
     const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(field);
@@ -366,7 +377,14 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
       deletions: match[2] === "-" ? 0 : Number(match[2]),
     });
   }
-  return { files, rawByPath, binaryPaths };
+  return {
+    files: files.map((file) => {
+      const status = statuses.get(file.path);
+      return status === undefined ? file : { ...file, status };
+    }),
+    rawByPath,
+    binaryPaths,
+  };
 }
 
 function diffAppendedReviewFiles(
@@ -4717,7 +4735,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               { env },
             );
           }
-          yield* stageCommitChanges(cwd, filePaths, env);
+          if (!options?.stagedOnly) yield* stageCommitChanges(cwd, filePaths, env);
 
           const stagedSummary = yield* runGitStdoutWithOptions(
             "GitVcsDriver.prepareCommitContext.stagedSummary",
@@ -6380,6 +6398,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.cwd,
       input.baseRef ?? null,
       input.sourceKind ?? null,
+      input.workingTreeScope ?? null,
       input.ignoreWhitespace === true,
       input.metadataOnly === true,
       input.includeFileFingerprints === true,
@@ -6426,6 +6445,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.commitSha === undefined &&
       input.file?.sourceKind !== "commit" &&
       sourceKind !== "working-tree" &&
+      input.workingTreeScope === undefined &&
       previewMergeBase === undefined;
     const reusesTracked = input.file === undefined && input.commitSha === undefined;
     const tracked = reusesTracked ? yield* takeTrackedReviewPreview(input) : undefined;
@@ -7396,10 +7416,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       };
     }
 
-    const dirtyRef = sourceKind === "branch-range" ? null : "HEAD";
+    const dirtyRef =
+      sourceKind === "branch-range" ? null : input.workingTreeScope === "unstaged" ? "" : "HEAD";
     const review =
       tracked?.review ??
-      (sourceKind === "working-tree"
+      (input.workingTreeScope !== undefined || sourceKind === "working-tree"
         ? { baseRef: input.baseRef ?? null, mergeBase: null }
         : previewMergeBase !== undefined
           ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
@@ -7407,6 +7428,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const diffArgs = [
       ...REVIEW_DIFF_ARGS,
+      ...(input.workingTreeScope === "staged" ? ["--cached"] : []),
       ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
     ];
     const readStats = Effect.fn("GitVcsDriver.getReviewDiffPreview.stat")(function* (
@@ -7417,7 +7439,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
-        [...args, ref, "--", ...pathArgs],
+        [...args, ...(ref ? [ref] : []), "--", ...pathArgs],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
       );
       if (result.exitCode === 0) {
@@ -7483,7 +7505,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const patch = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.patch",
         cwd,
-        [...diffArgs, ...patchArgs, stat.ref, "--", ...pathArgs],
+        [...diffArgs, ...patchArgs, ...(stat.ref ? [stat.ref] : []), "--", ...pathArgs],
         { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
       );
       if (input.file === undefined) return { ...patch, files: stat.files };
@@ -7497,7 +7519,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
       const untracked =
-        input.trackedOnly || indexed
+        input.trackedOnly || indexed || input.workingTreeScope === "staged"
           ? { env: undefined, omitted: false }
           : yield* prepareUntrackedReviewIndex(cwd, pathArgs, input.file?.path);
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
@@ -7561,7 +7583,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       {
         id: "working-tree",
         kind: "working-tree",
-        title: "Uncommitted",
+        title:
+          input.workingTreeScope === "staged"
+            ? "Staged"
+            : input.workingTreeScope === "unstaged"
+              ? "Unstaged"
+              : "Uncommitted",
         baseRef: "HEAD",
         headRef: null,
         diff: dirtyDiff,
@@ -7821,7 +7848,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const oldRevision =
       input.sourceKind === "working-tree"
-        ? (input.baseRef ?? "HEAD")
+        ? input.workingTreeScope === "unstaged"
+          ? ""
+          : (input.baseRef ?? "HEAD")
         : (yield* resolveReviewMergeBase(input.cwd, null, input.baseRef ?? undefined)).mergeBase;
     const [oldContents, newContents] = yield* Effect.all(
       [
@@ -7830,7 +7859,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : readReviewFileAtRevision(input, oldRevision, input.oldPath),
         input.changeType === "deleted"
           ? Effect.succeed("")
-          : readWorkingTreeReviewFile(input, repositoryRoot),
+          : input.workingTreeScope === "staged"
+            ? readReviewFileAtRevision(input, "", input.newPath)
+            : readWorkingTreeReviewFile(input, repositoryRoot),
       ],
       { concurrency: 2 },
     );

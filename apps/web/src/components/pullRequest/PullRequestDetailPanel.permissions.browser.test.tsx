@@ -178,11 +178,11 @@ const panel = (
   />
 );
 
-function setup() {
+function setup(nextDetail: PullRequestDetailView = detail) {
   permissions.checkout = true;
   permissions.operate = true;
   reads.diff = [];
-  shown.detail = detail;
+  shown.detail = nextDetail;
   command.mockReset();
   executeQuery.mockReset();
   newThread.mockReset();
@@ -263,6 +263,30 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   await vi.waitFor(() =>
     expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
   );
+});
+
+it("binds an admin bypass merge to the displayed head", async () => {
+  setup({
+    ...detail,
+    mergeability: "mergeable",
+    headSha: "displayed-head",
+    autoMergeEnabled: false,
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    capabilities: { ...detail.capabilities, actions: ["merge"], mergeMethods: ["squash"] },
+    viewerPermissions: { ...detail.viewerPermissions, actions: ["merge"], adminMerge: true },
+  });
+  await using screen = await render(panel());
+  await screen.getByRole("button", { name: "Squash and merge" }).click();
+  await page.getByText("Merge with admin permissions").click();
+  await page.getByRole("button", { name: "Bypass rules and merge" }).click();
+  expect(command).toHaveBeenCalledWith({
+    environmentId,
+    input: expect.objectContaining({
+      action: "merge",
+      adminOverride: true,
+      expectedHeadSha: "displayed-head",
+    }),
+  });
 });
 
 it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {

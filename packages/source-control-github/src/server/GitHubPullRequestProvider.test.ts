@@ -103,16 +103,23 @@ it.effect.each([
 );
 
 describe("gitHubViewerPermissions", () => {
-  it("offers everything to a viewer who can write to the repository", () => {
+  it.each([
+    ["github.com", true],
+    ["ACME.GHE.COM", true],
+    ["github.internal.example", false],
+  ])("grants a writer uploads only on a supported host: %s", (host, attachments) => {
     expect(
-      gitHubViewerPermissions({
-        canWrite: true,
-        canDeleteBranch: true,
-        canTriage: true,
-        canUpdate: true,
-        didAuthor: false,
-        autoMergeAllowed: true,
-      }),
+      gitHubViewerPermissions(
+        {
+          canWrite: true,
+          canDeleteBranch: true,
+          canTriage: true,
+          canUpdate: true,
+          didAuthor: false,
+          autoMergeAllowed: true,
+        },
+        host,
+      ),
     ).toEqual({
       actions: [
         "delete-branch",
@@ -126,6 +133,7 @@ describe("gitHubViewerPermissions", () => {
         "close",
         "reopen",
       ],
+      attachments,
       comment: true,
       resolve: true,
       stackRebase: true,
@@ -146,6 +154,7 @@ describe("gitHubViewerPermissions", () => {
       }),
     ).toEqual({
       actions: [],
+      attachments: false,
       comment: true,
       resolve: false,
       verdicts: ["comment", "approve", "request-changes"],
@@ -165,6 +174,7 @@ describe("gitHubViewerPermissions", () => {
       }),
     ).toEqual({
       actions: ["ready", "draft", "close", "reopen"],
+      attachments: false,
       comment: true,
       resolve: true,
       verdicts: ["comment"],
@@ -186,6 +196,7 @@ describe("gitHubViewerPermissions", () => {
       expect(detail.viewerPermissions).toEqual({
         maintainerEdits: false,
         actions: ["ready", "draft", "close", "reopen"],
+        attachments: false,
         comment: true,
         resolve: false,
         verdicts: ["comment", "approve", "request-changes"],

@@ -7,6 +7,8 @@ export type PendingReviewComment = PullRequestReviewCommentDraft & {
   readonly headSha: string;
   readonly code: string;
 };
+type PullRequestParams = Parameters<typeof pullRequestReviewKey>[0];
+export type ReviewDraftScope = PullRequestParams & { readonly viewer: string | null };
 export type ReviewDraft = {
   readonly summary: string;
   readonly comment: string;
@@ -27,8 +29,9 @@ export function pullRequestReviewKey(params: {
   readonly host?: string | undefined;
   readonly repository: string;
   readonly number: number;
-}) {
+}, viewer?: string | null) {
   return JSON.stringify([
+    ...(viewer === undefined ? [] : [viewer?.trim().toLowerCase() ?? null]),
     params.environmentId,
     params.projectId,
     params.host ?? "",
@@ -68,16 +71,18 @@ export function clearSubmittedReview(current: ReviewDraft, submitted: ReviewDraf
             saved.path === comment.path &&
             saved.oldPath === comment.oldPath &&
             saved.code === comment.code &&
-            samePosition(saved.position, comment.position),
+            samePosition(saved.position, comment.position) &&
+            samePosition(saved.startPosition, comment.startPosition),
         ),
     ),
   };
 }
 
 function samePosition(
-  left: PendingReviewComment["position"],
-  right: PendingReviewComment["position"],
-) {
+  left: PendingReviewComment["position"] | undefined,
+  right: PendingReviewComment["position"] | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
   if (left.kind === "added" && right.kind === "added") return left.newLine === right.newLine;
   if (left.kind === "deleted" && right.kind === "deleted") return left.oldLine === right.oldLine;
   return (

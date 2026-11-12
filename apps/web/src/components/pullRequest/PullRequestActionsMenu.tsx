@@ -3,7 +3,7 @@ import {
   canEditPullRequestMaintainerEdits,
   maintainerEditsChoiceInForce,
   type MaintainerEditsChoice,
-} from "@t3tools/client-runtime/pull-request-editing";
+} from "@t3tools/client-runtime/review-editing";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -16,7 +16,6 @@ import type {
 } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
-  BookOpenIcon,
   CopyIcon,
   HammerIcon,
   LinkIcon,
@@ -80,21 +79,15 @@ export function PullRequestActionsMenu({
   handoff,
   attachesToComposer,
   askAboutPullRequest,
-  explainPullRequest,
   canFixFindings,
   startFixFindings,
   handoffLabels,
-  canWriteGuide,
-  guideRunning,
-  guideWritten,
-  writeGuide,
   pickableEnvironments,
   actingEnvironmentId,
   onActingEnvironmentChange,
   can,
   autoMergeArmed,
   showsDraftToggle,
-  showsMergeNow,
   showsAutoMerge,
   showsMergeMethods,
   allowedMergeMethods,
@@ -134,21 +127,15 @@ export function PullRequestActionsMenu({
   handoff: string | null;
   attachesToComposer: boolean;
   askAboutPullRequest: () => void;
-  explainPullRequest: () => void;
   canFixFindings: boolean;
   startFixFindings: () => void;
   handoffLabels: { readonly fixFindings: string };
-  canWriteGuide: boolean;
-  guideRunning: boolean;
-  guideWritten: boolean;
-  writeGuide: () => void;
   pickableEnvironments: ReadonlyArray<PickableEnvironment>;
   actingEnvironmentId: EnvironmentId;
   onActingEnvironmentChange: (environmentId: EnvironmentId) => void;
   can: (action: PullRequestAction) => boolean;
   autoMergeArmed: boolean;
   showsDraftToggle: boolean;
-  showsMergeNow: boolean;
   showsAutoMerge: boolean;
   showsMergeMethods: boolean;
   allowedMergeMethods: ReadonlyArray<PullRequestMergeMethod>;
@@ -204,8 +191,8 @@ export function PullRequestActionsMenu({
       setMaintainerEditsChoice(previousChoice);
       toastManager.add({
         type: "error",
-        title: m(msg("Could not save maintainer access")),
-        description: readableFailure(squashAtomCommandFailure(result), m(msg("Try again."))),
+        title: m(msg`Could not save maintainer access`),
+        description: readableFailure(squashAtomCommandFailure(result), m(msg`Try again.`)),
       });
       return;
     }
@@ -434,7 +421,10 @@ export function PullRequestActionsMenu({
             ) : null}
             {showsMergeMethods ? (
               <>
-                {showsDraftToggle || showsMergeNow || showsAutoMerge ? <MenuSeparator /> : null}
+                {/* Only below the draft control. A host with no draft of its own, or
+                    a draft whose control is already the header button, would leave
+                    this against the separator that opened the group. */}
+                {showsDraftToggle || showsAutoMerge ? <MenuSeparator /> : null}
                 <MenuRadioGroup
                   value={selectedMergeMethod}
                   onValueChange={(method) => onSelectMergeMethod(method as PullRequestMergeMethod)}
@@ -455,11 +445,7 @@ export function PullRequestActionsMenu({
                 </MenuRadioGroup>
               </>
             ) : null}
-            {pullRequestActionMenuHasGroup(
-              showsDraftToggle,
-              showsAutoMerge || showsMergeNow,
-              showsMergeMethods,
-            ) ? (
+            {pullRequestActionMenuHasGroup(showsDraftToggle, showsAutoMerge, showsMergeMethods) ? (
               <MenuSeparator />
             ) : null}
           </>

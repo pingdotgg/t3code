@@ -1,3 +1,4 @@
+import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -26,16 +27,18 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuideStop,
   type PullRequestSummary,
+  type PullRequestReviewThread,
+  type PullRequestThreadComment,
   resolveEnvironmentMachineKind,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
-  ArrowDownUpIcon,
   ArrowLeftIcon,
   CircleDotIcon,
   FileDiffIcon,
-  GitCommitHorizontalIcon,
-  MessageSquareIcon,
+  FileTextIcon,
+  ListOrderedIcon,
+  DiffIcon,
   PanelRightIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -48,6 +51,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 
@@ -83,6 +87,7 @@ import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { PullRequestMergeControl } from "./PullRequestMergeControl";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -99,7 +104,7 @@ import {
   PullRequestPrivateBadge,
   PullRequestDetailTabBar,
 } from "./PullRequestDetailLayout";
-import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
+import { PullRequestDetailGhost, PullRequestConversationGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -118,7 +123,6 @@ import {
 import { PullRequestBaseBranch } from "./PullRequestBaseBranch";
 import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
-import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import { SourceControlAppAccessNotice } from "../SourceControlAppAccessNotice";
 import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
@@ -128,18 +132,19 @@ import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { PullRequestCommentsPopover } from "./PullRequestCommentsPopover";
+import { getReviewPositionAnchor } from "./PullRequestReviewAnnotation";
+import type { PendingReviewComment } from "./pullRequestReviewStore";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
   buildAddSelectionToAgentHandoff,
   buildAskAboutGuideStopHandoff,
   buildAskAboutPullRequestHandoff,
-  buildExplainPullRequestHandoff,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
-  latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
   isStackedPullRequestBase,
@@ -174,18 +179,14 @@ import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logi
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
-  PullRequestMetaLine,
-  PullRequestReviewOutcomeIcon,
   pullRequestChecksState,
   pullRequestChecksStatePresentation,
-  pullRequestReviewOutcomeToneClassName,
   resolvePullRequestState,
   summarizePullRequestChecks,
 } from "./pullRequestPresentation";
 import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 import { guideRunKey, useGuideRunStore } from "./guide/guideRunStore";
-import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 
@@ -200,8 +201,8 @@ const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
       },
     )}`,
   ),
-  ready: m(msg("Could not mark this ready for review")),
-  draft: m(msg("Could not convert this to a draft")),
+  ready: m(msg`Could not mark this ready for review`),
+  draft: m(msg`Could not convert this to a draft`),
   close: m(
     msg`Could not close this ${select(
       { term },
@@ -222,9 +223,9 @@ const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
       },
     )}`,
   ),
-  "update-branch": m(msg("Could not update this branch")),
-  "enable-auto-merge": m(msg("Could not turn on auto-merge")),
-  "disable-auto-merge": m(msg("Could not turn off auto-merge")),
+  "update-branch": m(msg`Could not update this branch`),
+  "enable-auto-merge": m(msg`Could not turn on auto-merge`),
+  "disable-auto-merge": m(msg`Could not turn off auto-merge`),
   revert: m(
     msg`Could not open a revert ${select(
       { term },
@@ -235,36 +236,28 @@ const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
       },
     )}`,
   ),
-  "delete-branch": m(msg("Could not delete this branch")),
-  "approve-workflows": m(msg("Could not approve workflows")),
+  "delete-branch": m(msg`Could not delete this branch`),
+  "approve-workflows": m(msg`Could not approve workflows`),
 });
 
 const actionFailureHints = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
   merge: m(
-    msg(
-      "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
-    ),
+    msg`The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.`,
   ),
-  ready: m(msg("The host refused it. Check that you have write access to this repository.")),
-  draft: m(msg("The host refused it. Check that you have write access to this repository.")),
-  close: m(msg("The host refused it. Check that you have write access, or that you opened it.")),
+  ready: m(msg`The host refused it. Check that you have write access to this repository.`),
+  draft: m(msg`The host refused it. Check that you have write access to this repository.`),
+  close: m(msg`The host refused it. Check that you have write access, or that you opened it.`),
   reopen: m(
-    msg("The host refused it. Check that you have write access, and that the branch still exists."),
+    msg`The host refused it. Check that you have write access, and that the branch still exists.`,
   ),
   "update-branch": m(
-    msg(
-      "The host refused it. Check that you have write access to the branch (a fork branch also needs its author to allow edits from maintainers), and that it does not conflict with the base.",
-    ),
+    msg`The host refused it. Check that you have write access to the branch (a fork branch also needs its author to allow edits from maintainers), and that it does not conflict with the base.`,
   ),
   "enable-auto-merge": m(
-    msg(
-      "The host refused it. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.",
-    ),
+    msg`The host refused it. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.`,
   ),
   "disable-auto-merge": m(
-    msg(
-      "The host refused it. Check that you have write access, and that the merge has not already happened.",
-    ),
+    msg`The host refused it. Check that you have write access, and that the merge has not already happened.`,
   ),
   revert: m(
     msg`The host refused it. Check that you have write access and that this ${select(
@@ -277,33 +270,38 @@ const actionFailureHints = (term: ChangeRequestTermKind): Record<PullRequestActi
     )} was merged on the host.`,
   ),
   "delete-branch": m(
-    msg(
-      "The host refused it. Check that you have write access to the source repository and that the branch has not moved since this page loaded.",
-    ),
+    msg`The host refused it. Check that you have write access to the source repository and that the branch has not moved since this page loaded.`,
   ),
   "approve-workflows": m(
-    msg(
-      "The host refused it. Check that you have Actions write access and that these workflow runs are still awaiting approval.",
-    ),
+    msg`The host refused it. Check that you have Actions write access and that these workflow runs are still awaiting approval.`,
   ),
 });
 
 const AUTO_MERGE_LABELS: Record<PullRequestMergeMethod, string> = {
-  merge: msg("Auto-merge (merge)"),
-  squash: msg("Auto-merge (squash and merge)"),
-  rebase: msg("Auto-merge (rebase and merge)"),
-  "fast-forward": msg("Auto-merge (fast-forward merge)"),
+  merge: msg`Auto-merge (merge)`,
+  squash: msg`Auto-merge (squash and merge)`,
+  rebase: msg`Auto-merge (rebase and merge)`,
+  "fast-forward": msg`Auto-merge (fast-forward merge)`,
 };
 
-const UPDATE_BRANCH_REBASE_FAILURE_HINT = msg(
-  "The host refused it. A rebase stops at the first commit that does not apply cleanly; updating with a merge commit may still work.",
-);
+const UPDATE_BRANCH_REBASE_FAILURE_HINT = msg`The host refused it. A rebase stops at the first commit that does not apply cleanly; updating with a merge commit may still work.`;
 
-const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> = [
-  { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
-  { value: "guide", label: msg({ context: "pull request tab" })`Guide` },
-  { value: "timeline", label: msg({ context: "pull request tab" })`Timeline` },
-  { value: "code", label: msg({ context: "pull request tab" })`Code` },
+const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg; icon: ReactNode }> = [
+  {
+    value: "summary",
+    label: msg({ context: "pull request tab" })`Overview`,
+    icon: <FileTextIcon aria-hidden />,
+  },
+  {
+    value: "guide",
+    label: msg({ context: "pull request tab" })`Guide`,
+    icon: <ListOrderedIcon aria-hidden />,
+  },
+  {
+    value: "code",
+    label: msg({ context: "pull request tab" })`Code`,
+    icon: <DiffIcon aria-hidden />,
+  },
 ];
 
 // Defer the diff viewer's worker pool until Code is approached.
@@ -313,7 +311,7 @@ const PullRequestCodeTab = lazy(loadCodeTab);
 function reportCheckoutCommandError(error: Error) {
   toastManager.add({
     type: "error",
-    title: m(msg("Could not copy checkout command")),
+    title: m(msg`Could not copy checkout command`),
     description: error.message,
   });
 }
@@ -522,12 +520,12 @@ export function PullRequestDetailPanel({
     (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
   // An unavailable tab falls back without overwriting the saved selection.
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
+  const [viewControlsTarget, setViewControlsTarget] = useState<HTMLDivElement | null>(null);
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
     onTabChange?.(next);
   };
-  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
@@ -544,6 +542,9 @@ export function PullRequestDetailPanel({
   const [codeRevealRequest, setCodeRevealRequest] = useState<{
     readonly path: string;
     readonly nonce: number;
+    readonly line?: number | null;
+    readonly side?: "left" | "right";
+    readonly threadId?: string;
   } | null>(null);
   const openFileInCode = (path: string) => {
     selectCodeCommit(null);
@@ -578,6 +579,22 @@ export function PullRequestDetailPanel({
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
   }, [revealUrl]);
+  const openCommentInCode = (location: {
+    path: string;
+    line: number | null;
+    side: "left" | "right";
+    threadId?: string;
+  }) => {
+    selectCodeCommit(null);
+    setCodeRevealRequest((previous) => ({ ...location, nonce: (previous?.nonce ?? 0) + 1 }));
+    void loadCodeTab();
+    selectTab("code");
+  };
+  const tabScopeKey = `${environmentId}:${pullRequestKey}`;
+  const [tabMountState, setTabMountState] = useState(() => ({
+    key: tabScopeKey,
+    tabs: new Set<PullRequestDetailTab>([tab]),
+  }));
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);
@@ -614,6 +631,9 @@ export function PullRequestDetailPanel({
     },
     timeline: (node: HTMLElement | null) => {
       scrollerByTab.current.timeline = node;
+    },
+    guide: (node: HTMLDivElement | null) => {
+      scrollerByTab.current.guide = node;
     },
     code: (node: HTMLElement | null) => {
       scrollerByTab.current.code = node;
@@ -974,6 +994,8 @@ export function PullRequestDetailPanel({
     action: PullRequestAction,
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
+    adminOverride = false,
+    expectedHeadSha?: string,
   ) => {
     onActed?.(action, "sent");
     const result = await runAction({
@@ -984,6 +1006,8 @@ export function PullRequestDetailPanel({
         ...mergeHeadPin(action, shownHeadSha),
         ...(method ? { mergeMethod: method } : {}),
         ...(updateMethod ? { updateMethod } : {}),
+        ...(adminOverride ? { adminOverride: true } : {}),
+        ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
       },
     });
     setPendingAction(null);
@@ -1020,7 +1044,7 @@ export function PullRequestDetailPanel({
       });
     }
     if (action === "delete-branch") {
-      toastManager.add({ type: "success", title: m(msg("Branch deleted")) });
+      toastManager.add({ type: "success", title: m(msg`Branch deleted`) });
     }
     if (pullRequestActionNeedsHostRefresh(action)) {
       void refreshFromHost();
@@ -1037,10 +1061,12 @@ export function PullRequestDetailPanel({
     action: PullRequestAction,
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
+    adminOverride = false,
+    expectedHeadSha?: string,
   ) => {
     if (!canWriteSourceControl || pendingAction !== null) return false;
     setPendingAction(action);
-    return finishAction(action, method, updateMethod);
+    return finishAction(action, method, updateMethod, adminOverride, expectedHeadSha);
   };
 
   const performCommentAction = async (body: string, action: "close" | "reopen") => {
@@ -1052,7 +1078,7 @@ export function PullRequestDetailPanel({
     });
     if (commentResult._tag === "Failure") {
       setPendingAction(null);
-      toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
+      toastManager.add({ type: "error", title: m(msg`Could not post the comment`) });
       return { commentPosted: false };
     }
     const actionSucceeded = await finishAction(action);
@@ -1070,15 +1096,6 @@ export function PullRequestDetailPanel({
   const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
-  const guideWriter = useReviewGuideWriter({
-    environmentId,
-    reference,
-    title: detail?.title ?? null,
-  });
-  const writeGuide = () => {
-    void guideWriter.write();
-    if (guideWriter.data?.guide == null) selectTab("guide");
-  };
 
   const openThreadWithTask = async (
     projectRef: ReturnType<typeof scopeProjectRef>,
@@ -1107,10 +1124,10 @@ export function PullRequestDetailPanel({
       writeHandoffToComposer(attachTarget, task);
       toastManager.add({
         type: "success",
-        title: m(msg("Added to the composer")),
+        title: m(msg`Added to the composer`),
         description:
           task.prompt.length > 0
-            ? m(msg("The question is in the composer. Read it over, then send."))
+            ? m(msg`The question is in the composer. Read it over, then send.`)
             : m(
                 msg`The ${select(
                   { term: changeRequestTermKind(terminology) },
@@ -1147,17 +1164,17 @@ export function PullRequestDetailPanel({
     if (opened === null) {
       toastManager.add({
         type: "error",
-        title: m(msg("Could not open a thread")),
-        description: m(msg("Try again from the project, or open a thread first.")),
+        title: m(msg`Could not open a thread`),
+        description: m(msg`Try again from the project, or open a thread first.`),
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: m(msg("Asked in a thread")),
+      title: m(msg`Asked in a thread`),
       description:
         task.prompt.length > 0
-          ? m(msg("The question is in the composer. Read it over, then send."))
+          ? m(msg`The question is in the composer. Read it over, then send.`)
           : m(
               msg`The ${select(
                 { term: changeRequestTermKind(terminology) },
@@ -1190,8 +1207,8 @@ export function PullRequestDetailPanel({
       writeHandoffToComposer(attachTarget, task);
       toastManager.add({
         type: "success",
-        title: m(msg("Added to the composer")),
-        description: m(msg("The task is in the composer. Read it over, then send.")),
+        title: m(msg`Added to the composer`),
+        description: m(msg`The task is in the composer. Read it over, then send.`),
       });
       return;
     }
@@ -1248,8 +1265,8 @@ export function PullRequestDetailPanel({
       setHandoff(null);
       toastManager.update(toastId, {
         type: "error",
-        title: m(msg("Could not open a thread for the checkout")),
-        description: m(msg("Try again from the project, or open a thread first.")),
+        title: m(msg`Could not open a thread for the checkout`),
+        description: m(msg`Try again from the project, or open a thread first.`),
       });
       return;
     }
@@ -1300,7 +1317,7 @@ export function PullRequestDetailPanel({
         prepared.value.isOnPullRequestHead
           ? {
               type: "success",
-              title: mode === "local" ? m(msg("Checked out here")) : m(msg("Checked out")),
+              title: mode === "local" ? m(msg`Checked out here`) : m(msg`Checked out`),
               description:
                 mode === "local"
                   ? m(
@@ -1334,8 +1351,8 @@ export function PullRequestDetailPanel({
       prepared.value.isOnPullRequestHead
         ? {
             type: "success",
-            title: m(msg("Checkout ready")),
-            description: m(msg("The task is in the composer. Read it over, then send.")),
+            title: m(msg`Checkout ready`),
+            description: m(msg`The task is in the composer. Read it over, then send.`),
           }
         : offHeadPullRequestCheckoutToast(terminology),
     );
@@ -1345,21 +1362,6 @@ export function PullRequestDetailPanel({
     if (!detail) return;
     void startAsk("ask", {
       ...buildAskAboutPullRequestHandoff({
-        number: detail.number,
-        title: detail.title,
-        url: detail.url,
-        headBranch: detail.headBranch,
-        baseBranch: detail.baseBranch,
-        state: detail.state,
-        isDraft: detail.isDraft,
-      }),
-    });
-  };
-
-  const explainPullRequest = () => {
-    if (!detail) return;
-    void startAsk("explain", {
-      ...buildExplainPullRequestHandoff({
         number: detail.number,
         title: detail.title,
         url: detail.url,
@@ -1452,7 +1454,7 @@ export function PullRequestDetailPanel({
     // The active editor may be answering a provider question rather than editing this draft.
     if (!hasReference) store.addReviewComment(attachTarget, reference, { insertAtCaret: false });
     store.addReviewComment(attachTarget, comment, { insertAtCaret: false });
-    toastManager.add({ type: "success", title: m(msg("Added to the composer")) });
+    toastManager.add({ type: "success", title: m(msg`Added to the composer`) });
   };
 
   const startCheckout = (mode: "worktree" | "local") => {
@@ -1487,6 +1489,61 @@ export function PullRequestDetailPanel({
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- switching pull requests cancels any pending activity fetch for the previous PR
   }, [tabScopeKey]);
+  const addThreadCommentToComposer = (
+    thread: PullRequestReviewThread,
+    comment: PullRequestThreadComment,
+  ) => {
+    if (!detail) return;
+    const task = buildFixFindingHandoff({
+      number: detail.number,
+      title: detail.title,
+      url: detail.url,
+      headBranch: detail.headBranch,
+      baseBranch: detail.baseBranch,
+      state: detail.state,
+      isDraft: detail.isDraft,
+      finding: { kind: "thread", thread: { ...thread, comments: [comment] } },
+    });
+    void startAsk(
+      `comment:${comment.id}`,
+      {
+        ...task,
+        prompt: "",
+        reviewComments: task.reviewComments.map((context) => ({
+          ...context,
+          id: `pull-request-comment:${comment.id}`,
+          text: comment.body,
+          startIndex: Math.max(0, (thread.startLine ?? thread.line ?? 1) - 1),
+        })),
+      },
+      { keepGuide: true },
+    );
+  };
+  const addPendingToComposer = (comment: PendingReviewComment) => {
+    const anchor = getReviewPositionAnchor(comment.position);
+    const start = comment.startPosition ? getReviewPositionAnchor(comment.startPosition) : null;
+    void startAsk(
+      `comment:${comment.id}`,
+      {
+        prompt: "",
+        reviewComments: [
+          {
+            id: comment.id,
+            sectionId: `pull-request:${reference.number}`,
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- Stored in the review comment record sent to the agent; localized when displayed.
+            sectionTitle: `PR #${reference.number} review`,
+            filePath: comment.path,
+            startIndex: (start?.line ?? anchor.line) - 1,
+            endIndex: anchor.line - 1,
+            rangeLabel: `${start ? `L${start.line} to ` : ""}L${anchor.line}${anchor.side === "left" ? " (before)" : ""}`,
+            text: comment.body,
+            diff: "",
+          },
+        ],
+      },
+      { keepGuide: true },
+    );
+  };
 
   const startFixFindings = () => {
     if (!detail || handoff !== null || findingsFetchAbortRef.current !== null) return;
@@ -1642,6 +1699,35 @@ export function PullRequestDetailPanel({
     !detail.isDraft &&
     !conflicting &&
     allowedMergeMethods.length > 0;
+  const canAdminOverride =
+    canMergeSinglePullRequest &&
+    detail?.viewerPermissions.adminMerge === true &&
+    can("merge") &&
+    canWriteSourceControl &&
+    !detail.isDraft &&
+    !conflicting;
+  const renderMergeControl = (autoMerge: boolean) =>
+    detail ? (
+      <PullRequestMergeControl
+        key={`${pullRequestKey}:${detail.headSha}:${autoMerge}:${canAdminOverride}`}
+        label={autoMerge ? pendingAutoMergeLabel : selectedMergeMethodLabel}
+        methodLabel={selectedMergeMethodLabel}
+        baseBranch={detail.baseBranch}
+        autoMerge={autoMerge}
+        canAdminOverride={canAdminOverride}
+        pending={actionPending}
+        blockedReason={mergeBlockedReason}
+        onConfirm={(adminOverride) =>
+          perform(
+            autoMerge && !adminOverride ? "enable-auto-merge" : "merge",
+            selectedMergeMethod,
+            undefined,
+            adminOverride,
+            adminOverride ? (detail.headSha ?? undefined) : undefined,
+          )
+        }
+      />
+    ) : null;
   const showsMergeMethods =
     detail?.state === "open" &&
     can("merge") &&
@@ -1678,13 +1764,6 @@ export function PullRequestDetailPanel({
     : detail
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
-  const approvalCount =
-    detail && !detail.commentsTruncated
-      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits).filter(
-          (entry) => entry.outcome === "approved" && !entry.stale,
-        ).length
-      : 0;
-
   const checkoutControl =
     context === "page" ? (
       <PullRequestCheckoutMenu
@@ -1734,6 +1813,7 @@ export function PullRequestDetailPanel({
               {handoffSummary.state === "open" && handoffSummary.mergeability === "conflicting"
                 ? resolveConflictsControl
                 : null}
+              {showsMergeNow ? renderMergeControl(false) : null}
               {checkoutControl}
             </>
           ) : undefined
@@ -1743,7 +1823,10 @@ export function PullRequestDetailPanel({
   }
 
   return (
-    <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
+    <div
+      data-pull-request-panel
+      className="relative flex h-full min-h-0 w-full flex-col bg-background"
+    >
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks
           key={`${environmentId}:${detail.url}`}
@@ -1817,19 +1900,18 @@ export function PullRequestDetailPanel({
                 />
               ) : null}
               <PullRequestPrimaryAction
-                mergeBlockedReason={mergeBlockedReason}
-                pullRequestKey={pullRequestKey}
                 primaryAction={primaryAction}
                 autoMergeArmed={autoMergeArmed}
                 armedAutoMergeLabel={armedAutoMergeLabel}
-                pendingAutoMergeLabel={pendingAutoMergeLabel}
-                selectedMergeMethod={selectedMergeMethod}
-                selectedMergeMethodLabel={selectedMergeMethodLabel}
                 statePresentation={statePresentation}
                 pendingAction={pendingAction}
                 perform={perform}
                 resolveConflicts={resolveConflictsControl}
+                mergeControl={renderMergeControl}
               />
+              {/* Keep checkout beside the menu so host actions arriving on its left cannot
+                  move a different action under the reader's pointer. */}
+              {showsMergeNow ? renderMergeControl(false) : null}
               {checkoutControl}
               <PullRequestActionsMenu
                 environmentId={environmentId}
@@ -1849,21 +1931,15 @@ export function PullRequestDetailPanel({
                 handoff={handoff}
                 attachesToComposer={attachTarget !== null}
                 askAboutPullRequest={askAboutPullRequest}
-                explainPullRequest={explainPullRequest}
                 canFixFindings={canFixFindings}
                 startFixFindings={startFixFindings}
                 handoffLabels={handoffLabels}
-                canWriteGuide={reviewGuidesEnabled && guideWriter.canWrite}
-                guideRunning={guideWriter.running}
-                guideWritten={guideWriter.data?.guide != null}
-                writeGuide={writeGuide}
                 pickableEnvironments={pickableEnvironments}
                 actingEnvironmentId={actingEnvironmentId}
                 onActingEnvironmentChange={selectActingEnvironment}
                 can={can}
                 autoMergeArmed={autoMergeArmed}
                 showsDraftToggle={showsDraftToggle}
-                showsMergeNow={showsMergeNow}
                 showsAutoMerge={showsAutoMerge}
                 showsMergeMethods={showsMergeMethods}
                 allowedMergeMethods={allowedMergeMethods}
@@ -2085,10 +2161,8 @@ export function PullRequestDetailPanel({
                     value={detail.headBranch}
                     target={{
                       target: "branch name",
-                      unavailableMessage: msg(
-                        "Clipboard API is unavailable while copying branch name.",
-                      ),
-                      failureMessage: msg("Failed to copy branch name to the clipboard."),
+                      unavailableMessage: msg`Clipboard API is unavailable while copying branch name.`,
+                      failureMessage: msg`Failed to copy branch name to the clipboard.`,
                     }}
                     copyLabel={gt`Copy ${select(
                       { term: changeRequestTermKind(terminology) },
@@ -2273,6 +2347,22 @@ export function PullRequestDetailPanel({
                 </Button>
               </div>
             ) : null}
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <div ref={setViewControlsTarget} />
+              <PullRequestMarkdownContext value={markdownContext}>
+                <PullRequestCommentsPopover
+                  environmentId={environmentId}
+                  reference={reference}
+                  detail={detail}
+                  onRefresh={refreshDetail}
+                  onOpenComment={openCommentInCode}
+                  onAddThreadCommentToComposer={
+                    attachTarget === null ? undefined : addThreadCommentToComposer
+                  }
+                  onAddPendingToComposer={attachTarget === null ? undefined : addPendingToComposer}
+                />
+              </PullRequestMarkdownContext>
+            </div>
           </PullRequestDetailTabBar>
         ) : null}
       </div>
@@ -2379,7 +2469,9 @@ export function PullRequestDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   active={tab === "guide"}
+                  viewControlsTarget={tab === "guide" ? viewControlsTarget : null}
                   title={detail.title}
+                  detail={detail}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
@@ -2399,6 +2491,31 @@ export function PullRequestDetailPanel({
                   }
                   onOpenFile={openFileInCode}
                   onTourShown={onGuideShown}
+                  renderFallback={(status) => (
+                    <Suspense
+                      fallback={
+                        <DiffPanelLoadingState label={gt`Loading pull request diff...`} />
+                      }
+                    >
+                      <PullRequestCodeTab
+                        guideFallback
+                        guideStatus={status}
+                        viewControlsTarget={tab === "guide" ? viewControlsTarget : null}
+                        scrollerRef={scrollerRefs.guide}
+                        onAddToAgentSelection={(input) =>
+                          addSelectionToAgent(input, { keepGuide: true })
+                        }
+                        environmentId={environmentId}
+                        reference={reference}
+                        detail={detail}
+                        selectedCommitOid={null}
+                        onSelectedCommitChange={selectCodeCommit}
+                        onRefresh={refreshDetail}
+                        refreshToken={refreshToken}
+                        backgroundRefreshToken={turnRefresh ?? 0}
+                      />
+                    </Suspense>
+                  )}
                 />
               </div>
             ) : null}
@@ -2406,7 +2523,7 @@ export function PullRequestDetailPanel({
               <div className={cn("absolute inset-0", tab !== "timeline" && "invisible")}>
                 {activityPending ? (
                   <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
-                    <PullRequestTimelineGhost />
+                    <PullRequestConversationGhost terminology={terminology} />
                   </div>
                 ) : activityError ? (
                   <PullRequestActivityUnavailableState
@@ -2423,7 +2540,7 @@ export function PullRequestDetailPanel({
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
-                    order={timelineOrder}
+                    order="newest"
                     onOpenCommit={openCommit}
                     {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
                     onRefresh={refreshDetail}
@@ -2452,6 +2569,7 @@ export function PullRequestDetailPanel({
                 >
                   <PullRequestCodeTab
                     scrollerRef={scrollerRefs.code}
+                    viewControlsTarget={tab === "code" ? viewControlsTarget : null}
                     onAddToAgentSelection={addSelectionToAgent}
                     environmentId={environmentId}
                     threadRef={threadRef}
@@ -2469,6 +2587,12 @@ export function PullRequestDetailPanel({
                     revealRequest={codeRevealRequest}
                     revealUrl={tab === "code" ? revealUrl : undefined}
                     onRevealSettled={settleReveal}
+                    onAddThreadCommentToComposer={
+                      attachTarget === null ? undefined : addThreadCommentToComposer
+                    }
+                    onAddPendingToComposer={
+                      attachTarget === null ? undefined : addPendingToComposer
+                    }
                   />
                 </Suspense>
               </div>
