@@ -78,6 +78,7 @@ export interface AgentActivityProps {
   readonly observedActivities?: Readonly<
     Record<string, ReadonlyArray<Pick<AgentActivityRowProps, "threadId" | "phase" | "updatedAt">>>
   >;
+  readonly isSignedOut?: boolean;
   readonly isStale?: boolean;
   readonly isExpired?: boolean;
   readonly expiresAt?: number;
@@ -219,12 +220,20 @@ export function AgentActivity(
   // Derive terminal outcomes from all rows so a failure dominates a newer success in every presentation.
   const allDone = activeCount === 0;
   const hasRows = activities.length > 0;
-  const doneLabel = failedRow ? (text?.failed ?? "Failed") : hasRows ? (text?.done ?? "Done") : "Idle";
-  const outcomeLabel = failedRow
-    ? (text?.workFailed ?? "Agent work failed")
-    : hasRows
-      ? (text?.workCompleted ?? "Agent work completed")
-      : (text?.noActiveAgents ?? "No active agents");
+  const doneLabel = props.isSignedOut
+    ? "Signed out"
+    : failedRow
+      ? (text?.failed ?? "Failed")
+      : hasRows
+        ? (text?.done ?? "Done")
+        : "Idle";
+  const outcomeLabel = props.isSignedOut
+    ? "Sign in to see agent activity"
+    : failedRow
+      ? (text?.workFailed ?? "Agent work failed")
+      : hasRows
+        ? (text?.workCompleted ?? "Agent work completed")
+        : (text?.noActiveAgents ?? "No active agents");
 
   const countLabel = allDone
     ? outcomeLabel
