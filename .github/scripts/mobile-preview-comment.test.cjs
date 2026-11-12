@@ -139,7 +139,7 @@ test("publishing consolidates platform comments and preserves unrelated comments
       PR_HEAD_SHA: "old-head",
     },
     request: async (path) => {
-      assert.equal(path, "/repos/pingdotgg/t3code/pulls/1");
+      assert.equal(path, "/repos/ashutoshpw/t2code/pulls/1");
       return { head: { sha: "new-head" } };
     },
   });
