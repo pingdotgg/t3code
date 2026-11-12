@@ -44,6 +44,170 @@ const threeStopGuide: PullRequestReviewGuide = {
     questions: [],
   })),
 };
+it("keeps excerpt files out of full-file panels and reveals their excerpt from the rail", async () => {
+  setup();
+  const parsed = getRenderablePatch(
+    [
+      "diff --git a/a.ts b/a.ts",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1,3 +1,3 @@",
+      "-before()",
+      "+after()",
+      " other()",
+      " outside_excerpt()",
+      "",
+    ].join("\n"),
+    "guide-stop-regression",
+  );
+  if (parsed?.kind !== "files") throw new Error("Expected a parsed diff");
+  const navigationRef = createRef<GuideStopHandle>();
+  const container = document.createElement("div");
+  container.className = "h-[200px] w-[900px] overflow-auto";
+  container.setAttribute("data-guide-diff-scroll", "");
+  await using screen = await render(
+    <GuideStop
+      navigationRef={navigationRef}
+      stop={{
+        title: "Chapter",
+        summary: "",
+        attention: null,
+        excerpts: [{ path: "a.ts", side: "new", start: 1, end: 1, caption: "Excerpt" }],
+        files: [{ path: "a.ts", note: "" }],
+        notes: [],
+        questions: [],
+      }}
+      index={0}
+      stopCount={1}
+      railOpen={false}
+      onRailOpenChange={() => {}}
+      stopList={null}
+      nextTitle={null}
+      files={new Map([["a.ts", parsed.files[0]!]])}
+      loadDiffFiles={async () => ({
+        oldFile: { name: "a.ts", contents: "before()\nother()\noutside_excerpt()\n" },
+        newFile: { name: "a.ts", contents: "after()\nother()\noutside_excerpt()\n" },
+      })}
+      diffLoading={false}
+      commenting={null}
+      onStep={() => {}}
+      onAsk={null}
+      onFinish={null}
+      onOpenFile={() => {}}
+      isViewed={() => false}
+      onSetViewed={null}
+    />,
+    { container },
+  );
+  await expect.element(screen.getByText("after()", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("outside_excerpt()", { exact: true }))
+    .not.toBeInTheDocument();
+  using scroll = vi.spyOn(container, "scrollTo");
+  navigationRef.current!.revealFile("a.ts");
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ top: expect.any(Number) }));
+  await expect
+    .element(screen.getByText("outside_excerpt()", { exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("scopes mounted guide drafts to the current ready account", async () => {
+  setup();
+  const parsed = getRenderablePatch(
+    "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before()\n+after()\n",
+    "guide-owner",
+  );
+  if (parsed?.kind !== "files") throw new Error("Expected a parsed diff");
+  vi.mocked(useGuideDiffFiles).mockReturnValue({
+    files: new Map([["a.ts", parsed.files[0]!]]),
+    loading: false,
+    error: null,
+    retry: () => {},
+  });
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null },
+    data: {
+      guide: {
+        headSha: "head",
+        stops: [
+          {
+            title: "Chapter",
+            summary: "",
+            attention: null,
+            excerpts: [{ path: "a.ts", side: "new", start: 1, end: 1, caption: "" }],
+            files: [],
+            notes: [],
+            questions: [],
+          },
+        ],
+      },
+      currentHeadSha: "head",
+      run: null,
+    },
+    running: false,
+    canWrite: false,
+    write: vi.fn(),
+  } as never);
+  const container = document.createElement("div");
+  container.className = "h-[700px] w-[900px]";
+  const ui = () => (
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={reference}
+      title="PR"
+      workspaceRoot="/workspace"
+      renderFallback={() => null}
+      viewControlsTarget={null}
+      detail={{
+        reviewThreads: [],
+        capabilities: {
+          diff: true,
+          comment: true,
+          actions: [],
+          mergeMethods: [],
+          search: true,
+          review: { inlineComment: true, reply: false, resolve: false, verdicts: [] },
+          reviewers: { request: false, listCandidates: false },
+        },
+      }}
+      active
+      canComment
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={() => {}}
+      onAskAboutStop={null}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />
+  );
+  await using screen = await render(ui(), { container });
+  const select = async () => {
+    await vi.waitFor(() => expect(container.querySelector("diffs-container")).not.toBeNull());
+    await expect.element(screen.getByText("after()", { exact: true })).toBeVisible();
+    const root = screen.getByText("after()", { exact: true }).element().getRootNode() as ShadowRoot;
+    await userEvent.click(
+      page.elementLocator(
+        root.querySelector<HTMLElement>(
+          '[data-column-number="1"][data-line-type="change-addition"]',
+        )!,
+      ),
+    );
+  };
+  await select();
+  await screen.getByRole("textbox").fill("Alice private guide feedback");
+  identity.viewer = "bob";
+  await screen.rerender(ui());
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+  identity.ready = false;
+  await screen.rerender(ui());
+  await select();
+  await expect
+    .element(screen.getByRole("button", { name: "Add to review", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Add to composer", exact: true }))
+    .toBeVisible();
+});
 
 function ChatBeside({
   composerKeys,
@@ -96,6 +260,9 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
     <>
       <ChatBeside composerKeys={composerKeys} maximizedAway={maximizedAway} />
       <PullRequestGuideTab
+        detail={{ capabilities: { review: {} }, reviewThreads: [] } as never}
+        renderFallback={(status) => status}
+        viewControlsTarget={null}
         environmentId={EnvironmentId.make("environment")}
         reference={reference}
         title="Test pull request"
@@ -119,7 +286,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
   await userEvent.click(screen.getByText("Prose for the second stop."));
   await userEvent.keyboard("k");
   await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Next stop" }));
+  await userEvent.click(screen.getByRole("button", { name: "Next chapter" }));
   await userEvent.keyboard("j");
   await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
   await userEvent.keyboard("k");

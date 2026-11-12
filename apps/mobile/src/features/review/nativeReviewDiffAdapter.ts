@@ -3,6 +3,7 @@ import { diffChangeMarker, findDiffExcerpt } from "@t3tools/shared/diffExcerpt";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
+import { reviewRenameSegments } from "@t3tools/client-runtime/review-workspace";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -466,6 +467,9 @@ function prepareFileRows(
       fileId: file.id,
       filePath: file.path,
       previousPath: file.previousPath,
+      ...(file.previousPath && file.previousPath !== file.path
+        ? { renameSegments: reviewRenameSegments(file.previousPath, file.path) }
+        : {}),
       changeType: mapChangeType(file),
       additions: file.additions,
       deletions: file.deletions,

@@ -45,11 +45,24 @@ const DEFAULT_SELECTIONS: Record<DiffPanelDefaultScope, DiffPanelSelection> = {
   unstaged: { kind: "unstaged" },
   "latest-turn": { kind: "latest-turn" },
 };
+// With the default Changes scope, a pane opens on Uncommitted when Git reports local edits.
+const UNSTAGED_SELECTION = DEFAULT_SELECTIONS.unstaged;
+
+function fallbackSelection(
+  defaultScope: DiffPanelDefaultScope,
+  hasWorkingTreeChanges: boolean,
+): DiffPanelSelection {
+  if (defaultScope === "branch" && hasWorkingTreeChanges) return UNSTAGED_SELECTION;
+  return DEFAULT_SELECTIONS[defaultScope] ?? DEFAULT_SELECTIONS.branch;
+}
 
 interface DiffPanelStoreState {
   byThreadKey: Record<string, DiffPanelSelection>;
   defaultScope: DiffPanelDefaultScope;
   branchBaseRefByThreadKey: Record<string, string | null>;
+  /** A link that selected a commit before opening the closed pane; opening keeps that selection. */
+  keepSelectionOnOpenThreadKey: string | null;
+  initializeGitScope: (ref: ScopedThreadRef, hasWorkingTreeChanges: boolean) => void;
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
@@ -118,6 +131,19 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       byThreadKey: {},
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
+      keepSelectionOnOpenThreadKey: null,
+      initializeGitScope: (ref, hasWorkingTreeChanges) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          // A thread's own pick wins, and a picked default scope keeps following that pick.
+          if (state.byThreadKey[threadKey] || state.defaultScope !== "branch") return state;
+          return {
+            byThreadKey: {
+              ...state.byThreadKey,
+              [threadKey]: fallbackSelection(state.defaultScope, hasWorkingTreeChanges),
+            },
+          };
+        }),
       gitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
       selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
@@ -308,8 +334,9 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
 export function selectThreadDiffPanelSelection(
   state: Pick<DiffPanelStoreState, "byThreadKey" | "defaultScope">,
   ref: ScopedThreadRef | null | undefined,
+  hasWorkingTreeChanges = false,
 ): DiffPanelSelection {
-  const fallback = DEFAULT_SELECTIONS[state.defaultScope] ?? DEFAULT_SELECTIONS.branch;
+  const fallback = fallbackSelection(state.defaultScope, hasWorkingTreeChanges);
   if (!ref) return fallback;
   return state.byThreadKey[scopedThreadKey(ref)] ?? fallback;
 }

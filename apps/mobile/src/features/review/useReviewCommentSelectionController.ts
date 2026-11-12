@@ -74,9 +74,7 @@ export function useReviewCommentSelectionController(input: {
         },
   );
   const { target: activeCommentTarget, pending: pendingRange } = useReviewCommentSelection(scope);
-  const hasActiveTarget =
-    activeCommentTarget !== null &&
-    (selectionMode === "file" || activeCommentTarget.startIndex !== activeCommentTarget.endIndex);
+  const hasActiveTarget = activeCommentTarget !== null;
 
   const openReviewCommentSheet = () => {
     if (!environmentId || !threadId) {
@@ -226,7 +224,6 @@ export function useReviewCommentSelectionController(input: {
       startIndex: target.lineIndex,
       endIndex: target.lineIndex,
     });
-    openReviewCommentSheet();
   };
 
   const onPressLine = (
@@ -238,11 +235,34 @@ export function useReviewCommentSelectionController(input: {
     pressLine(event.nativeEvent.rowId, event.nativeEvent.gesture);
   };
 
+  const onSelectLineRange = (
+    event: NativeSyntheticEvent<{ readonly startRowId: string; readonly endRowId: string }>,
+  ) => {
+    if (!selectedSection || scope === null) return;
+    const first = nativeReviewDiffData.commentTargetsByRowId.get(event.nativeEvent.startRowId);
+    const last = nativeReviewDiffData.commentTargetsByRowId.get(event.nativeEvent.endRowId);
+    if (!first || !last || first.filePath !== last.filePath) return;
+    setReviewCommentTarget(
+      scope,
+      buildReviewCommentTarget(
+        {
+          sectionTitle: selectedSection.title,
+          sectionId: selectedSection.id,
+          filePath: first.filePath,
+          lines: first.lines,
+        },
+        first.lineIndex,
+        last.lineIndex,
+      ),
+    );
+  };
+
   return {
     selectedRowIds,
     selectionAction,
     pressLine,
     onPressLine,
+    onSelectLineRange,
     clearSelection: clearReviewCommentTarget,
   };
 }

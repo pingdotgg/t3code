@@ -84,6 +84,9 @@ export class GitWorkflowService extends Context.Service<
       VcsPullResult | "checkout-changed" | "not-on-default-branch" | "working-tree-changes",
       GitCommandError
     >;
+    readonly generateStagedCommitMessage: (input: {
+      readonly cwd: string;
+    }) => Effect.Effect<string, GitManagerServiceError>;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
@@ -333,6 +336,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       ensureGit(operation, input.cwd).pipe(Effect.andThen(run(input)));
 
   return GitWorkflowService.of({
+    generateStagedCommitMessage: gitManager.generateStagedCommitMessage,
     repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
       return registry.detect({ cwd }).pipe(
         Effect.map((handle) => (handle?.kind === "git" ? handle.repository.rootPath : null)),

@@ -4448,6 +4448,12 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.update(input)),
           [WS_METHODS.pullRequestsComment]: (input) =>
             withPullRequestViewer(input, pullRequests.comment(input)),
+          [WS_METHODS.pullRequestsUploadAttachment]: (input) =>
+            withPullRequestViewer(input, pullRequests.uploadAttachment(input)),
+          [WS_METHODS.pullRequestsSaveDraftComment]: (input) =>
+            withPullRequestViewer(input, pullRequests.saveDraftComment(input)),
+          [WS_METHODS.pullRequestsDiscardDraftComment]: (input) =>
+            withPullRequestViewer(input, pullRequests.discardDraftComment(input)),
           [WS_METHODS.pullRequestsUpdateComment]: (input) =>
             withPullRequestViewer(input, pullRequests.updateComment(input)),
           [WS_METHODS.pullRequestsSubmitReview]: (input) =>
@@ -4925,6 +4931,13 @@ const layerWsRpc = (
               .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
           [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
           [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
+          [WS_METHODS.reviewSetStaged]: (input) =>
+            review.setStaged(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.reviewCommit]: (input) =>
+            review.commit(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.reviewGenerateCommitMessage]: (input) => review.generateCommitMessage(input),
+          [WS_METHODS.reviewRevert]: (input) =>
+            review.revert(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
           [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
           [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
           [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),

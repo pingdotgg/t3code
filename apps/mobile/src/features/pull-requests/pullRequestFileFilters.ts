@@ -1,5 +1,6 @@
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import type { ReviewParsedDiff } from "../review/reviewModel";
+
+import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 
 function keepFiles(parsed: ReviewParsedDiff, keep: (path: string) => boolean): ReviewParsedDiff {
   if (parsed.kind !== "files") return parsed;

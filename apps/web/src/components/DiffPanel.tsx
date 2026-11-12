@@ -1,3 +1,4 @@
+import { Columns2Icon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -19,7 +20,6 @@ import {
   ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
-  Columns2Icon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
   PilcrowIcon,
@@ -98,8 +98,11 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
+import { WorkingChangesReview } from "./diffs/WorkingChangesReview";
+
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
+import { compareReviewFilePaths } from "@t3tools/client-runtime/review-workspace";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
 import { Button, InlineButton } from "./ui/button";
@@ -375,7 +378,11 @@ export default function DiffPanel({
     gitStatusData?.workingTree.rootPath ??
     (activeThread?.worktreePath ? undefined : activeProject?.repositoryIdentity?.rootPath);
   const storedDiffSelection = useDiffPanelStore((state) =>
-    selectThreadDiffPanelSelection(state, panelThreadRef),
+    selectThreadDiffPanelSelection(
+      state,
+      panelThreadRef,
+      gitStatusQuery.data?.hasWorkingTreeChanges ?? false,
+    ),
   );
   const threadFolderIsRepo = gitStatusData?.isRepo ?? true;
   // The checkout the Git scopes read: the thread's folder, or a repository the thread changed.
@@ -495,6 +502,14 @@ export default function DiffPanel({
     toolCallDetail.data?.item ?? null,
     toolCallDetail.error === null,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initializes review scope from the environment git status
+  useEffect(() => {
+    if (routeThreadRef && gitStatusQuery.data) {
+      useDiffPanelStore
+        .getState()
+        .initializeGitScope(routeThreadRef, gitStatusQuery.data.hasWorkingTreeChanges);
+    }
+  }, [routeThreadRef, gitStatusQuery.data]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection to the latest turn when the selected turn disappears
   useEffect(() => {
@@ -745,7 +760,9 @@ export default function DiffPanel({
     void openLink(url, { event });
   };
   const refreshPreviewQuery = branchDiffPreview.refresh;
+  const [workingRefresh, setWorkingRefresh] = useState(0);
   const refreshDiffFromUserAction = () => {
+    setWorkingRefresh((value) => value + 1);
     if (activeThread && branchDiffPreviewInput) {
       reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
         environmentId: activeThread.environmentId,
@@ -937,7 +954,7 @@ export default function DiffPanel({
     fileStates,
     retry,
     requestFile,
-    renderableFiles,
+    renderableFiles: unorderedFiles,
     remainingFileCount,
     loadNextFiles,
   } = useReviewFilePatches({
@@ -952,7 +969,10 @@ export default function DiffPanel({
     previewInput: branchDiffPreviewInput,
     preview: renderablePatch,
   });
-  const refreshBranchDiffPreview = refreshPreviewQuery;
+  const renderableFiles = unorderedFiles.toSorted((left, right) =>
+    compareReviewFilePaths(resolveFileDiffPath(left), resolveFileDiffPath(right)),
+  );
+  const refreshBranchDiffPreview = refreshDiffFromUserAction;
   const diffRefreshKey = `diff:${activeThreadRefreshKey ?? ""}`;
 
   // The panel stays mounted while hidden, and edits made outside T3 Code bump no mutation id, so
@@ -1073,7 +1093,7 @@ export default function DiffPanel({
     codeViewScroll.flush();
     codeViewReveal.flush();
   });
-  const revealDiffFile = (filePath: string) => {
+  const revealDiffFile = useStableCallback((filePath: string) => {
     const index = renderableFileEntries.findIndex(
       (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
     );
@@ -1088,11 +1108,14 @@ export default function DiffPanel({
     if (lazySource) requestFile(filePath);
     codeViewReveal.request(file.fileKey);
     return true;
-  };
+  });
 
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
   const externalRevealRef = useRef<string | null>(null);
+  const selectedFileAvailable =
+    selectedFilePath !== null &&
+    renderableFileEntries.some((entry) => resolveFileDiffPath(entry.fileDiff) === selectedFilePath);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
     if (!selectedFilePath) {
@@ -1100,11 +1123,17 @@ export default function DiffPanel({
       return;
     }
     const key = JSON.stringify([collapseScopeKey, selectedFilePath, selectedFileRevealRequestId]);
-    if (externalRevealRef.current === key) return;
+    if (externalRevealRef.current === key || !selectedFileAvailable) return;
     if (revealDiffFile(selectedFilePath)) {
       externalRevealRef.current = key;
     }
-  }, [collapseScopeKey, selectedFilePath, selectedFileRevealRequestId, revealDiffFile]);
+  }, [
+    collapseScopeKey,
+    selectedFilePath,
+    selectedFileRevealRequestId,
+    revealDiffFile,
+    selectedFileAvailable,
+  ]);
 
   // A tracked repository's file is named from the thread's folder; on disk it belongs to the
   // repository's own folder, which may sit outside the thread's.
@@ -1913,6 +1942,22 @@ export default function DiffPanel({
             {fileAccess.error ?? gt`This connection cannot read local diffs.`}
           </div>
         )
+      ) : selectedRunId === null && selectedGitScope === "unstaged" && activeCwd ? (
+        <WorkingChangesReview
+          key={`${activeThread.environmentId}:${panelThreadRef?.threadId ?? composerDraftTarget}:${activeCwd}`}
+          navigationKey={`${activeThread.environmentId}:${panelThreadRef?.threadId ?? composerDraftTarget}`}
+          environmentId={activeThread.environmentId}
+          cwd={activeCwd}
+          composerDraftTarget={composerDraftTarget}
+          wordWrap={wordWrap}
+          split={diffLayout === "split"}
+          ignoreWhitespace={diffIgnoreWhitespace}
+          projectName={activeProject?.title ?? gt`Workspace`}
+          onOpenFile={openDiffFile}
+          fileTreeOpen={fileTreeOpen}
+          revision={`${workspaceMutationId ?? ""}:${workingRefresh}`}
+          onChanged={refreshBranchDiffPreview}
+        />
       ) : (
         <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">

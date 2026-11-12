@@ -50,6 +50,7 @@ import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 
 export interface PullRequestServiceHarnessOptions {
   readonly settings?: ServerSettings;
+  readonly attachmentsDir?: string;
   readonly rateLimits?: SourceControlRateLimit.SourceControlRateLimit["Service"];
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
@@ -109,9 +110,18 @@ export function makePullRequestServiceHarness(
 
     const layerDatabase = SqlitePersistence.layerMemory;
     const layerServerSettings = ServerSettingsService.layerTest(input.settings);
-    const layerServerConfig = ServerConfig.layerTest("/repo", "/tmp").pipe(
-      Layer.provide(NodeServices.layer),
-    );
+    const attachmentsDir = input.attachmentsDir;
+    const layerServerConfig = (
+      attachmentsDir === undefined
+        ? ServerConfig.layerTest("/repo", "/tmp")
+        : Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.gen(function* () {
+              const config = yield* ServerConfig.ServerConfig;
+              return { ...config, attachmentsDir };
+            }),
+          ).pipe(Layer.provide(ServerConfig.layerTest("/repo", "/tmp")))
+    ).pipe(Layer.provide(NodeServices.layer));
 
     const layerIdentityResolver = Layer.succeed(
       RepositoryIdentityResolver.RepositoryIdentityResolver,

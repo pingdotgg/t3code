@@ -90,11 +90,15 @@ export const ThreadCommentAuthorActor = Schema.Struct({
 export interface ThreadCommentAuthorActor extends Schema.Struct.Type<typeof ThreadCommentAuthorActor.fields> {}
 
 /** A review object for a given pull request. */
-export const PullRequestReviewPullRequestReview = Schema.Struct({
+export const ThreadCommentPullRequestReviewPullRequestReview = Schema.Struct({
   /** The HTTP URL permalink for this PullRequestReview. */
-  url: Shared.URI
+  url: Shared.URI,
+  /** The Node ID of the PullRequestReview object */
+  id: Shared.ID,
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals)
 })
-export interface PullRequestReviewPullRequestReview extends Schema.Struct.Type<typeof PullRequestReviewPullRequestReview.fields> {}
+export interface ThreadCommentPullRequestReviewPullRequestReview extends Schema.Struct.Type<typeof ThreadCommentPullRequestReviewPullRequestReview.fields> {}
 
 /**
  * `fragment ThreadComment on PullRequestReviewComment`
@@ -117,7 +121,7 @@ export const ThreadComment = Schema.Struct({
   /** Returns whether or not a comment has been minimized. */
   isMinimized: Schema.Boolean,
   /** The pull request review associated with this review comment. */
-  pullRequestReview: Schema.NullOr(PullRequestReviewPullRequestReview),
+  pullRequestReview: Schema.NullOr(ThreadCommentPullRequestReviewPullRequestReview),
   /** A list of reactions grouped by content left on the subject. */
   reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
 })
@@ -157,6 +161,10 @@ export const ReviewThreadPageNodesPullRequestReviewThread = Schema.Struct({
   line: Schema.NullOr(Shared.Int),
   /** The side of the diff on which this thread was placed. */
   diffSide: GraphQL.enumLiterals(Shared.DiffSide.literals),
+  /** The start line in the file to which this thread refers (multi-line only) */
+  startLine: Schema.NullOr(Shared.Int),
+  /** The side of the diff that the first line of the thread starts on (multi-line only) */
+  startDiffSide: Schema.NullOr(GraphQL.enumLiterals(Shared.DiffSide.literals)),
   /** A list of pull request comments associated with the thread. */
   comments: ReviewThreadPageNodesCommentsPullRequestReviewCommentConnection
 })
@@ -506,9 +514,9 @@ export const ReviewThreads = GraphQL.query("ReviewThreads", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Bot{login avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state isMinimized author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}commits(last:100){nodes{commit{oid messageHeadline committedDate authors(first:3){nodes{name avatarUrl user{login}}}}}}}}"] }
     ],
     fragments: [
-      { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
+      { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide startLine startDiffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
-      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] }
+      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url id state}...Reactions}"] }
     ]
   },
   variables: {
@@ -557,8 +565,8 @@ export const ReviewThreadPages = GraphQL.query("ReviewThreadPages", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){reviewThreads(first:100 after:$", "after", "){...ReviewThreadPage}}}"] }
     ],
     fragments: [
-      { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
-      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
+      { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide startLine startDiffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
+      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url id state}...Reactions}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
     ]
   },
@@ -614,10 +622,10 @@ export const ReviewThreadCommentsNodePullRequestReviewThread = Schema.Struct({
 export interface ReviewThreadCommentsNodePullRequestReviewThread extends Schema.Struct.Type<typeof ReviewThreadCommentsNodePullRequestReviewThread.fields> {}
 
 /** An object with an ID. */
-export const NodeOther = Schema.Struct({
+export const NodeNodeOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["PullRequestReviewThread"])
 })
-export interface NodeOther extends Schema.Struct.Type<typeof NodeOther.fields> {}
+export interface NodeNodeOther extends Schema.Struct.Type<typeof NodeNodeOther.fields> {}
 
 /** `query ReviewThreadComments` */
 export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
@@ -635,7 +643,7 @@ export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
       { name: "node", body: ["(id:$", "threadId", "){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] }
     ],
     fragments: [
-      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
+      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url id state}...Reactions}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
     ]
   },
@@ -654,7 +662,7 @@ export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
     /** Fetches an object given its ID. */
     node: Schema.NullOr(Schema.Union([
       ReviewThreadCommentsNodePullRequestReviewThread,
-      NodeOther
+      NodeNodeOther
     ]))
   })
 })
@@ -882,7 +890,7 @@ export const ConversationThreadComments = GraphQL.query("ConversationThreadComme
     /** Fetches an object given its ID. */
     node: Schema.NullOr(Schema.Union([
       ConversationThreadCommentsNodePullRequestReviewThread,
-      NodeOther
+      NodeNodeOther
     ]))
   })
 })
@@ -891,5 +899,383 @@ export declare namespace ConversationThreadComments {
   export type Result = typeof ConversationThreadComments.result.Type
 }
 
+/** A review object for a given pull request. */
+export const PendingReviewRepositoryPullRequestReviewsNodesPullRequestReview = Schema.Struct({
+  /** The Node ID of the PullRequestReview object */
+  id: Shared.ID,
+  /** Identifies the primary key from the database as a BigInt. */
+  fullDatabaseId: Schema.NullOr(Shared.BigInt),
+  /** Identifies the pull request review body. */
+  body: Schema.String,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean
+})
+export interface PendingReviewRepositoryPullRequestReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof PendingReviewRepositoryPullRequestReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const PendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PendingReviewRepositoryPullRequestReviewsNodesPullRequestReview)))
+})
+export interface PendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection.fields> {}
+
+/** A repository pull request. */
+export const PendingReviewRepositoryPullRequestPullRequest = Schema.Struct({
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID,
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** A list of reviews associated with the pull request. */
+  reviews: Schema.NullOr(PendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection)
+})
+export interface PendingReviewRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PendingReviewRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const PendingReviewRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PendingReviewRepositoryPullRequestPullRequest)
+})
+export interface PendingReviewRepositoryRepository extends Schema.Struct.Type<typeof PendingReviewRepositoryRepository.fields> {}
+
+/** `query PendingReview` */
+export const PendingReview = GraphQL.query("PendingReview", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){id headRefOid reviews(first:100 states:PENDING){nodes{id fullDatabaseId body viewerDidAuthor}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PendingReviewRepositoryRepository)
+  })
+})
+export declare namespace PendingReview {
+  export type Variables = typeof PendingReview.variables.Type
+  export type Result = typeof PendingReview.result.Type
+}
+
+/** A review comment associated with a given repository pull request. */
+export const ReplyToPullRequestReviewComment = Schema.Struct({
+  /** The Node ID of the PullRequestReviewComment object */
+  id: Shared.ID
+})
+export interface ReplyToPullRequestReviewComment extends Schema.Struct.Type<typeof ReplyToPullRequestReviewComment.fields> {}
+
+/** A review comment associated with a given repository pull request. */
+export const PendingReviewCommentRootsNodesPullRequestReviewComment = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReviewComment"),
+  /** The Node ID of the PullRequestReviewComment object */
+  id: Shared.ID,
+  /** The comment this is a reply to. */
+  replyTo: Schema.NullOr(ReplyToPullRequestReviewComment)
+})
+export interface PendingReviewCommentRootsNodesPullRequestReviewComment extends Schema.Struct.Type<typeof PendingReviewCommentRootsNodesPullRequestReviewComment.fields> {}
+
+/** An object with an ID. */
+export const NodesNodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["PullRequestReviewComment"])
+})
+export interface NodesNodeOther extends Schema.Struct.Type<typeof NodesNodeOther.fields> {}
+
+/** `query PendingReviewCommentRoots` */
+export const PendingReviewCommentRoots = GraphQL.query("PendingReviewCommentRoots", {
+  document: {
+    variables: [
+      { name: "ids", body: "[ID!]!" }
+    ],
+    selections: [
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on PullRequestReviewComment{id replyTo{id}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    ids: Schema.Array(Shared.ID)
+  },
+  result: Schema.Struct({
+    /** Lookup nodes by a list of IDs. */
+    nodes: Schema.Array(Schema.NullOr(Schema.Union([
+      PendingReviewCommentRootsNodesPullRequestReviewComment,
+      NodesNodeOther
+    ])))
+  })
+})
+export declare namespace PendingReviewCommentRoots {
+  export type Variables = typeof PendingReviewCommentRoots.variables.Type
+  export type Result = typeof PendingReviewCommentRoots.result.Type
+}
+
+/** The connection type for PullRequestReviewComment. */
+export const ReviewThreadsNodesCommentsPullRequestReviewCommentConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ReplyToPullRequestReviewComment)))
+})
+export interface ReviewThreadsNodesCommentsPullRequestReviewCommentConnection extends Schema.Struct.Type<typeof ReviewThreadsNodesCommentsPullRequestReviewCommentConnection.fields> {}
+
+/** A threaded list of comments for a given pull request. */
+export const ReviewThreadsNodesPullRequestReviewThread = Schema.Struct({
+  /** The line in the file to which this thread refers */
+  line: Schema.NullOr(Shared.Int),
+  /** The side of the diff on which this thread was placed. */
+  diffSide: GraphQL.enumLiterals(Shared.DiffSide.literals),
+  /** The start line in the file to which this thread refers (multi-line only) */
+  startLine: Schema.NullOr(Shared.Int),
+  /** The side of the diff that the first line of the thread starts on (multi-line only) */
+  startDiffSide: Schema.NullOr(GraphQL.enumLiterals(Shared.DiffSide.literals)),
+  /** A list of pull request comments associated with the thread. */
+  comments: ReviewThreadsNodesCommentsPullRequestReviewCommentConnection
+})
+export interface ReviewThreadsNodesPullRequestReviewThread extends Schema.Struct.Type<typeof ReviewThreadsNodesPullRequestReviewThread.fields> {}
+
+/** Review comment threads for a pull request review. */
+export const PullRequestReviewThreadConnection = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: PageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ReviewThreadsNodesPullRequestReviewThread)))
+})
+export interface PullRequestReviewThreadConnection extends Schema.Struct.Type<typeof PullRequestReviewThreadConnection.fields> {}
+
+/** A repository pull request. */
+export const PendingReviewPositionsRepositoryPullRequestPullRequest = Schema.Struct({
+  /** The list of all review threads for this pull request. */
+  reviewThreads: PullRequestReviewThreadConnection
+})
+export interface PendingReviewPositionsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PendingReviewPositionsRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const PendingReviewPositionsRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PendingReviewPositionsRepositoryPullRequestPullRequest)
+})
+export interface PendingReviewPositionsRepositoryRepository extends Schema.Struct.Type<typeof PendingReviewPositionsRepositoryRepository.fields> {}
+
+/** `query PendingReviewPositions` */
+export const PendingReviewPositions = GraphQL.query("PendingReviewPositions", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" },
+      { name: "cursor", body: "String" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){reviewThreads(first:100 after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{line diffSide startLine startDiffSide comments(first:1){nodes{id}}}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int,
+    cursor: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PendingReviewPositionsRepositoryRepository)
+  })
+})
+export declare namespace PendingReviewPositions {
+  export type Variables = typeof PendingReviewPositions.variables.Type
+  export type Result = typeof PendingReviewPositions.result.Type
+}
+
+/** A review comment associated with a given repository pull request. */
+export const CommentsNodesPullRequestReviewComment = Schema.Struct({
+  /** The Node ID of the PullRequestReviewComment object */
+  id: Shared.ID,
+  /** The HTTP URL permalink for this review comment. */
+  url: Shared.URI
+})
+export interface CommentsNodesPullRequestReviewComment extends Schema.Struct.Type<typeof CommentsNodesPullRequestReviewComment.fields> {}
+
+/** The connection type for PullRequestReviewComment. */
+export const ThreadCommentsPullRequestReviewCommentConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(CommentsNodesPullRequestReviewComment)))
+})
+export interface ThreadCommentsPullRequestReviewCommentConnection extends Schema.Struct.Type<typeof ThreadCommentsPullRequestReviewCommentConnection.fields> {}
+
+/** A threaded list of comments for a given pull request. */
+export const ThreadPullRequestReviewThread = Schema.Struct({
+  /** A list of pull request comments associated with the thread. */
+  comments: ThreadCommentsPullRequestReviewCommentConnection
+})
+export interface ThreadPullRequestReviewThread extends Schema.Struct.Type<typeof ThreadPullRequestReviewThread.fields> {}
+
+/** Autogenerated return type of AddPullRequestReviewThread. */
+export const AddPullRequestReviewThreadPayload = Schema.Struct({
+  /** The newly created thread. */
+  thread: Schema.NullOr(ThreadPullRequestReviewThread)
+})
+export interface AddPullRequestReviewThreadPayload extends Schema.Struct.Type<typeof AddPullRequestReviewThreadPayload.fields> {}
+
+/** `mutation SaveDraftComment` */
+export const SaveDraftComment = GraphQL.mutation("SaveDraftComment", {
+  document: {
+    variables: [
+      { name: "input", body: "AddPullRequestReviewThreadInput!" }
+    ],
+    selections: [
+      { name: "addPullRequestReviewThread", body: ["(input:$", "input", "){thread{comments(first:1){nodes{id url}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    input: Shared.AddPullRequestReviewThreadInput
+  },
+  result: Schema.Struct({
+    /** Adds a new thread to a pending Pull Request Review. */
+    addPullRequestReviewThread: Schema.NullOr(AddPullRequestReviewThreadPayload)
+  })
+})
+export declare namespace SaveDraftComment {
+  export type Variables = typeof SaveDraftComment.variables.Type
+  export type Result = typeof SaveDraftComment.result.Type
+}
+
+/** A review object for a given pull request. */
+export const AddPullRequestReviewPullRequestReviewPullRequestReview = Schema.Struct({
+  /** The Node ID of the PullRequestReview object */
+  id: Shared.ID,
+  /** A list of review comments for the current pull request review. */
+  comments: ThreadCommentsPullRequestReviewCommentConnection
+})
+export interface AddPullRequestReviewPullRequestReviewPullRequestReview extends Schema.Struct.Type<typeof AddPullRequestReviewPullRequestReviewPullRequestReview.fields> {}
+
+/** Autogenerated return type of AddPullRequestReview. */
+export const AddPullRequestReviewPayload = Schema.Struct({
+  /** The newly created pull request review. */
+  pullRequestReview: Schema.NullOr(AddPullRequestReviewPullRequestReviewPullRequestReview)
+})
+export interface AddPullRequestReviewPayload extends Schema.Struct.Type<typeof AddPullRequestReviewPayload.fields> {}
+
+/** `mutation CreateDraftReview` */
+export const CreateDraftReview = GraphQL.mutation("CreateDraftReview", {
+  document: {
+    variables: [
+      { name: "input", body: "AddPullRequestReviewInput!" }
+    ],
+    selections: [
+      { name: "addPullRequestReview", body: ["(input:$", "input", "){pullRequestReview{id comments(first:1){nodes{id url}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    input: Shared.AddPullRequestReviewInput
+  },
+  result: Schema.Struct({
+    /** Adds a review to a Pull Request. */
+    addPullRequestReview: Schema.NullOr(AddPullRequestReviewPayload)
+  })
+})
+export declare namespace CreateDraftReview {
+  export type Variables = typeof CreateDraftReview.variables.Type
+  export type Result = typeof CreateDraftReview.result.Type
+}
+
+/** Autogenerated return type of DeletePullRequestReview. */
+export const DeletePullRequestReviewPayload = Schema.Struct({
+  /** A unique identifier for the client performing the mutation. */
+  clientMutationId: Schema.NullOr(Schema.String)
+})
+export interface DeletePullRequestReviewPayload extends Schema.Struct.Type<typeof DeletePullRequestReviewPayload.fields> {}
+
+/** `mutation DiscardDraftReview` */
+export const DiscardDraftReview = GraphQL.mutation("DiscardDraftReview", {
+  document: {
+    variables: [
+      { name: "id", body: "ID!" }
+    ],
+    selections: [
+      { name: "deletePullRequestReview", body: ["(input:{pullRequestReviewId:$", "id", "}){clientMutationId}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Shared.ID
+  },
+  result: Schema.Struct({
+    /** Deletes a pull request review. */
+    deletePullRequestReview: Schema.NullOr(DeletePullRequestReviewPayload)
+  })
+})
+export declare namespace DiscardDraftReview {
+  export type Variables = typeof DiscardDraftReview.variables.Type
+  export type Result = typeof DiscardDraftReview.result.Type
+}
+
+/** Autogenerated return type of DeletePullRequestReviewComment. */
+export const DeletePullRequestReviewCommentPayload = Schema.Struct({
+  /** A unique identifier for the client performing the mutation. */
+  clientMutationId: Schema.NullOr(Schema.String)
+})
+export interface DeletePullRequestReviewCommentPayload extends Schema.Struct.Type<typeof DeletePullRequestReviewCommentPayload.fields> {}
+
+/** `mutation DiscardDraftComment` */
+export const DiscardDraftComment = GraphQL.mutation("DiscardDraftComment", {
+  document: {
+    variables: [
+      { name: "id", body: "ID!" }
+    ],
+    selections: [
+      { name: "deletePullRequestReviewComment", body: ["(input:{id:$", "id", "}){clientMutationId}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Shared.ID
+  },
+  result: Schema.Struct({
+    /** Deletes a pull request review comment. */
+    deletePullRequestReviewComment: Schema.NullOr(DeletePullRequestReviewCommentPayload)
+  })
+})
+export declare namespace DiscardDraftComment {
+  export type Variables = typeof DiscardDraftComment.variables.Type
+  export type Result = typeof DiscardDraftComment.result.Type
+}
+
+/** Autogenerated return type of SubmitPullRequestReview. */
+export const SubmitPullRequestReviewPayload = Schema.Struct({
+  /** The submitted pull request review. */
+  pullRequestReview: Schema.NullOr(ReviewPullRequestReview)
+})
+export interface SubmitPullRequestReviewPayload extends Schema.Struct.Type<typeof SubmitPullRequestReviewPayload.fields> {}
+
+/** `mutation SubmitDraftReview` */
+export const SubmitDraftReview = GraphQL.mutation("SubmitDraftReview", {
+  document: {
+    variables: [
+      { name: "input", body: "SubmitPullRequestReviewInput!" }
+    ],
+    selections: [
+      { name: "submitPullRequestReview", body: ["(input:$", "input", "){pullRequestReview{id}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    input: Shared.SubmitPullRequestReviewInput
+  },
+  result: Schema.Struct({
+    /** Submits a pending pull request review. */
+    submitPullRequestReview: Schema.NullOr(SubmitPullRequestReviewPayload)
+  })
+})
+export declare namespace SubmitDraftReview {
+  export type Variables = typeof SubmitDraftReview.variables.Type
+  export type Result = typeof SubmitDraftReview.result.Type
+}
+
 /** Every operation in pullRequestReviews.graphql. */
-export const PullRequestReviewsGraphQLGroup = GraphQLGroup.make(ReviewThreads, ReviewThreadPages, ReviewThreadComments, ReviewDismissals, PullRequestConversation, ConversationThreadComments)
+export const PullRequestReviewsGraphQLGroup = GraphQLGroup.make(ReviewThreads, ReviewThreadPages, ReviewThreadComments, ReviewDismissals, PullRequestConversation, ConversationThreadComments, PendingReview, PendingReviewCommentRoots, PendingReviewPositions, SaveDraftComment, CreateDraftReview, DiscardDraftReview, DiscardDraftComment, SubmitDraftReview)

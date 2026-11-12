@@ -4,7 +4,7 @@ import type {
   PullRequestRef,
   PullRequestConversationThread,
 } from "@t3tools/contracts";
-import { canResolvePullRequestThread } from "@t3tools/client-runtime/pull-request-editing";
+import { canResolvePullRequestThread } from "@t3tools/client-runtime/review-editing";
 import { useMessages, msg, useGT } from "gt-react";
 import { useState } from "react";
 

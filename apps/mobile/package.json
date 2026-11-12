@@ -121,6 +121,7 @@
     "expo-video": "58.0.14",
     "expo-web-browser": "~58.1.0",
     "expo-widgets": "58.0.29",
+    "gt-i18n": "12.0.0-samsara.21",
     "gt-react-native": "12.0.0-samsara.21",
     "pele": "catalog:",
     "react": "catalog:",
