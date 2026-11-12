@@ -198,6 +198,7 @@ interface PendingDefaultBranchAction {
 }
 
 interface RunGitActionWithToastInput {
+  splitCommits?: boolean;
   action: GitStackedAction;
   forceWithLease?: boolean;
   commitMessage?: string;
@@ -1393,6 +1394,7 @@ function CheckoutGitActionsControl({
   );
 
   async function runGitActionWithToast({
+    splitCommits,
     action,
     forceWithLease = false,
     commitMessage,
@@ -1451,6 +1453,7 @@ function CheckoutGitActionsControl({
     if (submittedSelection) setFeatureCommitSelection(submittedSelection);
 
     const result = await runImmediateGitAction.run({
+      ...(splitCommits !== undefined ? { splitCommits } : {}),
       actionId,
       action,
       ...(forceWithLease ? { forceWithLease: true } : {}),
@@ -1561,6 +1564,7 @@ function CheckoutGitActionsControl({
 
     const committed = await runGitActionWithToast({
       action: "commit",
+      splitCommits: false,
       ...(commitMessage ? { commitMessage } : {}),
       ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
       ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),

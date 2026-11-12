@@ -532,7 +532,7 @@ export function createVcsActionManager<R, E>(
           action: input.action,
           ...(input.forceWithLease ? { forceWithLease: true } : {}),
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
-          ...(input.splitCommits ? { splitCommits: true } : {}),
+          ...(input.splitCommits !== undefined ? { splitCommits: input.splitCommits } : {}),
           ...(input.featureBranch ? { featureBranch: true } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
