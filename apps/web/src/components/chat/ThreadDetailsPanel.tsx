@@ -19,6 +19,7 @@ import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
+import { BranchStackControl } from "../BranchStackControl";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -351,6 +352,21 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           <>
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              {visible.gitActions && props.isGitRepo && props.gitCwd ? (
+                <BranchStackControl
+                  environmentId={props.environmentId}
+                  cwd={props.gitCwd}
+                  threadId={props.threadId}
+                  projectId={props.projectId}
+                  worktreePath={props.worktreePath}
+                  isServerThread={props.isServerThread}
+                  envMode={props.envMode}
+                  {...(props.draftId ? { draftId: props.draftId } : {})}
+                  onBranchChange={props.onActiveThreadBranchOverrideChange}
+                />
+              ) : null}
+
+
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

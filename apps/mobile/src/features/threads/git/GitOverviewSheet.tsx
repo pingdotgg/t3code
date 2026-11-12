@@ -1,3 +1,6 @@
+import { GitWorkflowProgressView } from "./GitWorkflowProgressView";
+import { gitEnvironment } from "../../../state/git";
+import { BranchStackControl } from "./BranchStackControl";
 import { useGitActionProgress } from "../../../state/use-vcs-action-state";
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
@@ -178,12 +181,37 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           : statusSummary(gitStatus.data, m);
   const currentWorktreePath = repository === undefined ? selectedThreadWorktreePath : null;
   const gitOperationLabel = gitState.gitOperationLabel;
-  const busy = gitOperationLabel !== null;
+  const workflowQuery = useEnvironmentQuery(
+    selectedThreadCwd
+      ? gitEnvironment.workflowProgress({ environmentId, input: { cwd: selectedThreadCwd } })
+      : null,
+  );
+  const busy = gitOperationLabel !== null || workflowQuery.data?.state === "running";
   const progress = useGitActionProgress({ environmentId, cwd: selectedThreadCwd }, { environmentId, threadId });
   const hasPrimaryRemote = gitStatus.data?.hasPrimaryRemote ?? false;
   const isDefaultRef = gitStatus.data?.isDefaultRef ?? false;
 
-  const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
+  const stackQuery = useEnvironmentQuery(
+    selectedThreadCwd
+      ? gitEnvironment.stackStatus({ environmentId, input: { cwd: selectedThreadCwd } })
+      : null,
+  );
+  const hasStackDescendants =
+    stackQuery.data?.managed === true &&
+    stackQuery.data.layers.some(
+      (layer, index) => layer.current && index < stackQuery.data!.layers.length - 1,
+    );
+  const menuItems = (isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : []).map(
+    (item) =>
+      hasStackDescendants && item.id === "push"
+        ? {
+            ...item,
+            label: gitStatus.data?.hasWorkingTreeChanges
+              ? gt`Commit, restack & push`
+              : gt`Restack & push`,
+          }
+        : item,
+  );
 
   const sheetMenuItems = menuItems.map((item) => ({
     item: {
@@ -467,6 +495,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ) : null}
         </ListSection>
       ) : null}
+      {workflowQuery.data ? <GitWorkflowProgressView progress={workflowQuery.data} /> : null}
       <ListSection>
         {sheetMenuItems
           .filter(({ item }) => item.id === "branch")
@@ -513,6 +542,23 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           }
         />
       </ListSection>
+
+      {isRepo && selectedThreadCwd ? (
+        <BranchStackControl
+          environmentId={environmentId}
+          cwd={selectedThreadCwd}
+          busy={busy}
+          canSwitch={canChangeThreadBranch && canWriteSourceControl}
+          hasWorkingTreeChanges={gitStatus.data?.hasWorkingTreeChanges ?? null}
+          onSwitchBranch={(branch) => {
+            void gitActions.onCheckoutSelectedThreadBranch(branch, true);
+          }}
+          onStart={() => {
+            if (!isInspector) navigation.goBack();
+          }}
+        />
+      ) : null}
+
       {repository === undefined && linkedPrLines.length > 0 ? (
         <ListSection
           title={gt`${select(

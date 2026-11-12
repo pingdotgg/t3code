@@ -4,6 +4,7 @@ import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useDiffTotalFormat } from "./chat/DiffStatLabel";
+import { GitWorkflowProgressView } from "./GitWorkflowProgressView";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -31,7 +32,6 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
-import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
 import {
   CheckIcon,
@@ -53,12 +53,10 @@ import { cn } from "~/lib/utils";
 import {
   buildMenuItems,
   canRewriteCommitMessages,
-  formatGitActionElapsed,
   isDuplicatePendingThreadBranchSync,
   type PendingThreadBranchSync,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
-  type GitActionProgressPresentation,
   type GitActionIconName,
   type GitActionMenuItem,
   type DefaultBranchConfirmableAction,
@@ -1203,11 +1201,20 @@ function CheckoutGitActionsControl({
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
+  const workflowQuery = useEnvironmentQuery(
+    activeEnvironmentId && gitCwd
+      ? gitEnvironment.workflowProgress({
+          environmentId: activeEnvironmentId,
+          input: { cwd: gitCwd },
+        })
+      : null,
+  );
+  const workflow = workflowQuery.data;
   const isSourceControlActionRunning = useSourceControlActionRunning(
     sourceControlScope,
     RUNNING_SOURCE_CONTROL_ACTIONS,
   );
-  const isGitActionRunning = isSourceControlActionRunning || vcsActionState.isRunning || isRegeneratingDescription;
+  const isGitActionRunning = isSourceControlActionRunning || vcsActionState.isRunning || isRegeneratingDescription || workflow?.state === "running";
   const regenerationThread = useQuietThreadShell(activeThreadRef);
   const availableRegenerateCandidates = resolveRegeneratePullRequestCandidates(
     gitStatusForActions,
@@ -1286,17 +1293,58 @@ function CheckoutGitActionsControl({
   };
   const isDefaultRef = gitStatusForActions?.isDefaultRef ?? false;
 
+  const stackQuery = useEnvironmentQuery(
+    activeEnvironmentId && gitCwd
+      ? gitEnvironment.stackStatus({ environmentId: activeEnvironmentId, input: { cwd: gitCwd } })
+      : null,
+  );
+  const hasStackDescendants =
+    stackQuery.data?.managed === true &&
+    stackQuery.data.layers.some(
+      (layer, index) => layer.current && index < stackQuery.data!.layers.length - 1,
+    );
   const gitActionMenuItems = buildMenuItems(
     gitStatusForActions,
     isGitActionRunning,
     hasPrimaryRemote,
     messages,
+  ).map((item) =>
+    hasStackDescendants && item.id === "push"
+      ? {
+          ...item,
+          label: gitStatusForActions?.hasWorkingTreeChanges
+            ? gt`Commit, restack & push`
+            : gt`Restack & push`,
+        }
+      : item,
   );
-  const quickAction = resolveQuickAction(
+  const initialQuickAction = resolveQuickAction(
     gitStatusForActions,
     isGitActionRunning,
     isDefaultRef,
     hasPrimaryRemote,
+    messages,
+  );
+  const quickAction =
+    hasStackDescendants &&
+    (initialQuickAction.action === "commit_push" || initialQuickAction.action === "push")
+      ? {
+          ...initialQuickAction,
+          label: gitStatusForActions?.hasWorkingTreeChanges
+            ? gt`Commit, restack & push`
+            : gt`Restack & push`,
+        }
+      : initialQuickAction;
+  const gitActionProgress = resolveGitActionProgressPresentation(
+    workflow?.state === "running"
+      ? {
+          ...vcsActionState,
+          isRunning: true,
+          currentLabel: workflow.label,
+          phaseStartedAtMs: workflow.startedAtMs,
+          hookStartedAtMs: null,
+        }
+      : vcsActionState,
     messages,
   );
   const quickActionDisabledReason = !canWriteSourceControl
@@ -1304,7 +1352,6 @@ function CheckoutGitActionsControl({
     : quickAction.disabled
       ? (quickAction.hint ?? gt`This action is currently unavailable.`)
       : null;
-  const gitActionProgress = resolveGitActionProgressPresentation(vcsActionState, messages);
   // A fresh draft or a thread with no turns hides commit, push, and diff rows until there is work.
   const quietEmptyDraft =
     quietUntilWork &&
@@ -1925,6 +1972,7 @@ function CheckoutGitActionsControl({
               {vcsActionState.error}
             </p>
           ) : null}
+          {workflow ? <GitWorkflowProgressView progress={workflow} /> : null}
           {quickAction.kind === "run_pull" || quickAction.kind === "create_branch" ? (
             <ThreadDetailsControl
               variant="ghost"

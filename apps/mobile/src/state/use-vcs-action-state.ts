@@ -1,3 +1,4 @@
+import { useEnvironmentQuery } from "./query";
 import { useAtomValue } from "@effect/atom-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
 import {
@@ -148,14 +149,23 @@ export function useGitActionProgress(
   );
   const resolve = useMessages();
   const cancelSplit = useAtomCommand(gitEnvironment.cancelCommitWorkflow, { reportFailure: true });
+  const workflow = useEnvironmentQuery(
+    actionTarget.environmentId && actionTarget.cwd
+      ? gitEnvironment.workflowProgress({
+          environmentId: actionTarget.environmentId,
+          input: { cwd: actionTarget.cwd },
+        })
+      : null,
+  ).data;
+  const running = actionState.isRunning || workflow?.state === "running";
 
   // Only a running action shows elapsed time, so only it subscribes to the second tick.
   const nowMs = useSyncExternalStore(
-    actionState.isRunning ? secondTick.subscribe : subscribeNever,
+    running ? secondTick.subscribe : subscribeNever,
     secondTick.getSnapshot,
   );
 
-  if (actionState.isRunning) {
+  if (running) {
     const description =
       actionState.lastOutputLine ??
       formatElapsedSeconds(
@@ -165,7 +175,7 @@ export function useGitActionProgress(
       );
     return {
       phase: "running",
-      label: vcsActionLabelText(actionState, resolve),
+      label: workflow?.state === "running" ? workflow.label : vcsActionLabelText(actionState, resolve),
       description,
       ...(actionState.operation === "split_commits" &&
       actionState.actionId &&
