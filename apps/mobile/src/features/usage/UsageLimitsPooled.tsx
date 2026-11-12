@@ -808,7 +808,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 )}
               </Text>
-              {formatSpend(window) ? (
+              {window.spend ? (
                 <Text selectable className="text-sm tabular-nums text-foreground-muted">
                   {gt`${{ spent: formatSpend(window) ?? "" }} spent`}
                 </Text>
