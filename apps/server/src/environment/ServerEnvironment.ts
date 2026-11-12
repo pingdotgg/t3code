@@ -28,6 +28,7 @@ import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BackgroundRelayConfig from "../relay/BackgroundRelayConfig.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -193,6 +194,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const backgroundRelay = yield* BackgroundRelayConfig.BackgroundRelayConfig;
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
@@ -331,7 +333,7 @@ export const make = Effect.gen(function* () {
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
   const readRuntimeFields = Effect.all({
-    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
+    agentActivityPublishing: readAgentActivityPublishingActive(secrets, backgroundRelay !== null),
     alwaysOn: readAlwaysOn(secrets),
   });
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
@@ -402,4 +404,5 @@ export const layerIdentity = Layer.effect(ServerEnvironmentIdentity, makeIdentit
 export const layer = Layer.effect(ServerEnvironment, make).pipe(
   Layer.provideMerge(layerIdentity),
   Layer.provide(ProcessRunner.layer),
+  Layer.provide(BackgroundRelayConfig.layer),
 );
