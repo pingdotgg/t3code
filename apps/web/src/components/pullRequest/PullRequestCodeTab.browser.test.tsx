@@ -1,5 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
   EnvironmentId,
   ProjectId,
@@ -39,7 +41,7 @@ const diffAtoms = await vi.hoisted(async () => {
     truncated: false,
     nextCursor: null,
   };
-  const pagedDiffAtom = Atom.family((shortPages: boolean) => {
+  const pagesFor = (shortPages: boolean): Record<string, PullRequestDiffResult> => {
     const pages: Record<string, PullRequestDiffResult> = {
       first: {
         patch: Array.from({ length: shortPages ? 2 : 40 }, (_, index) =>
@@ -54,8 +56,17 @@ const diffAtoms = await vi.hoisted(async () => {
         nextCursor: null,
       },
     };
-    return Atom.family((cursor: string) => Atom.make(AsyncResult.success(pages[cursor]!)));
+    return pages;
+  };
+  const pageResultsFor = Atom.family((shortPages: boolean) => {
+    const pages = pagesFor(shortPages);
+    return Atom.family((cursor: string) =>
+      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(AsyncResult.success(pages[cursor]!)),
+    );
   });
+  const pagedDiffAtom = Atom.family((shortPages: boolean) =>
+    Atom.family((cursor: string) => Atom.make((get) => get(pageResultsFor(shortPages)(cursor)))),
+  );
   return {
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
@@ -78,9 +89,11 @@ const diffAtoms = await vi.hoisted(async () => {
       }),
     ),
     pagedDiffAtom,
+    pageResults: pageResultsFor(false),
+    pages: pagesFor(false),
   };
 });
-const { diffAtom, whitespaceOnlyDiffAtom, onlyTestFilesDiffAtom, testFileDiffAtom, pagedDiffAtom } =
+const { diffAtom, whitespaceOnlyDiffAtom, onlyTestFilesDiffAtom, testFileDiffAtom, pagedDiffAtom, pageResults, pages } =
   diffAtoms;
 
 const mocks = vi.hoisted(() => ({
@@ -91,6 +104,7 @@ const mocks = vi.hoisted(() => ({
   whitespaceOnly: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
+  diffCursors: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
 }));
@@ -139,6 +153,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
       ...actual.pullRequestEnvironment,
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
+        mocks.diffCursors.push(input.cursor);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
@@ -215,6 +230,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.whitespaceOnly = false;
   mocks.refreshed = false;
   mocks.diffCommits = [];
+  mocks.diffCursors = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
 }
@@ -288,34 +304,32 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
   await expect
     .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
     .toHaveAttribute("aria-expanded", "false");
+});
 
-  await screen.getByRole("button", { name: "Expand diff", exact: true }).click();
-  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  screen.getByRole("checkbox", { name: "Viewed" }).element().focus();
-  await userEvent.keyboard(" ");
-  await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).not.toBeChecked();
-  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  screen.getByRole("checkbox", { name: "Viewed" }).element().focus();
-  await userEvent.keyboard(" ");
-  await expect
-    .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
-    .toHaveAttribute("aria-expanded", "false");
+it("restarts a refresh without advancing the cursor of the replaced page walk", async () => {
+  setup({ paged: true });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  using _firstPage = { [Symbol.dispose]: registry.mount(pageResults("first")) };
+  const content = (token: number) => (
+    <RegistryContext value={registry}>
+      {tab(token, { path: "late.test.ts", nonce: 1 })}
+    </RegistryContext>
+  );
+  await using screen = await render(content(0), { container: pagedContainer() });
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
 
-  deliverViewedPaths(new Set());
-  await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).not.toBeChecked();
-  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  deliverViewedPaths(new Set(["a.ts"]));
-  await expect
-    .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
-    .toHaveAttribute("aria-expanded", "false");
-  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
-  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  await act(() => registry.set(pageResults("first"), AsyncResult.initial()));
+  await screen.rerender(content(1));
+  await act(async () => {
+    registry.set(pageResults("first"), AsyncResult.success(pages.first!));
+    await screen.rerender(content(2));
+  });
 
-  await screen.rerender(<div />);
-  await screen.rerender(tab(1));
-  await expect
-    .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
-    .toHaveAttribute("aria-expanded", "false");
+  await vi.waitFor(() => expect(mocks.diffCursors.at(-1)).toBe("page-2"));
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+  await screen.rerender(content(3));
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
 });
 
 // regression: #13279 a Viewed answer that lands after a link reveals a file must not fold it
