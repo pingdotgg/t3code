@@ -61,7 +61,6 @@ import {
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
-  shouldApplyProactiveChangesScope,
   createLocalDispatchSnapshot,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
@@ -251,17 +250,6 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       }),
     ).toBe(true);
   });
-});
-
-describe("diff selection across agent turns", () => {
-  it.each([false, true])(
-    "only selects Changes when opening a new review (already open: %s)",
-    (alreadyReviewingDiff) => {
-      expect(shouldApplyProactiveChangesScope({ openedDiff: true, alreadyReviewingDiff })).toBe(
-        !alreadyReviewingDiff,
-      );
-    },
-  );
 });
 
 describe("resolveThreadSwitchTimeline", () => {
