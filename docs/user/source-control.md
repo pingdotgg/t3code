@@ -152,8 +152,6 @@ from the current checkout, even when regenerating a description for another bran
 command must be available on the environment; this example requires Node.js on PATH. An external
 script is also possible, for example `["python3", ".t3code/mr-context.py"]`.
 
-### Run a command after pushing
-
 ### Pull request sharing across environments
 
 Disabled by default. In **Settings → Environments → Pull request sharing** (**Pull request routing** on mobile), opt in trusted environments to **Read PRs** or **Read and act** so review reads/actions can route through another connected environment signed into the same account on the same host (credentials never leave their machines). Enable on both source and target environments; only grant **Read and act** to environments you control.
@@ -168,6 +166,33 @@ Without a supported hosting integration, the link is saved but its status cannot
 - **Watch / babysit a PR**: Ask an agent to watch or babysit a PR (or toggle it in **Linked items** / click the eye icon in thread details). The server polls every 2 minutes and wakes the agent on failed checks, passed required checks, new comments/reviews from others, conflicts, merge-queue drops, or merge/close.
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
+
+## Maintaining a local branch stack
+
+Use **Adopt branch stack** in the Git sidebar to give T3 an ordered list of existing branches,
+from the oldest layer to the newest, and their base branch. T3 can suggest the order from local
+branch ancestry, recorded parent relationships, or `glab` stack metadata. Adoption preserves branches and commits; afterward,
+use T3 rather than another stack manager to maintain that stack.
+
+**Edit layers** changes the tracked hierarchy of existing branches without rewriting commits.
+Branches must already follow the selected ancestry; edits do not create branches or restack them.
+Click a branch in the stack to switch the checkout and thread to it. Switching requires a clean
+checkout and a target branch that is not checked out in another worktree.
+
+Commit and Commit dialog still commit only to the current layer. Publishing a middle layer also
+restacks and pushes its descendants, updating their existing reviews without creating new ones.
+At the top of the stack, publishing keeps its usual behavior. Regrouping existing commits defaults
+to the current layer's parent rather than the repository's default branch.
+
+**Update stack** incorporates remote branch updates and removes merged layers from tracking before
+restacking and pushing the remaining branches. Enable **Include latest base** to also bring in new
+changes from the base branch. A conflict pauses the operation in the checkout shown in the sidebar;
+resolve and stage its files, then choose **Continue**, or **Abort** to restore local branches.
+Completed remote pushes are not undone. **Untrack** stops T3 maintenance without deleting branches.
+
+Updating requires a clean working tree. Branches checked out in another worktree must be released
+before restacking; T3 does not change another checkout. Divergent remote changes stop the operation
+for reconciliation instead of being overwritten.
 
 ## GitHub stacks
 
@@ -196,3 +221,9 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 ### Run a command after pushing
 
 Set `hooks.afterPush` in `.t3code/vcs.json` to a shell command, a list of shell commands, or a list of argv arrays to run after a successful push. Commands run in order and stop on failure. It runs in the repository working directory. T3 waits for it and reports a non-zero exit as an action failure. Pull request creation runs concurrently with the hook; an up-to-date branch does not run it.
+
+For a stack, these commands run once per changed branch with that branch checked out, including
+when publishing through **Update stack** or **Continue**. Unchanged branches are skipped. If a hook
+fails, the remote push remains complete; **Continue** retries the unfinished branch without rerunning
+hooks for branches that already finished. Git's native `pre-push` hook still runs once for the atomic
+push and receives all of its branch updates together.
