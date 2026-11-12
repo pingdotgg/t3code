@@ -277,7 +277,7 @@ export const make = Effect.gen(function* () {
               isForgejoCliError(error.cause) &&
               (error.cause.reason === "forbidden" || error.cause.reason === "not-found")
             ) {
-              return Effect.void;
+              return Effect.succeed({});
             }
             return Effect.fail(error);
           },
@@ -302,22 +302,16 @@ export const make = Effect.gen(function* () {
       [readStatuses(input, pr.head.sha), readCheckPolicy(input, pr.base.ref)],
       { concurrency: 2 },
     );
-    return {
-      checks: markRequiredForgejoChecks(forgejoChecks(statuses, pr.html_url), policy ?? {}),
-      policyAvailable: policy !== undefined,
-    };
+    return markRequiredForgejoChecks(forgejoChecks(statuses, pr.html_url), policy);
   });
   const readSummary = Effect.fn("ForgejoPullRequestProvider.readSummary")(function* (
     input: ProviderRepositoryRef & { readonly number: number },
   ) {
     const pr = yield* getPull(input);
-    const { checks, policyAvailable } = yield* readChecks(input, pr).pipe(
-      Effect.catchTags({
-        PullRequestProviderError: () =>
-          Effect.succeed({ checks: undefined, policyAvailable: false }),
-      }),
+    const checks = yield* readChecks(input, pr).pipe(
+      Effect.catchTags({ PullRequestProviderError: () => Effect.undefined }),
     );
-    return forgejoChangeRequest(pr, policyAvailable ? checks : undefined);
+    return forgejoChangeRequest(pr, checks);
   });
   /** Undefined when the timeline is too long to reach its end, or the server has none to read. */
   const readAutoMerge = Effect.fn("ForgejoPullRequestProvider.readAutoMerge")(
@@ -503,10 +497,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestChecks: Effect.fn("ForgejoPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pr = yield* getPull(input);
-        return {
-          state: forgejoChangeRequest(pr).state,
-          checks: (yield* readChecks(input, pr)).checks,
-        };
+        return { state: forgejoChangeRequest(pr).state, checks: yield* readChecks(input, pr) };
       },
     ),
     getChangeRequest: Effect.fn("ForgejoPullRequestProvider.getChangeRequest")(function* (input) {
@@ -515,12 +506,12 @@ export const make = Effect.gen(function* () {
         { concurrency: 3 },
       );
       const summary = forgejoChangeRequest(pr);
-      const [{ checks, policyAvailable }, autoMergeEnabled] = yield* Effect.all(
+      const [checks, autoMergeEnabled] = yield* Effect.all(
         [readChecks(input, pr), summary.state === "open" ? readAutoMerge(input) : Effect.undefined],
         { concurrency: 2 },
       );
       return {
-        ...forgejoChangeRequest(pr, policyAvailable ? checks : undefined),
+        ...forgejoChangeRequest(pr, checks),
         ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
         headSha: pr.head.sha,
         mergeCommitSha: pr.merge_commit_sha || null,
