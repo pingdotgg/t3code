@@ -144,12 +144,7 @@ export function projectThreadAwarenessV2(
   input: ProjectThreadAwarenessV2Input,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  if (
-    !isListedThreadLineage(thread.lineage) ||
-    thread.archivedAt != null ||
-    thread.settledOverride === "settled"
-  )
-    return null;
+  if (!isListedThreadLineage(thread.lineage) || thread.archivedAt != null) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
   if (
     input.now !== undefined &&
@@ -196,6 +191,7 @@ export function projectThreadAwarenessV2(
     thread.settledOverride === "settled" &&
     (phase === "completed" ||
       phase === "failed" ||
+      phase === "woke" ||
       (phase === "running" && runStatus === "completed")) &&
     !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
   ) {
