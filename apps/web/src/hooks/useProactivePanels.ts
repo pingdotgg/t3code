@@ -12,7 +12,6 @@ import type { TurnDiffSummary } from "../types";
 import {
   observeProactivePanelUserChoice,
   resolveProactiveSubagentsOfferRevision,
-  shouldApplyProactiveChangesScope,
   resolveProactiveTurnDiffAction,
   shouldOpenProactivePullRequest,
   shouldOpenProactiveSubagents,
@@ -241,7 +240,7 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
-    if (shouldApplyProactiveChangesScope({ openedDiff: true, alreadyReviewingDiff })) {
+    if (!alreadyReviewingDiff) {
       useDiffPanelStore.getState().selectGitScope(threadRef, "branch");
     }
     onDiffPanelOpen?.();
