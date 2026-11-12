@@ -24838,5 +24838,11 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "8dba4f2c227077a1": "Otwieraj nowe karty przeglądarki wyciszone. Dźwięk karty wznowisz z jej menu.",
+  "01ba7ecad346a693": "Resetuj domyślne wyciszanie kart podglądu",
+  "6c76e1c00fdf6298": "Wycisz nowe karty przeglądarki",
+  "dd1bac92ffe083e5": "Wyciszanie kart podglądu",
+  "89c9f1605ab758dc": "Domyślnie wyciszaj karty podglądu",
+  "ab6ddf546fcae071": "przeglądarka audio dźwięk cisza głośnik głośność nowe karty"
 }

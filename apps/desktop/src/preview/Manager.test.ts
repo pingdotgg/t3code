@@ -1304,6 +1304,71 @@ describe("PreviewManager", () => {
     ),
   );
 
+  const makeAudioWebContents = (id: number) => {
+    const setAudioMuted = vi.fn();
+    return {
+      setAudioMuted,
+      wc: {
+        id,
+        isDestroyed: () => false,
+        isDevToolsOpened: () => false,
+        getType: () => "webview",
+        getURL: () => "https://example.com",
+        getTitle: () => "Example",
+        isLoadingMainFrame: () => false,
+        getZoomFactor: () => 1,
+        setZoomFactor: vi.fn(),
+        setAudioMuted,
+        isCurrentlyAudible: () => false,
+        loadURL: vi.fn(async () => undefined),
+        on: vi.fn(),
+        off: vi.fn(),
+        ipc: { on: vi.fn(), off: vi.fn() },
+        send: webviewSend,
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+        setIgnoreMenuShortcuts: vi.fn(),
+        setWindowOpenHandler: vi.fn(),
+        debugger: {
+          isAttached: () => false,
+          attach: vi.fn(),
+          sendCommand: vi.fn(async () => undefined),
+          on: vi.fn(),
+          off: vi.fn(),
+        },
+      } as never,
+    };
+  };
+
+  effectIt.effect("starts a tab muted when created with the mute default", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAudioWebContents(42);
+        fromId.mockReturnValue(guest.wc);
+        const states: PreviewManager.PreviewTabState[] = [];
+
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Effect.sync(() => {
+            states.push(state);
+          }),
+        );
+        yield* manager.createTab("tab_audio_default", { audioMuted: true });
+        expect(states.at(-1)?.audioMuted).toBe(true);
+
+        yield* manager.registerWebview("tab_audio_default", 42);
+        yield* Effect.yieldNow;
+
+        expect(guest.setAudioMuted).toHaveBeenCalledWith(true);
+        expect(guest.setAudioMuted).not.toHaveBeenCalledWith(false);
+        expect(states.at(-1)?.audioMuted).toBe(true);
+
+        yield* manager.setAudioMuted("tab_audio_default", false);
+
+        expect(guest.setAudioMuted).toHaveBeenLastCalledWith(false);
+        expect(states.at(-1)?.audioMuted).toBe(false);
+      }),
+    ),
+  );
+
   effectIt.effect("captures final pixels after warmup fails and paint readiness settles", () =>
     withManager((manager) =>
       Effect.gen(function* () {
