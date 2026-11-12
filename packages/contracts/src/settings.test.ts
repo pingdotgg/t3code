@@ -403,3 +403,12 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("browserDefaultAudioMuted", () => {
+  it("defaults off and accepts an opt-in", () => {
+    expect(decodeClientSettings({}).browserDefaultAudioMuted).toBe(false);
+    expect(decodeClientSettings({ browserDefaultAudioMuted: true }).browserDefaultAudioMuted).toBe(
+      true,
+    );
+  });
+});
