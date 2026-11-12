@@ -189,6 +189,7 @@ function layerFor(input: {
           upsert: () => Effect.succeed(true),
           remove: () => Effect.void,
           prune: Effect.void,
+          acknowledgeDelivery: () => Effect.void,
           listForUser: () =>
             input.activityStates !== undefined
               ? Effect.succeed([...input.activityStates])

@@ -136,6 +136,7 @@ function harness() {
       upsert: () => Effect.succeed(true),
       remove: () => Effect.void,
       prune: Effect.void,
+      acknowledgeDelivery: () => Effect.void,
       listForUser: () =>
         Effect.sync(() =>
           current.linked
@@ -255,6 +256,54 @@ describe("Android delivery routing", () => {
     },
   );
 
+  it.effect("filters disabled event types before counting a group", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
+    h.current.target.preferences_json = encodeJson({ ...preferences, notifyOnApproval: false });
+    h.current.state = { ...state, phase: "waiting_for_approval" };
+    h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[0]?.data).toMatchObject({
+        alert_title: "Second thread",
+        alert_body: "Input: Project",
+        alert_path: "/threads/env/second-thread",
+      });
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("excludes already delivered attention and stale completions from groups", () => {
+    const h = harness();
+    h.current.state = { ...state, phase: "waiting_for_approval" };
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([h.current.state, secondState]));
+    h.current.otherStates = [
+      { ...secondState, phase: "completed", updatedAt: "1969-12-31T23:57:00.000Z" },
+    ];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent.every((message) => !message.alert)).toBe(true);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("prioritizes attention over simultaneous completions like iOS", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
+    h.current.state = { ...state, phase: "completed" };
+    h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[0]?.data).toMatchObject({
+        alert_title: "Second thread",
+        alert_body: "Input: Project",
+      });
+      yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+      expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect.each(["completed", "waiting_for_approval"] as const)(
     "deleting one thread preserves another thread's %s alert",
     (phase) => {
@@ -264,8 +313,8 @@ describe("Android delivery routing", () => {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.process(h.job);
         h.current.otherStates = [];
-        h.current.state = { ...state, phase };
-        yield* delivery.enqueue({ target, state: null });
+        h.current.state = { ...state, phase: "completed" };
+        yield* delivery.enqueue({ target, state: replay ? secondState : null, replay });
         yield* delivery.process(h.queued[0]);
         expect(h.sent.at(-1)?.alert).toBe(false);
         yield* delivery.process({ ...h.job, state: h.current.state });
@@ -276,19 +325,23 @@ describe("Android delivery routing", () => {
     },
   );
 
-  it.effect("registration replay establishes a baseline without alerting", () => {
-    const h = harness();
-    h.current.state = { ...state, phase: "waiting_for_approval" };
-    h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
-    return Effect.gen(function* () {
-      const delivery = yield* FcmDeliveries.FcmDeliveries;
-      yield* delivery.enqueue({ target, state: null, replay: true });
-      yield* delivery.process(h.queued[0]);
-      yield* delivery.process({ ...h.job, state: h.current.state });
-      expect(h.sent.every((message) => !message.alert)).toBe(true);
-      expect(h.marked[0]?.aggregate?.activities).toHaveLength(2);
-    }).pipe(Effect.provide(h.layer));
-  });
+  it.effect.each([false, true])(
+    "registration replay only acknowledges work present when queued: completion=%s",
+    (completeWhileQueued) => {
+      const h = harness();
+      h.current.state = { ...state, phase: "waiting_for_approval" };
+      h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+      return Effect.gen(function* () {
+        const delivery = yield* FcmDeliveries.FcmDeliveries;
+        yield* delivery.enqueue({ target, state: null, replay: true });
+        if (completeWhileQueued) h.current.state = { ...state, phase: "completed" };
+        yield* delivery.process(h.queued[0]);
+        yield* delivery.process({ ...h.job, state: h.current.state });
+        expect(h.sent.filter((message) => message.alert)).toHaveLength(completeWhileQueued ? 1 : 0);
+        expect(h.marked[0]?.aggregate?.activities).toHaveLength(2);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
 
   it.effect(
     "a running job still alerts for a queued approval after the old card was cleared",

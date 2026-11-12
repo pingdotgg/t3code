@@ -1827,6 +1827,7 @@ const RelayCommonPersistenceError = Schema.Union([
   LiveActivities.LiveActivityTargetListPersistenceError,
   LiveActivities.LiveActivityEnvironmentTargetListPersistenceError,
   AgentActivityRows.AgentActivityRowUpsertPersistenceError,
+  AgentWidgetRefresh.WidgetRefreshPersistenceError,
   AgentActivityRows.AgentActivityRowDeletePersistenceError,
   AgentActivityRows.AgentActivityRowListPersistenceError,
   LiveActivities.LiveActivityDeliveryMarkPersistenceError,
