@@ -2173,6 +2173,81 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["accepted", "interrupted"] as const)(
+    "tracks the compaction item after an interrupted resumed turn when the start RPC is %s",
+    (startOutcome) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `compaction-after-resumed-turn-${startOutcome}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method !== "thread/compact/start") return fallback();
+              const threadId = (params as { readonly threadId: string }).threadId;
+              return ctrl
+                .schedule(
+                  Effect.gen(function* () {
+                    // A resumed turn starts and ends before the compaction turn;
+                    // the compaction must not adopt it.
+                    yield* ctrl.emitTurnStarted({ threadId, turnId: "resumed-turn" });
+                    yield* ctrl.completeTurn({
+                      threadId,
+                      turnId: "resumed-turn",
+                      status: "interrupted",
+                    });
+                    yield* ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" });
+                    const item = { type: "contextCompaction", id: "compact-item" };
+                    yield* ctrl.emitItem({
+                      phase: "started",
+                      threadId,
+                      turnId: "compact-turn",
+                      item,
+                    });
+                    yield* ctrl.emitItem({
+                      phase: "completed",
+                      threadId,
+                      turnId: "compact-turn",
+                      item,
+                    });
+                    yield* ctrl.completeTurn({
+                      threadId,
+                      turnId: "compact-turn",
+                      status: "completed",
+                    });
+                  }),
+                )
+                .pipe(
+                  Effect.andThen(
+                    startOutcome === "interrupted"
+                      ? Effect.fail(
+                          codexRpcError(
+                            method,
+                            -32_000,
+                            "Context compaction ended with interrupted.",
+                          ),
+                        )
+                      : Effect.succeed({}),
+                  ),
+                );
+            },
+          },
+        });
+        const turn = yield* thread.compact("/compact");
+        yield* turn.awaitTerminal();
+        const items = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
+        assert.deepEqual(
+          items.map((item) => item.status),
+          ["running", "completed"],
+        );
+        // The resumed turn was never adopted: the only terminal is the compaction's.
+        assert.deepEqual(
+          harness.terminals().map((event) => event.status),
+          ["completed"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { itemType: "contextCompaction" as const, outcome: "failed" as const },
     { itemType: "webSearch" as const, outcome: "completed" as const },
