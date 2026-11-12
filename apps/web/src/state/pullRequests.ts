@@ -521,7 +521,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       observePullRequestSummary(
         registry,
         checkoutObservationKey(registry, environmentId, input),
-        { ...detail, checksState: pullRequestChecksState(detail.checks) },
+        { ...detail, checksState: pullRequestChecksState(detail.checks, detail.provider) },
         at,
       );
     }),
@@ -533,7 +533,10 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         checkoutObservationKey(registry, environmentId, input),
         (current) =>
           observePullRequestChecks(current, {
-            checksState: pullRequestChecksState(checks.checks),
+            checksState: pullRequestChecksState(
+              checks.checks,
+              current.metadata?.summary.provider,
+            ),
             readAt: checks.observedAt,
             observedAt,
           }),
