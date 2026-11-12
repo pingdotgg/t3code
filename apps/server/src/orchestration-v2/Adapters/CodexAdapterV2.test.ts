@@ -2173,8 +2173,8 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["accepted", "interrupted"] as const)(
-    "tracks the compaction item after an interrupted resumed turn when the start RPC is %s",
+  it.effect.each(["accepted", "interrupted", "hook-stopped"] as const)(
+    "binds the compaction turn after an interrupted resumed turn (%s)",
     (startOutcome) =>
       Effect.gen(function* () {
         const { harness, thread } = yield* openCodexHarness({
@@ -2195,23 +2195,43 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
                       status: "interrupted",
                     });
                     yield* ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" });
-                    const item = { type: "contextCompaction", id: "compact-item" };
-                    yield* ctrl.emitItem({
-                      phase: "started",
-                      threadId,
-                      turnId: "compact-turn",
-                      item,
-                    });
-                    yield* ctrl.emitItem({
-                      phase: "completed",
-                      threadId,
-                      turnId: "compact-turn",
-                      item,
-                    });
+                    if (startOutcome === "hook-stopped") {
+                      yield* ctrl.emitNotification("hook/completed", {
+                        threadId,
+                        turnId: "compact-turn",
+                        run: {
+                          id: "compact-hook",
+                          eventName: "preCompact",
+                          source: "project",
+                          sourcePath: "/workspace/.codex/hooks.json",
+                          scope: "turn",
+                          executionMode: "sync",
+                          handlerType: "command",
+                          displayOrder: 1,
+                          startedAt: 1_782_622_440,
+                          status: "stopped",
+                          entries: [{ kind: "stop", text: "Not now." }],
+                        },
+                      });
+                    } else {
+                      const item = { type: "contextCompaction", id: "compact-item" };
+                      yield* ctrl.emitItem({
+                        phase: "started",
+                        threadId,
+                        turnId: "compact-turn",
+                        item,
+                      });
+                      yield* ctrl.emitItem({
+                        phase: "completed",
+                        threadId,
+                        turnId: "compact-turn",
+                        item,
+                      });
+                    }
                     yield* ctrl.completeTurn({
                       threadId,
                       turnId: "compact-turn",
-                      status: "completed",
+                      status: startOutcome === "hook-stopped" ? "interrupted" : "completed",
                     });
                   }),
                 )
@@ -2236,14 +2256,15 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
         const items = harness
           .eventsOf("turn_item.updated")
           .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
+        const hookStopped = startOutcome === "hook-stopped";
         assert.deepEqual(
           items.map((item) => item.status),
-          ["running", "completed"],
+          hookStopped ? [] : ["running", "completed"],
         );
         // The resumed turn was never adopted: the only terminal is the compaction's.
         assert.deepEqual(
           harness.terminals().map((event) => event.status),
-          ["completed"],
+          [hookStopped ? "interrupted" : "completed"],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
