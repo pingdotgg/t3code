@@ -18,3 +18,23 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 
 - Ordinary alerts are muted while the mobile app is in the foreground, though viewing a thread on another device does not silence your phone.
 - Force-stopping T3 Code in Android system Settings pauses push delivery until you reopen the app.
+
+## Custom background relay
+
+If your custom mobile build uses a separate background relay, configure its publishing servers to
+use the same destination. The relay must already accept your mobile sign-in and have push credentials
+for that build; see the [custom build setup](../operations/connect-setup.md#separate-background-delivery-relay).
+
+On each publishing server, supply these runtime environment variables through its service's secret
+configuration, then restart the server:
+
+- `T3CODE_BACKGROUND_RELAY_URL`: the same background relay origin.
+- `T3CODE_BACKGROUND_RELAY_ENVIRONMENT_CREDENTIAL`: that relay's environment credential.
+- `T3CODE_BACKGROUND_RELAY_ISSUER`: optional relay issuer origin used as the publish proof’s `aud`
+  claim; defaults to the background URL. The proof’s `iss` remains `t3-env:<environmentId>`.
+
+The environment's existing agent activity publishing switch still controls sharing. A configured
+background relay replaces the activity destination; it does not publish a second copy to T3 Connect.
+To restore the single-relay server configuration, remove these runtime overrides and restart the
+server. Use a mobile build without the background relay override. Existing T3 Connect credentials
+are not replaced.
