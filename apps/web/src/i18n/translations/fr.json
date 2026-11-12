@@ -22503,5 +22503,11 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Ouvre les nouveaux onglets du navigateur avec le son coupé. Réactivez le son d’un onglet depuis son menu.",
+  "01ba7ecad346a693": "Réinitialiser la coupure du son des onglets d’aperçu par défaut",
+  "6c76e1c00fdf6298": "Couper le son des nouveaux onglets du navigateur",
+  "dd1bac92ffe083e5": "Couper le son des onglets d’aperçu",
+  "89c9f1605ab758dc": "Couper le son des onglets d’aperçu par défaut",
+  "ab6ddf546fcae071": "navigateur audio son silence haut-parleur volume nouveaux onglets"
 }

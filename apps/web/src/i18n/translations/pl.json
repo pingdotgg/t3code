@@ -24004,5 +24004,11 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Otwieraj nowe karty przeglądarki wyciszone. Dźwięk karty wznowisz z jej menu.",
+  "01ba7ecad346a693": "Resetuj domyślne wyciszanie kart podglądu",
+  "6c76e1c00fdf6298": "Wycisz nowe karty przeglądarki",
+  "dd1bac92ffe083e5": "Wyciszanie kart podglądu",
+  "89c9f1605ab758dc": "Domyślnie wyciszaj karty podglądu",
+  "ab6ddf546fcae071": "przeglądarka audio dźwięk cisza głośnik głośność nowe karty"
 }

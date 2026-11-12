@@ -22460,5 +22460,11 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Neue Browser-Tabs stummgeschaltet öffnen. Den Ton eines Tabs schaltest du in seinem Tab-Menü wieder ein.",
+  "01ba7ecad346a693": "Vorschau-Tabs standardmäßig stummschalten auf Standard zurücksetzen",
+  "6c76e1c00fdf6298": "Neue Browser-Tabs stummschalten",
+  "dd1bac92ffe083e5": "Vorschau-Tabs stummschalten",
+  "89c9f1605ab758dc": "Vorschau-Tabs standardmäßig stummschalten",
+  "ab6ddf546fcae071": "Browser Audio Ton Stille Lautsprecher Lautstärke neue Tabs"
 }
