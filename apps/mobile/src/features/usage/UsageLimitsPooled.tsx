@@ -672,7 +672,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <Var>{remainingPercent(window)}</Var>% left
                 </T>
               </Text>
-              {formatSpend(window) ? (
+              {window.spend ? (
                 <Text selectable className="text-sm tabular-nums text-foreground-muted">
                   {gt`${{ spent: formatSpend(window) ?? "" }} spent`}
                 </Text>
