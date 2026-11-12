@@ -252,7 +252,7 @@ describe("diff file reconciliation", () => {
     const previous = retainLoadedReviewFiles(new Map(), [loaded]);
     const pending = retainedReviewFile({
       loaded: null,
-      previous: previous.get("app.ts"),
+      previous: previous.get(buildFileDiffIdentityKey(loaded)),
       placeholder,
       sameFamily: true,
       pending: true,
@@ -280,8 +280,11 @@ describe("diff file reconciliation", () => {
       pending: false,
     });
     expect(failed.hunks).toEqual([]);
-    const retained = retainLoadedReviewFiles(new Map([["app.ts", loaded]]), [failed]);
-    expect(retained.has("app.ts")).toBe(false);
+    const retained = retainLoadedReviewFiles(
+      new Map([[buildFileDiffIdentityKey(loaded), loaded]]),
+      [failed],
+    );
+    expect(retained.has(buildFileDiffIdentityKey(loaded))).toBe(false);
 
     const switched = retainedReviewFile({
       loaded: null,
@@ -291,6 +294,57 @@ describe("diff file reconciliation", () => {
       pending: true,
     });
     expect(switched.hunks).toEqual([]);
+  });
+
+  it("keeps Pierre's render key stable when a partial diff hydrates", () => {
+    const patch = [
+      "diff --git a/example.ts b/example.ts",
+      "--- a/example.ts",
+      "+++ b/example.ts",
+      "@@ -1 +1 @@",
+      "-before",
+      "+after",
+    ].join("\n");
+    const parsed = getRenderablePatch(patch, "hydrated-key");
+    expect(parsed?.kind).toBe("files");
+    if (parsed?.kind !== "files") return;
+
+    const file = parsed.files[0];
+    expect(file).toBeDefined();
+    if (!file) return;
+    const key = buildFileDiffRenderKey(file);
+    file.cacheKey = `${file.cacheKey}:hydrated`;
+
+    expect(buildFileDiffRenderKey(file)).toBe(key);
+  });
+
+  it("gives a type change its own identity per block", () => {
+    const patch = [
+      "diff --git a/AGENTS.md b/AGENTS.md",
+      "deleted file mode 100644",
+      "--- a/AGENTS.md",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-duplicated instructions",
+      "diff --git a/AGENTS.md b/AGENTS.md",
+      "new file mode 120000",
+      "--- /dev/null",
+      "+++ b/AGENTS.md",
+      "@@ -0,0 +1 @@",
+      "+CLAUDE.md",
+    ].join("\n");
+    const parsed = getRenderablePatch(patch, "type-change");
+    expect(parsed?.kind).toBe("files");
+    if (parsed?.kind !== "files") return;
+    const [deleted, added] = parsed.files;
+    expect(deleted?.type).toBe("deleted");
+    expect(added?.type).toBe("new");
+    if (!deleted || !added) return;
+
+    expect(buildFileDiffIdentityKey(deleted)).not.toBe(buildFileDiffIdentityKey(added));
+    expect(new Set(parsed.files.map(buildFileDiffIdentityKey)).size).toBe(parsed.files.length);
+    const retained = retainLoadedReviewFiles(new Map(), parsed.files);
+    expect([...retained.values()]).toEqual([deleted, added]);
   });
 
   it("keeps identities stable and versions local to the changed file", () => {

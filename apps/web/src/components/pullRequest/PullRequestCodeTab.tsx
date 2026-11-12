@@ -123,7 +123,7 @@ import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
-import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
+import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "../diffs/StyledDiffCodeView";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -297,7 +297,7 @@ function diffModel(
           ? parsed.files.map(
               (file, index) =>
                 [
-                  buildFileDiffRenderKey(file),
+                  buildFileDiffIdentityKey(file),
                   getDiffLineStat([parsed.sourceFiles[index] ?? file]),
                 ] as const,
             )
@@ -547,6 +547,7 @@ function PullRequestCodeTab({
   } | null>(null);
   const [draft, setDraft] = useState<DraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
+  const renderedFiles = useRef(new Map<string, FileDiffMetadata>());
   const [orphansOpen, setOrphansOpen] = useState(false);
   // Scope slices before reset to prevent using a previous pull request's data or cursor.
   const [sliceState, setSliceState] = useState<{
@@ -917,10 +918,21 @@ function PullRequestCodeTab({
       })
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - files.length;
+  const foldsAsViewed = (path: string) =>
+    filesViewedEnabled && isFileViewed(path) && !isFileViewedStale(path);
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
   const contentVersions = new Map(
     loadedFiles.map((file) => [buildFileDiffIdentityKey(file), fileContentVersion(file)]),
   );
+  const isCurrentFileRendered = (fileKey: string) => {
+    const rendered = renderedFiles.current.get(fileKey);
+    return (
+      !diffQuery.isPending &&
+      sliceState.refreshing === null &&
+      rendered !== undefined &&
+      contentVersions.get(fileKey) === fileContentVersion(rendered)
+    );
+  };
   const isCurrentFile = (fileKey: string, version: number, anchorScopeKey: string) => {
     const file = loadedFiles.find((candidate) => buildFileDiffIdentityKey(candidate) === fileKey);
     if (file === undefined || anchorScopeKey !== scopeKey || contentVersions.get(fileKey) !== version)
@@ -1120,8 +1132,6 @@ function PullRequestCodeTab({
       </div>
     );
 
-  const foldsAsViewed = (path: string) =>
-    filesViewedEnabled && isFileViewed(path) && !isFileViewedStale(path);
   const items: CodeViewDiffItem<ReviewAnnotationGroup>[] = annotatedFiles.map(
     ({ fileKey, foldKey, path, fileDiff, annotations, annotationsVersion }) => {
       const group = foldGroup(path);
@@ -1234,7 +1244,13 @@ function PullRequestCodeTab({
     setFoldChoices(path, (current) =>
       withFileDiffFold(current, buildFileDiffFoldKey(item.fileDiff), false),
     );
-    if (range) setSelectedLines({ id: item.id, range });
+    if (range)
+      setSelectedLines({
+        id: item.id,
+        range,
+        contentVersion: fileContentVersion(item.fileDiff),
+        scopeKey,
+      });
     codeViewReveal.request(item.id, range);
   };
 
@@ -1264,6 +1280,7 @@ function PullRequestCodeTab({
     const file = files.find((candidate) => buildFileDiffIdentityKey(candidate) === item.id);
     if (
       !file ||
+      !isCurrentFileRendered(item.id) ||
       item.collapsed === true ||
       !isCurrentFile(item.id, fileContentVersion(item.fileDiff), scopeKey)
     )
@@ -1296,6 +1313,7 @@ function PullRequestCodeTab({
       draft === anchor &&
       canSelectLines &&
       !withheldRefetching &&
+      isCurrentFileRendered(anchor.fileKey) &&
       isCurrentFile(anchor.fileKey, anchor.contentVersion, anchor.scopeKey),
   );
   const finishSelection = (
@@ -1407,14 +1425,25 @@ function PullRequestCodeTab({
             new Error(m(msg("Unchanged lines are unavailable in a file with cut lines."))),
           )
         : loadDiffFiles(fileDiff),
-    enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
-    enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
+    enableGutterUtility:
+      canSelectLines && draft === null && !withheldRefetching && !diffQuery.isPending && sliceState.refreshing === null,
+    enableLineSelection:
+      canSelectLines && draft === null && !withheldRefetching && !diffQuery.isPending && sliceState.refreshing === null,
     onGutterUtilityClick: beginComment,
     onLineSelectionEnd: beginComment,
-    onPostRender: (fileContainer: HTMLElement, instance: object) => {
+    onPostRender: (fileContainer, instance, phase, context) => {
+      if (context.type === "diff") {
+        if (phase === "unmount") renderedFiles.current.delete(context.item.id);
+        else {
+          const { fileDiff } = context.instance.__getNextRenderData({
+            fileDiff: context.item.fileDiff,
+            lineAnnotations: undefined,
+          });
+          renderedFiles.current.set(context.item.id, fileDiff);
+        }
+      }
       codeViewScroll.flush();
       codeViewReveal.flush();
-      // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
         "data-cut-lines",
         "fileDiff" in instance && cutFiles.has(instance.fileDiff),
@@ -1434,7 +1463,13 @@ function PullRequestCodeTab({
         ),
       );
     },
-  };
+    onRevealSearchMatch: (item: CodeViewItem<ReviewAnnotationGroup>) => {
+      if (item.type !== "diff") return;
+      setFoldChoices(resolveFileDiffPath(item.fileDiff), (choices) =>
+        withFileDiffFold(choices, buildFileDiffFoldKey(item.fileDiff), false),
+      );
+    },
+  } satisfies StyledDiffCodeViewOptions<ReviewAnnotationGroup>;
 
   const runThreadCommand = async (
     label: string,
@@ -2256,6 +2291,7 @@ function PullRequestCodeTab({
               items={items}
               selectedLines={selectedLines}
               onSelectedLinesChange={(selection) => {
+                if (selection !== null && !isCurrentFileRendered(selection.id)) return;
                 const contentVersion =
                   selection === null ? undefined : contentVersions.get(selection.id);
                 setSelectedLines(
