@@ -81,8 +81,10 @@ vi.mock("~/state/filesystem", () => ({
 }));
 vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => state.threadRef }));
 vi.mock("~/hooks/useSettings", () => ({
-  useClientSettings: (select: (settings: ClientSettings) => unknown) =>
-    select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
+  useClientSettings: (select?: (settings: ClientSettings) => unknown) => {
+    const settings = { ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed };
+    return select ? select(settings) : settings;
+  },
   updateClientSettings: async () => {},
 }));
 vi.mock("~/hooks/useTheme", () => ({
@@ -112,6 +114,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     expiresAt: Number.MAX_SAFE_INTEGER,
   }),
 }));
+vi.mock("./diffs/WorkingChangesReview", () => ({ WorkingChangesReview: () => null }));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 

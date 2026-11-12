@@ -8,20 +8,23 @@ import { useEnvironmentQuery } from "~/state/query";
 import { filesViewedScope } from "./filesViewedStore";
 import {
   countViewedFiles,
+  countViewedPaths,
   isFileViewed,
   isStaleViewedState,
   toFileViewedStates,
-} from "./pullRequestFilesViewed.logic";
+} from "@t3tools/client-runtime/review-file-viewed";
 
 export interface PullRequestFilesViewedView {
   readonly enabled: boolean;
-  readonly viewedCount: number;
   readonly isViewed: (path: string) => boolean;
   readonly isStale: (path: string) => boolean;
   readonly setViewed: (path: string, viewed: boolean, revision?: string) => void;
   readonly truncated: boolean;
   readonly error: string | null;
   readonly refresh: () => void;
+  readonly filePaths: ReadonlyArray<string> | null;
+  readonly ready: boolean;
+  readonly viewedCount: number;
 }
 
 const NO_OVERLAY = new Map<string, boolean>();
@@ -36,6 +39,8 @@ export function usePullRequestFilesViewed(options: {
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
   readonly enabled: boolean;
+  readonly paths?: ReadonlyArray<string>;
+  readonly headSha?: string | null | undefined;
 }): PullRequestFilesViewedView {
   const { environmentId, reference, enabled } = options;
   const query = useEnvironmentQuery(
@@ -49,7 +54,14 @@ export function usePullRequestFilesViewed(options: {
 
   return {
     enabled,
-    viewedCount: countViewedFiles(states, overlay),
+    filePaths:
+      query.error === null && query.data && !query.data.truncated
+        ? query.data.files.map((file) => file.path)
+        : null,
+    ready: query.error === null && query.data !== null,
+    viewedCount: options.paths
+      ? countViewedPaths(options.paths, states, overlay)
+      : countViewedFiles(states, overlay),
     isViewed: (path: string) => isFileViewed(path, states, overlay),
     isStale: (path: string) => !overlay.has(path) && isStaleViewedState(states?.get(path)),
     setViewed: scope.setViewed,

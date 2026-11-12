@@ -12,6 +12,9 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import {
+  buildMenuItems,
+  secondaryGitMenuItems,
+  type GitActionMenuItem,
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
   resolveQuickAction,
@@ -31,6 +34,11 @@ import {
 } from "../terminal/terminalMenu";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
+import { Pressable, View } from "react-native";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
+import { cn } from "../../lib/cn";
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
   if (!gitStatus) {
@@ -79,6 +87,12 @@ function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageRe
 
   return parts.join(" · ");
 }
+
+const MENU_ACTION_ICONS = {
+  commit: "checkmark.circle",
+  push: "arrow.up.circle",
+  pr: "arrow.up.right.circle",
+} as const;
 
 type QuickActionIcon =
   | "arrow.down.circle"
@@ -166,6 +180,16 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     return "arrow.up.right.circle";
   })();
 
+  // The same secondary actions as desktop's split button; the quick action already covers its own.
+  const menuActions = isRepo
+    ? secondaryGitMenuItems(
+        buildMenuItems(gitStatus, busy, hasPrimaryRemote, messages),
+        quickAction,
+      ).map((item) =>
+        canWriteSourceControl || item.kind === "open_pr" ? item : { ...item, disabled: true },
+      )
+    : [];
+
   const openExistingPr = async () => {
     const term = changeRequestTermKind(
       sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequest,
@@ -246,6 +270,15 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     }
   };
 
+  const runMenuAction = async (item: GitActionMenuItem) => {
+    if (item.disabled) return;
+    if (item.kind === "open_pr") {
+      await openExistingPr();
+      return;
+    }
+    if (item.dialogAction) await runActionWithPrompt({ action: item.dialogAction });
+  };
+
   const openReview = () => {
     navigation.navigate("ThreadReview", {
       environmentId: EnvironmentId.make(String(environmentId)),
@@ -267,6 +300,8 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   return {
     currentBranchLabel,
     isRepo,
+    menuActions,
+    runMenuAction,
     openGitInspector,
     openReview,
     quickAction,
@@ -422,4 +457,82 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
       },
     ],
   };
+}
+
+/** Desktop's git split button: the quick action as the button, the other actions behind the chevron. */
+export function ThreadGitSplitButton(props: ThreadGitMenuProps) {
+  const gt = useGT();
+  const messages = useMessages();
+  const model = useThreadGitControlModel(props);
+  const disabled = model.quickAction.disabled;
+  const actions = [
+    {
+      id: "status",
+      title: compactMenuBranchLabel(model.currentBranchLabel),
+      subtitle: compactMenuStatus(props.gitStatus, messages),
+      attributes: { disabled: true },
+    },
+    ...model.menuActions.map((item) => ({
+      id: item.id,
+      title: item.label,
+      image: MENU_ACTION_ICONS[item.icon],
+      attributes: { disabled: item.disabled },
+    })),
+    {
+      id: "branches",
+      title: gt("Branches & worktrees…"),
+      image: "arrow.triangle.branch",
+      subtitle:
+        props.hasThread === false
+          ? gt("Available after the first message")
+          : gt("Switch branch, link a pull request"),
+      attributes: { disabled: props.hasThread === false },
+    },
+  ];
+  return (
+    <View className="h-9 flex-row items-stretch overflow-hidden rounded-full border border-border-subtle bg-grouped-card">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={model.quickAction.label}
+        accessibilityHint={model.quickActionHint ?? undefined}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => void model.runQuickAction()}
+        className="min-w-0 shrink justify-center pl-3.5 pr-3 active:opacity-70"
+      >
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "text-xs font-t3-semibold",
+            disabled ? "text-foreground-muted" : "text-foreground",
+          )}
+        >
+          {model.quickAction.label}
+        </Text>
+      </Pressable>
+      <Menu
+        title={gt("Git")}
+        actions={actions}
+        style={{ alignSelf: "stretch" }}
+        onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === "branches") model.openGitInspector();
+          const item = model.menuActions.find((candidate) => candidate.id === nativeEvent.event);
+          if (item) void model.runMenuAction(item);
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("More git actions")}
+          className="h-full w-11 items-center justify-center border-l border-border-subtle active:opacity-70"
+        >
+          <SymbolView
+            name="chevron.down"
+            size={11}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      </Menu>
+    </View>
+  );
 }
