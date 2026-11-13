@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { mediaVideoPreviewUri, mediaVideoThumbnailKey } from "../../lib/videoPreviewSource";
 import {
+  pullRequestImageGallery,
   pullRequestImageSource,
   pullRequestMediaSource,
   pullRequestMediaUri,
@@ -38,6 +39,38 @@ describe("PR media previews", () => {
     });
   });
   it("keeps every gallery image resolvable and the tapped image appears only once", () => {
+    const protocolRelative =
+      "//dev.azure.com/org/project/_apis/git/repositories/repo/pullRequests/42/attachments/demo.gif";
+    for (const changeRequest of [
+      null,
+      {
+        provider: "azure-devops",
+        url: "https://dev.azure.com/org/project/_git/repo/pullrequest/42",
+      },
+    ]) {
+      expect(
+        pullRequestImageGallery(
+          `![Azure](${protocolRelative}) ![Video](${protocolRelative.replace(".gif", ".mp4")})`,
+          location,
+          changeRequest,
+        ),
+      ).toEqual([pullRequestImageSource(`https:${protocolRelative}`, location)]);
+    }
+    expect(
+      pullRequestImageGallery(
+        "![Upload](/uploads/0123456789abcdef0123456789abcdef/shot.png)",
+        location,
+        {
+          provider: "gitlab",
+          url: "https://gitlab.example/group/repo/-/merge_requests/42",
+        },
+      ),
+    ).toEqual([
+      pullRequestImageSource(
+        "https://gitlab.example/group/repo/uploads/0123456789abcdef0123456789abcdef/shot.png",
+        location,
+      ),
+    ]);
     const first = pullRequestImageSource(url, location);
     const second = pullRequestImageSource(`${url}-second`, location);
     const selected = { ...second, sourceIdentifier: "tapped" };
