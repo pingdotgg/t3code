@@ -390,6 +390,7 @@ type ChatMarkdownAssetResource = Extract<
       | "draft-workspace-file"
       | "media-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
+      | "azure-devops-media"
       | "tool-output-image";
   }
 >;
