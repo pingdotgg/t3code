@@ -1,7 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  resolveChangeRequestMediaUrl,
+  withHttpsScheme,
+} from "@t3tools/client-runtime/pull-request-references";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
 import type { AssetUrlState } from "../../state/asset-url-state";
+
+import { markdownImageSources } from "../../lib/markdownImageSources";
+import { videoMimeType } from "@t3tools/shared/video";
 
 export interface PullRequestMediaLocation {
   readonly environmentId: EnvironmentId;
@@ -46,4 +53,24 @@ export function pullRequestMediaUri(
     proxied: true,
     unavailable: asset._tag === "Failure",
   };
+}
+
+export function resolvePullRequestMediaUrl(href: string, changeRequestUrl: string | null) {
+  const url = withHttpsScheme(href);
+  return changeRequestUrl ? resolveChangeRequestMediaUrl(url, changeRequestUrl) : url;
+}
+
+export function pullRequestImageGallery(
+  markdown: string,
+  location: PullRequestMediaLocation | null,
+  changeRequestUrl: string | null,
+): FilePreviewItem[] {
+  return markdownImageSources(markdown)
+    .map((href) => resolvePullRequestMediaUrl(href, changeRequestUrl))
+    .filter(
+      (uri) =>
+        /^https?:\/\//i.test(uri) &&
+        videoMimeType({ name: uri.split(/[?#]/)[0] ?? uri, mimeType: "" }) === null,
+    )
+    .map((uri) => pullRequestImageSource(uri, location));
 }
