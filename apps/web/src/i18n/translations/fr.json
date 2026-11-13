@@ -23528,5 +23528,15 @@
   "020d18c320e5dd3f": "Descendre",
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
+  "34f05c7cf31db3b3": [
+    "T3 Code conserve les fils sans projet dans ",
+    ["baseDir"],
+    ", qui se trouve dans le dépôt Git ",
+    ["repositoryRoot"],
+    ". Pour protéger ce dépôt, ces fils sont désactivés sur cette machine."
+  ],
+  "1d72c719e3ff8136": "Impossible de démarrer un fil sans projet",
+  "3413968f32a12a5b": "Comment corriger",
+  "cdd62cfda13b358c": "Comment corriger"
 }
