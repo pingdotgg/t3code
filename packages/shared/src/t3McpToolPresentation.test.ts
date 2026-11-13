@@ -49,6 +49,7 @@ describe("resolveT3McpSummaryAction", () => {
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
     expect(resolveT3McpSummaryAction("mcp__t3-code__start_pipeline", {})).toBe("pipeline-start");
     expect(resolveT3McpSummaryAction("pipeline_status", {})).toBe("pipeline-status");
+    expect(resolveT3McpSummaryAction("list_pipeline_runs", {})).toBe("pipeline-run-list");
     expect(resolveT3McpToolPresentation("list_pipelines")?.displayName).toBe("List pipelines");
     expect(resolveT3McpSummaryAction("mcp__t3-code__get_pipeline", {})).toBe("pipeline-get");
     expect(resolveT3McpSummaryAction("save_pipeline", {})).toBe("pipeline-save");
