@@ -49,7 +49,11 @@ const PAINT_NUDGE_IN_FLIGHT = 2;
 /** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
 const FIRST_PAGE_TIMEOUT = "5 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
+const SURFACE_WAIT = "1 second";
 const ERR_ABORTED = -3;
+
+const isMissingSurface = (cause: unknown) =>
+  cause instanceof Error && cause.message === "Unable to capture screenshot";
 
 export interface DesktopBrowserTabKey {
   readonly threadId: string;
@@ -153,6 +157,8 @@ interface AttachedTab {
   nudging: Fiber.Fiber<void> | null;
   /** A wait outlasted its first nudge, so the guest is painted and unthrottled like a capture. */
   frameStalled: boolean;
+  /** Serialized captures preparing a surface; lifecycle release prevents a late retry. */
+  readonly preparingScreenshots: Map<object, string | undefined>;
   /** Whether the client keeps the guest painting, as published on `painting`. */
   painting: boolean;
   /**
@@ -227,7 +233,9 @@ export const make = Effect.gen(function* () {
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
-  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const context = yield* Effect.context<never>();
+  const runFork = Effect.runForkWith(context);
+  const runPromise = Effect.runPromiseWith(context);
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
@@ -356,6 +364,7 @@ export const make = Effect.gen(function* () {
       (tab.screencasts.size > 0 ||
         tab.capturing.size > 0 ||
         tab.frameStalled ||
+        tab.preparingScreenshots.size > 0 ||
         tab.waitingScreenshots.some((waiting) => waiting.live()));
     if (tab.painting === active) return;
     tab.painting = active;
@@ -483,6 +492,7 @@ export const make = Effect.gen(function* () {
    */
   const dropFocusHolds = (tab: AttachedTab) => {
     tab.focusPending.clear();
+    tab.preparingScreenshots.clear();
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
   };
@@ -507,6 +517,9 @@ export const make = Effect.gen(function* () {
     leaveScreencast(tab, owner);
     for (const [pending, holder] of tab.focusPending) {
       if (holder === owner) tab.focusPending.delete(pending);
+    }
+    for (const [pending, holder] of tab.preparingScreenshots) {
+      if (holder === owner) tab.preparingScreenshots.delete(pending);
     }
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
@@ -569,6 +582,20 @@ export const make = Effect.gen(function* () {
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
+    const waitForFrame = (sessionId?: string) =>
+      runPromise(
+        Effect.promise(() =>
+          send(
+            "Runtime.evaluate",
+            {
+              expression:
+                "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+              awaitPromise: true,
+            },
+            sessionId,
+          ).catch(() => undefined),
+        ).pipe(Effect.timeoutOption(SURFACE_WAIT)),
+      );
     const detachedOwners = new Set<string>();
     /** Viewers and recordings stream; the agent's own sessions never do. */
     const streamingOwners = new Set<string>();
@@ -620,7 +647,29 @@ export const make = Effect.gen(function* () {
                 relay,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
-                  held ? holdFocus(tab, owner, () => forward(current)) : forward(current),
+                  held
+                    ? holdFocus(tab, owner, () => {
+                        const preparing = {};
+                        tab.preparingScreenshots.set(preparing, owner);
+                        syncPainting(tab);
+                        return forward(current)
+                          .catch(async (cause: unknown) => {
+                            if (
+                              !isMissingSurface(cause) ||
+                              !current() ||
+                              !tab.preparingScreenshots.has(preparing)
+                            )
+                              throw cause;
+                            await waitForFrame(sessionId);
+                            if (!tab.preparingScreenshots.has(preparing)) throw cause;
+                            return forward(current);
+                          })
+                          .finally(() => {
+                            tab.preparingScreenshots.delete(preparing);
+                            syncPainting(tab);
+                          });
+                      })
+                    : forward(current),
               )
             : method === "Page.startScreencast"
               ? holdFocus(tab, owner, forward).then(
@@ -747,6 +796,7 @@ export const make = Effect.gen(function* () {
     tab.stopWaiting?.();
     tab.relay = null;
     tab.downloadCompletions.clear();
+    tab.preparingScreenshots.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     // Input routed to a frame would wait for a detach event the tab no longer hears.
@@ -786,6 +836,7 @@ export const make = Effect.gen(function* () {
       frameDetachListeners: new Map(),
       nudging: null,
       frameStalled: false,
+      preparingScreenshots: new Map(),
       painting: false,
       agentUsed: false,
       focusReleasing: false,
