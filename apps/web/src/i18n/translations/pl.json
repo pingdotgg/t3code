@@ -24046,5 +24046,15 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "34f05c7cf31db3b3": [
+    "T3 Code przechowuje wątki bez projektu w ",
+    ["baseDir"],
+    ", a ten folder znajduje się w repozytorium Git ",
+    ["repositoryRoot"],
+    ". Aby chronić to repozytorium, takie wątki są wyłączone na tym komputerze."
+  ],
+  "1d72c719e3ff8136": "Nie można rozpocząć wątku bez projektu",
+  "3413968f32a12a5b": "Jak to naprawić",
+  "cdd62cfda13b358c": "Jak to naprawić"
 }

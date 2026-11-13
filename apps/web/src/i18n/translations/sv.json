@@ -15109,14 +15109,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22268,5 +22282,15 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "34f05c7cf31db3b3": [
+    "T3 Code sparar trådar utan projekt i ",
+    ["baseDir"],
+    ", som ligger i Git-repot på ",
+    ["repositoryRoot"],
+    ". För att skydda det repot är de här trådarna inaktiverade på den här datorn."
+  ],
+  "1d72c719e3ff8136": "Det går inte att starta en tråd utan ett projekt",
+  "3413968f32a12a5b": "Så åtgärdar du det",
+  "cdd62cfda13b358c": "Så åtgärdar du det"
 }

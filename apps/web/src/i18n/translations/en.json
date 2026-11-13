@@ -22137,5 +22137,15 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "34f05c7cf31db3b3": [
+    "T3 Code keeps threads without a project in ",
+    ["baseDir"],
+    ", which is inside the Git repository at ",
+    ["repositoryRoot"],
+    ". To keep that repository safe, these threads are disabled on this machine."
+  ],
+  "1d72c719e3ff8136": "Can't start a thread without a project",
+  "3413968f32a12a5b": "How to fix",
+  "cdd62cfda13b358c": "How to fix"
 }

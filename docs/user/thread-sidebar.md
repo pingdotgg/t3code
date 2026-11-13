@@ -13,8 +13,16 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
 - Deleting a scratch thread leaves its folder on disk.
-- Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
+- Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo; see [below](#when-threads-without-a-project-are-disabled)).
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
+
+#### When threads without a project are disabled
+
+T3 Code disables threads without a project on a machine whose T3 data directory (`~/.t3` by default) is inside a Git repository, such as a home directory kept in Git for dotfiles. Their folders would belong to that repository, so an agent working in one could change it. Projects are not affected.
+
+- **Keep your data in place**: if the repository was created by mistake, move its `.git` folder out of the way.
+- **Use another data directory**: point `T3CODE_HOME` (or `--base-dir`) at a folder outside the repository. T3 Code starts empty there; your existing projects and threads stay in the old directory.
+- Restart T3 Code after either change, since it checks only at startup.
 
 ### Start in the background and multi-model runs
 
