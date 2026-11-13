@@ -3,7 +3,25 @@ import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { azureDevOpsMediaLocation } from "@t3tools/shared/azureDevOpsMedia";
+
+export function pullRequestMediaResource(url: string, cwd: string, repository?: string) {
+  if (url.startsWith("//")) url = `https:${url}`;
+  const azure = azureDevOpsMediaLocation(url);
+  if (azure)
+    return { _tag: "azure-devops-media", cwd, url: azure.fetchUrl } satisfies AssetResource;
+  const media = sourceControlClients.mediaUrl(url);
+  return media
+    ? ({
+        _tag: SOURCE_CONTROL_MEDIA_ASSET,
+        cwd,
+        url: media.fetchUrl,
+        ...(repository ? { repository } : {}),
+      } satisfies AssetResource)
+    : null;
+}
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
 export type PullRequestBodySegment =
