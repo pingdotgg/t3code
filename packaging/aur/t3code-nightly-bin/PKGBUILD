@@ -1,11 +1,11 @@
 # Maintainer: maria-rcks <maria at kuuro dot net>
 
 pkgname=t3code-nightly-bin
-pkgver=0.1.8_nightly.20261104.4179
+pkgver=0.1.4_nightly.20261029.136
 pkgrel=1
 pkgdesc='Nightly desktop control surface for local coding agents'
 arch=('x86_64' 'aarch64')
-url='https://github.com/pingdotgg/t3code'
+url='https://github.com/ashutoshpw/t2code'
 license=('MIT')
 depends=(
   'alsa-lib'
@@ -44,15 +44,15 @@ conflicts=('t3code-nightly' 't3code')
 options=('!debug' '!strip')
 
 _upstream_version="${pkgver/_nightly./-nightly.}"
-_appimage="T3-Code-${_upstream_version}-${CARCH/aarch64/arm64}.AppImage"
-_asset_x86_64="T3-Code-0.1.8-nightly.20261104.4179-x86_64.AppImage"
-_asset_aarch64="T3-Code-0.1.8-nightly.20261104.4179-arm64.AppImage"
-source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/pingdotgg/t3code/v${_upstream_version}/LICENSE")
-sha256sums=('935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43') # upstream license
-source_x86_64=("T3-Code-${_upstream_version}-x86_64.AppImage::https://github.com/pingdotgg/t3code/releases/download/v${_upstream_version}/$_asset_x86_64")
-sha256sums_x86_64=('6d145972076801efb21dc9e2a3e0fb2ac55d786bc2df2b0ebbe48ed1c3323046')
-source_aarch64=("T3-Code-${_upstream_version}-arm64.AppImage::https://github.com/pingdotgg/t3code/releases/download/v${_upstream_version}/$_asset_aarch64")
-sha256sums_aarch64=('b80f1cd55a391caa4da94b94209750ce68586d474f8cc5ee983a2bf6ae6e8be3')
+_appimage="T2-Code-${_upstream_version}-${CARCH/aarch64/arm64}.AppImage"
+_asset_x86_64="T2-Code-0.1.4-nightly.20261029.136-x86_64.AppImage"
+_asset_aarch64="T2-Code-0.1.4-nightly.20261029.136-arm64.AppImage"
+source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/ashutoshpw/t2code/v${_upstream_version}/LICENSE")
+sha256sums=('8e6a919b41e45f3c7ea786982b6aa6af366fd6c336464d8503b2f174a03448f6') # upstream license
+source_x86_64=("T2-Code-${_upstream_version}-x86_64.AppImage::https://github.com/ashutoshpw/t2code/releases/download/v${_upstream_version}/$_asset_x86_64")
+sha256sums_x86_64=('e117ffe32297b029b1e524e08564ae9b12783f426ed4b774c0494253a279dfdf')
+source_aarch64=("T2-Code-${_upstream_version}-arm64.AppImage::https://github.com/ashutoshpw/t2code/releases/download/v${_upstream_version}/$_asset_aarch64")
+sha256sums_aarch64=('1272693aa6104c559affd5ecc6b863be667e92948b4ab5f4696ee9ea091d1b65')
 
 prepare() {
   chmod +x "$srcdir/$_appimage"

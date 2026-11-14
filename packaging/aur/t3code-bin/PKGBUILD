@@ -1,11 +1,11 @@
 # Maintainer: maria-rcks <maria at kuuro dot net>
 
 pkgname=t3code-bin
-pkgver=0.1.7
+pkgver=0.1.5
 pkgrel=1
 pkgdesc='Desktop control surface for local coding agents'
 arch=('x86_64' 'aarch64')
-url='https://github.com/pingdotgg/t3code'
+url='https://github.com/ashutoshpw/t2code'
 license=('MIT')
 depends=(
   'alsa-lib'
@@ -43,15 +43,15 @@ provides=("t3code=$pkgver")
 conflicts=('t3code')
 options=('!debug' '!strip')
 
-_appimage="T3-Code-${pkgver}-${CARCH/aarch64/arm64}.AppImage"
-_asset_x86_64="T3-Code-0.1.7-x86_64.AppImage"
-_asset_aarch64="T3-Code-0.1.7-arm64.AppImage"
-source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/pingdotgg/t3code/v${pkgver}/LICENSE")
-sha256sums=('935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43') # upstream license
-source_x86_64=("T3-Code-${pkgver}-x86_64.AppImage::https://github.com/pingdotgg/t3code/releases/download/v${pkgver}/$_asset_x86_64")
-sha256sums_x86_64=('faaee4094dca1276057840a1a45a6b2d00d7418afbf5735f75a7503b774e63d1')
-source_aarch64=("T3-Code-${pkgver}-arm64.AppImage::https://github.com/pingdotgg/t3code/releases/download/v${pkgver}/$_asset_aarch64")
-sha256sums_aarch64=('4445beffacf96da3be2c81c280222020e3b2623579e3364b10f44e84bfd1e3c2')
+_appimage="T2-Code-${pkgver}-${CARCH/aarch64/arm64}.AppImage"
+_asset_x86_64="T2-Code-0.1.5-x86_64.AppImage"
+_asset_aarch64="T2-Code-0.1.5-arm64.AppImage"
+source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/ashutoshpw/t2code/v${pkgver}/LICENSE")
+sha256sums=('8e6a919b41e45f3c7ea786982b6aa6af366fd6c336464d8503b2f174a03448f6') # upstream license
+source_x86_64=("T2-Code-${pkgver}-x86_64.AppImage::https://github.com/ashutoshpw/t2code/releases/download/v${pkgver}/$_asset_x86_64")
+sha256sums_x86_64=('96f68f4df66ac7705ea54aeed6632b6717b1941c1134d4eb5548fd4d1d23eddc')
+source_aarch64=("T2-Code-${pkgver}-arm64.AppImage::https://github.com/ashutoshpw/t2code/releases/download/v${pkgver}/$_asset_aarch64")
+sha256sums_aarch64=('1788610478e4efd8118365e8cf4af521c5329e466156ca1922fdca39c014c3ab')
 
 prepare() {
   chmod +x "$srcdir/$_appimage"
