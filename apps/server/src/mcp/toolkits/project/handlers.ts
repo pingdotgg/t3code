@@ -1,22 +1,11 @@
-import {
-  CommandId,
-  GitRefName,
-  MessageId,
-  ThreadId,
-  ProjectId,
-  type EnvironmentId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  linkOriginIsFenced,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-} from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { Project as ProjectRecord } from "@t3tools/contracts/project";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
-import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
+import { CommandId, GitRefName, MessageId, ThreadId, ProjectId, type EnvironmentId, type RunId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { linkOriginIsFenced, type OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import type { Project as ProjectRecord } from "@t2code/contracts/project";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { T2_PROJECT_FILE_NAME } from "@t2code/contracts/t2ProjectFile";
+import type { TaskFolderError } from "@t2code/contracts/workspaceFolders";
 import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,32 +30,18 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import {
-  resolveProjectFileBackedSetting,
-  resolveProjectSettings,
-} from "@t3tools/shared/projectSettings";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
-import {
-  providerOptionDescriptors,
-  refuseAgentModePick,
-  resolveRuntimeMode,
-} from "../../delegatedTaskModes.ts";
+import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
+import { resolveProjectFileBackedSetting, resolveProjectSettings } from "@t2code/shared/projectSettings";
+import { resolveProjectScripts } from "@t2code/shared/projectScripts";
+import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
+import { providerOptionDescriptors, refuseAgentModePick, resolveRuntimeMode } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
-import {
-  launchCommandId,
-  loadCaller,
-  newCommandId,
-  readCaller,
-  resolveProjectId,
-  unavailable,
-} from "../../threadAccess.ts";
+import { launchCommandId, loadCaller, newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
@@ -147,12 +122,12 @@ const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(funct
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const contents = yield* fileSystem
-    .readFileString(`${workspaceRoot}/${T3_PROJECT_FILE_NAME}`)
+    .readFileString(`${workspaceRoot}/${T2_PROJECT_FILE_NAME}`)
     .pipe(Effect.orElseSucceed(() => null));
   return resolveProjectFileBackedSetting(
     "defaultThreadEnvMode",
     null,
-    contents === null ? null : parseT3ProjectFile(contents),
+    contents === null ? null : parseT2ProjectFile(contents),
   ).value;
 });
 

@@ -1,24 +1,24 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { T3_PROJECT_FILE_NAME, type T3ProjectFile, type T3ProjectFileScript } from "@t2code/contracts/t3ProjectFile";
-import { parseT3ProjectFile } from "@t2code/shared/t3ProjectFile";
+import { T2_PROJECT_FILE_NAME, type T2ProjectFile, type T2ProjectFileScript } from "@t2code/contracts/t2ProjectFile";
+import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
 import { useMemo } from "react";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 
-const NO_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
+const NO_SCRIPTS: ReadonlyArray<T2ProjectFileScript> = [];
 
-export interface T3ProjectFileState {
+export interface T2ProjectFileState {
   status: "loading" | "missing" | "invalid" | "valid";
-  file: T3ProjectFile | null;
-  scripts: ReadonlyArray<T3ProjectFileScript>;
+  file: T2ProjectFile | null;
+  scripts: ReadonlyArray<T2ProjectFileScript>;
   refresh: () => void;
 }
 
-export function useT3ProjectFileState(
+export function useT2ProjectFileState(
   environmentId: EnvironmentId,
   cwd: string | null,
-): T3ProjectFileState {
-  const query = useProjectFileQuery(environmentId, cwd ?? "", T3_PROJECT_FILE_NAME, cwd !== null);
+): T2ProjectFileState {
+  const query = useProjectFileQuery(environmentId, cwd ?? "", T2_PROJECT_FILE_NAME, cwd !== null);
   const contents = query.data && !query.data.truncated ? query.data.contents : null;
   const isPending = query.isPending;
   const refresh = query.refresh;
@@ -30,7 +30,7 @@ export function useT3ProjectFileState(
       refresh,
     } as const;
   }
-  const file = parseT3ProjectFile(contents);
+  const file = parseT2ProjectFile(contents);
   if (file === null) {
     return { status: "invalid", file: null, scripts: NO_SCRIPTS, refresh } as const;
   }

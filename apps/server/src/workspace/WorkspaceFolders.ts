@@ -3,19 +3,11 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
-import {
-  type TaskFolder,
-  type WorkspaceFolder,
-  type WorkspaceListFoldersInput,
-  type WorkspaceListFoldersResult,
-  type WorkspaceScanFoldersInput,
-  type WorkspaceScanFoldersResult,
-  WorkspaceFoldersError,
-} from "@t3tools/contracts/workspaceFolders";
+import { type TaskFolder, type WorkspaceFolder, type WorkspaceListFoldersInput, type WorkspaceListFoldersResult, type WorkspaceScanFoldersInput, type WorkspaceScanFoldersResult, WorkspaceFoldersError } from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import { parseT2ProjectFile } from "@t3tools/shared/t2ProjectFile";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
@@ -475,7 +467,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
 
 /**
  * The repositories inside a project folder, read from disk: the ones a scan finds there, less
- * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
+ * those the project's `t2.json` leaves out. A folder outside it is never found this way, since
  * tracking one grants agents a place they could not reach before.
  */
 export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
@@ -492,8 +484,8 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const { realPath, ownsHistory } = yield* folderProbes(declaredSubmodules);
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
   const ignored = (
-    parseT3ProjectFile(
-      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+    parseT2ProjectFile(
+      yield* readRegularFile(path.join(root, T2_PROJECT_FILE_NAME)).pipe(
         Effect.orElseSucceed(() => ""),
       ),
     )?.ignoreRepositories ?? []

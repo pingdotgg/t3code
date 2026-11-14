@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t2code/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -25,34 +25,34 @@ vi.mock("~/state/projects", async () => {
 });
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { peekT3ProjectFile, readT3ProjectFile } from "./t3ProjectFileDefaults";
+import { peekT2ProjectFile, readT2ProjectFile } from "./t2ProjectFileDefaults";
 
 const environmentId = EnvironmentId.make("environment-1");
 
-function t3Json(contents: string): ProjectReadFileResult {
-  return { relativePath: "t3.json", contents, byteLength: contents.length, truncated: false };
+function t2Json(contents: string): ProjectReadFileResult {
+  return { relativePath: "t2.json", contents, byteLength: contents.length, truncated: false };
 }
 
-describe("peekT3ProjectFile", () => {
+describe("peekT2ProjectFile", () => {
   it.each([
     [
       "after a read",
-      AsyncResult.success(t3Json('{"defaultThreadEnvMode":"local"}')),
+      AsyncResult.success(t2Json('{"defaultThreadEnvMode":"local"}')),
       { defaultThreadEnvMode: "local" },
     ],
     [
       "while a refresh is in flight",
-      AsyncResult.waiting(AsyncResult.success(t3Json('{"defaultThreadEnvMode":"local"}'))),
+      AsyncResult.waiting(AsyncResult.success(t2Json('{"defaultThreadEnvMode":"local"}'))),
       undefined,
     ],
   ])("returns the cached file %s", async (_, result, expected) => {
     appAtomRegistry.set((await projectFile).query, result);
-    expect(peekT3ProjectFile(environmentId, "/repo")).toEqual(expected);
+    expect(peekT2ProjectFile(environmentId, "/repo")).toEqual(expected);
   });
 });
 
-describe("readT3ProjectFile", () => {
-  const cached = t3Json('{"defaultThreadEnvMode":"worktree"}');
+describe("readT2ProjectFile", () => {
+  const cached = t2Json('{"defaultThreadEnvMode":"worktree"}');
 
   it.each([
     [
@@ -70,7 +70,7 @@ describe("readT3ProjectFile", () => {
   ])("%s", async (_, settled, expected) => {
     const { query } = await projectFile;
     appAtomRegistry.set(query, AsyncResult.waiting(AsyncResult.success(cached)));
-    const read = readT3ProjectFile(environmentId, "/repo");
+    const read = readT2ProjectFile(environmentId, "/repo");
     appAtomRegistry.set(query, settled);
     await expect(read).resolves.toEqual(expected);
   });

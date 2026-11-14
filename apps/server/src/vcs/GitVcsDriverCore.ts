@@ -36,7 +36,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
 import { GitCommandError, type GitCommandFailureReason, type VcsCreateWorktreeInput, type VcsRef } from "@t2code/contracts/git";
 import type { ReviewBranchCommitsInput, ReviewDiffChangeType, ReviewDiffFileContentsInput, ReviewDiffFileInput, ReviewDiffPreviewInput, ReviewDiffFileStat, ReviewDiffPreviewSource } from "@t2code/contracts/review";
-import { T3_PROJECT_FILE_NAME } from "@t2code/contracts/t3ProjectFile";
+import { T2_PROJECT_FILE_NAME } from "@t2code/contracts/t2ProjectFile";
 import { createLegacyTextEncodingDetector } from "@t2code/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t2code/shared/git";
 import { unquoteGitPatchPath } from "@t2code/shared/gitPatchPath";
@@ -46,7 +46,7 @@ import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { compactTraceAttributes } from "@t2code/shared/observability";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t2code/shared/shell";
-import { parseT3ProjectFile } from "@t2code/shared/t3ProjectFile";
+import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t2code/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
@@ -10385,11 +10385,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const projectFile = yield* executeGit(
       "GitVcsDriver.createWorktree.readProjectFile",
       cwd,
-      ["show", `${ref}:${T3_PROJECT_FILE_NAME}`],
+      ["show", `${ref}:${T2_PROJECT_FILE_NAME}`],
       { allowNonZeroExit: true },
     );
     if (projectFile.exitCode !== 0) return null;
-    const file = parseT3ProjectFile(projectFile.stdout);
+    const file = parseT2ProjectFile(projectFile.stdout);
     if (file === null) {
       yield* Effect.logWarning("t3.json is invalid; checking out the full worktree", { cwd, ref });
       return null;
@@ -10591,12 +10591,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               yield* executeGit(
                 "GitVcsDriver.createWorktree.readProjectFile",
                 worktreePath,
-                ["show", `HEAD:${T3_PROJECT_FILE_NAME}`],
+                ["show", `HEAD:${T2_PROJECT_FILE_NAME}`],
                 { allowNonZeroExit: true },
               ).pipe(
                 Effect.flatMap((result) => {
                   if (result.exitCode !== 0) return Effect.succeed(null);
-                  const file = parseT3ProjectFile(result.stdout);
+                  const file = parseT2ProjectFile(result.stdout);
                   return file === null
                     ? Effect.logWarning("t3.json is invalid; initializing submodules recursively", {
                         worktreePath,

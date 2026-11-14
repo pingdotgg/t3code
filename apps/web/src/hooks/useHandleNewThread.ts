@@ -3,7 +3,7 @@ import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import type { T3ProjectFile } from "@t2code/contracts/t3ProjectFile";
+import type { T2ProjectFile } from "@t2code/contracts/t2ProjectFile";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import { composerDraftHasUserContent, markPromotedDraftThreadByRef, type DraftId, type DraftThreadEnvMode, type DraftThreadState, useComposerDraftStore } from "../composerDraftStore";
 import { hasPendingKeys } from "../components/chat/pendingKeys";
@@ -16,7 +16,7 @@ import { readProjects, readThreadShell, readThreadShells, useProjects, useQuietT
 import { draftModelSelectionApplies, hasExplicitComposerModelSelection, resolveNewDraftStartFromOrigin, resolveNewThreadModelSelectionOverride, threadHasStarted } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
-import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
+import { peekT2ProjectFile, readT2ProjectFile } from "../lib/t2ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -185,7 +185,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
-    const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
+    const envModeFor = (projectFile: T2ProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
           targetServerSettings,
@@ -222,8 +222,8 @@ export function createNewThreadHandler(router: AnyRouter) {
           .get(environmentSummaries.connectedEnvironmentIdsAtom)
           .includes(project.environmentId);
       if (!consultProjectFile) return { envMode: envModeFor(null), applyProjectFile: () => {} };
-      const projectFileRead = readT3ProjectFile(project.environmentId, project.workspaceRoot);
-      const cachedProjectFile = peekT3ProjectFile(project.environmentId, project.workspaceRoot);
+      const projectFileRead = readT2ProjectFile(project.environmentId, project.workspaceRoot);
+      const cachedProjectFile = peekT2ProjectFile(project.environmentId, project.workspaceRoot);
       if (cachedProjectFile !== undefined) {
         return { envMode: envModeFor(cachedProjectFile), applyProjectFile: () => {} };
       }

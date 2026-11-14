@@ -3,8 +3,8 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ProjectListEntriesResult, type ProjectReadFileResult, ProjectReadFileError } from "@t3tools/contracts/project";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
-import { type EnvironmentId, type ProjectListEntriesResult, ProjectReadFileError, type ProjectReadFileResult, T3_PROJECT_FILE_NAME } from "@t2code/contracts";
+import { T2_PROJECT_FILE_NAME } from "@t3tools/contracts/t2ProjectFile";
+import { type EnvironmentId, type ProjectListEntriesResult, ProjectReadFileError, type ProjectReadFileResult, T2_PROJECT_FILE_NAME } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -82,7 +82,7 @@ export function getProjectFileQueryAtom(
     input: {
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === T3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
+      ...(relativePath === T2_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
     },
   });
 }
