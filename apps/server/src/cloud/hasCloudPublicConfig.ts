@@ -1,8 +1,8 @@
 import { normalizeSecureRelayUrl } from "@t2code/shared/relayUrl";
 
 declare const __T2CODE_BUILD_RELAY_URL__: string | undefined;
-declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
-declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
+declare const __T2CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
+declare const __T2CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
 
 export function readBuildTimeValue(value: string | undefined): string {
   return typeof value === "undefined" ? "" : value.trim();
@@ -14,15 +14,15 @@ export const buildTimeRelayUrl =
     : (normalizeSecureRelayUrl(__T2CODE_BUILD_RELAY_URL__) ?? "");
 
 export const buildTimeClerkPublishableKey = readBuildTimeValue(
-  typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
+  typeof __T2CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
-    : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
+    : __T2CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
 export const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
-  typeof __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
+  typeof __T2CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
     ? undefined
-    : __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
+    : __T2CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
 );
 
 export const hasCloudPublicConfig = Boolean(

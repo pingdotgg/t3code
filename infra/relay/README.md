@@ -113,9 +113,9 @@ Secrets in the stack's Alchemy state are sealed with the KMS key from
 allowed to use it: your AWS SSO session locally, and in CI the role named by each GitHub
 environment's `ALCHEMY_STATE_ROLE_ARN` variable.
 
-The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
-stable and nightly clients. Every other stage references that database and provisions an isolated
-PlanetScale branch and runtime role for local development, so deploy `prod` before creating
+The `prod` Alchemy stage owns the retained Neon project and is the shared hosted relay for
+stable and nightly clients. Every other stage references that project and provisions an isolated
+Neon branch for local development, so deploy `prod` before creating
 developer stages:
 
 ```sh
@@ -152,14 +152,12 @@ non-production stages locally with any stage name other than `prod`.
 The repository must define these Actions variables shared by relay deployments:
 
 - `CLOUDFLARE_ACCOUNT_ID`
-- `PLANETSCALE_ORGANIZATION`
 - `AXIOM_ORG_ID`
 
 The repository must define these Actions secrets shared by relay deployments:
 
 - `CLOUDFLARE_API_TOKEN`
-- `PLANETSCALE_API_TOKEN_ID`
-- `PLANETSCALE_API_TOKEN`
+- `NEON_API_KEY`
 - `AXIOM_TOKEN`
 
 The `production` GitHub environment must define these Actions variables:

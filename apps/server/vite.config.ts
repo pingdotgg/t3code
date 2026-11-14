@@ -14,10 +14,7 @@ import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.t
 
 // NSIS install time tracks file count, not bytes.
 import { cliAssets } from "../../scripts/lib/cli-assets.ts";
-import {
-  isExternalCliDependency,
-  shouldBundleCliDependency,
-} from "../../scripts/lib/cli-external-packages.ts";
+import { isExternalCliDependency, shouldBundleCliDependency } from "../../scripts/lib/cli-external-packages.ts";
 
 export { shouldBundleCliDependency };
 
@@ -194,20 +191,20 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
-        __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
-        __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
+        __T2CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
+        __T2CODE_PI_MCP_EXTENSION__: JSON.stringify(
           NodeFS.readFileSync(
             new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
             "utf8",
           ),
         ),
-        __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+        __T2CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __T2CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         __T2CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T2CODE_RELAY_URL?.trim() ?? ""),
-        __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
+        __T2CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
           repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
         ),
-        __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: JSON.stringify(
+        __T2CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: JSON.stringify(
           repoEnv.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ?? "",
         ),
         __T2CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: JSON.stringify(
