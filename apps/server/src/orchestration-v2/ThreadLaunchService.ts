@@ -30,7 +30,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { branchNameFromTitle, buildTemporaryWorktreeBranchName, flattenTemporaryWorktreeBranchName, formatGeneratedBranchName, isTemporaryWorktreeBranch } from "@t2code/shared/git";
+import { branchNameFromTitle, buildTemporaryWorktreeBranchName, flattenTemporaryWorktreeBranchName, formatGeneratedBranchName, isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@t2code/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -751,20 +751,30 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration.generateBranchName({
-            naming: {
-              mode: settings.branchNamingMode,
-              prefix: settings.branchNamePrefix,
-              instructions: settings.branchNameInstructions,
-            },
-            cwd,
-            message: message.text,
-            attachments: message.attachments,
-            ...(message.context ? { context: message.context } : {}),
-            modelSelection,
-            projectId: input.projectId,
-            responseTimeout: BRANCH_NAME_TIMEOUT,
-          });
+          return yield* textGeneration
+            .generateBranchName({
+              naming: {
+                mode: settings.branchNamingMode,
+                prefix:
+                  settings.branchNamePrefix === WORKTREE_BRANCH_PREFIX
+                    ? settings.worktreeBranchPrefix
+                    : settings.branchNamePrefix,
+                instructions: settings.branchNameInstructions,
+              },
+              cwd,
+              message: message.text,
+              attachments: message.attachments,
+              ...(message.context ? { context: message.context } : {}),
+              modelSelection,
+              projectId: input.projectId,
+              responseTimeout: BRANCH_NAME_TIMEOUT,
+            })
+            .pipe(
+              Effect.map((result) => ({
+                branch: result.branch,
+                exactName: settings.branchNamingMode === "custom",
+              })),
+            );
         },
       );
 
@@ -774,7 +784,11 @@ const make = Effect.gen(function* () {
       let branch: string | null;
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
-        branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
+        const { worktreeBranchPrefix } = yield* serverSettings.getSettings;
+        branch = buildTemporaryWorktreeBranchName(
+          () => uuid.replaceAll("-", ""),
+          worktreeBranchPrefix,
+        );
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
           Effect.orElseSucceed(() => null),
@@ -782,7 +796,10 @@ const make = Effect.gen(function* () {
         if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
           branch = formatGeneratedBranchName(branch.slice(-8), {
             mode: settings.branchNamingMode,
-            prefix: settings.branchNamePrefix,
+            prefix:
+              settings.branchNamePrefix === WORKTREE_BRANCH_PREFIX
+                ? settings.worktreeBranchPrefix
+                : settings.branchNamePrefix,
             instructions: "",
           });
         }

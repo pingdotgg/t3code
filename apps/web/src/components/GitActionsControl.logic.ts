@@ -633,6 +633,7 @@ export function resolveThreadBranchMetadataPatch(
 export function resolveLiveThreadBranchUpdate(input: {
   threadBranch: string | null;
   gitStatus: VcsStatusResult | null;
+  temporaryBranchPrefixes?: ReadonlyArray<string>;
 }): { branch: string | null } | null {
   if (!input.gitStatus) {
     return null;
@@ -649,8 +650,8 @@ export function resolveLiveThreadBranchUpdate(input: {
   if (
     input.threadBranch !== null &&
     input.gitStatus.refName !== null &&
-    !isTemporaryWorktreeBranch(input.threadBranch) &&
-    isTemporaryWorktreeBranch(input.gitStatus.refName)
+    !isTemporaryWorktreeBranch(input.threadBranch, input.temporaryBranchPrefixes) &&
+    isTemporaryWorktreeBranch(input.gitStatus.refName, input.temporaryBranchPrefixes)
   ) {
     return null;
   }

@@ -14,6 +14,11 @@ The app remembers your choices on this device. New environments appear by defaul
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
+A new worktree starts on a placeholder branch like `t2code/a1b2c3d4`. After your
+first message, T2 Code renames it to a semantic branch in the same namespace,
+such as `t2code/fix-toast-copy`. You can change the namespace in
+Settings → General → Worktree branch prefix.
+
 ### Start without a project
 
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t2/scratch/<date>-<slug>-<id>`.

@@ -1,7 +1,7 @@
 import type { VcsStatusResult } from "@t2code/contracts/git";
-import { resolveAutoFeatureBranchName } from "@t2code/shared/git";
+import { resolveAutoFeatureBranchName, temporaryWorktreeBranchPrefixes } from "@t2code/shared/git";
 import { assert, describe, it } from "vite-plus/test";
-import { buildMenuItems, requiresDefaultBranchConfirmation, resolveChangesTotals, resolveLiveThreadBranchUpdate, resolveQuickAction, getMenuActionDisabledReason } from "./GitActionsControl.logic";
+import { buildMenuItems, requiresDefaultBranchConfirmation, resolveChangesTotals, resolveLiveThreadBranchUpdate, resolveQuickAction, resolveThreadBranchMetadataPatch, getMenuActionDisabledReason } from "./GitActionsControl.logic";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -210,6 +210,47 @@ describe("resolveLiveThreadBranchUpdate", () => {
     assert.deepEqual(update, {
       branch: "effect-atom",
     });
+  });
+
+  it("allows a temporary worktree ref to reconcile to a semantic branch", () => {
+    const update = resolveLiveThreadBranchUpdate({
+      threadBranch: "t3code/a9628676",
+      gitStatus: status({ refName: "feature/diff-panel-toggle" }),
+    });
+
+    assert.deepEqual(update, { branch: "feature/diff-panel-toggle" });
+  });
+
+  it("treats a configured custom prefix as temporary alongside the defaults", () => {
+    const prefixes = temporaryWorktreeBranchPrefixes("acme");
+    assert.equal(
+      resolveLiveThreadBranchUpdate({
+        threadBranch: "acme/github-query-rate-limit",
+        gitStatus: status({ refName: "acme/bda76797" }),
+        temporaryBranchPrefixes: prefixes,
+      }),
+      null,
+    );
+    assert.equal(
+      resolveLiveThreadBranchUpdate({
+        threadBranch: "feature/semantic",
+        gitStatus: status({ refName: "acme/bda76797" }),
+        temporaryBranchPrefixes: prefixes,
+      }),
+      null,
+    );
+  });
+});
+
+describe("resolveThreadBranchMetadataPatch", () => {
+  it("does not overwrite worktree metadata while reconciling a branch", () => {
+    assert.deepEqual(
+      resolveThreadBranchMetadataPatch("feature/current-ref", "feature/previous-ref"),
+      {
+        branch: "feature/current-ref",
+        expectedBranch: "feature/previous-ref",
+      },
+    );
   });
 });
 

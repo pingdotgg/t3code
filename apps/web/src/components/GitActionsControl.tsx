@@ -14,7 +14,7 @@ import { SourceControlProviderKind, type SourceControlCloneProtocol, type Source
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -51,7 +51,8 @@ import { reviewEnvironment } from "~/state/review";
 import { branchChangesStatusRevision, revisionedQuery } from "@t2code/client-runtime/state/revisionedQuery";
 import { selectThreadBranchBaseRef, useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
-import { serverEnvironment } from "~/state/server";
+import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+import { temporaryWorktreeBranchPrefixes } from "@t2code/shared/git";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -2219,6 +2220,11 @@ export default function ThreadGitActionsControl({
         : (draft.environmentSelection ?? (draft.branch ? "manual" : "auto")),
     });
   };
+  const { worktreeBranchPrefix } = useAtomValue(primaryServerSettingsAtom);
+  const temporaryBranchPrefixes = useMemo(
+    () => temporaryWorktreeBranchPrefixes(worktreeBranchPrefix),
+    [worktreeBranchPrefix],
+  );
   const persistLiveThreadBranch = useEffectEvent((branch: string | null) => {
     persistThreadBranchSync(branch);
   });
@@ -2245,6 +2251,7 @@ export default function ThreadGitActionsControl({
     const branchUpdate = resolveLiveThreadBranchUpdate({
       threadBranch: activeDraftThread?.branch ?? null,
       gitStatus,
+      temporaryBranchPrefixes,
     });
     if (!branchUpdate) {
       return;
@@ -2258,6 +2265,7 @@ export default function ThreadGitActionsControl({
     isGitActionRunning,
     isProjectCloning,
     isSelectingWorktreeBase,
+    temporaryBranchPrefixes,
   ]);
 
   return (
