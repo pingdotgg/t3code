@@ -5,7 +5,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
 
 export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
-/** T3's slug for "Default": the model `fx status` reports, never an fx model id. */
+/** T2's slug for "Default": the model `fx status` reports, never an fx model id. */
 export const FX_DEFAULT_MODEL_SLUG = "default";
 export const FX_MODE_CONFIG_ID = "mode";
 export const FX_EFFORT_CONFIG_ID = "effort";

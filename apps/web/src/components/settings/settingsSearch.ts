@@ -1669,7 +1669,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "t2-connect",
     localEnvironmentOnly: true,
-    title: msg("T3 Connect"),
+    title: msg("T2 Connect"),
     to: "/settings/access",
     targetId: "access-settings",
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
