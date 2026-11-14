@@ -1,6 +1,6 @@
 import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Cloudflare from "alchemy/Cloudflare";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -16,19 +16,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type {
-  RelayManagedEndpoint,
-  RelayManagedEndpointOrigin,
-  RelayManagedEndpointRuntimeConfig,
-} from "@t2code/contracts/relay";
+import type { RelayManagedEndpoint, RelayManagedEndpointOrigin, RelayManagedEndpointRuntimeConfig } from "@t2code/contracts/relay";
 
 import * as RelayConfiguration from "../Config.ts";
-import {
-  managedEndpointDigestInput,
-  managedEndpointForHostname,
-  managedEndpointHostname,
-  managedEndpointTunnelName,
-} from "../deploymentConfig.ts";
+import { managedEndpointDigestInput, managedEndpointForHostname, managedEndpointHostname, managedEndpointTunnelName } from "../deploymentConfig.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointConnectorTokens from "./ManagedEndpointConnectorTokens.ts";
@@ -417,7 +408,7 @@ function isLoopbackOrigin(origin: RelayManagedEndpointOrigin): boolean {
   );
 }
 
-function isManagedEndpointNotFound(cause: unknown): boolean {
+export function isManagedEndpointNotFound(cause: unknown): boolean {
   if (typeof cause !== "object" || cause === null) {
     return false;
   }
@@ -567,7 +558,7 @@ const makeCloudflareApiGate = (alchemyRuntimeContext: Alchemy.BaseRuntimeContext
  * either one that has not finished draining or another runtime still serving
  * the tunnel.
  */
-function isManagedEndpointTunnelInUse(cause: unknown): boolean {
+export function isManagedEndpointTunnelInUse(cause: unknown): boolean {
   if (typeof cause !== "object" || cause === null) {
     return false;
   }
@@ -596,7 +587,7 @@ const ignoreNotFound = <A>(
     }),
   );
 
-const make = Effect.gen(function* () {
+export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const digest = yield* Digest.Digest;
   const tunnels = yield* ManagedEndpointTunnelClient;
@@ -1347,7 +1338,27 @@ const make = Effect.gen(function* () {
         environmentHash,
       );
       const requestedTunnelName = managedEndpointTunnelName(cf.namespace, environmentHash);
-      const reserveAllocation = allocations
+      yield* tunnelLimits
+        .ensureCapacity({
+          userId: input.userId,
+          environmentId: input.environmentId,
+        })
+        .pipe(
+          Effect.catchTags({
+            ManagedTunnelLimitPersistenceError: (cause) =>
+              Effect.fail(
+                new ManagedEndpointProvisioningFailed({
+                  userId: input.userId,
+                  environmentId: input.environmentId,
+                  stage: "check-tunnel-limit",
+                  hostname: requestedHostname,
+                  tunnelName: requestedTunnelName,
+                  cause,
+                }),
+              ),
+          }),
+        );
+      const allocation = yield* allocations
         .reserve({
           userId: input.userId,
           environmentId: input.environmentId,
@@ -1366,26 +1377,6 @@ const make = Effect.gen(function* () {
                 cause,
               }),
           ),
-        );
-      const allocation = yield* tunnelLimits
-        .withCapacity(
-          { userId: input.userId, environmentId: input.environmentId },
-          reserveAllocation,
-        )
-        .pipe(
-          Effect.catchTags({
-            ManagedTunnelLimitPersistenceError: (cause) =>
-              Effect.fail(
-                new ManagedEndpointProvisioningFailed({
-                  userId: input.userId,
-                  environmentId: input.environmentId,
-                  stage: "check-tunnel-limit",
-                  hostname: requestedHostname,
-                  tunnelName: requestedTunnelName,
-                  cause,
-                }),
-              ),
-          }),
         );
       const { hostname, tunnelName } = allocation;
 

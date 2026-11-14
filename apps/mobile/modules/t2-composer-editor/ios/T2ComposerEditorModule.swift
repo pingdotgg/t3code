@@ -2,7 +2,8 @@ import ExpoModulesCore
 import UIKit
 
 enum T2ComposerClipboard {
-  static let fragmentType = "app.t3.context-fragment"
+  static let fragmentType = "app.t2.context-fragment"
+  static let legacyFragmentType = "app.t3.context-fragment"
 
   // Pasted thread links become chips in JS; packages/shared/src/threadLinks.ts parses them.
   static func hasThreadLink(_ text: String) -> Bool {
@@ -21,8 +22,14 @@ enum T2ComposerClipboard {
     }
     let screenshots = Set(selected.compactMap { $0["screenshotContextId"] as? String })
     selected.append(contentsOf: records.filter { screenshots.contains($0["contextId"] as? String ?? "") && !text.contains("/\($0["contextId"] as? String ?? ""))") })
+    let selectors = payload["selectors"] as? [[String: Any]] ?? []
+    let selectedSelectors = selectors.filter { selector in
+      guard let id = selector["contextId"] as? String else { return false }
+      return text.contains("/\(id))")
+    }
+    if payload["selectors"] != nil { payload["selectors"] = selectedSelectors }
     payload["records"] = selected
-    guard !selected.isEmpty,
+    guard !selected.isEmpty || !selectedSelectors.isEmpty,
           let encoded = try? JSONSerialization.data(withJSONObject: payload),
           let raw = String(data: encoded, encoding: .utf8) else {
       return nil
@@ -86,7 +93,8 @@ enum T2ComposerClipboard {
     let board = UIPasteboard.general
     return [
       "text": board.string ?? "",
-      "fragment": board.data(forPasteboardType: fragmentType).flatMap { String(data: $0, encoding: .utf8) } ?? "",
+      "fragment": (board.data(forPasteboardType: fragmentType) ?? board.data(forPasteboardType: legacyFragmentType))
+        .flatMap { String(data: $0, encoding: .utf8) } ?? "",
       "html": board.data(forPasteboardType: "public.html").flatMap { String(data: $0, encoding: .utf8) } ?? "",
     ]
   }

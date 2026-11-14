@@ -2,6 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
+import { SpacesEntry } from "../spaces/SpacesEntry";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 import { useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -240,6 +243,7 @@ export function HomeRouteScreen() {
         }}
       />
 
+      <SpacesEntry />
       <HomeScreen
         bulkActions={threadListActions}
         catalogState={catalogState}

@@ -8,10 +8,7 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 import * as RelayConfiguration from "../Config.ts";
-import {
-  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
-  managedEndpointTunnelNamePrefix,
-} from "../deploymentConfig.ts";
+import { MANAGED_ENDPOINT_ZONE_OWNER_STAGE, managedEndpointTunnelNamePrefix } from "../deploymentConfig.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedEndpointReleaseQueue from "./ManagedEndpointReleaseQueue.ts";
@@ -36,7 +33,7 @@ const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "25 seconds";
 // queue what was listed: a slow sweep queues less instead of nothing.
 const MANAGED_ENDPOINT_SWEEP_LIST_BUDGET_MS = 25_000;
 const MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS = [7, 30, 90] as const;
-// Hosts without recovery (T3 Code 0.0.42 and older) cannot replace deleted tunnels; allow a longer
+// Hosts without recovery (T2 Code 0.0.42 and older) cannot replace deleted tunnels; allow a longer
 // absence. Clients then tell people to update that host.
 const MANAGED_ENDPOINT_LEGACY_GRACE_PERIOD_DAYS = 2;
 
@@ -157,7 +154,7 @@ const emptyResult = (
   truncated: false,
 });
 
-const make = Effect.gen(function* () {
+export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const tunnels = yield* ManagedEndpointProvider.ManagedEndpointTunnelClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;

@@ -7,7 +7,7 @@ import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { useEnvironmentQuery } from "../state/query";
 import { sourceControlEnvironment } from "../state/sourceControl";
-import { T3AppIcon } from "./T3AppIcon";
+import { T2AppIcon } from "./T2AppIcon";
 import { InlineButton } from "./ui/button";
 
 /**
@@ -49,7 +49,7 @@ export function SourceControlAppAccessNotice(props: {
         props.className,
       )}
     >
-      <T3AppIcon className="size-4 shrink-0" />
+      <T2AppIcon className="size-4 shrink-0" />
       <p className="min-w-0 flex-1">
         <T>
           <Var>{appSignIn.appName}</Var> isn't installed on{" "}

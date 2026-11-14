@@ -1,4 +1,4 @@
-import { prepareMobileComposerContext } from "./spaces";
+import { prepareMobileComposerContext } from "./prepare-mobile-composer-context";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Effect from "effect/Effect";

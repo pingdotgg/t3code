@@ -106,7 +106,7 @@ export type EnvironmentConnectorError =
   | EnvironmentMintResponseInvalid
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError;
 
-const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
+export const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 export class EnvironmentConnector extends Context.Service<

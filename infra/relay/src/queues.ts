@@ -1,4 +1,4 @@
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Cloudflare from "alchemy/Cloudflare";
 
 // Nothing consumes the dead-letter queues, and their jobs carry push tokens and thread titles.
 const DEAD_LETTER_RETENTION_SECONDS = 24 * 60 * 60;

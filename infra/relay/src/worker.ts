@@ -24,10 +24,7 @@ import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as RelayConfiguration from "./Config.ts";
 import * as DatabaseHealth from "./databaseHealth.ts";
 import * as RelayDb from "./db.ts";
-import {
-  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
-  RELAY_WORKER_OBSERVABILITY,
-} from "./deploymentConfig.ts";
+import { MANAGED_ENDPOINT_ZONE_OWNER_STAGE, RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
@@ -38,14 +35,7 @@ import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
 import * as Observability from "./observability.ts";
 import { RelayObservability } from "./observability.ts";
-import {
-  RelayApnsDeliveryDeadLetterQueue,
-  RelayApnsDeliveryQueue,
-  RelayFcmDeliveryDeadLetterQueue,
-  RelayFcmDeliveryQueue,
-  RelayTunnelReleaseDeadLetterQueue,
-  RelayTunnelReleaseQueue,
-} from "./queues.ts";
+import { RelayApnsDeliveryDeadLetterQueue, RelayApnsDeliveryQueue, RelayFcmDeliveryDeadLetterQueue, RelayFcmDeliveryQueue, RelayTunnelReleaseDeadLetterQueue, RelayTunnelReleaseQueue } from "./queues.ts";
 import * as RelayRuntime from "./runtime.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
@@ -123,16 +113,6 @@ export const layer = Api.make(
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
-    const t3ChatLinkSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
-    );
-    const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
-      Config.withDefault("https://t3.chat"),
-    );
-
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
     const relayHyperdrive = yield* RelayDb.RelayHyperdrive;

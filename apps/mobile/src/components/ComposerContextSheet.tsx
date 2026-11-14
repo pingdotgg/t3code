@@ -8,6 +8,7 @@ import { filePreviewKind } from "@t2code/shared/filePreview";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ComposerContextRecord, ElementContextSource } from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { SpaceContextSelector } from "@t2code/contracts";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
@@ -27,6 +28,8 @@ import { AppText as Text } from "./ui/AppText";
 import { Sheet } from "./ui/Sheet";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
+import { SpaceChatContext } from "../features/spaces/SpaceChatContext";
+import { spaceContextEntry } from "../lib/composerSpaceContext";
 
 function ContextField(props: {
   label: string;
@@ -90,6 +93,9 @@ function ContextSource(props: { source: ElementContextSource | null }) {
 export function ComposerContextSheet(props: {
   readonly label: string;
   readonly record: ComposerContextRecord | undefined;
+  readonly selector?: SpaceContextSelector;
+  readonly sourceCurrent?: () => boolean;
+  readonly onIncludeChildPages?: (include: boolean) => void;
   readonly onClose: () => void;
   readonly onRemove?: () => void;
   readonly onOpenAttachment?: () => void;
@@ -116,6 +122,7 @@ export function ComposerContextSheet(props: {
   const { themeId, themeAppearance } = useAppearancePreferences();
   const terminalTheme = getMobileTerminalTheme(themeId, themeAppearance);
   const record = props.record;
+  const space = spaceContextEntry(props.selector ?? record);
   const localAttachment =
     record && "attachmentId" in record
       ? props.attachments?.find((entry) => entry.id === record.attachmentId)
@@ -226,7 +233,14 @@ export function ComposerContextSheet(props: {
             </T>
           </Text>
         ) : null}
-        {!record ? (
+        {space ? (
+          <SpaceChatContext
+            entry={space}
+            onOpen={props.onClose}
+            current={props.sourceCurrent}
+            onIncludeChildPages={props.onIncludeChildPages}
+          />
+        ) : !record ? (
           <Text className="text-foreground">
             <T>
               Context unavailable. The reference was copied without its payload. Copy it again from

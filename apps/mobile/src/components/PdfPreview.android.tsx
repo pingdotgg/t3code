@@ -1,5 +1,6 @@
 import { FilePasswordPrompt } from "../features/files/FilePasswordPrompt";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { TrackedPdfPreview, type PdfTrackingOwner } from "./TrackedPdfPreview";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -54,6 +55,7 @@ export function PdfPreview(props: PdfPreviewProps) {
     null,
   );
   const uri = retried?.from === props.uri ? retried.uri : props.uri;
+  if (props.tracking) return <TrackedPdfPreview uri={props.uri} owner={props.tracking} />;
   return (
     <PdfPreviewSession
       key={uri}
@@ -78,7 +80,7 @@ function PdfPreviewSession(props: {
   const refresh = useAtomRefresh(atom);
   const [retrying, setRetrying] = useState(false);
   const closed = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
   useEffect(() => {
     closed.current = false;
     return () => {

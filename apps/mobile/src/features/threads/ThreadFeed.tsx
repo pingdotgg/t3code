@@ -53,7 +53,7 @@ import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { HandoffEndpoints } from "@t2code/client-runtime/handoff";
-import { IDLE_COMPACTING_LABELS, fileQuotePreview, resolveUserMessageDelivery, resolveUserMessageFileCards, resolveUserMessagePresentation, splitUserMessageFileQuotes, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
+import { IDLE_COMPACTING_LABELS, fileQuotePreview, resolveUserMessageDelivery, resolveUserMessageFileCards, resolveUserMessagePresentation, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t2code/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t2code/client-runtime/state/subagentRuntime";
 import type { ToolCallVisibility } from "@t2code/contracts/settings";
@@ -61,9 +61,10 @@ import { encodeComposerContextFragment } from "@t2code/shared/composerContextCli
 import { hasThreadLinks, hostedThreadLink, parseThreadLinkHref, threadLinkRefs } from "@t2code/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t2code/shared/promptLinks";
 import { parseWorkflowRunHref } from "@t2code/shared/workflowRunLinks";
-import { formatComposerContextHref, parseComposerContextHref, collectComposerContextReferences, replaceComposerContextReferences, formatComposerContextReference } from "@t2code/shared/composerContextReferences";
+import { formatComposerContextHref, parseComposerContextHref, collectComposerContextReferences, replaceComposerContextReferences, formatComposerContextReference, sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
+import { composerContextEntry, spaceContextEntry } from "../../lib/composerSpaceContext";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t2code/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t2code/shared/codexArtifactTemplatesCopy";
@@ -3054,11 +3055,12 @@ function UserMessageContent(props: UserMessageContentProps) {
   const body = splitUserMessageFileQuotes(liveText, props.context?.records);
   const { text, secrets } = linkPastedSecretReferences(
     replaceComposerContextReferences(body.text, (ref) => {
-      const available = props.context?.records.some((record) => record.contextId === ref.contextId);
-      const label = available
-        ? displayLabel(ref.label, ref.contextId)
-        : gt`${{ label: ref.label }} (unavailable)`;
-      return `[${label}](t2-context://v1/${ref.kind}/${ref.contextId})`;
+      const entry = composerContextEntry(ref.kind, ref.contextId, props.context);
+      const space = spaceContextEntry(entry);
+      const label =
+        space?.label ||
+        (space && "title" in space ? space.title : displayLabel(ref.label, ref.contextId));
+      return `[${sanitizeComposerContextLabel(label, "Context")}${entry ? "" : gt` (unavailable)`}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
     }),
   );
   const onLinkPress = (href: string) => {
@@ -3185,6 +3187,11 @@ function UserMessageContent(props: UserMessageContentProps) {
       {selected ? (
         <ComposerContextSheet
           label={selected.label}
+          sourceCurrent={() =>
+            collectComposerContextReferences(props.text).some(
+              (reference) => reference.contextId === selected.contextId,
+            )
+          }
           environmentId={props.environmentId}
           records={props.context?.records}
           record={props.context?.records.find((record) => record.contextId === selected.contextId)}

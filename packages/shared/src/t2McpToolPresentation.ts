@@ -51,9 +51,6 @@ export type T2McpToolSummaryAction =
   | "project-delete"
   | "project-clone"
   | "environment-read"
-  | "environment-links"
-  | "environment-link"
-  | "environment-unlink"
   | "environment-update"
   | "theme-read"
   | "theme-set"
@@ -256,10 +253,6 @@ const T2_MCP_TOOL_DEFINITIONS = {
   t2_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
-  ),
-  t2_background_wait: tool(
-    ["Update", "Updating", "Updated", "background waits"],
-    "background-wait",
   ),
   t2_thread_interrupt: tool(
     ["Interrupt", "Interrupting", "Requested an interrupt of", "a T2 thread"],

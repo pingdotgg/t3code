@@ -1,5 +1,5 @@
 import type { DesktopBridge, DesktopPreviewAnnotationVoiceEvent, DesktopPreviewFindResultEvent, DesktopPreviewOpenLinkEvent, DesktopPreviewPointerEvent, DesktopPreviewRecordingInputEvent, DesktopPreviewTabState, DesktopSnapShotEvent } from "@t2code/contracts/ipc";
-import type { DesktopPreviewHostState, DesktopPreviewRecordingFrame } from "@t2code/contracts";
+import type { DesktopPreviewHostState } from "@t2code/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 

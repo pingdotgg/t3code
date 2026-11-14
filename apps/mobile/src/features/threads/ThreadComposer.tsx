@@ -71,6 +71,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import { resolveComposerSendPresentation, type ComposerSendPresentation } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
+import { ComposerSpacePicker } from "./ComposerSpacePicker";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { watchShownPage } from "./threadForkNavigation";
@@ -967,6 +968,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       return;
                     composerMenu.onSelect(item, captureComposerDraftInsertion(composerDraftKey));
                   }}
+                  spacePicker={
+                    composerMenu.spaceKind ? (
+                      <ComposerSpacePicker
+                        key={JSON.stringify([
+                          composerDraftKey,
+                          props.environmentId,
+                          composerMenu.spaceKind,
+                        ])}
+                        environmentId={props.environmentId}
+                        kind={composerMenu.spaceKind}
+                        query={composerMenu.trigger.query}
+                        onSelect={composerMenu.onSelectSpace}
+                        onCancel={composerMenu.closeSpaces}
+                      />
+                    ) : undefined
+                  }
                 />
               ) : null}
               {showDictationLevel ? (

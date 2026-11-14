@@ -44,9 +44,17 @@ internal object T2ComposerClipboard {
           !selected.contains(it)
       }
     )
-    return if (selected.isEmpty()) {
+    val selectors = payload.optJSONArray("selectors")
+    val selectedSelectors = if (selectors == null) {
+      emptyList()
+    } else {
+      (0 until selectors.length()).map { selectors.getJSONObject(it) }
+        .filter { text.contains("/${it.optString("contextId")})") }
+    }
+    return if (selected.isEmpty() && selectedSelectors.isEmpty()) {
       null
     } else {
+      if (selectors != null) payload.put("selectors", JSONArray(selectedSelectors))
       payload.put("records", JSONArray(selected))
       val serialized = payload.toString()
       val encoded = java.net.URLEncoder.encode(serialized, "UTF-8").replace("+", "%20")

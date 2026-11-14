@@ -48,12 +48,6 @@ export interface ApnsCredentials {
   readonly environment: ApnsEnvironment;
 }
 
-export interface T3ChatSettings {
-  readonly baseUrl: string;
-  // Shared with T3 Chat: signs link tokens and authenticates relay calls.
-  readonly linkSecret: Redacted.Redacted<string>;
-}
-
 export class RelayConfiguration extends Context.Service<
   RelayConfiguration,
   {
@@ -79,5 +73,8 @@ export class RelayConfiguration extends Context.Service<
   }
 >()("t2code-relay/Config/RelayConfiguration") {}
 
+export const make = (configuration: RelayConfiguration["Service"]) =>
+  RelayConfiguration.of(configuration);
+
 export const layer = (configuration: RelayConfiguration["Service"]) =>
-  Layer.succeed(RelayConfiguration, RelayConfiguration.of(configuration));
+  Layer.succeed(RelayConfiguration, make(configuration));

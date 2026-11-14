@@ -1,14 +1,5 @@
-import {
-  RelayAgentActivityPublishProofPayload,
-  RelayAgentActivityPublishProofInvalidReason,
-  type RelayAgentActivityPublishRequest,
-} from "@t2code/contracts/relay";
-import {
-  decodeRelayJwt,
-  normalizeRelayIssuer,
-  RELAY_ACTIVITY_PUBLISH_TYP,
-  verifyRelayJwt,
-} from "@t2code/shared/relayJwt";
+import { RelayAgentActivityPublishProofPayload, RelayAgentActivityPublishProofInvalidReason, type RelayAgentActivityPublishRequest } from "@t2code/contracts/relay";
+import { decodeRelayJwt, normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP, verifyRelayJwt } from "@t2code/shared/relayJwt";
 import { stableStringify } from "@t2code/shared/relaySigning";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
@@ -44,6 +35,17 @@ export class EnvironmentPublishSignatureInvalid extends Schema.TaggedError<Envir
 ) {
   override get message(): string {
     return `Environment '${this.environmentId}' publish signature for thread '${this.threadId}' is invalid during ${this.stage}: ${this.reason}`;
+  }
+}
+
+export class EnvironmentPublishPublicKeyMissing extends Schema.TaggedError<EnvironmentPublishPublicKeyMissing>()(
+  "EnvironmentPublishPublicKeyMissing",
+  {
+    environmentId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Environment '${this.environmentId}' has no publish public key`;
   }
 }
 

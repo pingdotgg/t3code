@@ -3,6 +3,7 @@ import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-in
 import { serverUpdateFailureText, splitMoreInfoLink } from "@t2code/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
+import { SpacesEnvironmentSettings } from "../spaces/SpacesEnvironmentSettings";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";

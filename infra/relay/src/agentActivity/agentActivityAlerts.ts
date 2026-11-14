@@ -11,9 +11,9 @@ export interface AgentActivityAlert {
   readonly body: string;
 }
 
-const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
+export const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
-function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
+export function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
   const timestamp = Option.getOrNull(DateTime.make(updatedAt));
   return (
     timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
@@ -45,7 +45,7 @@ function isAttentionPhase(phase: string): boolean {
   return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
-function alertAllowedForPhase(
+export function alertAllowedForPhase(
   preferences: RelayAgentAwarenessPreferences | null,
   phase: string,
 ): boolean {
