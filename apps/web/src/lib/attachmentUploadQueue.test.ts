@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { ThreadId } from "@t2code/contracts";
+import { ThreadId, ProjectId } from "@t2code/contracts";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";

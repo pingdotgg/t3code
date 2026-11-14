@@ -17,12 +17,6 @@ import { formatInlineContextReference } from "@t2code/client-runtime/composer-ed
 import { threadContextReference, environmentContextRecord, environmentContextReference, responseContextRecord, responseContextReference, terminalContextRecord } from "../../lib/composerContextRecords";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import { usePromptStashStore } from "../../promptStashStore";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import {
-  environmentContextRecord,
-  environmentContextReference,
-  threadContextReference,
-} from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
