@@ -38,16 +38,24 @@ import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { m } from "../../i18n/messages";
 import { toastManager } from "../ui/toast";
 
-function reportScriptFailure(result: AtomCommandResult<unknown, unknown>) {
+function reportScriptFailure(result: AtomCommandResult<unknown, unknown>, savedTargets = 0) {
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
       title: m(msg("Failed to save project actions")),
-      description:
+      description: [
+        ...(savedTargets > 0
+          ? [
+              m(msg("Actions were already saved to {count} selected checkouts. Retry to finish."), {
+                count: savedTargets,
+              }),
+            ]
+          : []),
         error instanceof Error
           ? (thrownErrorMessage(error, m) ?? error.message)
           : m(msg("An error occurred.")),
+      ].join(" "),
     });
   }
   return mapAtomCommandResult(result, () => undefined);
@@ -64,6 +72,7 @@ export function useProjectScriptSettings(
   const projects = useProjects();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const pendingShortcutRemovals = useRef(new Map<string, Set<string>>());
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, "project actions update");
   const upsertKeybinding = useAtomCommand(
     serverEnvironment.upsertKeybinding,
@@ -119,6 +128,7 @@ export function useProjectScriptSettings(
     keybinding: string | null | undefined,
     onSettingsSaved: (() => void) | undefined,
   ): Promise<AtomCommandResult<void, unknown>> {
+    let savedTargets = 0;
     for (const { environmentId, settings, keybindings, project } of targets) {
       const current = project
         ? resolveProjectScripts(settings, project)
@@ -145,15 +155,24 @@ export function useProjectScriptSettings(
             : { defaultProjectScripts: nextScripts ?? [] },
         },
       });
-      if (result._tag === "Failure") return reportScriptFailure(result);
+      if (result._tag === "Failure") return reportScriptFailure(result, savedTargets);
+      savedTargets += 1;
       onSettingsSaved?.();
-      const changedIds = scriptId
-        ? [scriptId]
-        : current
-            .filter((script) => !effectiveScripts.some((next) => next.id === script.id))
-            .map((script) => script.id);
+      const targetKey = JSON.stringify([environmentId, project?.id ?? null]);
+      const pendingRemovals = pendingShortcutRemovals.current.get(targetKey) ?? new Set<string>();
+      for (const script of current) {
+        if (!effectiveScripts.some((next) => next.id === script.id)) pendingRemovals.add(script.id);
+      }
+      if (pendingRemovals.size > 0) {
+        pendingShortcutRemovals.current.set(targetKey, pendingRemovals);
+      }
+      const changedIds = new Set([...pendingRemovals, ...(scriptId ? [scriptId] : [])]);
       for (const id of changedIds) {
-        if (keybinding === undefined && effectiveScripts.some((script) => script.id === id)) {
+        if (
+          (id !== scriptId || keybinding === undefined) &&
+          effectiveScripts.some((script) => script.id === id)
+        ) {
+          pendingRemovals.delete(id);
           continue;
         }
         const command = commandForProjectScript(id);
@@ -161,7 +180,10 @@ export function useProjectScriptSettings(
         const previous = previousValue
           ? decodeProjectScriptKeybindingRule({ keybinding: previousValue, command })
           : null;
-        const next = decodeProjectScriptKeybindingRule({ keybinding, command });
+        const next = decodeProjectScriptKeybindingRule({
+          keybinding: id === scriptId ? keybinding : undefined,
+          command,
+        });
         const retainedElsewhere =
           !nextScripts?.some((script) => script.id === id) &&
           ((project && settings.defaultProjectScripts.some((script) => script.id === id)) ||
@@ -186,8 +208,11 @@ export function useProjectScriptSettings(
           : previous && !retainedElsewhere
             ? await removeKeybinding({ environmentId, input: previous })
             : null;
-        if (bindingResult?._tag === "Failure") return reportScriptFailure(bindingResult);
+        if (bindingResult?._tag === "Failure")
+          return reportScriptFailure(bindingResult, savedTargets);
+        pendingRemovals.delete(id);
       }
+      if (pendingRemovals.size === 0) pendingShortcutRemovals.current.delete(targetKey);
     }
     return AsyncResult.success(undefined);
   }
