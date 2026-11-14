@@ -128,8 +128,25 @@ async function shouldReleaseNightly({ github, context, core, now = Date.now() })
     basehead: `${tag}...${context.sha}`,
     per_page: 1,
   });
+  if (comparison.status === "diverged") {
+    // A rebasing fork leaves every old tag on a pre-rebase commit, so history cannot order them.
+    const [tagCommit, candidateCommit] = await Promise.all([
+      github.rest.repos.getCommit({ ...context.repo, ref: tag }),
+      github.rest.repos.getCommit({ ...context.repo, ref: context.sha }),
+    ]);
+    if (tagCommit.data.commit.tree.sha === candidateCommit.data.commit.tree.sha) {
+      core.info(`${tag} was cut on a rebased commit with identical content. Skipping.`);
+      return false;
+    }
+    core.warning(
+      `${tag} is not an ancestor of ${context.sha} (history was rewritten), but the content differs. Releasing.`,
+    );
+    return true;
+  }
   if (comparison.status !== "ahead") {
-    core.info(`Candidate commit is ${comparison.status} relative to ${tag}. Skipping.`);
+    core.warning(
+      `Candidate commit is ${comparison.status} relative to ${tag}. Skipping the nightly release.`,
+    );
     return false;
   }
 
@@ -137,17 +154,44 @@ async function shouldReleaseNightly({ github, context, core, now = Date.now() })
   return true;
 }
 
+// Stable builds take the newest nightly whose commit is on the default branch.
+// A rebasing fork leaves old tags on pre-rebase commits, so walk newest to oldest.
 async function resolveLatestNightlyCommit({ github, context, core }) {
-  const lastNightly = await findLatestNightly({ github, context });
-  if (!lastNightly) {
+  const nightlies = [];
+  let cursor = null;
+  do {
+    const { repository } = await github.graphql(RELEASES_QUERY, { ...context.repo, cursor });
+    const { nodes, pageInfo } = repository.releases;
+    for (const release of nodes) {
+      if (release.isDraft || !release.publishedAt) continue;
+      const version = nightlyVersion(release.tagName);
+      if (version) nightlies.push({ ...release, version });
+    }
+    cursor = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+  } while (cursor);
+
+  if (nightlies.length === 0) {
     throw new Error("No published nightly found. Stable releases build the latest nightly commit.");
   }
 
-  const tag = lastNightly.tagName;
-  const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: tag });
-  const version = lastNightly.version.slice(0, 3).join(".");
-  core.info(`Latest nightly ${tag} shipped ${commit.sha} as a preview of ${version}.`);
-  return { tag, sha: commit.sha, version };
+  nightlies.sort((a, b) => compareNightlies(b.version, a.version));
+  for (const nightly of nightlies) {
+    const tag = nightly.tagName;
+    const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: tag });
+    try {
+      await assertCommitOnDefaultBranch({ github, context, sha: commit.sha });
+    } catch (error) {
+      core.warning(`Skipping nightly ${tag}: ${error.message}`);
+      continue;
+    }
+    const version = nightly.version.slice(0, 3).join(".");
+    core.info(`Latest nightly ${tag} shipped ${commit.sha} as a preview of ${version}.`);
+    return { tag, sha: commit.sha, version };
+  }
+
+  throw new Error(
+    `No published nightly is contained in ${repositoryDefaultBranch(context)}. Run a nightly release first.`,
+  );
 }
 
 async function readNightlyPointer({

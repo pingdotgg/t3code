@@ -111,13 +111,16 @@ jobs:
         run: vp run --filter t2 generate --check
 
       - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
+        run: vp run --filter @t2code/issue-tracker-linear generate --check
 
       - name: Check generated HTML preview assets
         run: vp run html-render:generate --check
 
       - name: Check i18n catalogs
         run: vp run i18n:check
+
+      - name: Check release package versions
+        run: node scripts/check-release-versions.ts
 
       # Format, lint and type errors in one pass, with the Effect diagnostics.
       - name: Check
@@ -191,7 +194,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T2_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=@t3tools/desktop... --filter=@t3tools/web... --filter=t3... --filter=@t3tools/scripts --filter=@t3tools/monorepo
+          install-args: --filter=@t2code/desktop... --filter=@t2code/web... --filter=t3... --filter=@t2code/scripts --filter=@t2code/monorepo
           # Lint saves the full store, and this install restores that one.
           save-pnpm-store: false
 
@@ -366,14 +369,14 @@ jobs:
       - uses: ./.github/actions/setup-apt-mirrors
         if: >-
           needs.changes.outputs.test_packages == '' ||
-          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
+          contains(needs.changes.outputs.test_packages, '@t2code/desktop')
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
         if: >-
           needs.changes.outputs.test_packages == '' ||
-          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
+          contains(needs.changes.outputs.test_packages, '@t2code/desktop')
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
@@ -403,7 +406,7 @@ jobs:
       - name: Cache Electron download
         if: >-
           needs.changes.outputs.test_packages == '' ||
-          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
+          contains(needs.changes.outputs.test_packages, '@t2code/desktop')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
@@ -412,8 +415,8 @@ jobs:
       - name: Ensure Electron runtime is installed
         if: >-
           needs.changes.outputs.test_packages == '' ||
-          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
-        run: vp run --filter @t3tools/desktop ensure:electron
+          contains(needs.changes.outputs.test_packages, '@t2code/desktop')
+        run: vp run --filter @t2code/desktop ensure:electron
 
       - name: Test preview artifact validation
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
@@ -424,7 +427,7 @@ jobs:
       - name: Finish installing browser secret helper build libraries
         if: >-
           needs.changes.outputs.test_packages == '' ||
-          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
+          contains(needs.changes.outputs.test_packages, '@t2code/desktop')
         timeout-minutes: 5
         run: |
           # Give up before the step timeout so a stuck install still prints its log.
@@ -438,6 +441,7 @@ jobs:
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
+          set -o pipefail
           filters=(--filter '!t2' --filter '!@t2code/monorepo' --filter '!@t2code/web')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
@@ -450,14 +454,14 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
 
-      # `@t3tools/client-runtime#test` is remotely cached, so run the wire benchmark
+      # `@t2code/client-runtime#test` is remotely cached, so run the wire benchmark
       # uncached whenever client-runtime is in scope so `Check` always gets its artifact.
       # It also runs after a failed suite: a budget regression must still publish its numbers.
       - name: Measure client wire benchmark
         if: >-
           !cancelled() &&
           (needs.changes.outputs.test_packages == '' ||
-          contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
+          contains(needs.changes.outputs.test_packages, '@t2code/client-runtime'))
         working-directory: packages/client-runtime
         env:
           T2CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
@@ -477,8 +481,8 @@ jobs:
       - name: Publish client wire benchmark report
         if: always() && steps.client_wire_benchmark.outputs.present == 'true'
         run: |
-          if test -f "${{ runner.temp }}/t3code-client-wire-benchmark.md"; then
-            tee -a "$GITHUB_STEP_SUMMARY" < "${{ runner.temp }}/t3code-client-wire-benchmark.md"
+          if test -f "${{ runner.temp }}/t2code-client-wire-benchmark.md"; then
+            tee -a "$GITHUB_STEP_SUMMARY" < "${{ runner.temp }}/t2code-client-wire-benchmark.md"
           else
             echo "Client wire benchmark report was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -505,6 +509,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -617,7 +625,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T2_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
+          install-args: --filter=t3... --filter=@t2code/monorepo --filter=@t2code/scripts --filter=!@t2code/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # No Electron setup here: `@t2code/cli` (apps/server) has no Electron dependency
@@ -730,8 +738,8 @@ jobs:
       - name: Publish wire transfer benchmark report
         if: always() && steps.wire_benchmark.outputs.present == 'true'
         run: |
-          if test -f "${{ runner.temp }}/t3code-wire-benchmark.md"; then
-            tee -a "$GITHUB_STEP_SUMMARY" < "${{ runner.temp }}/t3code-wire-benchmark.md"
+          if test -f "${{ runner.temp }}/t2code-wire-benchmark.md"; then
+            tee -a "$GITHUB_STEP_SUMMARY" < "${{ runner.temp }}/t2code-wire-benchmark.md"
           else
             echo "Wire transfer benchmark report was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
