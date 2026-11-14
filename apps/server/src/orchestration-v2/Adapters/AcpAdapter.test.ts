@@ -965,7 +965,7 @@ describe("AcpAdapter", () => {
 
         const cmd = yield* runTurn("/compact");
         assert.isTrue(cmd.prompt.startsWith("/compact"));
-        assert.notInclude(cmd.prompt, "<t3_code_instructions>");
+        assert.notInclude(cmd.prompt, "<t2_code_instructions>");
         assert.equal(cmd.textBlockCount, 1);
 
         const wsCmd = yield* runTurn("  /repro-skill");
@@ -2518,7 +2518,7 @@ describe("AcpAdapter", () => {
             ),
           Array.from({ length: noticed }, () => ({
             message:
-              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the MCP gateway still work.",
+              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so T2 Code left them out of this session. Local command servers and signed-in servers routed through the MCP gateway still work.",
             level: "warning" as const,
           })),
         );
@@ -2726,8 +2726,8 @@ describe("AcpAdapter", () => {
                     type: "search",
                     query: "t3 code",
                     sources: [
-                      { type: "url", url: "https://t3.codes" },
-                      { type: "url", url: "https://t3.codes" },
+                      { type: "url", url: "https://t2.codes" },
+                      { type: "url", url: "https://t2.codes" },
                       { type: "url", url: "https://github.com/pingdotgg/t3code" },
                     ],
                   },
@@ -2736,12 +2736,12 @@ describe("AcpAdapter", () => {
                 },
               }),
               u.done("grok-web-fetch", {
-                title: "Fetch: https://t3.codes",
+                title: "Fetch: https://t2.codes",
                 kind: "fetch",
-                rawInput: { variant: "WebFetch", url: "https://t3.codes" },
+                rawInput: { variant: "WebFetch", url: "https://t2.codes" },
                 rawOutput: {
                   type: "WebFetch",
-                  Content: { url: "https://t3.codes", content: "T3 Code page" },
+                  Content: { url: "https://t2.codes", content: "T2 Code page" },
                 },
                 content: [{ type: "content", content: { type: "text", text: "T3 Code page" } }],
               }),
@@ -2903,9 +2903,9 @@ describe("AcpAdapter", () => {
         [
           "grok-web-search",
           "completed",
-          "Web search: t3 code",
-          ["t3 code"],
-          [{ url: "https://t3.codes" }, { url: "https://github.com/pingdotgg/t3code" }],
+          "Web search: t2 code",
+          ["t2 code"],
+          [{ url: "https://t2.codes" }, { url: "https://github.com/pingdotgg/t3code" }],
         ],
         [
           "antigravity-web-search",
@@ -3786,8 +3786,8 @@ describe("AcpAdapter", () => {
           ],
           env: [
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-            { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
-            { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
+            { name: "T2_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
+            { name: "T2_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
           ],
         },
       ]);
@@ -3806,14 +3806,14 @@ describe("AcpAdapter", () => {
       assert.equal(
         yield* runEnvTerminal(
           "mock-child-session-without-credential-scope",
-          "process.stdout.write(process.env.T3_ACP_MCP_AUTHORIZATION ?? '')",
+          "process.stdout.write(process.env.T2_ACP_MCP_AUTHORIZATION ?? '')",
         ),
         "",
       );
       assert.equal(
         yield* runEnvTerminal(
           `${SESSION_ID}-fork`,
-          "process.stdout.write(`${process.env.T3CODE_THREAD_ID ?? ''}\n${process.env.T3_ACP_MCP_AUTHORIZATION ?? ''}`)",
+          "process.stdout.write(`${process.env.T2CODE_THREAD_ID ?? ''}\n${process.env.T2_ACP_MCP_AUTHORIZATION ?? ''}`)",
         ),
         "thread-acp-native-fork-target\nBearer target-thread-token",
       );
@@ -4126,7 +4126,7 @@ describe("AcpAdapter", () => {
       });
       assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
       assert.equal(
-        acp.runtimeInputs[1]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
+        acp.runtimeInputs[1]?.processEnvironment?.T2_ACP_MCP_AUTHORIZATION,
         "Bearer rollback-target-token",
       );
       assert.equal(
@@ -4136,7 +4136,7 @@ describe("AcpAdapter", () => {
       const mcp = acp.runtimeInputs[1]?.mcpServers?.[0];
       assert.equal(
         (mcp !== undefined && "env" in mcp && Array.isArray(mcp.env) ? mcp.env : undefined)?.find(
-          (v) => v.name === "T3_ACP_MCP_AUTHORIZATION",
+          (v) => v.name === "T2_ACP_MCP_AUTHORIZATION",
         )?.value,
         "Bearer rollback-target-token",
       );

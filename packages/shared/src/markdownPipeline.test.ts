@@ -258,7 +258,7 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
   const tree = processor.runSync(
     processor.parse(
-      '[Open thread](t3-thread://v1/thread)\n\n<t3-thread://v2/environment/thread:a%3A1>\n\n<a href="javascript:alert(1)">Unsafe</a>',
+      '[Open thread](t2-thread://v1/thread)\n\n<t2-thread://v2/environment/thread:a%3A1>\n\n<a href="javascript:alert(1)">Unsafe</a>',
     ),
   );
   expect(tree.children[0]).toMatchObject({
@@ -266,7 +266,7 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     children: [
       {
         tagName: "a",
-        properties: { href: "t3-thread://v1/thread" },
+        properties: { href: "t2-thread://v1/thread" },
         children: [{ type: "text", value: "Open thread" }],
       },
     ],
@@ -276,12 +276,16 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     children: [
       {
         tagName: "a",
-        properties: { href: "t3-thread://v2/environment/thread:a%3A1" },
-        children: [{ type: "text", value: "t3-thread://v2/environment/thread:a%3A1" }],
+        properties: { href: "t2-thread://v2/environment/thread:a%3A1" },
+        children: [{ type: "text", value: "t2-thread://v2/environment/thread:a%3A1" }],
       },
     ],
   });
   expect(JSON.stringify(tree)).not.toContain("javascript:");
+  // Sanitizing must keep links recorded before the protocol was renamed.
+  expect(
+    JSON.stringify(processor.runSync(processor.parse("[Old](t3-thread://v1/environment/thread)"))),
+  ).toContain('"href":"t3-thread://v1/environment/thread"');
 });
 
 it("builds the tree rehype-raw builds for markdown without HTML", () => {
