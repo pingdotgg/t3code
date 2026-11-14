@@ -84,7 +84,7 @@ export function evaluatePullRequestWatch(
   // A watch with no answer (saved before the field, or since a push) waits only while the clock
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
-  // An unavailable approval read cannot establish success or that no checks exist.
+  // An unavailable workflow read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailedCheck);
@@ -93,10 +93,8 @@ export function evaluatePullRequestWatch(
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
-    // An unfinished baseline read keeps the seed below for the next one.
-    checksPending =
-      checks.some((check) => check.status === "pending") ||
-      (checksBaseline && unread && watch.checksPending === true);
+    // An unread workflow lookup keeps the last pending answer.
+    checksPending = checks.some((check) => check.status === "pending") || (unread && checksPending);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     if (newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
@@ -149,18 +147,27 @@ export function evaluatePullRequestWatch(
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
-    // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
+    // Actions work can start after the gate passes, including same-head retries. Keep its debt
+    // when a workflow placeholder disappears; unrelated advisory churn still stays quiet.
     const owed =
       passedNow && passed
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
+        ? [
+            ...new Set([
+              ...owedChecks,
+              ...checks
+                .filter(
+                  (check) =>
+                    check.required !== true &&
+                    check.status === "pending" &&
+                    workflowRunOf(check.url) !== null,
+                )
+                .map((check) => check.name),
+            ]),
+          ].filter((name) => !required.some((check) => check.name === name))
         : [];
-    const settled =
-      failed.length === 0 &&
-      awaitingApproval.length === 0 &&
-      checks.every((check) => check.status !== "pending");
+    const finished =
+      awaitingApproval.length === 0 && checks.every((check) => check.status !== "pending");
+    const settled = failed.length === 0 && finished;
     owedChecks = owed;
     if (passedNow && (!passed || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
@@ -174,8 +181,16 @@ export function evaluatePullRequestWatch(
               .filter((check) => check.required !== true && check.status === "pending")
               .map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
-      changes.push({ kind: "checks-passed", count: checks.length, required: false });
+    } else if (finished && owed.length > 0) {
+      changes.push(
+        failed.length === 0
+          ? { kind: "checks-passed", count: checks.length, required: false }
+          : {
+              kind: "checks-finished",
+              passed: checks.filter((check) => check.status === "success").length,
+              failing: failed,
+            },
+      );
       owedChecks = [];
     } else if (gate.some(isFailedCheck)) {
       // A failed gate never sends the passed wake. A failure seen while other checks still run, or

@@ -222,6 +222,7 @@ function withWorkflowApprovals(
 function withUnfinishedWorkflowRuns(
   checks: ReadonlyArray<PullRequestCheck>,
   runs: ReadonlyArray<GitHubWorkflowRunApproval>,
+  unavailable: boolean,
 ): ReadonlyArray<PullRequestCheck> {
   const runningRunIds = new Set<number>();
   for (const check of checks) {
@@ -239,6 +240,17 @@ function withUnfinishedWorkflowRuns(
         description: "This workflow run has not finished.",
         url: run.url,
       })),
+    ...(unavailable
+      ? [
+          {
+            name: "Workflow run status",
+            status: "pending" as const,
+            description: "GitHub could not determine whether workflow runs have finished.",
+            url: null,
+            placeholder: true,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -385,14 +397,22 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.zip(
             pullRequest.state !== "open" || pullRequest.headSha == null
-              ? Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>)
+              ? Effect.succeed({
+                  runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
+                  unavailable: pullRequest.state === "open",
+                })
               : cli.listUnfinishedWorkflowRuns({ ...input, headSha: pullRequest.headSha }).pipe(
-                  Effect.catchIf(
-                    (error) =>
-                      error._tag !== "GitHubApiRateLimitError" &&
-                      error._tag !== "SourceControlRateLimitPausedError",
-                    () => Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>),
-                  ),
+                  Effect.matchEffect({
+                    onFailure: (error) =>
+                      error._tag === "GitHubApiRateLimitError" ||
+                      error._tag === "SourceControlRateLimitPausedError"
+                        ? Effect.fail(error)
+                        : Effect.succeed({
+                            runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
+                            unavailable: true,
+                          }),
+                    onSuccess: (runs) => Effect.succeed({ runs, unavailable: false }),
+                  }),
                 ),
             { concurrent: true },
           ),
@@ -400,7 +420,11 @@ export const make = Effect.gen(function* () {
             ...pullRequest,
             author: withAvatar(pullRequest.author, new Map(), input.host),
             checks: withWorkflowApprovals(
-              withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+              withUnfinishedWorkflowRuns(
+                pullRequest.checks,
+                unfinishedRuns.runs,
+                unfinishedRuns.unavailable,
+              ),
               workflowApprovals.runs,
               workflowApprovals.unavailable,
             ),
