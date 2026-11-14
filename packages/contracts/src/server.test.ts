@@ -1,57 +1,12 @@
-import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
-import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
-import type { ProviderOptionDescriptor } from "./model.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-import {
-  applyServerProviderCheckStamps,
-  applyServerProviderDeltas,
-  applyUsageLimitSourceCheckStamps,
-  compactProviderModelCapabilities,
-  expandCompactServerConfig,
-  expandProviderModelCapabilities,
-  expandSnapshotUnchangedConfig,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-  ServerConfigProviderStatusDeltasPayload,
-  ServerConfigStreamEvent,
-  ServerProvider,
-  serverConfigSnapshotDigest,
-  serverConfigSnapshotUnchangedEvent,
-  serverProviderCheckStamps,
-  serverProviderDeltas,
-  ServerProviders,
-  usageLimitSourceCheckStamps,
-} from "./server.ts";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  ServerSettings,
-  ServerSettingsUpdateResult,
-  applyServerSettingsWirePatch,
-  decodeSparseServerSettings,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
-} from "./settings.ts";
-import { type UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
-import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
+import { applyServerProviderDeltas, expandSnapshotUnchangedConfig, resolveEnvironmentMachineKind, type ServerConfig, ServerConfigProviderStatusDeltasPayload, ServerProvider, serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, serverProviderDeltas, ServerProviders, OtlpEndpointCheckInput, ServerObservability } from "./server.ts";
+import { ServerSettings } from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
-const decodeUsageLimitSourceSnapshots = Schema.decodeSync(UsageLimitSourceSnapshots);
-const serverConfigStreamEventJson = Schema.toCodecJson(ServerConfigStreamEvent);
-const decodeServerConfigStreamEvent = Schema.decodeUnknownSync(serverConfigStreamEventJson);
-const serverSettingsJson = Schema.toCodecJson(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeSync(serverSettingsJson);
-const serverSettingsUpdateResultJson = Schema.toCodecJson(ServerSettingsUpdateResult);
-const encodeServerSettingsUpdateResult = Schema.encodeSync(serverSettingsUpdateResultJson);
-const decodeServerSettingsUpdateResult = Schema.decodeUnknownSync(serverSettingsUpdateResultJson);
-const textEncoder = new TextEncoder();
-const utf8Bytes = (value: string) => textEncoder.encode(value).byteLength;
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -64,6 +19,21 @@ const baseProviderSnapshot = {
   checkedAt: "2026-04-10T00:00:00.000Z",
   models: [],
 };
+
+describe("ServerProvider", () => {
+  it("preserves installed-version presence through the provider wire codec", () => {
+    const encode = Schema.encodeSync(ServerProvider);
+    for (const installation of [{}, { installedVersion: null }, { installedVersion: "1.2.3" }]) {
+      const decoded = decodeServerProvider({ ...baseProviderSnapshot, ...installation });
+      const wire = JSON.parse(JSON.stringify(encode(decoded)));
+      expect(wire).toMatchObject({ version: "1.0.0", ...installation });
+      expect(Object.hasOwn(wire, "installedVersion")).toBe(
+        Object.hasOwn(installation, "installedVersion"),
+      );
+      expect(decodeServerProvider(wire)).toEqual(decoded);
+    }
+  });
+});
 
 describe("provider status deltas", () => {
   it("send a provider's lists only when they change and rebuild the full list", () => {
@@ -96,7 +66,6 @@ describe("provider status deltas", () => {
     // Without the provider the delta builds on, its lists are unknown.
     expect(applyServerProviderDeltas([], received)).toEqual([claude]);
   });
-
   it("extracts, round-trips, and reapplies provider and usage-limit check stamps", () => {
     const codex = decodeServerProvider({
       ...baseProviderSnapshot,
@@ -205,7 +174,6 @@ describe("provider status deltas", () => {
     expect(rebuiltSources[0]?.accounts[0]?.models).toBe(sources[0]?.accounts[0]?.models);
     expect(rebuiltSources[0]?.accounts[1]).toBe(sources[0]?.accounts[1]);
   });
-
   it("matches usage-limit account check stamps by unique id even when wire decode drops an empty-id account", () => {
     const codec = Schema.toCodecJson(ServerConfigStreamEvent);
     const serverInitialSources: ReadonlyArray<UsageLimitSourceSnapshot> = [
@@ -332,6 +300,8 @@ describe("provider status deltas", () => {
     expect(afterAmbiguous[0]?.accounts[1]).toBe(duplicateHeld[0]?.accounts[1]);
     expect(afterAmbiguous[0]?.accounts[2]?.usageLimits.checkedAt).toBe("2026-04-10T00:05:00.000Z");
   });
+
+
 });
 
 describe("server config forward compatibility", () => {
@@ -378,6 +348,42 @@ describe("server config forward compatibility", () => {
     });
     expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decoded))).toEqual(decoded);
   });
+
+
+  it("drops usage windows this build cannot decode instead of failing the provider", () => {
+    const parsed = decodeServerProvider({
+      ...baseProviderSnapshot,
+      usageLimits: {
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        windows: [
+          { id: "primary", kind: "session", label: "Session", usedPercent: 12 },
+          { id: "future", kind: "some-future-kind", label: "Future", usedPercent: 1 },
+          { id: "bad", kind: "weekly", label: "Weekly", usedPercent: 120 },
+        ],
+      },
+    });
+
+    expect(parsed.usageLimits?.windows).toEqual([
+      { id: "primary", kind: "session", label: "Session", usedPercent: 12 },
+    ]);
+  });
+});
+
+describe("ServerObservability", () => {
+  const decodeServerObservability = Schema.decodeUnknownSync(ServerObservability);
+
+  it("rejects an unknown endpoint source", () => {
+    expect(() =>
+      decodeServerObservability({
+        logsDirectoryPath: "/tmp/t2/logs",
+        localTracingEnabled: true,
+        otlpTracesUrl: "https://collector.example.com/v1/traces",
+        otlpTracesSource: "cli",
+        otlpTracesEnabled: true,
+        otlpMetricsEnabled: false,
+      }),
+    ).toThrow();
+  });
 });
 
 describe("resolveEnvironmentMachineKind", () => {
@@ -392,6 +398,15 @@ describe("resolveEnvironmentMachineKind", () => {
       capabilities: {},
     });
 
+  it("prefers the user's pick over what the server detected", () => {
+    expect(
+      resolveEnvironmentMachineKind({
+        environment: descriptor({ machine: "mac-mini" }),
+        settings: decodeSettings({ environmentIcon: "laptop" }),
+      }),
+    ).toBe("laptop");
+  });
+
   it("drops a machine kind this build does not know instead of failing the descriptor", () => {
     const parsed = descriptor({ machine: "toaster" });
 
@@ -401,7 +416,6 @@ describe("resolveEnvironmentMachineKind", () => {
     ).toBe("server");
   });
 });
-
 describe("model capability profiles", () => {
   const effort = {
     id: "effort",
@@ -558,7 +572,7 @@ describe("model capability profiles", () => {
             policy: "loopback-browser",
             bootstrapMethods: [],
             sessionMethods: ["browser-session-cookie"],
-            sessionCookieName: "t3_session",
+            sessionCookieName: "t2_session",
           },
           cwd: "/tmp",
           keybindingsConfigPath: "/tmp/keybindings.json",
@@ -626,7 +640,6 @@ describe("model capability profiles", () => {
     }
   });
 });
-
 describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
   it("computes a key-order-independent hex digest that changes when defaults change", () => {
     expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
@@ -666,7 +679,6 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
     ).not.toBe(SERVER_SETTINGS_DEFAULTS_DIGEST);
   });
 });
-
 describe("sparse ServerSettings wire encoding", () => {
   it("strips default fields and restores defaults and derived legacy maps identically", () => {
     const serverNormalizedDefault = {
@@ -858,7 +870,7 @@ describe("sparse ServerSettings wire encoding", () => {
         policy: "loopback-browser",
         bootstrapMethods: [],
         sessionMethods: ["browser-session-cookie"],
-        sessionCookieName: "t3_session",
+        sessionCookieName: "t2_session",
       },
       cwd: "/tmp",
       keybindingsConfigPath: "/tmp/keybindings.json",
@@ -892,7 +904,7 @@ describe("sparse ServerSettings wire encoding", () => {
       policy: "loopback-browser" as const,
       bootstrapMethods: [] as const,
       sessionMethods: ["browser-session-cookie" as const],
-      sessionCookieName: "t3_session",
+      sessionCookieName: "t2_session",
     },
     cwd: "/tmp",
     keybindingsConfigPath: "/tmp/keybindings.json",
@@ -1032,5 +1044,21 @@ describe("sparse ServerSettings wire encoding", () => {
       usageLimits: { checkedAt: "2026-06-01T12:10:00.000Z" },
       versionAdvisory: { checkedAt: null },
     });
+  });
+});
+
+
+
+
+describe("OtlpEndpointCheckInput", () => {
+  const decode = Schema.decodeUnknownSync(OtlpEndpointCheckInput);
+
+  it("accepts HTTP receivers only", () => {
+    expect(decode({ signal: "traces", url: "https://collector.example.com/v1/traces" }).url).toBe(
+      "https://collector.example.com/v1/traces",
+    );
+    for (const url of ["data:text/plain,ok", "file:///etc/hosts", "collector:4318/v1/traces"]) {
+      expect(() => decode({ signal: "traces", url })).toThrow();
+    }
   });
 });

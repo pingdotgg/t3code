@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { ExternalLauncherBrowserSpawnError } from "@t2code/contracts/editor";
 import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -21,7 +22,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ServerLogger from "./serverLogger.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import { announceStartupPairingUrl, logBrowserAutoOpenUnavailable, maybeOpenBrowser, openStartupBrowser } from "./serverRuntimeStartup.ts";
+import { announceStartupPairingUrl, logBrowserAutoOpenUnavailable, maybeOpenBrowser } from "./serverRuntimeStartup.ts";
 
 const layerCollector = (bodies: Array<string>) =>
   Layer.succeed(
@@ -114,6 +115,34 @@ const printedLines = Effect.map(TestConsole.logLines, (lines) =>
 );
 
 describe("ServerLoggerLive", () => {
+  it.effect("exports the operator's service instance id instead of a generated one", () =>
+    Effect.gen(function* () {
+      const { requests } = yield* logInSpanThrough({
+        otlpLogsUrl: "https://collector.example.com/v1/logs",
+        otelEnvironment: {
+          ...OtelEnvironment.none,
+          resourceAttributes: { "service.instance.id": "pod-7" },
+        },
+      });
+
+      const body = requests.map((request) => request.body).join("\n");
+      assert.include(body, '"key":"service.instance.id","value":{"stringValue":"pod-7"}');
+    }),
+  );
+
+  it.effect("exports a resource that names whether the desktop app launched the server", () =>
+    Effect.gen(function* () {
+      const { requests } = yield* logInSpanThrough({
+        otlpLogsUrl: "https://collector.example.com/v1/logs",
+        mode: "desktop",
+      });
+
+      const body = requests.map((request) => request.body).join("\n");
+      assert.include(body, '"key":"t2code.server.managed_by","value":{"stringValue":"desktop"}');
+      assert.notInclude(body, "service.mode");
+    }),
+  );
+
   it.effect("exports logged request failures without their connection tickets", () =>
     Effect.gen(function* () {
       const { bodies } = yield* logInSpanThrough(
@@ -129,6 +158,50 @@ describe("ServerLoggerLive", () => {
       assert.include(body, "wsTicket=<redacted>&dpop=<redacted>");
       assert.notInclude(body, "ticket-secret");
       assert.notInclude(body, "proof-secret");
+    }),
+  );
+
+  it.effect("prints a cause passed as a log field instead of collapsing it", () =>
+    Effect.gen(function* () {
+      const output = yield* printThroughConsole({
+        threadId: "thread-1",
+        cause: Cause.fail(new Error("gh: HTTP 502 from api.github.com")),
+      });
+
+      assert.include(output, "threadId: 'thread-1'");
+      assert.include(output, "gh: HTTP 502 from api.github.com");
+      assert.notInclude(output, "[Object]");
+    }),
+  );
+
+  // regression: #16642 logs printed causes as [Object]
+  it.effect("leaves getters uncalled while printing a cause field", () =>
+    Effect.gen(function* () {
+      const output = yield* printThroughConsole({
+        cause: Cause.fail(new Error("upstream refused")),
+        get detail(): string {
+          throw new Error("getter must not run");
+        },
+      });
+
+      assert.include(output, "upstream refused");
+      assert.notInclude(output, "getter must not run");
+    }),
+  );
+
+  it.effect("leaves a message with its own redaction hook to that hook", () =>
+    Effect.gen(function* () {
+      const output = yield* printThroughConsole({
+        token: "secret-token-value",
+        cause: Cause.fail(new Error("upstream refused")),
+        [Redactable.symbolRedactable](this: { readonly cause: unknown }) {
+          return { token: "<redacted>", cause: Cause.isCause(this.cause) ? "cause" : "missing" };
+        },
+      });
+
+      assert.include(output, "token: '<redacted>'");
+      assert.include(output, "cause: 'cause'");
+      assert.notInclude(output, "secret-token-value");
     }),
   );
 
@@ -153,7 +226,6 @@ describe("ServerLoggerLive", () => {
         assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${pairingUrl}`));
       }).pipe(Effect.provide(TestConsole.layer)),
     );
-
     it.effect("prints the pairing URL and opens the browser on the server's own URL", () =>
       Effect.gen(function* () {
         const launched: Array<string> = [];
@@ -198,6 +270,19 @@ describe("ServerLoggerLive", () => {
         assert.isTrue(issuedPairingUrl.startsWith("http://localhost:3773/pair#token="));
         const printed = yield* printedLines;
         assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${issuedPairingUrl}`));
+      }).pipe(Effect.provide(TestConsole.layer)),
+    );
+
+
+    it.effect("keeps the token off the span events the trace file records", () =>
+      Effect.gen(function* () {
+        const { spans } = yield* logInSpanThrough({}, announce);
+
+        const events = JSON.stringify(
+          spans.flatMap((span) => span.events.map(([name, , attributes]) => [name, attributes])),
+        );
+        assert.include(events, "Authentication required");
+        assert.notInclude(events, pairingToken);
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 

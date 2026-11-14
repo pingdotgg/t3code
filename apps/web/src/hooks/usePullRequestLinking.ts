@@ -4,7 +4,8 @@ import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest"
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { planThreadPullRequestMutation, threadPullRequestLinkMode } from "@t2code/client-runtime/thread-pull-request-compatibility";
 import { threadPullRequestKeysEqual, visibleThreadPullRequests } from "@t2code/client-runtime/thread-pull-requests";
-import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { findProjectForChangeRequest } from "@t2code/client-runtime/change-request-links";
+import { sourceControlClients, type ChangeRequestLink } from "@t2code/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages, msg } from "gt-react";
