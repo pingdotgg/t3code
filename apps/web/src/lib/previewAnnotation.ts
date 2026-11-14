@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 
 import { dataUrlToFile } from "./imageCompression";
 

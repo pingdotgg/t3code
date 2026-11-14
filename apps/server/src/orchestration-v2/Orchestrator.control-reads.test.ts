@@ -1,31 +1,10 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  EventId,
-  NodeId,
-  PlanId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, CommandId, EnvironmentId, MessageId, EventId, NodeId, PlanId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent, OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, MessageId, EventId, NodeId, type OrchestrationV2DomainEvent, type OrchestrationV2Run, PlanId, ProjectId, ProviderDriverKind, ProviderInstanceId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -53,7 +32,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 declare module "node:sqlite" {

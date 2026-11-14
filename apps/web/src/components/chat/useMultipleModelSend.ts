@@ -1,21 +1,16 @@
 import { useMessages, msg, plural, part } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { useNavigate } from "@tanstack/react-router";
 import { newMessageId } from "~/lib/utils";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
-import {
-  type ComposerThreadTarget,
-  composerDraftHasUserContent,
-  type DraftId,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
+import { type ComposerThreadTarget, composerDraftHasUserContent, type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
@@ -26,21 +21,8 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  boundAttachmentIds,
-  type ComposerSendSnapshot,
-  deriveComposerSendTitle,
-  type makeThreadErrorSetter,
-  withMessageContext,
-} from "../ChatView.logic";
-import {
-  draftFanoutSelectionsAtom,
-  draftSendState,
-  type MultipleModelTarget,
-  type prepareTurnAttachments,
-  restoreComposerDraft,
-  startFanoutThread,
-} from "./chatViewSend";
+import { boundAttachmentIds, type ComposerSendSnapshot, deriveComposerSendTitle, type makeThreadErrorSetter, withMessageContext } from "../ChatView.logic";
+import { draftFanoutSelectionsAtom, draftSendState, type MultipleModelTarget, type prepareTurnAttachments, restoreComposerDraft, startFanoutThread } from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {

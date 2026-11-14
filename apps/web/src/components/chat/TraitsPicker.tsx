@@ -1,35 +1,14 @@
-import {
-  buildTraitsTriggerDisplay,
-  getDescriptorStringValue,
-  getTraitSelectChange,
-  replaceDescriptorCurrentValue,
-  selectableProviderOptionChoices,
-  isReasoningSelect,
-} from "@t3tools/client-runtime/model-traits";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import {
-  buildProviderOptionSelectionsFromDescriptors,
-  getProviderOptionCurrentLabel,
-  getProviderOptionDescriptors,
-  isClaudeUltrathinkPrompt,
-  resolveSelectableModel,
-} from "@t3tools/shared/model";
+import { buildTraitsTriggerDisplay, getDescriptorStringValue, getTraitSelectChange, replaceDescriptorCurrentValue, selectableProviderOptionChoices, isReasoningSelect } from "@t2code/client-runtime/model-traits";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProviderModel } from "@t2code/contracts/server";
+import { buildProviderOptionSelectionsFromDescriptors, getProviderOptionCurrentLabel, getProviderOptionDescriptors, isClaudeUltrathinkPrompt, resolveSelectableModel } from "@t2code/shared/model";
 import { type M, mSource, msg, T, useMessages, type Msg } from "gt-react";
 import { memo } from "react";
 import { GaugeIcon } from "lucide-react";
-import {
-  Menu,
-  MenuGroup,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator as MenuDivider,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuGroup, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator as MenuDivider, MenuTrigger } from "../ui/menu";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
 import type { MessageResolver } from "~/i18n/messages";

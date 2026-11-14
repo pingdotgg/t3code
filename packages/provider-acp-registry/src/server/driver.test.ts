@@ -1,14 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConfig";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { AcpRegistryOperationError } from "@t2code/contracts/acpRegistry";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { ACP_EMPTY_OPTION_VALUE } from "@t2code/provider-acp/server/sessionConfig";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
+import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -23,14 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import {
-  AcpRegistryDriver,
-  applyAcpRegistryLiveConfiguration,
-  buildCheckedAcpRegistrySnapshot,
-  acpRegistryProbeTtlMs,
-  isAcpRegistryCacheValid,
-  updateAcpRegistryEnrichmentCache,
-} from "./driver.ts";
+import { AcpRegistryDriver, applyAcpRegistryLiveConfiguration, buildCheckedAcpRegistrySnapshot, acpRegistryProbeTtlMs, isAcpRegistryCacheValid, updateAcpRegistryEnrichmentCache } from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);

@@ -1,6 +1,6 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
+import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -100,10 +100,7 @@ vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
 vi.mock(import("../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
-import {
-  AddProjectToMachineDialogHost,
-  openAddProjectToMachine,
-} from "./AddProjectToMachineDialog";
+import { AddProjectToMachineDialogHost, openAddProjectToMachine } from "./AddProjectToMachineDialog";
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));

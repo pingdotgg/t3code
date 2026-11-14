@@ -4,17 +4,10 @@
  * with the same session; closing it returns the device to the pool. A lease
  * left by a crashed server ends one TTL after its last renewal.
  */
-import {
-  DeviceBootError,
-  DeviceHostUnavailableError,
-  DeviceOperationError,
-  type DeviceHostSummary,
-  type DevicePlatform,
-  type DevicePlatformAvailability,
-  type SimlockDeviceHostConfig,
-} from "@t3tools/contracts/device";
+import { DeviceBootError, DeviceHostUnavailableError, DeviceOperationError, type DeviceHostSummary, type DevicePlatform, type DevicePlatformAvailability, type SimlockDeviceHostConfig } from "@t3tools/contracts/device";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { DeviceBootError, type DeviceHostSummary, DeviceHostUnavailableError, DeviceOperationError, type DevicePlatform, type DevicePlatformAvailability, type ServerSettingsError, type SettingsSecretValue, type SimlockDeviceHostConfig } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -30,9 +23,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { truncate } from "@t3tools/shared/String";
-import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { truncate } from "@t2code/shared/String";
+import type { NodeRuntimeUnavailableError } from "@t2code/shared/nodeRuntime";
 
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerConfig from "../config.ts";

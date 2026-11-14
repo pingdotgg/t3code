@@ -1,19 +1,11 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import {
-  isAtomCommandInterrupted,
-  settlePromise,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  providerRuntimeState,
-  vendorInstallerNote,
-} from "@t3tools/client-runtime/provider-install";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { ANTIGRAVITY_AUTH_METHODS, type AntigravityAuthMethod } from "@t3tools/contracts/settings";
+import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { providerRuntimeState, vendorInstallerNote } from "@t2code/client-runtime/provider-install";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { ANTIGRAVITY_AUTH_METHODS, type AntigravityAuthMethod } from "@t2code/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";

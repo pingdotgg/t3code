@@ -1,34 +1,16 @@
 import * as Dialog from "../components/ui/Dialog";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
 
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
-import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
-import { imageMimeType, isHeicImage } from "@t3tools/shared/image";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { ServerConfig } from "@t2code/contracts/server";
+import { clampFileAttachmentUploadBytes } from "@t2code/client-runtime/state/attachments";
+import { nextPastedTextFileName } from "@t2code/client-runtime/text-paste";
+import { imageMimeType, isHeicImage } from "@t2code/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
-import {
-  convertPastedFilesToAttachments,
-  convertPastedImagesToAttachments,
-  createComposerFileAttachment,
-  createPastedTextComposerAttachment,
-  isPastedFileUri,
-  pickComposerFiles,
-  pickComposerMedia,
-  type ComposerMediaSource,
-  removePersistedComposerAttachmentFile,
-  type DraftComposerAttachment,
-} from "../lib/composerImages";
-import {
-  appendComposerDraftAttachments,
-  captureComposerDraftInsertion,
-  countComposerDraftAttachmentsAfterSelection,
-  getComposerDraftAfterSelection,
-  getComposerDraftSnapshot,
-  type ComposerDraftInsertion,
-} from "./use-composer-drafts";
+import { convertPastedFilesToAttachments, convertPastedImagesToAttachments, createComposerFileAttachment, createPastedTextComposerAttachment, isPastedFileUri, pickComposerFiles, pickComposerMedia, type ComposerMediaSource, removePersistedComposerAttachmentFile, type DraftComposerAttachment } from "../lib/composerImages";
+import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, getComposerDraftSnapshot, type ComposerDraftInsertion } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";

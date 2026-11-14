@@ -1,13 +1,5 @@
-import type { HostPowerSnapshot } from "@t3tools/contracts/background";
-import {
-  DesktopHostTelemetryMessage,
-  type DesktopHostTelemetrySnapshot,
-  type DesktopTelemetryControlMessage,
-  type DesktopTelemetryCancelDesktopUpdate,
-  type DesktopTelemetryCommitDesktopUpdate,
-  type DesktopTelemetryRequestDesktopUpdate,
-  type DesktopUpdateStatusReport,
-} from "@t3tools/contracts/resourceTelemetry";
+import type { HostPowerSnapshot } from "@t2code/contracts/background";
+import { DesktopHostTelemetryMessage, type DesktopHostTelemetrySnapshot, type DesktopTelemetryControlMessage, type DesktopTelemetryCancelDesktopUpdate, type DesktopTelemetryCommitDesktopUpdate, type DesktopTelemetryRequestDesktopUpdate, type DesktopUpdateStatusReport } from "@t2code/contracts/resourceTelemetry";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -79,7 +71,7 @@ export class DesktopTelemetryPublisher extends Context.Service<
     readonly updateCommits: Stream.Stream<DesktopTelemetryCommitDesktopUpdate>;
     readonly updateCancellations: Stream.Stream<DesktopTelemetryCancelDesktopUpdate>;
   }
->()("@t3tools/desktop/telemetry/DesktopTelemetryPublisher") {}
+>()("@t2code/desktop/telemetry/DesktopTelemetryPublisher") {}
 
 function booleanState(value: boolean): HostPowerSnapshot["onBattery"] {
   return value ? "true" : "false";

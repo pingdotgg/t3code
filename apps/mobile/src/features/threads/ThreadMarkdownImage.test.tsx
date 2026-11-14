@@ -99,17 +99,13 @@ vi.mock("../../components/ui/NativePresentation", () => ({
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import { useImageAssetUrlState } from "../../state/assets";
-import {
-  MarkdownImageAvailableWidthContext,
-  ThreadMarkdownImage,
-  ThreadMarkdownImageView,
-} from "./ThreadMarkdownImage";
+import { MarkdownImageAvailableWidthContext, ThreadMarkdownImage, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

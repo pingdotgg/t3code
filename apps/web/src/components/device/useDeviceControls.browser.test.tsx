@@ -1,7 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DeviceDetail, DeviceSummary } from "@t3tools/contracts/device";
-import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
-import type { AtomCommandConcurrency } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { DeviceDetail, DeviceSummary } from "@t2code/contracts/device";
+import type { DeviceHubAccess } from "@t2code/client-runtime/device/hub-access";
+import type { AtomCommandConcurrency } from "@t2code/client-runtime/state/runtime";
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import type * as Effect from "effect/Effect";
@@ -21,7 +21,7 @@ const { read, action, subscribe } = vi.hoisted(() => ({
     vi.fn<(_target: unknown, onChange: (app: { id: string } | null) => void) => () => void>(),
 }));
 // Stubs only the transport; the device atoms' real scheduler and lanes decide ordering.
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+vi.mock(import("@t2code/client-runtime/state/runtime"), async (original) => {
   const runtime = await original();
   const Effects = await import("effect/Effect");
   const createEnvironmentRpcCommand = (

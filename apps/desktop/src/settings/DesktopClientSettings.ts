@@ -1,7 +1,7 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts/settings";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { decodeClientSettingsJson } from "@t3tools/shared/clientSettingsFile";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { ClientSettingsSchema, type ClientSettings } from "@t2code/contracts/settings";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
+import { decodeClientSettingsJson } from "@t2code/shared/clientSettingsFile";
+import { fromLenientJson } from "@t2code/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -50,7 +50,7 @@ export class DesktopClientSettings extends Context.Service<
       settings: ClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
   }
->()("@t3tools/desktop/settings/DesktopClientSettings") {}
+>()("@t2code/desktop/settings/DesktopClientSettings") {}
 
 const readClientSettings = (
   fileSystem: FileSystem.FileSystem,

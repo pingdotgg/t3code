@@ -1,5 +1,5 @@
 import type { PreviewPassword, PreviewUnlock } from "./previewUnlock";
-import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
+import type { OfficePreviewKind } from "@t2code/shared/filePreview";
 import type { PreviewFailure } from "./previewFailure";
 
 export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;

@@ -1,7 +1,7 @@
-import { MessageId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { Quiescence } from "@t3tools/shared/Quiescence";
+import { MessageId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Notification } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { Quiescence } from "@t2code/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,7 +50,7 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly track?: (threadId: ThreadId) => () => void;
   /** Ends when the next run on its way for the thread settles. Undefined when there is none. */
   readonly settled?: (threadId: ThreadId) => Effect.Effect<void> | undefined;
-}>("@t3tools/provider-core/server/ProviderContinuationRequests", {
+}>("@t2code/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
 

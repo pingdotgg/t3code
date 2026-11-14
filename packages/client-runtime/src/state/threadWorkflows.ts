@@ -1,11 +1,8 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import {
-  isCompactionCommandMessage,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts/orchestrationV2";
-import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { isCompactionCommandMessage, type OrchestrationV2ProviderCapabilities } from "@t2code/contracts/orchestrationV2";
+import { copySorted } from "@t2code/shared/Array";
+import { isSlashCommand } from "@t2code/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

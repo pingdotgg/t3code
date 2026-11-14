@@ -1,20 +1,10 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { CommandId, EventId, MessageId, NodeId, ProjectId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -44,21 +34,15 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import {
-  descriptorOf,
-  layerLinkingEnvironment,
-  linkTo,
-  servePeer,
-  type ServedPeer,
-} from "./PeerLinks.testkit.ts";
+import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer, type ServedPeer } from "./PeerLinks.testkit.ts";
 
 // The laptop's agent asks the user to link the box. The laptop is its real
 // orchestrator and toolkit; the box is its real descriptor and MCP OAuth on a

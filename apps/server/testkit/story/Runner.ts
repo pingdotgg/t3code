@@ -1,11 +1,8 @@
-import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2StoredEvent,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as Quiescence from "@t3tools/shared/Quiescence";
+import { CommandId, MessageId, ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2DomainEvent, OrchestrationV2StoredEvent } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as Quiescence from "@t2code/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

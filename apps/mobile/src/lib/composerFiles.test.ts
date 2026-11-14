@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -97,15 +97,7 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
-import {
-  convertPastedFilesToAttachments,
-  isComposerImageAttachment,
-  isPastedFileUri,
-  pickComposerFiles,
-  pickComposerImages,
-  pickComposerMedia,
-  removePersistedComposerAttachmentFile,
-} from "./composerImages";
+import { convertPastedFilesToAttachments, isComposerImageAttachment, isPastedFileUri, pickComposerFiles, pickComposerImages, pickComposerMedia, removePersistedComposerAttachmentFile } from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";

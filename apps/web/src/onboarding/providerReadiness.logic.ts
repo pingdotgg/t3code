@@ -1,7 +1,7 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { ClaudeSettings, CodexSettings, type ServerSettings } from "@t3tools/contracts/settings";
+import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
+import type { ExecutionEnvironmentPlatformOs } from "@t2code/contracts/environment";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { ClaudeSettings, CodexSettings, type ServerSettings } from "@t2code/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

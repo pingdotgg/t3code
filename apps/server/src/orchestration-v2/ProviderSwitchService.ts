@@ -1,7 +1,7 @@
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import { modelSelectionsEqual } from "@t2code/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,10 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import {
-  decideProviderSessionTransition,
-  type ProviderSessionTransition,
-} from "./ProviderSessionTransitionPolicy.ts";
+import { decideProviderSessionTransition, type ProviderSessionTransition } from "./ProviderSessionTransitionPolicy.ts";
 
 export interface ProviderSwitchPlanV2 {
   readonly instanceChanged: boolean;

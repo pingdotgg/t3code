@@ -2,22 +2,13 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type {
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
-} from "@t3tools/contracts/filesystem";
-import type {
-  ProjectReadFileInput,
-  ProjectReadFileResult,
-  ProjectWriteFileInput,
-  ProjectWriteFileResult,
-} from "@t3tools/contracts/project";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { isNetworkPath } from "@t3tools/shared/path";
+import type { FilesystemEntryMetadata, FilesystemGetMetadataInput, FilesystemGetMetadataResult } from "@t2code/contracts/filesystem";
+import type { ProjectReadFileInput, ProjectReadFileResult, ProjectWriteFileInput, ProjectWriteFileResult } from "@t2code/contracts/project";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import { fileContentRevision } from "@t2code/shared/fileContentRevision";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import { isNetworkPath } from "@t2code/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

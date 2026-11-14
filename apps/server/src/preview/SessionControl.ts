@@ -1,4 +1,4 @@
-import { PreviewAutomationControlReason } from "@t3tools/contracts/previewAutomation";
+import { PreviewAutomationControlReason } from "@t2code/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@t2code/shared/schemaJson";
 
 import { releasePackageFiles } from "./lib/tagged-source-version.ts";
 

@@ -1,23 +1,18 @@
-import {
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+import { normalizeProviderAccentColor, resolveProviderInstanceDisplayName, resolveProviderInstanceInitials, shouldShowInstanceBadge } from "@t2code/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
-import type { ModelCapabilities } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
-import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t2code/contracts/managedPolicy";
+import type { ModelCapabilities } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { isProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ServerConfig as T3ServerConfig } from "@t2code/contracts/server";
+import { resolveReportedProviderEnabled } from "@t2code/contracts/settings";
+import { normalizeSelectionOptions } from "@t2code/shared/model";
+import { resolveModelShortName } from "@t2code/client-runtime/provider-clients";
+import { resolveProvidersForCwd } from "@t2code/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@t2code/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(m: M, organization: string | undefined, label: string): string {

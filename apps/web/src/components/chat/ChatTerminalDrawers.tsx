@@ -1,9 +1,5 @@
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -13,14 +9,8 @@ import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimatio
 import { useThreadRefs } from "../../state/entities";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
-import {
-  MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
-  reconcileMountedTerminalThreadIds,
-} from "../ChatView.logic";
-import {
-  PersistentThreadTerminalDrawer,
-  type PersistentTerminalLaunchContext,
-} from "../PersistentThreadTerminals";
+import { MAX_HIDDEN_MOUNTED_TERMINAL_THREADS, reconcileMountedTerminalThreadIds } from "../ChatView.logic";
+import { PersistentThreadTerminalDrawer, type PersistentTerminalLaunchContext } from "../PersistentThreadTerminals";
 
 interface ChatTerminalDrawersProps {
   readonly activeThreadKey: string | null;

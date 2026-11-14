@@ -1,18 +1,10 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import {
-  canOpenLinksInApp,
-  resolveBrowserLinkTargetPreference,
-  resolveLinkTarget,
-  type ResolveLinkTargetInput,
-} from "./browserLinkTarget";
+import { canOpenLinksInApp, resolveBrowserLinkTargetPreference, resolveLinkTarget, type ResolveLinkTargetInput } from "./browserLinkTarget";
 import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPreview";
 import { useOpenInSystemBrowser } from "./useOpenInSystemBrowser";
 

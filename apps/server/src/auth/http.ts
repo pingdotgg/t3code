@@ -1,35 +1,9 @@
-import {
-  authScopeRequiredResponse,
-  AuthAccessTokenType,
-  AuthAccessWriteScope,
-  AuthStandardClientScopes,
-  AuthGrantScope,
-  mcpClientScopes,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import type { DpopFailureReason } from "@t3tools/contracts/baseSchemas";
-import {
-  EnvironmentHttpForbiddenError,
-  EnvironmentScopeRequiredError,
-} from "@t3tools/contracts/environmentConnectHttp";
-import {
-  EnvironmentAuthInvalidError,
-  EnvironmentConnectApprovalPendingError,
-  EnvironmentHttpApi,
-  EnvironmentInternalError,
-  EnvironmentOperationForbiddenError,
-  EnvironmentRequestInvalidError,
-  EnvironmentResourceNotFoundError,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentAuthenticatedPrincipal,
-  type EnvironmentAuthCredentialFailureReason,
-  type EnvironmentAuthInvalidReason,
-  type EnvironmentInternalErrorReason,
-  type EnvironmentRequestInvalidReason,
-  type EnvironmentResourceNotFoundReason,
-} from "@t3tools/contracts/environmentHttp";
-import { parseOAuthScope } from "@t3tools/shared/oauthScope";
-import { causeErrorTag } from "@t3tools/shared/observability";
+import { authScopeRequiredResponse, AuthAccessTokenType, AuthAccessWriteScope, AuthStandardClientScopes, AuthGrantScope, mcpClientScopes, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import type { DpopFailureReason } from "@t2code/contracts/baseSchemas";
+import { EnvironmentHttpForbiddenError, EnvironmentScopeRequiredError } from "@t2code/contracts/environmentConnectHttp";
+import { EnvironmentAuthInvalidError, EnvironmentConnectApprovalPendingError, EnvironmentHttpApi, EnvironmentInternalError, EnvironmentOperationForbiddenError, EnvironmentRequestInvalidError, EnvironmentResourceNotFoundError, EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, type EnvironmentAuthCredentialFailureReason, type EnvironmentAuthInvalidReason, type EnvironmentInternalErrorReason, type EnvironmentRequestInvalidReason, type EnvironmentResourceNotFoundReason } from "@t2code/contracts/environmentHttp";
+import { parseOAuthScope } from "@t2code/shared/oauthScope";
+import { causeErrorTag } from "@t2code/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

@@ -1,5 +1,5 @@
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -7,19 +7,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import {
-  AuthClientMetadataDeviceType,
-  AuthEnvironmentScopes,
-  ServerAuthSessionMethod,
-} from "@t3tools/contracts/auth";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { AuthClientMetadataDeviceType, AuthEnvironmentScopes, ServerAuthSessionMethod } from "@t2code/contracts/auth";
+import { AuthSessionId } from "@t2code/contracts/baseSchemas";
 
-import {
-  type AuthSessionRepositoryError,
-  PersistenceDecodeError,
-  type PersistenceErrorCorrelation,
-  PersistenceSqlError,
-} from "./Errors.ts";
+import { type AuthSessionRepositoryError, PersistenceDecodeError, type PersistenceErrorCorrelation, PersistenceSqlError } from "./Errors.ts";
 
 export const AuthSessionClientMetadataRecord = Schema.Struct({
   label: Schema.NullOr(Schema.String),

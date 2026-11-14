@@ -34,7 +34,7 @@ export class DesktopRendererHistory extends Context.Service<
     /** Why the main window's renderer process died, each time it does. */
     readonly mainRendererGone: Stream.Stream<DesktopRendererGoneReport["reason"]>;
   }
->()("@t3tools/desktop/telemetry/DesktopRendererHistory") {}
+>()("@t2code/desktop/telemetry/DesktopRendererHistory") {}
 
 interface RendererMemory {
   readonly sampledAtUnixMs: number;

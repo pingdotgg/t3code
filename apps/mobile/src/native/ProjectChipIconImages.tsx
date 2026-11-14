@@ -1,8 +1,5 @@
-import type { ProjectIconColor } from "@t3tools/contracts/project";
-import {
-  resolveSvgColorScheme,
-  type FaviconColorScheme,
-} from "@t3tools/shared/projectFaviconColorScheme";
+import type { ProjectIconColor } from "@t2code/contracts/project";
+import { resolveSvgColorScheme, type FaviconColorScheme } from "@t2code/shared/projectFaviconColorScheme";
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
 import * as Effect from "effect/Effect";
@@ -16,12 +13,7 @@ import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
 import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
-import {
-  countGlyphs,
-  projectIconColorClassNames,
-  type ProjectChipIcon,
-  type ProjectIconGlyph,
-} from "../lib/projectIcon";
+import { countGlyphs, projectIconColorClassNames, type ProjectChipIcon, type ProjectIconGlyph } from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
 

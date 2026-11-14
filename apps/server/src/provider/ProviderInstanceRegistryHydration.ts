@@ -1,18 +1,8 @@
-import {
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
-} from "@t3tools/contracts/providerInstance";
-import {
-  providerInstanceConfigEnabledFlag,
-  resolveProviderInstanceEnabled,
-  ServerSettings,
-} from "@t3tools/contracts/settings";
+import { defaultInstanceIdForDriver, ProviderDriverKind, ProviderInstanceId, type ProviderInstanceConfig, type ProviderInstanceConfigMap } from "@t2code/contracts/providerInstance";
+import { providerInstanceConfigEnabledFlag, resolveProviderInstanceEnabled, ServerSettings } from "@t2code/contracts/settings";
 import * as NodeUtil from "node:util";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,9 +18,9 @@ import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistrySupport from "@t2code/provider-acp-registry/server/AcpRegistrySupport";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import type * as PortScanner from "../preview/PortScanner.ts";

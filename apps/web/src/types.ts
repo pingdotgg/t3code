@@ -1,34 +1,15 @@
-import { imageMimeType } from "@t3tools/shared/image";
-import type {
-  MessageId,
-  PlanId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  ChatFileAttachment as ContractChatFileAttachment,
-  ChatImageAttachment as ContractChatImageAttachment,
-  ChatUnknownAttachment as ContractChatUnknownAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2UserMessageInputIntent,
-  OrchestrationV2LinkedSender,
-} from "@t3tools/contracts/orchestrationV2";
+import type { MessageId, PlanId, RunId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatFileAttachment as ContractChatFileAttachment, ChatImageAttachment as ContractChatImageAttachment, ChatUnknownAttachment as ContractChatUnknownAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2PlanArtifact, OrchestrationV2UserMessageInputIntent, OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript as ContractProjectScript } from "@t3tools/contracts/project";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-  ThreadRuntimeSummary,
-} from "@t3tools/client-runtime/state/shell";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { videoMimeType } from "@t3tools/shared/video";
+import { imageMimeType } from "@t2code/shared/image";
+import type { ChatFileAttachment as ContractChatFileAttachment, ChatImageAttachment as ContractChatImageAttachment, ChatUnknownAttachment as ContractChatUnknownAttachment, MessageId, OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2PlanArtifact, OrchestrationV2UserMessageInputIntent, PlanId, ProjectScript as ContractProjectScript, ProviderInteractionMode, RunId, RuntimeMode, OrchestrationV2LinkedSender, ScheduledTaskId, ThreadId } from "@t2code/contracts";
+import type { EnvironmentProject, EnvironmentThreadShell, ThreadRuntimeSummary } from "@t2code/client-runtime/state/shell";
+import type { ThreadCheckpointSummary } from "@t2code/client-runtime/state/thread-checkpoints";
+import { videoMimeType } from "@t2code/shared/video";
 
-export { videoMimeType } from "@t3tools/shared/video";
+export { videoMimeType } from "@t2code/shared/video";
 
 export type SessionPhase = "disconnected" | "connecting" | "ready" | "running";
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";

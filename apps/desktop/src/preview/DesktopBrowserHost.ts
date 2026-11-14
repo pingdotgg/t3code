@@ -1,11 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
-import {
-  DesktopBrowserCommand,
-  DesktopBrowserEvent,
-  type DesktopBrowserEvent as DesktopBrowserEventType,
-} from "@t3tools/contracts/desktopBrowser";
-import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
+import { DesktopBrowserCommand, DesktopBrowserEvent, type DesktopBrowserEvent as DesktopBrowserEventType } from "@t2code/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t2code/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -17,13 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
-import {
-  type FrameDetachWatch,
-  type PointerRoute,
-  routeKeysToFrame,
-  routeMouseToFrame,
-  sendPageCommand,
-} from "./GuestInput.ts";
+import { type FrameDetachWatch, type PointerRoute, routeKeysToFrame, routeMouseToFrame, sendPageCommand } from "./GuestInput.ts";
 
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
@@ -274,7 +264,7 @@ export class DesktopBrowserHost extends Context.Service<
       readonly size: { readonly width: number; readonly height: number } | null;
     }>;
   }
->()("@t3tools/desktop/preview/DesktopBrowserHost") {}
+>()("@t2code/desktop/preview/DesktopBrowserHost") {}
 
 export const make = Effect.gen(function* () {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();

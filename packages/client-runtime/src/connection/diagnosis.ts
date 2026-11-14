@@ -1,16 +1,8 @@
-import {
-  t3ConnectTroubleshootingUrl,
-  type T3ConnectTroubleshootingSection,
-} from "@t3tools/contracts/environmentHttp";
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import { t3ConnectTroubleshootingUrl, type T3ConnectTroubleshootingSection } from "@t2code/contracts/environmentHttp";
+import type { RelayEnvironmentStatusResponse } from "@t2code/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
-import type {
-  ConnectionAttemptError,
-  ConnectionFailureCause,
-  ConnectionHop,
-  SupervisorConnectionState,
-} from "./model.ts";
+import type { ConnectionAttemptError, ConnectionFailureCause, ConnectionHop, SupervisorConnectionState } from "./model.ts";
 import { presentConnectionState } from "./presentation.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

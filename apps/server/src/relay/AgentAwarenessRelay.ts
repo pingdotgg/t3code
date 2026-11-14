@@ -1,28 +1,14 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  isListedThreadLineage,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts/orchestrationV2";
-import type { Project } from "@t3tools/contracts/project";
-import {
-  RelayApi,
-  RelayAgentActivityPublishRateLimitedError,
-  RelayAuthInvalidError,
-  type RelayAgentActivityPublishProofPayload,
-  type RelayAgentActivityState,
-} from "@t3tools/contracts/relay";
-import {
-  type SubagentRequestAwareness,
-  projectThreadAwarenessV2,
-  subagentUserWait,
-  turnItemCanChangeUserWait,
-} from "@t3tools/shared/agentAwareness";
-import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
+import { ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { isListedThreadLineage, type OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import type { Project } from "@t2code/contracts/project";
+import { RelayApi, RelayAgentActivityPublishRateLimitedError, RelayAuthInvalidError, type RelayAgentActivityPublishProofPayload, type RelayAgentActivityState } from "@t2code/contracts/relay";
+import { type SubagentRequestAwareness, projectThreadAwarenessV2, subagentUserWait, turnItemCanChangeUserWait } from "@t2code/shared/agentAwareness";
+import { turnItemUpdateCanEndBackgroundWork } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import { makeDrainableWorker } from "@t2code/shared/DrainableWorker";
+import { withRelayClientTracing } from "@t2code/shared/relayTracing";
+import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t2code/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,14 +29,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import {
-  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
-  isAgentActivityPublishingEnabledValue,
-  PUBLISH_AGENT_ACTIVITY_SECRET,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-  RELAY_ISSUER_SECRET,
-  RELAY_URL_SECRET,
-} from "../cloud/config.ts";
+import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, isAgentActivityPublishingEnabledValue, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -1198,11 +1177,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       switch (startupState) {
         case "waiting-for-link":
           yield* Effect.logInfo(
-            "agent activity publishing standby; waiting for T3 Connect link reconciliation",
+            "agent activity publishing standby; waiting for T2 Connect link reconciliation",
           );
           break;
         case "disabled":
-          yield* Effect.logInfo("agent activity publishing disabled by T3 Connect configuration");
+          yield* Effect.logInfo("agent activity publishing disabled by T2 Connect configuration");
           break;
         case "enabled":
           yield* Effect.logInfo("agent activity publishing enabled", {

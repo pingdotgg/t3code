@@ -1,28 +1,14 @@
-import {
-  AuthAccessTokenType,
-  AuthEnvironmentBootstrapTokenType,
-  AuthTokenExchangeGrantType,
-  type AuthClientPresentationMetadata,
-  type AuthEnvironmentScope,
-  type AuthWebSocketTicketResult,
-  type AuthWebSocketTicketUse,
-} from "@t3tools/contracts/auth";
-import type { ClientConnectionMethod } from "@t3tools/contracts/baseSchemas";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { AuthAccessTokenType, AuthEnvironmentBootstrapTokenType, AuthTokenExchangeGrantType, type AuthClientPresentationMetadata, type AuthEnvironmentScope, type AuthWebSocketTicketResult, type AuthWebSocketTicketUse } from "@t2code/contracts/auth";
+import type { ClientConnectionMethod } from "@t2code/contracts/baseSchemas";
+import { encodeOAuthScope } from "@t2code/shared/oauthScope";
+import { hashTelemetryId } from "@t2code/shared/telemetryId";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import {
-  executeEnvironmentHttpRequest,
-  hedgeIdempotentRequest,
-  makeEnvironmentHttpApiGroupClient,
-  RemoteEnvironmentAuthUndeclaredStatusError,
-  type RemoteEnvironmentRequestError,
-} from "../rpc/http.ts";
+import { executeEnvironmentHttpRequest, hedgeIdempotentRequest, makeEnvironmentHttpApiGroupClient, RemoteEnvironmentAuthUndeclaredStatusError, type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 
 export { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;

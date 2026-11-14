@@ -1,5 +1,5 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t2code/contracts/desktopBootstrap";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -16,60 +16,24 @@ import * as CliError from "effect/cli/CliError";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 
-import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
+import { CLI_RELEASE_BASE_URL_ENV } from "@t2code/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
-import {
-  publishServiceLauncher,
-  restoreMarkerPath,
-  serviceLauncherDir,
-  serviceLauncherIsRunning,
-  serviceLauncherLockPath,
-  serviceTaskName,
-  waitForServiceLauncherExit,
-} from "../serviceLauncher.ts";
-import {
-  ensurePinnedRuntimeInstalled,
-  launcherOwnsVersionsDir,
-  pinnedRuntimePaths,
-  pinnedRuntimeVersionsDir,
-  type PinnedRuntimePaths,
-  type PinnedRuntimePreflightBlockedError,
-  type PinnedRuntimeProgress,
-} from "./pinnedRuntime.ts";
-import {
-  SERVICE_LAUNCHER_PROTOCOL,
-  SERVICE_RESTART_PENDING_FILE,
-  SERVICE_STATE_FILE,
-  SERVICE_UNIT_ENV,
-  compareExactServiceVersions,
-  decodeServiceUnit,
-  disabledServiceTask,
-  encodeServiceTask,
-  serviceTaskIsDisabled,
-  serviceUnitBaseDirOf as bootServiceBaseDirOf,
-  serviceUnitEnvironmentValueOf,
-  parseServiceState,
-  serviceStateActiveVersion,
-  serviceStateHasPendingUpdate,
-  systemdUnitDirectoryOf,
-  type ServiceState,
-} from "./serviceProtocol.ts";
+import { publishServiceLauncher, restoreMarkerPath, serviceLauncherDir, serviceLauncherIsRunning, serviceLauncherLockPath, serviceTaskName, waitForServiceLauncherExit } from "../serviceLauncher.ts";
+import { ensurePinnedRuntimeInstalled, launcherOwnsVersionsDir, pinnedRuntimePaths, pinnedRuntimeVersionsDir, type PinnedRuntimePaths, type PinnedRuntimePreflightBlockedError, type PinnedRuntimeProgress } from "./pinnedRuntime.ts";
+import { SERVICE_LAUNCHER_PROTOCOL, SERVICE_RESTART_PENDING_FILE, SERVICE_STATE_FILE, SERVICE_UNIT_ENV, compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, encodeServiceTask, serviceTaskIsDisabled, serviceUnitBaseDirOf as bootServiceBaseDirOf, serviceUnitEnvironmentValueOf, parseServiceState, serviceStateActiveVersion, serviceStateHasPendingUpdate, systemdUnitDirectoryOf, type ServiceState } from "./serviceProtocol.ts";
 
-export {
-  serviceUnitBaseDirOf as bootServiceBaseDirOf,
-  serviceUnitProgramOf as bootServiceProgramOf,
-} from "./serviceProtocol.ts";
+export { serviceUnitBaseDirOf as bootServiceBaseDirOf, serviceUnitProgramOf as bootServiceProgramOf } from "./serviceProtocol.ts";
 
 const BOOT_SERVICE_NAME = "t3code";
 export const BOOT_SERVICE_UNIT_FILE = `${BOOT_SERVICE_NAME}.service`;
 // `.service` suffix keeps the label distinct from the desktop app's bundle id
-// (com.t3tools.t3code), so launchd and TCC records never collide.
-export const BOOT_SERVICE_LAUNCHD_LABEL = "com.t3tools.t3code.service";
+// (com.t2tools.t2code), so launchd and TCC records never collide.
+export const BOOT_SERVICE_LAUNCHD_LABEL = "com.t2tools.t2code.service";
 export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */

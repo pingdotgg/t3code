@@ -1,13 +1,9 @@
-import type { DeviceToolVersions } from "@t3tools/contracts/device";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { DeviceToolVersions } from "@t2code/contracts/device";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import {
-  createAtomCommandScheduler,
-  createEnvironmentRpcCommand,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "./runtime.ts";
+import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentRpcSubscriptionAtomFamily } from "./runtime.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

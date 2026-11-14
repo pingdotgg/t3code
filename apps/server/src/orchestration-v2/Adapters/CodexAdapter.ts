@@ -1,125 +1,42 @@
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
-import {
-  recordCodexSteers,
-  type CodexSteerState,
-  type CodexSteerUpdate,
-} from "./CodexSteerReceipts.ts";
+import { recordCodexSteers, type CodexSteerState, type CodexSteerUpdate } from "./CodexSteerReceipts.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
-import {
-  revertCodexThread,
-  revertCodexThreadAfterTurn,
-  revertCodexThreadFromKnownTurns,
-} from "../../provider/CodexThreadRevert.ts";
-import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { revertCodexThread, revertCodexThreadAfterTurn, revertCodexThreadFromKnownTurns } from "../../provider/CodexThreadRevert.ts";
+import { historyResponseItems } from "@t2code/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import {
-  canSuggestPrompt,
-  offerablePromptSuggestion,
-  promptSuggestionSource,
-  PROMPT_SUGGESTION_INSTRUCTION,
-} from "@t3tools/provider-core/server/promptSuggestion";
-import {
-  mcpToolPresentation,
-  type McpToolPresentation,
-} from "../../provider/CodexToolPresentation.ts";
-import {
-  makeCodexTurnTokenUsageState,
-  getCodexTurnAccumulator,
-  accumulateCodexTurnTokenUsage,
-  completeCodexTurnTokenUsage,
-  type CodexTurnTokenUsageState,
-} from "../../provider/CodexTurnTokenUsage.ts";
-import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import { canSuggestPrompt, offerablePromptSuggestion, promptSuggestionSource, PROMPT_SUGGESTION_INSTRUCTION } from "@t2code/provider-core/server/promptSuggestion";
+import { mcpToolPresentation, type McpToolPresentation } from "../../provider/CodexToolPresentation.ts";
+import { makeCodexTurnTokenUsageState, getCodexTurnAccumulator, accumulateCodexTurnTokenUsage, completeCodexTurnTokenUsage, type CodexTurnTokenUsageState } from "../../provider/CodexTurnTokenUsage.ts";
+import type { ManagedServerProvider } from "@t2code/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
 import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
-import {
-  buildCodexInitializeParams,
-  codexAppServerEnvironment,
-  codexDefaultReasoningEffortOverride,
-  makeCodexPluginSkillsReady,
-  resolveCodexAppServerArgs,
-} from "../../provider/CodexProvider.ts";
-import {
-  codexRateLimitsToUpdate,
-  mergeCodexRateLimits,
-  codexMessageResetAt,
-  codexTimeZone,
-  codexUsageLimitResetAt,
-  activeCodexUsageLimit,
-  type CodexRateLimitSnapshot,
-} from "../../provider/codexUsageLimits.ts";
-import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
-import {
-  ThreadId,
-  type TurnItemId,
-  type ProviderThreadId,
-  type ProviderTurnId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  isOrchestrationV2WorkActive,
-  OrchestrationV2ProviderGoal,
-  parseGoalCommand,
-  isDelegatedAppThread,
-  type OrchestrationV2GoalCommand,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderRetry,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2PlanStep,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  ProviderUserInputAnswers,
-  ProviderApprovalDecision,
-  ProviderApprovalOption,
-  ProviderApprovalPushHooks,
-  ProviderRequestKind,
-  RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import type {
-  ServerProviderAuth,
-  ServerProviderCompatibilityAdvisory,
-  ServerProviderModel,
-} from "@t3tools/contracts/server";
-import {
-  type AgentFeedbackMode,
-  type CodexMcpToolApproval,
-  codexMcpToolApprovalKey,
-  CodexSettings,
-} from "@t3tools/contracts/settings";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  COMPUTER_USE_TOOL_SOURCE,
-  dynamicToolSurface,
-  dynamicToolTitle,
-} from "@t3tools/shared/toolActivity";
-import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
-import {
-  appendGeneratedImageEmbeds,
-  generatedMediaEmbed,
-} from "@t3tools/shared/generatedImageMarkdown";
-import { parseSemver } from "@t3tools/shared/semver";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
-import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
+import { buildCodexInitializeParams, codexAppServerEnvironment, codexDefaultReasoningEffortOverride, makeCodexPluginSkillsReady, resolveCodexAppServerArgs } from "../../provider/CodexProvider.ts";
+import { codexRateLimitsToUpdate, mergeCodexRateLimits, codexMessageResetAt, codexTimeZone, codexUsageLimitResetAt, activeCodexUsageLimit, type CodexRateLimitSnapshot } from "../../provider/codexUsageLimits.ts";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t2code/contracts/agentTools";
+import { ThreadId, type TurnItemId, type ProviderThreadId, type ProviderTurnId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { isOrchestrationV2WorkActive, OrchestrationV2ProviderGoal, parseGoalCommand, isDelegatedAppThread, type OrchestrationV2GoalCommand, type OrchestrationV2AppThread, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2PlanArtifact, type OrchestrationV2ProviderFailure, type OrchestrationV2ProviderRetry, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2PlanStep, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderMcpSignInError } from "@t2code/contracts/provider";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderUserInputAnswers, ProviderApprovalDecision, ProviderApprovalOption, ProviderApprovalPushHooks, ProviderRequestKind, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { ProviderSetupError } from "@t2code/contracts/providerSetup";
+import type { ServerProviderAuth, ServerProviderCompatibilityAdvisory, ServerProviderModel } from "@t2code/contracts/server";
+import { type AgentFeedbackMode, type CodexMcpToolApproval, codexMcpToolApprovalKey, CodexSettings } from "@t2code/contracts/settings";
+import { imageMimeTypeFromBytes } from "@t2code/shared/image";
+import { SKILL_MENTION_PATTERN } from "@t2code/shared/composerInlineTokens";
+import { trackAgentProcess, AgentScope } from "@t2code/shared/AgentScope";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface, dynamicToolTitle } from "@t2code/shared/toolActivity";
+import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t2code/shared/model";
+import { appendGeneratedImageEmbeds, generatedMediaEmbed } from "@t2code/shared/generatedImageMarkdown";
+import { parseSemver } from "@t2code/shared/semver";
+import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
+import { mcpToolResultOutput } from "@t2code/shared/toolOutput";
+import { terminalOutputPlainText } from "@t2code/shared/terminalOutput";
+import { oauthCallbackUrl } from "@t2code/shared/oauthCallback";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -134,7 +51,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -148,98 +65,39 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  attachmentFileExtension,
-  resolveAttachmentPath,
-  resolveAttachmentPathById,
-} from "../../attachmentStore.ts";
+import { attachmentFileExtension, resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import {
-  codexSoundDeliveryFailure,
-  codexSoundResult,
-  codexSoundText,
-  isCodexSoundTool,
-  saveCodexSound,
-  type CodexSoundClip,
-} from "../../provider/CodexSound.ts";
-import {
-  codexAudioExtensions,
-  codexDecodedAudioBudget,
-  codexDecodedAudioBytes,
-  isCodexAudio,
-} from "../../provider/CodexAudio.ts";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import { codexSoundDeliveryFailure, codexSoundResult, codexSoundText, isCodexSoundTool, saveCodexSound, type CodexSoundClip } from "../../provider/CodexSound.ts";
+import { codexAudioExtensions, codexDecodedAudioBudget, codexDecodedAudioBytes, isCodexAudio } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
-import {
-  describeMcpElicitation,
-  persistableCodexMcpTool,
-  toMcpElicitationResponse,
-} from "../../provider/CodexMcpElicitation.ts";
-import {
-  codexHomeLaunchArgs,
-  materializeCodexShadowHome,
-  resolveCodexHomeLayout,
-  withCodexSqliteHome,
-} from "../../provider/Drivers/CodexHomeLayout.ts";
-import {
-  boundProviderEventForLogging,
-  shouldPersistProviderEvent,
-} from "../../provider/EventNdjsonLogger.ts";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { describeMcpElicitation, persistableCodexMcpTool, toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
+import { codexHomeLaunchArgs, materializeCodexShadowHome, resolveCodexHomeLayout, withCodexSqliteHome } from "../../provider/Drivers/CodexHomeLayout.ts";
+import { boundProviderEventForLogging, shouldPersistProviderEvent } from "../../provider/EventNdjsonLogger.ts";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
-import {
-  mergeProviderInstanceEnvironment,
-  withVendorCliInstallPath,
-} from "@t3tools/provider-core/server/instanceEnvironment";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  MCP_APP_EXTENSION_ID,
-  MCP_APP_MIME_TYPE,
-  MCP_APP_OUTPUT_KEY,
-  MCP_APP_RESOURCE_SCHEME,
-} from "@t3tools/shared/mcpApp";
+import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
+import * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
+import { resolveT3McpToolId } from "@t2code/shared/t2McpToolPresentation";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import { MCP_APP_EXTENSION_ID, MCP_APP_MIME_TYPE, MCP_APP_OUTPUT_KEY, MCP_APP_RESOURCE_SCHEME } from "@t2code/shared/mcpApp";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
-import {
-  ProviderAdapterDriverCreateError,
-  type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
-import {
-  makeProviderFailure,
-  makeProviderFailureTurnItem,
-  makeProviderRetryTurnItem,
-  PROVIDER_RETRY_BUDGET_MS,
-} from "@t3tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import {
-  isProviderNativeImageAttachment,
-  providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
-import {
-  makeSubagentChildThread,
-  makeSubagentConversationArtifacts,
-  subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { ProviderAdapterDriverCreateError, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import { backgroundWorkNotification } from "@t2code/provider-core/server/notification";
+import { makeProviderFailure, makeProviderFailureTurnItem, makeProviderRetryTurnItem, PROVIDER_RETRY_BUDGET_MS } from "@t2code/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
+import { isProviderNativeImageAttachment, providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
+import { makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import { buildWorkspaceInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 
-import {
-  CODEX_DRIVER_KIND,
-  CodexAppServerClientFactory,
-  codexViewedIdlePolicy,
-  CodexProviderCapabilities,
-  type CodexAppServerClientFactoryShape,
-  type CodexAppServerClientOpenInput,
-  enabledSkillNames,
-} from "./CodexAdapterSupport.ts";
+import { CODEX_DRIVER_KIND, CodexAppServerClientFactory, codexViewedIdlePolicy, CodexProviderCapabilities, type CodexAppServerClientFactoryShape, type CodexAppServerClientOpenInput, enabledSkillNames } from "./CodexAdapterSupport.ts";
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 

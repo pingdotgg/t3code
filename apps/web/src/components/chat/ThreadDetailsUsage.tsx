@@ -1,22 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  ServerProviderUsageWindow,
-  UsageLimitSourceSnapshots,
-} from "@t3tools/contracts/providerUsageLimits";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import {
-  type LimitPace,
-  type LimitPoolMember,
-  type LimitPoolWindow,
-  paceOf,
-  paceRemainingPercent,
-  remainingPercent,
-  usageLimitDisplayPercent,
-} from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProviderUsageWindow, UsageLimitSourceSnapshots } from "@t2code/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { type LimitPace, type LimitPoolMember, type LimitPoolWindow, paceOf, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent } from "@t2code/shared/usageLimits";
+import { formatDuration, limitsNotice } from "@t2code/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -29,8 +18,8 @@ import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import type { ContextWindowSnapshot } from "@t2code/client-runtime/state/context-window";
+import { resolveProvidersForCwd } from "@t2code/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -47,12 +36,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import {
-  nextPoolReset,
-  poolSources,
-  resolveThreadDetailsLimits,
-  resolveThreadHttpQuotas,
-} from "./ThreadDetailsUsage.logic";
+import { nextPoolReset, poolSources, resolveThreadDetailsLimits, resolveThreadHttpQuotas } from "./ThreadDetailsUsage.logic";
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
 const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);

@@ -1,9 +1,4 @@
-import type {
-  DesktopRuntimeInfo,
-  DesktopUpdateChannel,
-  DesktopUpdateReleaseNote,
-  DesktopUpdateState,
-} from "@t3tools/contracts/ipc";
+import type { DesktopRuntimeInfo, DesktopUpdateChannel, DesktopUpdateReleaseNote, DesktopUpdateState } from "@t2code/contracts/ipc";
 
 function nextStatusAfterDownloadFailure(
   currentState: DesktopUpdateState,

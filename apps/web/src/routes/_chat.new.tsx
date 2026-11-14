@@ -1,5 +1,6 @@
-import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
+import { parseNewThreadLink } from "@t2code/client-runtime/prompt-links";
 import { createFileRoute } from "@tanstack/react-router";
+
 import { T, useMessages } from "gt-react";
 import { NewThreadLinkView } from "../components/promptLinks/NewThreadLinkView";
 import { useRawLocationSearch } from "../components/promptLinks/useRawLocationSearch";

@@ -1,106 +1,46 @@
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
+import { leadingBoundary } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import { withoutVoiceReferences } from "@t2code/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
-import {
-  EnvironmentId as EnvironmentIdSchema,
-  ForwardCompatibleArray,
-  ForwardCompatibleOptional,
-  ProjectId as ProjectIdSchema,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import {
-  ComposerContextId,
-  ComposerContextRecord,
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  OrchestrationMessageContext,
-} from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  ProviderOptionSelection as ProviderOptionSelectionSchema,
-  type ProviderOptionSelection,
-} from "@t3tools/contracts/model";
-import {
-  ModelSelection as ModelSelectionSchema,
-  type ModelSelection,
-} from "@t3tools/contracts/modelSelection";
-import {
-  ProviderInteractionMode as ProviderInteractionModeSchema,
-  RuntimeMode as RuntimeModeSchema,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
+import { EnvironmentId as EnvironmentIdSchema, ForwardCompatibleArray, ForwardCompatibleOptional, ProjectId as ProjectIdSchema, type EnvironmentId, type ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import { ComposerContextId, ComposerContextRecord, COMPOSER_CONTEXT_MAX_RECORDS, OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { ProviderOptionSelection as ProviderOptionSelectionSchema, type ProviderOptionSelection } from "@t2code/contracts/model";
+import { ModelSelection as ModelSelectionSchema, type ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInteractionMode as ProviderInteractionModeSchema, RuntimeMode as RuntimeModeSchema, type ProviderInteractionMode, type RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
-import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentShellState,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  mergeSavedDraftAttachments,
-  readSavedDrafts,
-  UnreadableSavedDraft,
-} from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t2code/client-runtime/environment";
+import type { EnvironmentShellState, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { mergeSavedDraftAttachments, readSavedDrafts, UnreadableSavedDraft } from "@t2code/client-runtime/state/saved-drafts";
+import { draftModelPickMatchesThread } from "@t2code/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
-import {
-  assistantCitationDraftWithinLimit,
-  createComposerContextHistory,
-  referencedComposerContext,
-} from "../lib/composerContext";
+import { assistantCitationDraftWithinLimit, createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
-import {
-  collectComposerContextReferences,
-  formatComposerContextReference,
-  sanitizeComposerContextLabel,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { imageMimeType } from "@t3tools/shared/image";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { videoMimeType } from "@t3tools/shared/video";
+import { collectComposerContextReferences, formatComposerContextReference, sanitizeComposerContextLabel, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import { imageMimeType } from "@t2code/shared/image";
+import { voiceMessageDuration } from "@t2code/shared/speech";
+import { videoMimeType } from "@t2code/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
-import {
-  composerAttachmentFileReferenceKey,
-  isComposerAttachmentFileRetained,
-} from "../lib/composerAttachmentFiles";
-import {
-  registerComposerAttachmentUnusedHandler,
-  retainComposerAttachmentFileForPreview,
-} from "../lib/composerAttachmentPreviewRetention";
+import { composerAttachmentFileReferenceKey, isComposerAttachmentFileRetained } from "../lib/composerAttachmentFiles";
+import { registerComposerAttachmentUnusedHandler, retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  abortComposerDraftOperations,
-  abortComposerDraftOperationsWhere,
-} from "./composerDraftOperations";
-import {
-  isNewTaskDraftKey,
-  newTaskDraftKey,
-  parseLegacyNewTaskDraftKey,
-} from "./new-task-draft-key";
-import {
-  decodeQueuedThreadMessage,
-  encodeQueuedThreadMessage,
-  type QueuedThreadMessage,
-} from "./thread-outbox-model";
+import { abortComposerDraftOperations, abortComposerDraftOperationsWhere } from "./composerDraftOperations";
+import { isNewTaskDraftKey, newTaskDraftKey, parseLegacyNewTaskDraftKey } from "./new-task-draft-key";
+import { decodeQueuedThreadMessage, encodeQueuedThreadMessage, type QueuedThreadMessage } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
-import {
-  composerAttachmentUploadKey,
-  composerDraftEnvironmentId,
-} from "../lib/composerAttachmentUploadQueue";
+import { composerAttachmentUploadKey, composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue";
 
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";

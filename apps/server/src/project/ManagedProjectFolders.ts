@@ -1,8 +1,8 @@
-import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { GitCommandError, type GitManagerServiceError } from "@t3tools/contracts/git";
-import type { ProjectScript } from "@t3tools/contracts/project";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
-import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+import { CommandId, ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { GitCommandError, type GitManagerServiceError } from "@t2code/contracts/git";
+import type { ProjectScript } from "@t2code/contracts/project";
+import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
+import { foldLatinDiacritics, newProjectFolderName } from "@t2code/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

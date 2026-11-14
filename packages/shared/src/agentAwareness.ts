@@ -1,17 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  isListedThreadLineage,
-  isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { Project } from "@t3tools/contracts/project";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { isListedThreadLineage, isProviderNativeSubagentThread, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { Project } from "@t2code/contracts/project";
 import * as DateTime from "effect/DateTime";
 
-import {
-  backgroundWorkHoldsCompletion,
-  backgroundWorkNeedsUserAction,
-  monitorHoldsWakeCompletion,
-} from "./orchestrationV2PendingBackgroundWork.ts";
+import { backgroundWorkHoldsCompletion, backgroundWorkNeedsUserAction, monitorHoldsWakeCompletion } from "./orchestrationV2PendingBackgroundWork.ts";
 
 export type AgentAwarenessPhase =
   | "starting"

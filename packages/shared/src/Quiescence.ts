@@ -24,7 +24,7 @@ const noopTracker: QuiescenceTracker = {
  * Optional runtime hook for deterministic settling in tests.
  * Defaults to a zero-overhead no-op in production.
  */
-export class Quiescence extends Context.Reference<QuiescenceTracker>("@t3tools/shared/Quiescence", {
+export class Quiescence extends Context.Reference<QuiescenceTracker>("@t2code/shared/Quiescence", {
   defaultValue: () => noopTracker,
 }) {}
 

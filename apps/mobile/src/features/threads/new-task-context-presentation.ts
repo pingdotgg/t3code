@@ -1,7 +1,7 @@
-import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { refSearchMatches, sanitizeNewRefName } from "@t2code/shared/git";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+import { resolveSendEnvMode } from "@t2code/shared/projectSettings";
 import { mSource, msg, select, part } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

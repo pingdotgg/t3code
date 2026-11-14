@@ -1,30 +1,15 @@
 import * as EffectAcpSchema from "effect-acp/compat";
-import {
-  deriveToolActivityPresentation,
-  mergeToolActivityData,
-} from "@t3tools/shared/toolActivity";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
-import {
-  acpChangedPathsOfToolCall,
-  mergeAcpChangedPaths,
-  type AcpChangedPaths,
-} from "./clientPolicy.ts";
-import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
-import type {
-  ThreadTokenUsageSnapshot,
-  ToolLifecycleItemType,
-} from "@t3tools/contracts/providerRuntime";
+import { deriveToolActivityPresentation, mergeToolActivityData } from "@t2code/shared/toolActivity";
+import { T3_MCP_TOOL_NAMES } from "@t2code/shared/t3McpToolPresentation";
+import { acpChangedPathsOfToolCall, mergeAcpChangedPaths, type AcpChangedPaths } from "./clientPolicy.ts";
+import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t2code/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot, ToolLifecycleItemType } from "@t2code/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-import {
-  parseSessionModeState,
-  type AcpSessionMode,
-  type AcpSessionModeState,
-  type AcpSessionSetupResponse,
-} from "./sessionConfig.ts";
+import { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState, type AcpSessionSetupResponse } from "./sessionConfig.ts";
 export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
 
 export interface AcpToolCallState {
@@ -1005,7 +990,12 @@ function unwrapT3ToolCallProxy(
   };
 }
 
-/** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
+/**
+ * ACP has no typed MCP tool-call item, so agents surface MCP calls in agent-specific shapes:
+ * codex-acp tags execute calls with `rawInput.server`/`rawInput.tool`, while agents on T2's
+ * terminal fallback run the `acp-mcp-call <tool>` CLI through their command or an embedded client
+ * terminal.
+ */
 export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
   options?: {

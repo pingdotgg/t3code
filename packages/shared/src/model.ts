@@ -1,12 +1,6 @@
-import {
-  type CustomModelSetting,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  MODEL_SLUG_ALIASES_BY_PROVIDER,
-  ModelCapabilities,
-} from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type CustomModelSetting, type ProviderOptionDescriptor, type ProviderOptionSelection, MODEL_SLUG_ALIASES_BY_PROVIDER, ModelCapabilities } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";

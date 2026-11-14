@@ -1,17 +1,14 @@
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { TextInputWrapper } from "expo-paste-input";
 import { AppTextInput as TextInput } from "../../components/ui/AppText";
 import { useNativePaste } from "../../lib/useNativePaste";
-import {
-  convertPastedImagesToAttachments,
-  type ComposerMediaSource,
-} from "../../lib/composerImages";
+import { convertPastedImagesToAttachments, type ComposerMediaSource } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { UserInputQuestion } from "@t2code/contracts/providerRuntime";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -25,16 +22,9 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  appendComposerDraftAttachments,
-  composerDraftsAtom,
-  removeComposerDraftAttachment,
-} from "../../state/use-composer-drafts";
+import { appendComposerDraftAttachments, composerDraftsAtom, removeComposerDraftAttachment } from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
-import {
-  pickQuestionAttachments,
-  startQuestionImagePreparation,
-} from "../../state/question-attachment-preparation";
+import { pickQuestionAttachments, startQuestionImagePreparation } from "../../state/question-attachment-preparation";
 
 export function QuestionAttachments(props: {
   requestId: string;

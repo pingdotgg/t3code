@@ -1,5 +1,5 @@
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";

@@ -1,51 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CommandId,
-  ContextTransferId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  NodeId,
-  ScheduledTaskId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import { GitCommandError } from "@t3tools/contracts/git";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  isLiveSubagentShell,
-  type OrchestrationV2ContextTransfer,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2Run,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadShellSnapshot,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-  OrchestratorMcpTarget,
-  type OrchestratorMcpCapabilitiesResult,
-  type OrchestratorMcpThreadListResult,
-} from "@t3tools/contracts/orchestratorMcp";
-import type { Project } from "@t3tools/contracts/project";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { CommandId, ContextTransferId, EnvironmentId, EventId, MessageId, NodeId, ScheduledTaskId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import { GitCommandError } from "@t2code/contracts/git";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { isLiveSubagentShell, type OrchestrationV2ContextTransfer, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2Run, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, type OrchestrationV2ThreadShell, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2ServerCommand, type OrchestrationV2StoredEvent, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT, OrchestratorMcpTarget, type OrchestratorMcpCapabilitiesResult, type OrchestratorMcpThreadListResult } from "@t2code/contracts/orchestratorMcp";
+import type { Project } from "@t2code/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
+import type { ServerProvider } from "@t2code/contracts/server";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -77,14 +44,8 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import {
-  DispatchModeLimit,
-  type DispatchModeRefusal,
-} from "../orchestration-v2/DispatchModeLimit.ts";
-import {
-  OrchestratorProjectionError,
-  OrchestratorThreadAboveModeLimitError,
-} from "../orchestration-v2/Orchestrator.ts";
+import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration-v2/DispatchModeLimit.ts";
+import { OrchestratorProjectionError, OrchestratorThreadAboveModeLimitError } from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -102,7 +63,7 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 

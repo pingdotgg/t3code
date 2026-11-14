@@ -1,6 +1,6 @@
-import type { ModelCapabilities } from "@t3tools/contracts/model";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ModelCapabilities } from "@t2code/contracts/model";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProviderModel } from "@t2code/contracts/server";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -33,7 +33,7 @@ export class ModelCatalog extends Context.Service<
     readonly bundled: (driverKind: ProviderDriverKind) => ProviderCatalog | undefined;
     readonly refreshInBackground: Effect.Effect<void>;
   }
->()("@t3tools/provider-core/server/ModelCatalog") {}
+>()("@t2code/provider-core/server/ModelCatalog") {}
 
 export const catalogServerModel = (
   catalog: ProviderCatalog,

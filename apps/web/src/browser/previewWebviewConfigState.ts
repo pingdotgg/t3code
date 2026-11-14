@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopPreviewBridge, DesktopPreviewWebviewConfig } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { DesktopPreviewBridge, DesktopPreviewWebviewConfig } from "@t2code/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

@@ -1,12 +1,8 @@
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createInboxReturnTracker,
-  isThreadWorking,
-  sortInboxThreadsByReturn,
-} from "./threadInbox.ts";
+import { createInboxReturnTracker, isThreadWorking, sortInboxThreadsByReturn } from "./threadInbox.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");

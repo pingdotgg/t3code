@@ -1,13 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  USAGE_MERGE_COMPATIBLE_SINCE,
-  type UsageBucket,
-  type UsageProviderKind,
-  type UsageSource,
-  type UsageSourceFingerprint,
-  type UsageSummary,
-  type UsageTokenTotals,
-} from "@t3tools/contracts/usage";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { USAGE_MERGE_COMPATIBLE_SINCE, type UsageBucket, type UsageProviderKind, type UsageSource, type UsageSourceFingerprint, type UsageSummary, type UsageTokenTotals } from "@t2code/contracts/usage";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;

@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t2code/contracts/server";
 
 const CHECKED_AT_ONLY_KEYS = new Set(["usageLimits", "versionAdvisory"]);
 

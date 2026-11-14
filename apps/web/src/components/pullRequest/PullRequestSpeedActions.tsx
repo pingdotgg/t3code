@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
-import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
-import type { PullRequestAction, PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { type EnvironmentPullRequestEntry } from "@t2code/client-runtime/pull-request-list-merge";
+import { allowedPullRequestMergeMethods } from "@t2code/client-runtime/pull-request-actions";
+import type { PullRequestAction, PullRequestSummary } from "@t2code/contracts/pullRequest";
 import { msg, useGT, useMessages, select } from "gt-react";
 import { createContext, use, type ReactNode } from "react";
-import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
+import type { ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
 
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -14,10 +14,7 @@ import { Spinner } from "../ui/spinner";
 import { resolvePullRequestMergeMethod } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { pullRequestQuickActions } from "./pullRequestList.logic";
-import {
-  usePullRequestActionRunner,
-  usePullRequestDefaultMergeMethodResolver,
-} from "./usePullRequestActions";
+import { usePullRequestActionRunner, usePullRequestDefaultMergeMethodResolver } from "./usePullRequestActions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

@@ -1,40 +1,14 @@
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import {
-  areAllVisibleThreadsSelected,
-  beginThreadSelectionDelete,
-  enterThreadSelection,
-  exitThreadSelection,
-  finishThreadSelectionDelete,
-  IDLE_THREAD_SELECTION,
-  pruneThreadSelection,
-  resolveBulkThreadActions,
-  threadSelectionKey,
-  toggleSelectAllThreads,
-  toggleThreadSelection,
-} from "@t3tools/client-runtime/state/thread-selection";
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { threadSearchMatchKey } from "@t2code/client-runtime/state/thread-search";
+import { areAllVisibleThreadsSelected, beginThreadSelectionDelete, enterThreadSelection, exitThreadSelection, finishThreadSelectionDelete, IDLE_THREAD_SELECTION, pruneThreadSelection, resolveBulkThreadActions, threadSelectionKey, toggleSelectAllThreads, toggleThreadSelection } from "@t2code/client-runtime/state/thread-selection";
+import { presentThreadShell } from "@t2code/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
-import {
-  createPendingThreadOrder,
-  createThreadMovePlanner,
-  threadOrderAfterMove,
-  threadDropLifecycle,
-  reconcilePendingThreadOrder,
-  type PendingThreadOrder,
-} from "./threadOrder";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { planPinnedReorder } from "@t2code/client-runtime/state/thread-sort";
+import { createPendingThreadOrder, createThreadMovePlanner, threadOrderAfterMove, threadDropLifecycle, reconcilePendingThreadOrder, type PendingThreadOrder } from "./threadOrder";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { CommandId, EnvironmentId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { MenuAction } from "@react-native-menu/menu";
 import { mSource } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -42,17 +16,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
-import {
-  buildThreadListItems,
-  buildThreadListRowItems,
-  getThreadListOrderedSection,
-  layoutThreadListRowMenuActions,
-  resolveThreadListRowStatus,
-  resolveThreadListStatus,
-  resolveThreadListWokeAt,
-  threadListRowsAreEqual,
-  threadHasUnseenCompletion,
-} from "@t3tools/client-runtime/state/thread-list";
+import { buildThreadListItems, buildThreadListRowItems, getThreadListOrderedSection, layoutThreadListRowMenuActions, resolveThreadListRowStatus, resolveThreadListStatus, resolveThreadListWokeAt, threadListRowsAreEqual, threadHasUnseenCompletion } from "@t2code/client-runtime/state/thread-list";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -1411,7 +1375,7 @@ describe("thread list search filtering and multi-environment metadata", () => {
       environmentId: null,
       searchQuery: "beebox compaction",
       now: NOW,
-      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "t3code"]]),
+      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "t2code"]]),
       environmentLabelById: new Map([
         [environmentId, "MacBook"],
         [envBee, "BeeBox"],

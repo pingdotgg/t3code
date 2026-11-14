@@ -1,29 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  connectionCatalogDisplayUrl,
-  hasRelayRoute,
-  type EnvironmentPresentation as BaseEnvironmentPresentation,
-} from "@t3tools/client-runtime/connection";
-import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { connectionCatalogDisplayUrl, hasRelayRoute, type EnvironmentPresentation as BaseEnvironmentPresentation } from "@t2code/client-runtime/connection";
+import { Discovery } from "@t2code/client-runtime/relay";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  environmentPresentations,
-  environmentSummaries,
-  useEnvironmentPresentation,
-} from "./presentation";
+import { environmentPresentations, environmentSummaries, useEnvironmentPresentation } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
-import {
-  providerUpdateCandidatesByEnvironmentAtom,
-  providersByEnvironmentIgnoringCheckedAtAtom,
-} from "./server";
+import { providerUpdateCandidatesByEnvironmentAtom, providersByEnvironmentIgnoringCheckedAtAtom } from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {

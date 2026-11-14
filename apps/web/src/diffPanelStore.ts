@@ -1,13 +1,8 @@
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  trimAsciiWhitespace,
-  type RunId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/shell";
+import { turnItemDetailRevision } from "@t2code/client-runtime/work-log/item-detail";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { trimAsciiWhitespace, type RunId, type ThreadId, type TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

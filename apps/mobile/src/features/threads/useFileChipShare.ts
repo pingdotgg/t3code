@@ -1,8 +1,8 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
@@ -11,10 +11,7 @@ import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
-import {
-  downloadAndShareAttachment,
-  downloadAttachmentForPreview,
-} from "../../lib/attachmentDownload";
+import { downloadAndShareAttachment, downloadAttachmentForPreview } from "../../lib/attachmentDownload";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { assetEnvironment } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
@@ -71,7 +68,7 @@ export function useFileChipShare(
         if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (Platform.OS === "android") {
-          const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
+          const folder = libraryKind === "video" ? "Movies/T2 Code" : "Pictures/T2 Code";
           ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
         } else if (Platform.OS === "ios") {
           if (onSavedToPhotos) onSavedToPhotos();

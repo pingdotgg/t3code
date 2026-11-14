@@ -1,29 +1,15 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  isListedThreadLineage,
-  type OrchestrationV2SearchThreadsInput,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ThreadFamily,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  OrchestrationSearchThreadsInput,
-  type OrchestrationThreadSearchMatch,
-} from "@t3tools/contracts/threadSearch";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { isListedThreadLineage, type OrchestrationV2SearchThreadsInput, type OrchestrationV2SearchThreadsResult, type OrchestrationV2ThreadFamily } from "@t2code/contracts/orchestrationV2";
+import { OrchestrationSearchThreadsInput, type OrchestrationThreadSearchMatch } from "@t2code/contracts/threadSearch";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import {
-  foldSearchQuery,
-  foldWords,
-  messageSearchTokens,
-  THREAD_OPEN_DEDUPE_MS,
-  type ThreadSearchSubject,
-} from "@t3tools/shared/paletteSearch";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { foldSearchQuery, foldWords, messageSearchTokens, THREAD_OPEN_DEDUPE_MS, type ThreadSearchSubject } from "@t2code/shared/paletteSearch";
+import { foldLatinDiacritics } from "@t2code/shared/path";
+import { threadSearchPullRequests } from "@t2code/shared/threadPullRequests";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
@@ -128,7 +114,7 @@ export const claimThreadOpen = appThreadOpens.claim;
 
 /** The client's open ledger, for clients that read client-runtime without atoms. */
 export class ThreadOpens extends Context.Service<ThreadOpens, ThreadOpenLedger>()(
-  "@t3tools/client-runtime/state/threadSearch/ThreadOpens",
+  "@t2code/client-runtime/state/threadSearch/ThreadOpens",
 ) {
   static readonly layer = Layer.sync(ThreadOpens, makeThreadOpenLedger);
 }

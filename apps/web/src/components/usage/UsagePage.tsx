@@ -1,42 +1,24 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
-import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import { usesChatGptSharing } from "@t2code/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import * as Atom from "effect/reactivity/Atom";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  USAGE_CONTRACT_VERSION,
-  type UsageProviderKind,
-  type UsageSummaryInput,
-} from "@t3tools/contracts/usage";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { USAGE_CONTRACT_VERSION, type UsageProviderKind, type UsageSummaryInput } from "@t2code/contracts/usage";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
-import {
-  updatingProvidersLabel,
-  usageEnvironmentProgress,
-  usageLoadingState,
-} from "@t3tools/client-runtime/state/usage-progress";
+import { environmentIdsKey, refreshUsageLimits } from "@t2code/client-runtime/state/usage";
+import { updatingProvidersLabel, usageEnvironmentProgress, usageLoadingState } from "@t2code/client-runtime/state/usage-progress";
 
-import {
-  isCompatibleUsageContractVersion,
-  isModelCostUnknown,
-  type DailyTotals,
-  type HourlyTotals,
-  type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+import { isCompatibleUsageContractVersion, isModelCostUnknown, type DailyTotals, type HourlyTotals, type MergedUsage } from "@t2code/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
-import {
-  handleHighlightedPinKeyDown,
-  isPinnedSectionBoundary,
-  useSetEnvironmentPinned,
-} from "../../hooks/useEnvironmentPin";
+import { handleHighlightedPinKeyDown, isPinnedSectionBoundary, useSetEnvironmentPinned } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
@@ -46,81 +28,34 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
-import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
+import type { EnvironmentUsageStatus } from "@t2code/client-runtime/state/usage-selection";
 import { useUsage } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  enumerateDays,
-  enumerateHourStarts,
-  formatCount,
-  formatDateTimeShort,
-  formatDayShort,
-  formatPercent,
-  formatTokens,
-  formatUsd,
-  makeWindow,
-} from "@t3tools/shared/usageFormat";
-import {
-  formatUsageContractMismatch,
-  formatCacheSavings,
-  usageSourceMessages,
-} from "@t3tools/shared/usageFormatCopy";
+import { enumerateDays, enumerateHourStarts, formatCount, formatDateTimeShort, formatDayShort, formatPercent, formatTokens, formatUsd, makeWindow } from "@t2code/shared/usageFormat";
+import { formatUsageContractMismatch, formatCacheSavings, usageSourceMessages } from "@t2code/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem, WorkspaceBreadcrumbSeparator, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import type { UsageAccessPrompt } from "@t2code/client-runtime/state/usage-access";
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
-import {
-  breakdownHourLabel,
-  costTypeSegments,
-  modelShare,
-  sortModelsByTokens,
-  speedCostSegments,
-  tokenTypeSegments,
-} from "./usageBreakdown";
-import {
-  METRIC_OPTIONS,
-  WINDOW_OPTIONS,
-  resolveUsageShortcut,
-  type UsageMetric,
-} from "./usageShortcuts";
-import {
-  PROVIDER_ORDER,
-  PROVIDER_PRESENTATION,
-  providersWithUsage,
-  rankProvidersByMetric,
-} from "./usageProviders";
-import {
-  readUsagePagePreferences,
-  saveUsagePagePreferences,
-  type UsagePagePreferences,
-} from "./usagePagePreferences";
+import { breakdownHourLabel, costTypeSegments, modelShare, sortModelsByTokens, speedCostSegments, tokenTypeSegments } from "./usageBreakdown";
+import { METRIC_OPTIONS, WINDOW_OPTIONS, resolveUsageShortcut, type UsageMetric } from "./usageShortcuts";
+import { PROVIDER_ORDER, PROVIDER_PRESENTATION, providersWithUsage, rankProvidersByMetric } from "./usageProviders";
+import { readUsagePagePreferences, saveUsagePagePreferences, type UsagePagePreferences } from "./usagePagePreferences";
 
 function isUsageMetric(value: string | null | undefined): value is UsageMetric {
   return METRIC_OPTIONS.some((option) => option.value === value);

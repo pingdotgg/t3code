@@ -1,8 +1,5 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentAuthorizationError,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
@@ -19,8 +16,8 @@ vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
 }));
-vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
+vi.mock("@t2code/client-runtime/state/attachments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t2code/client-runtime/state/attachments")>()),
   createAttachmentEnvironmentAtoms: () => ({
     createUploadUrl: { label: "create", run: state.create },
     remove: { label: "remove", run: state.remove },

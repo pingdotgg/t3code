@@ -1,98 +1,50 @@
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
-import {
-  scopeProjectRef,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 
-import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  findNamedThreadPullRequest,
-  foldSearchQuery,
-  referencesNameLink,
-} from "@t3tools/shared/paletteSearch";
-import {
-  threadSearchPullRequests,
-  visibleThreadPullRequests,
-} from "@t3tools/shared/threadPullRequests";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsStatusResult } from "@t3tools/contracts/git";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type {
-  ThreadLinkedPullRequest,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
+import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { pullRequestDetailToVcsStatus } from "@t2code/client-runtime/state/pull-requests";
+import { findNamedThreadPullRequest, foldSearchQuery, referencesNameLink } from "@t2code/shared/paletteSearch";
+import { threadSearchPullRequests, visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { type EnvironmentId, type ProjectId, type PullRequestSummary, type ScopedThreadRef, type ThreadLinkedPullRequest, type ThreadPullRequestLink, type VcsStatusResult } from "@t2code/contracts";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
-import {
-  useEnvironmentLabel,
-  useEnvironmentMachineKind,
-  usePrimaryEnvironmentId,
-} from "../state/environments";
+import { useEnvironmentLabel, useEnvironmentMachineKind, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
-import {
-  isThreadPullRequestDismissed,
-  openFirstPullRequestListLines,
-  type PullRequestListLine,
-  resolveThreadCurrentPullRequestLink,
-  type ThreadPullRequestBadge,
-} from "@t3tools/client-runtime/thread-pull-requests";
+import { isThreadPullRequestDismissed, openFirstPullRequestListLines, type PullRequestListLine, resolveThreadCurrentPullRequestLink, type ThreadPullRequestBadge } from "@t2code/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
-import {
-  type ComponentType,
-  type ReactNode,
-  type AnimationEvent,
-  type MouseEvent,
-  type ReactElement,
-} from "react";
+import { type ComponentType, type ReactNode, type AnimationEvent, type MouseEvent, type ReactElement } from "react";
 import { cn } from "../lib/utils";
 import { textDirection } from "../textDirection";
-import {
-  preloadPullRequestDetailPanel,
-  preloadThreadPullRequestsPanel,
-} from "./chat/rightPanelSurfacePreload";
+import { preloadPullRequestDetailPanel, preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 import { threadPopoutWindow } from "../threadPopoutStore";
 import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
 import { useEnvironmentQuery } from "../state/query";
-import {
-  linkedPullRequestDetailAtom,
-  useLinkedThreadPullRequestSummary,
-  useSharedPullRequestSummary,
-  useSharedThreadPullRequestBadge,
-} from "../state/pullRequests";
+import { linkedPullRequestDetailAtom, useLinkedThreadPullRequestSummary, useSharedPullRequestSummary, useSharedThreadPullRequestBadge } from "../state/pullRequests";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useBranchPullRequestLinkedElsewhere } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useUiStateStore } from "../uiStateStore";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  pullRequestMatchesSearchQuery,
-  resolveThreadLastVisitedAt,
-  resolveThreadStatusPill,
-  type ThreadStatusPill,
-  useRetainedValue,
-  useSidebarRowSubscriptionLease,
-} from "./Sidebar.logic";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { pullRequestMatchesSearchQuery, resolveThreadLastVisitedAt, resolveThreadStatusPill, type ThreadStatusPill, useRetainedValue, useSidebarRowSubscriptionLease } from "./Sidebar.logic";
 
 import type { SidebarThreadSummary } from "../types";
 import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import {
-  PULL_REQUEST_STATE_PRESENTATION,
-  PullRequestGlyph,
-  type PullRequestGlyphIcon,
-} from "./pullRequest/pullRequestIcons";
+import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph, type PullRequestGlyphIcon } from "./pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
@@ -265,6 +217,7 @@ function linkedPullRequestSnapshotStatus(
     sourceControlProvider: { kind, name: kind, baseUrl: "" },
   };
 }
+
 
 export interface ThreadPullRequestBadgePresentation {
   readonly Icon: PullRequestGlyphIcon;

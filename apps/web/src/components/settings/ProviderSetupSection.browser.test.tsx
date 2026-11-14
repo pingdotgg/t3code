@@ -1,7 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 

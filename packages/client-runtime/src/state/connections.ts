@@ -1,4 +1,4 @@
-import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId as EnvironmentIdType } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -9,17 +9,8 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import {
-  PullRequestRoutingPermissions,
-  type PullRequestRoutingPermission,
-  type StoredPullRequestRoutingPermission,
-} from "../connection/pullRequestRoutingPermissions.ts";
-import {
-  createAtomCommandScheduler,
-  createRuntimeCommand,
-  environmentSessionGenerationAtom,
-  followStreamInEnvironment,
-} from "./runtime.ts";
+import { PullRequestRoutingPermissions, type PullRequestRoutingPermission, type StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
+import { createAtomCommandScheduler, createRuntimeCommand, environmentSessionGenerationAtom, followStreamInEnvironment } from "./runtime.ts";
 
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;

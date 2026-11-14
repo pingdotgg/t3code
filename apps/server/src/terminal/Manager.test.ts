@@ -2,26 +2,13 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  DEFAULT_TERMINAL_ID,
-  TERMINAL_BRACKETED_PASTE_START,
-  TERMINAL_BRACKETED_PASTE_END,
-  TerminalCwdNotFoundError,
-  TerminalAttachStreamEvent,
-  retainedTerminalHistory,
-  terminalSequenceEnd,
-  terminalSequenceStateAfter,
-  type TerminalWriteInput,
-  type TerminalEvent,
-  type TerminalOpenInput,
-} from "@t3tools/contracts/terminal";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { EventId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { SecretProviderId } from "@t2code/contracts/secretReference";
+import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES, DEFAULT_TERMINAL_ID, TERMINAL_BRACKETED_PASTE_START, TERMINAL_BRACKETED_PASTE_END, TerminalCwdNotFoundError, TerminalAttachStreamEvent, retainedTerminalHistory, terminalSequenceEnd, terminalSequenceStateAfter, type TerminalWriteInput, type TerminalEvent, type TerminalOpenInput } from "@t2code/contracts/terminal";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -65,18 +52,14 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
-import {
-  layerThreadWorktreeRestore,
-  makePrepareTerminalLaunch,
-  ThreadWorktreeRestore,
-} from "../workspace/restoreMissingWorktree.ts";
+import { layerThreadWorktreeRestore, makePrepareTerminalLaunch, ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import * as PtyAdapter from "@t2code/shared/PtyAdapter";
 
 const POWERSHELL_ARGS = [
   "-NoLogo",
@@ -2098,7 +2081,7 @@ it.layer(
     Effect.gen(function* () {
       const shell = String.raw`C:\Program Files\Git\bin\bash.exe`;
       const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { T3CODE_TERMINAL_SHELL: ` ${shell} `, SHELL: "/bin/zsh" },
+        env: { T2CODE_TERMINAL_SHELL: ` ${shell} `, SHELL: "/bin/zsh" },
       }).pipe(Effect.provide(layerWithHostPlatform("win32")));
 
       yield* manager.open(openInput());

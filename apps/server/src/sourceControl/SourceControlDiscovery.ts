@@ -1,8 +1,5 @@
-import type {
-  SourceControlDiscoveryResult,
-  VcsDiscoveryItem,
-} from "@t3tools/contracts/sourceControl";
-import type { VcsDriverKind } from "@t3tools/contracts/vcs";
+import type { SourceControlDiscoveryResult, VcsDiscoveryItem } from "@t2code/contracts/sourceControl";
+import type { VcsDriverKind } from "@t2code/contracts/vcs";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,12 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import { refreshPathFromLoginShell } from "../os-jank.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import {
-  detailFromCause,
-  failedProbeHint,
-  firstNonEmptyLine,
-  isExecutableOnPath,
-} from "@t3tools/source-control-core/server/discovery";
+import { detailFromCause, failedProbeHint, firstNonEmptyLine, isExecutableOnPath } from "@t2code/source-control-core/server/discovery";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 
 interface DiscoveryProbe {

@@ -1,8 +1,4 @@
-import type {
-  PullRequestActivity,
-  PullRequestCheck,
-  PullRequestComment,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestActivity, PullRequestCheck, PullRequestComment } from "@t2code/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
 

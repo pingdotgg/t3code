@@ -1,17 +1,9 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  type ComposerContextReferenceOccurrence,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  collectComposerInlineTokens,
-  composerMathRanges,
-  excludeOverlappingRanges,
-  type ComposerInlineToken,
-} from "@t3tools/shared/composerInlineTokens";
+import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import { collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import { collectComposerContextReferences, type ComposerContextReferenceOccurrence } from "@t2code/shared/composerContextReferences";
+import { collectComposerInlineTokens, composerMathRanges, excludeOverlappingRanges, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =

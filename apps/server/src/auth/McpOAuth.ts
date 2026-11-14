@@ -1,26 +1,8 @@
-import {
-  AuthAccessWriteScope,
-  AuthMcpRegistrationError,
-  AuthMcpTokenError,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  MCP_PEER_LINK_SOFTWARE_ID,
-  mcpClientScopes,
-  parseMcpApprovalCode,
-  type AuthMcpApprovalDecision,
-  type AuthMcpAuthorizationRequest,
-  type AuthMcpAuthorizationServerMetadata,
-  type AuthMcpClientRegistration,
-  type AuthMcpProtectedResourceMetadata,
-  type AuthMcpTokenRequest,
-  type AuthMcpTokenResult,
-  type AuthMcpClientAccess,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { AuthAccessWriteScope, AuthMcpRegistrationError, AuthMcpTokenError, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, MCP_PEER_LINK_SOFTWARE_ID, mcpClientScopes, parseMcpApprovalCode, type AuthMcpApprovalDecision, type AuthMcpAuthorizationRequest, type AuthMcpAuthorizationServerMetadata, type AuthMcpClientRegistration, type AuthMcpProtectedResourceMetadata, type AuthMcpTokenRequest, type AuthMcpTokenResult, type AuthMcpClientAccess, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { DEFAULT_HOSTED_APP_URL } from "@t2code/shared/connectAuth";
+import { encodeOAuthScope } from "@t2code/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -43,12 +25,7 @@ import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
-import {
-  base64UrlDecodeUtf8,
-  base64UrlEncode,
-  deriveAuthClientMetadata,
-  timingSafeEqualBase64Url,
-} from "./utils.ts";
+import { base64UrlDecodeUtf8, base64UrlEncode, deriveAuthClientMetadata, timingSafeEqualBase64Url } from "./utils.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 // Request-derived origins support loopback, Tailscale and tunnels.

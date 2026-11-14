@@ -6,12 +6,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import type { OtlpEndpointSource, ServerTelemetryStatus } from "@t3tools/contracts/server";
-import {
-  DEFAULT_TELEMETRY_TIER,
-  isTelemetryTier,
-  type TelemetryTier,
-} from "@t3tools/contracts/settings";
+import type { OtlpEndpointSource, ServerTelemetryStatus } from "@t2code/contracts/server";
+import { DEFAULT_TELEMETRY_TIER, isTelemetryTier, type TelemetryTier } from "@t2code/contracts/settings";
 
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
 
@@ -350,7 +346,7 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
 
 /**
  * The tier a host runs at and what locks it. Precedence: managed policy, `DO_NOT_TRACK`,
- * `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
+ * `T3CODE_TELEMETRY_ENABLED=false`, `T2CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
  * CI detection, then the saved choice. An opt-out always wins over an opt-in.
  */
 export function resolveTelemetryStatus(input: {
@@ -379,9 +375,9 @@ export function resolveTelemetryStatus(input: {
   if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
   const enabled = read("T3CODE_TELEMETRY_ENABLED");
   if (T3CODE_FALSE.includes(enabled)) return locked("off", "T3CODE_TELEMETRY_ENABLED");
-  const tier = read("T3CODE_TELEMETRY_TIER");
+  const tier = read("T2CODE_TELEMETRY_TIER");
   // A value we cannot read may be an opt-out, so it never turns telemetry on.
-  if (tier !== "") return locked(isTelemetryTier(tier) ? tier : "off", "T3CODE_TELEMETRY_TIER");
+  if (tier !== "") return locked(isTelemetryTier(tier) ? tier : "off", "T2CODE_TELEMETRY_TIER");
   if (T3CODE_TRUE.includes(enabled)) {
     return locked(
       configuredTier === "off" ? "minimal" : configuredTier,

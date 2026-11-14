@@ -1,19 +1,10 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
-import {
-  createContext,
-  memo,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { createContext, memo, type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -24,11 +15,7 @@ import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
-import {
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
-  type ProviderInstanceEntry,
-} from "../../providerInstances";
+import { resolveProviderInstanceInitials, shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";

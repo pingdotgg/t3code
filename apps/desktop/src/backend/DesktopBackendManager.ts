@@ -20,26 +20,14 @@ import { msg } from "gt-i18n";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
-  SERVER_EXIT_CODE_MANAGED_POLICY,
-  SERVER_EXIT_CODE_STATE_DIR_OWNED,
-  DesktopBackendBootstrap,
-  type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
-} from "@t3tools/contracts/desktopBootstrap";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
-import {
-  DesktopTelemetryControlMessage,
-  type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue,
-} from "@t3tools/contracts/resourceTelemetry";
-import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
-import {
-  databaseMigrationProgress,
-  isRunningDatabaseMigrations,
-} from "@t3tools/shared/databaseMigrationLog";
-import * as NetService from "@t3tools/shared/Net";
-import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { manageTailscaleServe } from "@t3tools/tailscale";
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE, SERVER_EXIT_CODE_MANAGED_POLICY, SERVER_EXIT_CODE_STATE_DIR_OWNED, DesktopBackendBootstrap, type DesktopBackendBootstrap as DesktopBackendBootstrapValue } from "@t2code/contracts/desktopBootstrap";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
+import { DesktopTelemetryControlMessage, type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue } from "@t2code/contracts/resourceTelemetry";
+import type { DatabaseMigrationProgress } from "@t2code/contracts/server";
+import { databaseMigrationProgress, isRunningDatabaseMigrations } from "@t2code/shared/databaseMigrationLog";
+import * as NetService from "@t2code/shared/Net";
+import { waitForHttpReady as waitForHttpReadyShared } from "@t2code/shared/httpReadiness";
+import { manageTailscaleServe } from "@t2code/tailscale";
 
 import { m } from "../i18n/messages.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";

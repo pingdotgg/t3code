@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as SecretResolverCore from "@t2code/secret-provider-core/server/SecretResolver";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -38,10 +38,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import {
-  CLAUDE_PROVIDER,
-  makeClaudeQueryOptions,
-} from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CLAUDE_PROVIDER, makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as PendingSettleScripts from "../orchestration-v2/PendingSettleScripts.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";

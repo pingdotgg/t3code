@@ -1,19 +1,16 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { projectEntryPath, projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import type {
-  ContextMenuItem as TreeContextMenuItem,
-  ContextMenuOpenContext as TreeContextMenuOpenContext,
-} from "@pierre/trees";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import type { ContextMenuItem as TreeContextMenuItem, ContextMenuOpenContext as TreeContextMenuOpenContext } from "@pierre/trees";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ContextMenuSource } from "@t2code/contracts/ipc";
+import type { ProjectEntry } from "@t2code/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { settlePromise } from "@t2code/client-runtime/state/runtime";
+import { serializeComposerFileLink } from "@t2code/shared/composerTrigger";
+import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -32,23 +29,12 @@ import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
-import {
-  PIERRE_TREE_UNSAFE_CSS,
-  pierreTreeStyle,
-  titleClippedPierreTreeRow,
-} from "~/pierre-tree-theme";
+import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle, titleClippedPierreTreeRow } from "~/pierre-tree-theme";
 
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
-import {
-  areAllDirectoriesExpanded,
-  coalesceReentrantCalls,
-  onlyChildren,
-  readExpandedDirectories,
-  setAllDirectoriesExpanded,
-  writeExpandedDirectories,
-} from "./fileTreeExpansion";
+import { areAllDirectoriesExpanded, coalesceReentrantCalls, onlyChildren, readExpandedDirectories, setAllDirectoriesExpanded, writeExpandedDirectories } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";

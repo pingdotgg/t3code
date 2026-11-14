@@ -1,15 +1,12 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh } from "@effect/atom-react";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import type {
-  PullRequestAction,
-  PullRequestDetail,
-  PullRequestUpdateMethod,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestDetail, PullRequestUpdateMethod } from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestDetail, PullRequestUpdateMethod } from "@t2code/contracts";
 import { useGT, useMessages, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { composerPullRequests } from "../../state/pull-requests";

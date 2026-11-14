@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type * as Effect from "effect/Effect";
 
 export interface ProviderMaintenanceCapabilities {
@@ -31,7 +31,7 @@ export interface ProviderMaintenanceCapabilities {
   readonly commandPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
-  /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
+  /** Updates a runtime T2 Code installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
 

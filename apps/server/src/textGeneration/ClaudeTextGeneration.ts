@@ -9,40 +9,18 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { TextGenerationError } from "@t3tools/contracts/git";
-import type { ClaudeSettings } from "@t3tools/contracts/settings";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { deepMerge } from "@t3tools/shared/Struct";
+import { TextGenerationError } from "@t2code/contracts/git";
+import type { ClaudeSettings } from "@t2code/contracts/settings";
+import { imageMimeTypeFromBytes } from "@t2code/shared/image";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
+import { deepMerge } from "@t2code/shared/Struct";
 
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import {
-  normalizeCliError,
-  toJsonSchemaObject,
-} from "@t3tools/provider-core/server/textGenerationUtils";
-import {
-  getModelSelectionBooleanOptionValue,
-  getModelSelectionStringOptionValue,
-  getProviderOptionDescriptors,
-} from "@t3tools/shared/model";
-import {
-  BUNDLED_CLAUDE_MODEL_CATALOG,
-  type ClaudeModelCatalog,
-  getClaudeCatalogModelCapabilities,
-  normalizeClaudeCatalogEffort,
-  resolveClaudeCatalogApiModelId,
-  resolveClaudeCatalogEffort,
-  resolveClaudeModelSlug,
-  scopeClaudeModelCatalog,
-} from "../provider/ClaudeModelCatalog.ts";
-import {
-  hasClaudeManagedMcpConfig,
-  makeClaudeEnvironment,
-} from "../provider/Drivers/ClaudeHome.ts";
-import {
-  readClaudeLaunchArgSettings,
-  readClaudeUserSettings,
-} from "../provider/Drivers/ClaudeSkills.ts";
+import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
+import { normalizeCliError, toJsonSchemaObject } from "@t2code/provider-core/server/textGenerationUtils";
+import { getModelSelectionBooleanOptionValue, getModelSelectionStringOptionValue, getProviderOptionDescriptors } from "@t2code/shared/model";
+import { BUNDLED_CLAUDE_MODEL_CATALOG, type ClaudeModelCatalog, getClaudeCatalogModelCapabilities, normalizeClaudeCatalogEffort, resolveClaudeCatalogApiModelId, resolveClaudeCatalogEffort, resolveClaudeModelSlug, scopeClaudeModelCatalog } from "../provider/ClaudeModelCatalog.ts";
+import { hasClaudeManagedMcpConfig, makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
+import { readClaudeLaunchArgSettings, readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 

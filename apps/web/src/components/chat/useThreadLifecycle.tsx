@@ -1,56 +1,34 @@
 import { type M, msg, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import {
-  errorDisplayMessage,
-  gitCommandErrorDetail,
-  thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { errorDisplayMessage, gitCommandErrorDetail, thrownErrorMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentServerConfig } from "@t2code/client-runtime/connection";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
+import { hasUnseenCompletion } from "@t2code/client-runtime/state/thread-status";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import {
-  isThreadWokeUnseen,
-  branchMismatchKey,
-  isBranchMismatchDismissedForSession,
-  shouldShowBranchMismatchBanner,
-  chatActionErrorMessage,
-  makeThreadErrorSetter,
-} from "../ChatView.logic";
+import { isThreadWokeUnseen, branchMismatchKey, isBranchMismatchDismissedForSession, shouldShowBranchMismatchBanner, chatActionErrorMessage, makeThreadErrorSetter } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
-  type BackgroundWorkStopRequest,
-  isBackgroundWorkStopPending,
-} from "@t3tools/client-runtime/state/thread-execution";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { effectiveSnoozed, threadWokeAt } from "@t2code/client-runtime/state/thread-settled";
+import { BACKGROUND_WORK_STOP_RETRY_AFTER_MS, type BackgroundWorkStopRequest, isBackgroundWorkStopPending } from "@t2code/client-runtime/state/thread-execution";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { AlarmClockIcon } from "lucide-react";
@@ -72,30 +50,18 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
-import {
-  SettledThreadStatusLine,
-  SnoozedThreadStatusLine,
-  ThreadStatusLine,
-} from "./ThreadStatusLine";
+import { SettledThreadStatusLine, SnoozedThreadStatusLine, ThreadStatusLine } from "./ThreadStatusLine";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  threadTriagePermitted,
-  useOrchestrationCommand,
-} from "../../state/use-orchestration-command";
-import {
-  backgroundWorkNowItems,
-  childInputNowItem,
-  goalNowItem,
-  runStopNowItem,
-} from "./ThreadActivityBanners";
+import { threadTriagePermitted, useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { backgroundWorkNowItems, childInputNowItem, goalNowItem, runStopNowItem } from "./ThreadActivityBanners";
 import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
-import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
+import type { RunStopPresentation } from "@t2code/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadDetails } from "../../state/threads";
-import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { type SideThreadOpenIntent, sideThreadKindOf } from "@t2code/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;

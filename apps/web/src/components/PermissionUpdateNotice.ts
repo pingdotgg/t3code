@@ -1,5 +1,5 @@
-import { sessionHasLegacyPermissions } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { sessionHasLegacyPermissions } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import * as Schema from "effect/Schema";

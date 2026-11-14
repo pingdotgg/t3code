@@ -3,12 +3,9 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError, type ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { CodexSettings } from "@t3tools/contracts/settings";
-import {
-  createProviderVersionAdvisory,
-  makeManualOnlyProviderMaintenanceCapabilities,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
+import { ProviderDriverKind, ProviderSetupError, TextGenerationError, type CodexSettings, type ProviderInstallState, type ServerProvider } from "@t2code/contracts";
+import { createProviderVersionAdvisory, makeManualOnlyProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import type { ProviderMaintenanceManagedAction } from "@t2code/provider-core/server/maintenance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -17,32 +14,21 @@ import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import {
-  codexViewedIdlePolicy,
-  CodexProviderCapabilities,
-  enabledSkillNames,
-} from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
-import {
-  checkCodexProviderStatus,
-  makePendingCodexProvider,
-  probeCodexSkillsForCwd,
-} from "../CodexProvider.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import {
-  type ProviderDriverCreateInput,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
+import { codexViewedIdlePolicy, CodexProviderCapabilities, enabledSkillNames } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { checkCodexProviderStatus, makePendingCodexProvider, probeCodexSkillsForCwd } from "../CodexProvider.ts";
+import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
+import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
+import { type ProviderDriverCreateInput, type ProviderInstance } from "@t2code/provider-core/server/driver";
 import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import * as HttpClient from "effect/http/HttpClient";
+import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 const DRIVER = ProviderDriverKind.make("codex");
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "downloading",
@@ -202,7 +188,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       unavailable: {
         reason: "unsupported" as const,
         message:
-          "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+          "T2 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
       },
       externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
     };

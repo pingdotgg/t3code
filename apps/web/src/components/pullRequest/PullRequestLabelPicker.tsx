@@ -1,21 +1,14 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestLabelCandidate, PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestLabelCandidate, PullRequestRef } from "@t2code/contracts/pullRequest";
 import { CheckIcon, TagIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  emptySelection,
-  isSelected,
-  changeBatches,
-  matchingPullRequestLabels,
-  selectionChanges,
-  toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { emptySelection, isSelected, changeBatches, matchingPullRequestLabels, selectionChanges, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
 
 import { textDirection } from "~/textDirection";
 import { toastManager } from "../ui/toast";

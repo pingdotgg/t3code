@@ -1,15 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 
-import {
-  composerAttachmentUploadBlockReason,
-  composerAttachmentsStillUploading,
-  composerAttachmentUploadKey,
-  composerDraftEnvironmentId,
-  type ComposerAttachmentUploadRequest,
-} from "./composerAttachmentUploadQueue";
+import { composerAttachmentUploadBlockReason, composerAttachmentsStillUploading, composerAttachmentUploadKey, composerDraftEnvironmentId, type ComposerAttachmentUploadRequest } from "./composerAttachmentUploadQueue";
 
 const environmentId = EnvironmentId.make("environment-1");
 function request(id: string, environment = environmentId): ComposerAttachmentUploadRequest {

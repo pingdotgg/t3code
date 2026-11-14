@@ -1,26 +1,11 @@
-import {
-  backgroundWorkHoldsCompletion,
-  backgroundWorkNeedsUserAction,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundWorkHoldsCompletion, backgroundWorkNeedsUserAction } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
-import type {
-  EnvironmentId,
-  MessageId,
-  PlanId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, PlanId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type {
-  OrchestrationV2ProviderGoal,
-  OrchestrationV2RunStatus,
-  OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ProviderGoal, OrchestrationV2RunStatus, OrchestrationV2ProviderFailureClass, OrchestrationV2ThreadProjection, OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
+import type { ThreadLinkedPullRequest, EnvironmentId, MessageId, OrchestrationProjectShell, OrchestrationV2ProviderGoal, OrchestrationV2RunStatus, OrchestrationV2ProviderFailureClass, OrchestrationV2ThreadProjection, OrchestrationV2ThreadShell, PlanId, ProjectId, ProviderDriverKind, ProviderInstanceId, RunId, ThreadId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";

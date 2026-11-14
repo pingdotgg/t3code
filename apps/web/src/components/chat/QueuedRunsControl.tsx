@@ -1,42 +1,23 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  deriveThreadQueueWorkflowState,
-  queuedRunMoves,
-} from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  assistantCitationsToPlainText,
-  collectAssistantCitations,
-} from "@t3tools/shared/assistantCitations";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { deriveThreadQueueWorkflowState, queuedRunMoves } from "@t2code/client-runtime/state/thread-workflows";
+import { assistantCitationsToPlainText, collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import { isSlashCommand } from "@t2code/shared/composerTrigger";
+import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
+import { parseGoalCommand, type ChatAttachment as ContractChatAttachment, type EnvironmentId, type KeybindingShortcut, type MessageId, type RunId, type ThreadId } from "@t2code/contracts";
+import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowUpIcon,
-  CalendarClockIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  Clock3Icon,
-  MessagesSquareIcon,
-  PencilIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowUpIcon, CalendarClockIcon, ChevronDownIcon, ChevronUpIcon, Clock3Icon, MessagesSquareIcon, PencilIcon, XIcon } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -55,7 +36,7 @@ import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat } from "@t2code/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { ModelMentionChip } from "./ModelMentionChip";

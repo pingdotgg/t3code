@@ -1,45 +1,23 @@
-import { TextGenerationError } from "@t3tools/contracts/git";
-import {
-  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  MUSE_DEFAULT_MODEL,
-} from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { TextGenerationError } from "@t2code/contracts/git";
+import { DEFAULT_TEXT_GENERATION_REASONING_EFFORT, MUSE_DEFAULT_MODEL } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ServerProviderModel } from "@t2code/contracts/server";
 import type { MuseSettings } from "../settings.ts";
-import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t2code/shared/git";
+import { getModelSelectionStringOptionValue } from "@t2code/shared/model";
+import { extractJsonObject } from "@t2code/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import {
-  createMuseSdkHost,
-  createMuseSdkHostEffect,
-  MuseSdkError,
-  type MuseSdkHost,
-} from "./sdk.ts";
+import { createMuseSdkHost, createMuseSdkHostEffect, MuseSdkError, type MuseSdkHost } from "./sdk.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import {
-  generatedThreadTitle,
-  investigationUnsupported,
-  timeoutResponse,
-  TranscriptionPostProcessingOutput,
-} from "@t3tools/provider-core/server/textGenerationOperations";
-import {
-  buildBranchNamePrompt,
-  buildCommitMessagePrompt,
-  buildPrContentPrompt,
-  buildThreadTitlePrompt,
-} from "@t3tools/provider-core/server/textGenerationPrompts";
-import {
-  sanitizeCommitSubject,
-  sanitizePrTitle,
-  toJsonSchemaObject,
-} from "@t3tools/provider-core/server/textGenerationUtils";
+import type { ProviderTextGeneration } from "@t2code/provider-core/server/textGeneration";
+import { generatedThreadTitle, investigationUnsupported, timeoutResponse, TranscriptionPostProcessingOutput } from "@t2code/provider-core/server/textGenerationOperations";
+import { buildBranchNamePrompt, buildCommitMessagePrompt, buildPrContentPrompt, buildThreadTitlePrompt } from "@t2code/provider-core/server/textGenerationPrompts";
+import { sanitizeCommitSubject, sanitizePrTitle, toJsonSchemaObject } from "@t2code/provider-core/server/textGenerationUtils";
 
 const SessionStarted = Schema.Struct({ session: Schema.Struct({ sessionId: Schema.String }) });
 const ItemNotification = Schema.Struct({

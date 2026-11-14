@@ -1,23 +1,6 @@
-import {
-  CheckpointId,
-  CheckpointScopeId,
-  EnvironmentId,
-  MessageId,
-  RuntimeRequestId,
-  NodeId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  RunAttemptId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2RunAttempt,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { CheckpointId, CheckpointScopeId, EnvironmentId, MessageId, RuntimeRequestId, NodeId, ProviderThreadId, ProviderTurnId, RunId, RunAttemptId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2RunAttempt, OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
@@ -26,22 +9,7 @@ import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  buildThreadFeed,
-  createWorkRowCopyCoordinator,
-  formatItemCopyText,
-  resolveWorkRowCopyText,
-  workEntryRowLabel,
-  threadFeedCompactionLabels,
-  createThreadFeedCache,
-  feedReplyIsInProgress,
-  deriveThreadFeedPresentation,
-  messageFoldRunId,
-  threadFeedEntryMatchesSource,
-  type ThreadFeedCache,
-  type ThreadFeedEntry,
-  type ThreadFeedLatestRun,
-} from "./threadFeed.ts";
+import { buildThreadFeed, createWorkRowCopyCoordinator, formatItemCopyText, resolveWorkRowCopyText, workEntryRowLabel, threadFeedCompactionLabels, createThreadFeedCache, feedReplyIsInProgress, deriveThreadFeedPresentation, messageFoldRunId, threadFeedEntryMatchesSource, type ThreadFeedCache, type ThreadFeedEntry, type ThreadFeedLatestRun } from "./threadFeed.ts";
 
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
@@ -1465,7 +1433,7 @@ describe("buildThreadFeed", () => {
     const watchTool: OrchestrationV2TurnItem = {
       ...base("item-watch", "2026-06-20T00:00:03.000Z", 3),
       type: "dynamic_tool",
-      toolName: "mcp__t3-code__watch_pull_request",
+      toolName: "mcp__t2-code__watch_pull_request",
       input: { number: 25632 },
       output: { watching: true },
     };
@@ -3846,10 +3814,10 @@ describe("createWorkRowCopyCoordinator", () => {
     });
     deferredQueued.resolve(fullA);
     await Promise.resolve();
-    copyOtherClipboardAction("https://app.t3.codes/thread/123");
+    copyOtherClipboardAction("https://app.t2.codes/thread/123");
     await pendingQueued;
     expect(commitCopy).not.toHaveBeenCalled();
-    expect(clipboard).toBe("https://app.t3.codes/thread/123");
+    expect(clipboard).toBe("https://app.t2.codes/thread/123");
 
     // Subsequent uninterrupted work-row copies still commit even when commitCopy triggers cancel().
     const deferredNext = createDeferred<OrchestrationV2TurnItem | null>();

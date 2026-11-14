@@ -6,10 +6,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
-import { settleAsyncResult, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
+import { settleAsyncResult, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { safeErrorLogAttributes } from "@t2code/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
-import { releaseChannelOf, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
+import { releaseChannelOf, releaseResourceAttributes } from "@t2code/shared/releaseResource";
 import { browserTraceUploadAtom } from "../state/browserTraceUpload";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { makeBrowserTraceExporter } from "./browserTraceExporter";

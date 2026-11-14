@@ -1,6 +1,6 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { ClaudeSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { ClaudeSettings } from "@t2code/contracts/settings";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -16,64 +16,34 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { makeUnavailableUsageLimits } from "@t2code/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import {
-  ClaudeAgentSdkQueryRunnerError,
-  ClaudeProviderCapabilities,
-  type ClaudeAdapterDriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
+import { makeLazyProviderAdapter } from "@t2code/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
+import { ClaudeAgentSdkQueryRunnerError, ClaudeProviderCapabilities, type ClaudeAdapterDriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
-import {
-  checkClaudeProviderStatus,
-  makePendingClaudeProvider,
-  probeClaudeCapabilities,
-  probeClaudeWorkspaceSnapshot,
-  type ClaudeCapabilitiesProbe,
-} from "../ClaudeProvider.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
-import {
-  resolveClaudeModelCatalog,
-  scopeClaudeUpgradeMessageToChannel,
-} from "../ClaudeModelCatalog.ts";
-import {
-  makeClaudeCodeModelRoutes,
-  resolveClaudeModelSettingsKey,
-} from "../ClaudeCodeModelRoutes.ts";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderDriver,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { enrichProviderSnapshotWithVersionAdvisory } from "@t3tools/provider-core/server/maintenanceResolver";
-import {
-  haveProviderSnapshotSettingsChanged,
-  makeProviderSnapshotSettingsSource,
-  type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
-import {
-  makeClaudeCapabilitiesCacheKey,
-  makeClaudeContinuationGroupKey,
-  makeClaudeEnvironment,
-  mergeClaudeProcessEnvironment,
-  resolveClaudeHomePath,
-} from "./ClaudeHome.ts";
+import { checkClaudeProviderStatus, makePendingClaudeProvider, probeClaudeCapabilities, probeClaudeWorkspaceSnapshot, type ClaudeCapabilitiesProbe } from "../ClaudeProvider.ts";
+import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
+import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";
+import { resolveClaudeModelCatalog, scopeClaudeUpgradeMessageToChannel } from "../ClaudeModelCatalog.ts";
+import { makeClaudeCodeModelRoutes, resolveClaudeModelSettingsKey } from "../ClaudeCodeModelRoutes.ts";
+import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
+import { enrichProviderSnapshotWithVersionAdvisory } from "@t2code/provider-core/server/maintenanceResolver";
+import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import { makeClaudeCapabilitiesCacheKey, makeClaudeContinuationGroupKey, makeClaudeEnvironment, mergeClaudeProcessEnvironment, resolveClaudeHomePath } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 

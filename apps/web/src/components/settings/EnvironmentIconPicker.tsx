@@ -1,25 +1,14 @@
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  ENVIRONMENT_MACHINE_KINDS,
-  isEnvironmentMachineKind,
-} from "@t3tools/contracts/environment";
-import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ENVIRONMENT_MACHINE_KINDS, isEnvironmentMachineKind } from "@t2code/contracts/environment";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t2code/contracts/server";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentScope } from "../../state/session";
 import { ENVIRONMENT_MACHINE_KIND_LABELS, EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import {
-  MenuItem,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "../ui/menu";
+import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger } from "../ui/menu";
 
 function resolveEnvironmentIconPickerLock(
   input: {

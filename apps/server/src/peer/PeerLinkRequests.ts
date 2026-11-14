@@ -4,37 +4,17 @@
  * `PeerLinks.link`, never into the transcript or the agent's context. Asking does not wait
  * (provider CLIs abandon a long tool call): the answer reaches the agent as a notification.
  */
-import {
-  CommandId,
-  MessageId,
-  TurnItemId,
-  type EnvironmentId,
-  type NodeId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Notification,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  type OrchestratorMcpEnvironmentLinkInput,
-  type OrchestratorMcpEnvironmentLinkResult,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts/orchestratorMcp";
-import {
-  type PeerLink,
-  type PeerLinkRequestAnswerInput,
-  PeerLinkError,
-  PeerLinkRequestError,
-} from "@t3tools/contracts/peerLink";
+import { CommandId, MessageId, TurnItemId, type EnvironmentId, type NodeId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Notification, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { type OrchestratorMcpEnvironmentLinkInput, type OrchestratorMcpEnvironmentLinkResult, OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import { type PeerLink, type PeerLinkRequestAnswerInput, PeerLinkError, PeerLinkRequestError } from "@t2code/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";

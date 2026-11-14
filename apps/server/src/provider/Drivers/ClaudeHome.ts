@@ -1,16 +1,13 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
-import type { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { ProviderInstanceEnvironment } from "@t2code/contracts/providerInstance";
+import type { ClaudeSettings } from "@t2code/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  mergeProviderInstanceEnvironment,
-  withVendorCliInstallPath,
-} from "@t3tools/provider-core/server/instanceEnvironment";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";

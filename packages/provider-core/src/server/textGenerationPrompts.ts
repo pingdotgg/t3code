@@ -1,12 +1,12 @@
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { limitTitleMessage, VOICE_MESSAGE } from "./threadTitleContext.ts";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { BranchNamingOptions } from "@t3tools/contracts/settings";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { BranchNamingOptions } from "@t2code/contracts/settings";
 
 import { limitSection } from "./textGenerationUtils.ts";
 import type { ReviewGuideStackLayer } from "./textGeneration.ts";
-import type { TextGenerationPolicy } from "@t3tools/provider-core/server/textGenerationPolicy";
+import type { TextGenerationPolicy } from "@t2code/provider-core/server/textGenerationPolicy";
 
 const EARLIER_CONTENT_TRUNCATION_MARKER = "[Earlier content truncated]\n\n";
 

@@ -1,14 +1,8 @@
-import type {
-  AttachmentCreateUploadUrlInput,
-  AttachmentCreateUploadUrlResult,
-  AttachmentDeleteInput,
-} from "@t3tools/contracts/assets";
+import type { AttachmentCreateUploadUrlInput, AttachmentCreateUploadUrlResult, AttachmentDeleteInput } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, PROVIDER_SEND_TURN_MAX_FILE_BYTES, WS_METHODS, type AttachmentCreateUploadUrlInput, type AttachmentCreateUploadUrlResult, type AttachmentDeleteInput, type EnvironmentId } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,12 +19,7 @@ import type { IndirectUploadRoute } from "../connection/routes.ts";
 import { translatableDetail } from "../errors/translatable.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
-import {
-  createEnvironmentRpcCommand,
-  awaitAtomResult,
-  runAtomCommand,
-  type AtomCommand,
-} from "./runtime.ts";
+import { createEnvironmentRpcCommand, awaitAtomResult, runAtomCommand, type AtomCommand } from "./runtime.ts";
 
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -312,7 +301,7 @@ export function uploadTooLargeMessage(
   const directLimit = PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES / (1024 * 1024 * 1024);
   return indirectRoute === "t3-connect"
     ? resolve(
-        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
+        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit over T2 Connect. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
       )
     : resolve(
         msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,

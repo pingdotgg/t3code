@@ -1,20 +1,8 @@
-import {
-  filterSearchableThreads,
-  groupProjectIdsByEnvironment,
-  leadFor,
-  nextShownOrder,
-  threadSearchMatchKey,
-  threadSearchSubject,
-  type EnvironmentThreadSearchMatch,
-  type ShownOrder,
-} from "@t3tools/client-runtime/state/thread-search";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { canLeadThreadList } from "@t3tools/client-runtime/state/thread-list";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import { filterSearchableThreads, groupProjectIdsByEnvironment, leadFor, nextShownOrder, threadSearchMatchKey, threadSearchSubject, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { canLeadThreadList } from "@t2code/client-runtime/state/thread-list";
+import { foldSearchQuery, rankMessageMatches } from "@t2code/shared/paletteSearch";
 import { useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";

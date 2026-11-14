@@ -1,6 +1,6 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ContextMenuItem } from "@t2code/contracts/ipc";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -102,7 +102,7 @@ vi.mock("../localApi", () => ({
     },
   }),
 }));
-vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
+vi.mock("@t2code/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "project",
   derivePhysicalProjectKey: () => "project",
   selectProjectGroupingSettings: () => ({}),

@@ -1,14 +1,7 @@
-import {
-  combineTerminalSessionState,
-  EMPTY_TERMINAL_BUFFER_STATE,
-  EMPTY_TERMINAL_SESSION_STATE,
-  terminalOutputReplay,
-  type KnownTerminalSession,
-  type TerminalSessionState,
-} from "@t3tools/client-runtime/state/terminal";
-import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { TerminalAttachInput } from "@t3tools/contracts/terminal";
+import { combineTerminalSessionState, EMPTY_TERMINAL_BUFFER_STATE, EMPTY_TERMINAL_SESSION_STATE, terminalOutputReplay, type KnownTerminalSession, type TerminalSessionState } from "@t2code/client-runtime/state/terminal";
+import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
+import { ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { TerminalAttachInput } from "@t2code/contracts/terminal";
 import { useMemo } from "react";
 
 import { useEnvironmentQuery } from "./query";

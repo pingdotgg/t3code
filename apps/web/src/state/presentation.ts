@@ -1,26 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentConnectionPresentation,
-  EnvironmentPresentation,
-} from "@t3tools/client-runtime/connection";
-import {
-  createEnvironmentPresentationAtoms,
-  createEnvironmentSummaryAtoms,
-} from "@t3tools/client-runtime/state/presentation";
-import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { HostPressure } from "@t3tools/contracts/resourceTelemetry";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import type { EnvironmentConnectionPresentation, EnvironmentPresentation } from "@t2code/client-runtime/connection";
+import { createEnvironmentPresentationAtoms, createEnvironmentSummaryAtoms } from "@t2code/client-runtime/state/presentation";
+import { createMcpFailuresAtom } from "@t2code/client-runtime/tools-settings";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { HostPressure } from "@t2code/contracts/resourceTelemetry";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
-import {
-  environmentServerConfigsAtom,
-  providersByEnvironmentIgnoringCheckedAtAtom,
-  serverEnvironment,
-} from "./server";
+import { environmentServerConfigsAtom, providersByEnvironmentIgnoringCheckedAtAtom, serverEnvironment } from "./server";
 import { expectsPrimaryEnvironment } from "./shell";
 
 const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>

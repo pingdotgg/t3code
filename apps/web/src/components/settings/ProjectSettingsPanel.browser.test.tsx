@@ -1,25 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
-import type {
-  DeleteProjectInput,
-  UpdateProjectInput,
-} from "@t3tools/client-runtime/state/projects";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  type AuthEnvironmentScope,
-  type AuthSessionState,
-} from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope, type AuthEnvironmentScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { DeleteProjectInput, UpdateProjectInput } from "@t2code/client-runtime/state/projects";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope, DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId, ProviderInstanceId, type AuthEnvironmentScope, type AuthSessionState } from "@t2code/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t2code/shared/keybindings";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -55,7 +43,7 @@ const state = vi.hoisted(() => ({
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
-vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
+vi.mock(import("@t2code/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,

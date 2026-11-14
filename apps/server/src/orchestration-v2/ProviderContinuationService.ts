@@ -1,17 +1,14 @@
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
+import { CommandId, type MessageId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";

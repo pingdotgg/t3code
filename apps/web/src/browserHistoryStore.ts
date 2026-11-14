@@ -1,48 +1,23 @@
-import {
-  scopedProjectKey,
-  scopedThreadKey,
-  scopeProjectRef,
-} from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { scopedProjectKey, scopedThreadKey, scopeProjectRef } from "@t2code/client-runtime/environment";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import { isWildcardHost } from "@t3tools/shared/hostClassification";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import {
-  previewStateAtom,
-  previewThreadRefsAtom,
-  readThreadPreviewState,
-  type ThreadPreviewState,
-} from "~/previewStateStore";
+import { isWildcardHost } from "@t2code/shared/hostClassification";
+import { normalizePreviewUrl } from "@t2code/shared/preview";
+import { previewStateAtom, previewThreadRefsAtom, readThreadPreviewState, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import {
-  readProject,
-  readProjects,
-  readThreadShell,
-  useProjects,
-  useThreadWorkspace,
-} from "~/state/entities";
+import { readProject, readProjects, readThreadShell, useProjects, useThreadWorkspace } from "~/state/entities";
 import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "~/state/environments";
 import { readPreparedConnection } from "~/state/session";
 
 import { isLocalLoopbackHost, normalizeHostname } from "./browser/browserTargetResolver";
 import { useComposerDraftStore } from "./composerDraftStore";
-import {
-  ensureClientSettingsHydrated,
-  getClientSettings,
-  isClientSettingsHydrated,
-  useClientSettings,
-} from "./hooks/useSettings";
-import {
-  deriveLogicalProjectKeyFromSettings,
-  derivePhysicalProjectKey,
-  selectProjectGroupingSettings,
-  type ProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { ensureClientSettingsHydrated, getClientSettings, isClientSettingsHydrated, useClientSettings } from "./hooks/useSettings";
+import { deriveLogicalProjectKeyFromSettings, derivePhysicalProjectKey, selectProjectGroupingSettings, type ProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 

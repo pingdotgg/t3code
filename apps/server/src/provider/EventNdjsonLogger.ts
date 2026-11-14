@@ -4,10 +4,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@t3tools/shared/logging";
-import { errorTag } from "@t3tools/shared/observability";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
+import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@t2code/shared/logging";
+import { errorTag } from "@t2code/shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,10 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import {
-  ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
-  toSafeThreadAttachmentSegment,
-} from "../attachmentStore.ts";
+import { ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS, toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;

@@ -1,6 +1,6 @@
-import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type { GitRunStackedActionResult } from "@t3tools/contracts/git";
+import type { CommandId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import type { GitRunStackedActionResult } from "@t2code/contracts/git";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

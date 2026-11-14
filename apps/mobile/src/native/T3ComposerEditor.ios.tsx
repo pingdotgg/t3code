@@ -1,46 +1,24 @@
-import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { fileDisplayName } from "@t3tools/shared/path";
+import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t2code/client-runtime/text-paste";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
+import { collectComposerInlineTokens } from "@t2code/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t2code/shared/markdownMath";
+import { fileDisplayName } from "@t2code/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
-import {
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { NativeSyntheticEvent, StyleProp, ViewProps, ViewStyle } from "react-native";
 import { StyleSheet } from "react-native";
 
-import {
-  composerChipSizeSuffix,
-  contextChipIcon,
-  contextChipAccent,
-  contextChipLabel,
-  contextChipPresentation,
-  contextRecordFileName,
-} from "../lib/composerChipPresentation";
+import { composerChipSizeSuffix, contextChipIcon, contextChipAccent, contextChipLabel, contextChipPresentation, contextRecordFileName } from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../features/settings/appearance/useScaledTextRole";
-import {
-  acknowledgeComposerNativeEvent,
-  assumeComposerControlledState,
-  isComposerNativeEcho,
-  pruneAcknowledgedComposerNativeEvents,
-  resolveComposerControlledEventCount,
-  type ComposerNativeEventSnapshot,
-} from "./composerEditorRevision";
+import { acknowledgeComposerNativeEvent, assumeComposerControlledState, isComposerNativeEcho, pruneAcknowledgedComposerNativeEvents, resolveComposerControlledEventCount, type ComposerNativeEventSnapshot } from "./composerEditorRevision";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
@@ -448,9 +426,4 @@ export function ComposerEditor({
   );
 }
 
-export type {
-  ComposerEditorHandle,
-  ComposerEditorProps,
-  ComposerEditorSelection,
-  ComposerTextPaste,
-} from "./T3ComposerEditor.types";
+export type { ComposerEditorHandle, ComposerEditorProps, ComposerEditorSelection, ComposerTextPaste } from "./T3ComposerEditor.types";

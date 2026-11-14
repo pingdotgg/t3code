@@ -1,16 +1,8 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type {
-  ChangeRequest,
-  ChangeRequestState,
-  SourceControlProviderError,
-  SourceControlProviderInfo,
-  SourceControlProviderKind,
-  SourceControlRepositoryCloneUrls,
-  SourceControlRepositoryVisibility,
-} from "@t3tools/contracts/sourceControl";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import type { ChangeRequest, ChangeRequestState, SourceControlProviderError, SourceControlProviderInfo, SourceControlProviderKind, SourceControlRepositoryCloneUrls, SourceControlRepositoryVisibility } from "@t2code/contracts/sourceControl";
 
 export interface SourceControlLinkSubject {
   readonly title: string;

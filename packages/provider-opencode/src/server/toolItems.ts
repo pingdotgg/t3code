@@ -1,20 +1,10 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { parseGrepOutput } from "@t3tools/shared/grepOutput";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import {
-  commandDescription,
-  formatReadToolLabel,
-  formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
-import {
-  MAX_TOOL_OUTPUT_IMAGES,
-  readToolOutputImage,
-  SEND_TO_USER_TOOL_NAME,
-  sentMessageFromToolItem,
-  type ToolOutputImage,
-} from "@t3tools/shared/toolOutput";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import { parseGrepOutput } from "@t2code/shared/grepOutput";
+import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
+import { resolveT3McpToolId } from "@t2code/shared/t3McpToolPresentation";
+import { commandDescription, formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivity";
+import { MAX_TOOL_OUTPUT_IMAGES, readToolOutputImage, SEND_TO_USER_TOOL_NAME, sentMessageFromToolItem, type ToolOutputImage } from "@t2code/shared/toolOutput";
 
 export function openCodeToolOutput(
   output: string | undefined,

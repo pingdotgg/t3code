@@ -16,7 +16,7 @@ import * as GraphQLMiddleware from "effect/graphql/GraphQLMiddleware";
 import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Headers from "effect/http/Headers";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import { AGENT_DEVICE_VERSION } from "./DeviceToolchain.ts";
 import { ExpoApiGraphQLGroup, type T3EasSimulatorSession } from "./ExpoApi.graphql.ts";

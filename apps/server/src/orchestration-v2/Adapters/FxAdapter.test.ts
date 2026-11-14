@@ -1,28 +1,20 @@
 import { describe, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
-import { FxSettings } from "@t3tools/provider-fx/settings";
-import {
-  FX_ACP_CANCEL_BEHAVIOR,
-  FX_DRIVER_KIND,
-  makeFxAdapter,
-} from "@t3tools/provider-fx/testing";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { AcpScript, makeAcpContractDriver } from "@t2code/provider-acp/testing";
+import { FxSettings } from "@t2code/provider-fx/settings";
+import { FX_ACP_CANCEL_BEHAVIOR, FX_DRIVER_KIND, makeFxAdapter } from "@t2code/provider-fx/testing";
+import * as AdapterContract from "@t2code/provider-testing/adapterContract";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
-} from "./AcpAdapter.testkit.ts";
+import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
 
 const testLayer = AdapterHarness.testLayer();
 

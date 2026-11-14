@@ -1,14 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_PROTOCOL_VERSION,
-  type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts/environment";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION, type ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  appendOrchestrationProtocol,
-  orchestrationProtocolCompatibilityError,
-} from "./compatibility.ts";
+import { appendOrchestrationProtocol, orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 
 const descriptor = (orchestrationProtocolVersion?: number): ExecutionEnvironmentDescriptor => ({
   environmentId: EnvironmentId.make("environment-remote"),

@@ -1,12 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  type ConnectionRegistration,
-  ConnectionCredential,
-  ConnectionProfile,
-} from "../connection/catalog.ts";
+import { type ConnectionRegistration, ConnectionCredential, ConnectionProfile } from "../connection/catalog.ts";
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
 import { connectionRouteId } from "../connection/routes.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";

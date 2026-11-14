@@ -1,47 +1,21 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  INCOGNITO_BROWSER_PROFILE_ID,
-} from "@t3tools/contracts/browserProfile";
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  DesktopPreviewAnnotationVoiceConfig,
-  DesktopPreviewScreenshotArtifact,
-  PreviewAnnotationPayload,
-} from "@t3tools/contracts/ipc";
-import {
-  FILL_PREVIEW_VIEWPORT,
-  DEFAULT_PREVIEW_ZOOM_FACTOR,
-  PREVIEW_ZOOM_LEVELS,
-  type PreviewAdjustInput,
-} from "@t3tools/contracts/preview";
-import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  normalizePreviewUrl,
-  isPreviewUrlNormalizationError,
-  resolveAddressBarInput,
-  previewPdfAssetUrl,
-  resolveSearchUrlTemplate,
-} from "@t3tools/shared/preview";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { settlePromise } from "@t2code/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { DesktopPreviewAnnotationVoiceConfig, DesktopPreviewScreenshotArtifact, PreviewAnnotationPayload } from "@t2code/contracts/ipc";
+import { FILL_PREVIEW_VIEWPORT, DEFAULT_PREVIEW_ZOOM_FACTOR, PREVIEW_ZOOM_LEVELS, type PreviewAdjustInput } from "@t2code/contracts/preview";
+import { previewStreamDownloadUrl } from "@t2code/client-runtime/preview/server-browser-stream";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { normalizePreviewUrl, isPreviewUrlNormalizationError, resolveAddressBarInput, previewPdfAssetUrl, resolveSearchUrlTemplate } from "@t2code/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import {
-  BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
-  recordVisitForThread,
-  removeUrlForThread,
-  useThreadRecentHistory,
-} from "~/browserHistoryStore";
+import { BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT, recordVisitForThread, removeUrlForThread, useThreadRecentHistory } from "~/browserHistoryStore";
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
@@ -49,24 +23,12 @@ import { ensureLocalApi } from "~/localApi";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
 import { textDirection } from "~/textDirection";
-import {
-  previewNavStatus,
-  rememberPreviewUrl,
-  updatePreviewServerSnapshot,
-  useThreadPreviewState,
-} from "~/previewStateStore";
-import {
-  resolveDiscoveredServerUrl,
-  resolveExternalServerUrl,
-} from "~/browser/browserTargetResolver";
+import { previewNavStatus, rememberPreviewUrl, updatePreviewServerSnapshot, useThreadPreviewState } from "~/previewStateStore";
+import { resolveDiscoveredServerUrl, resolveExternalServerUrl } from "~/browser/browserTargetResolver";
 import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
-import {
-  useEnvironmentHttpBaseUrl,
-  useEnvironmentMachine,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { useEnvironmentHttpBaseUrl, useEnvironmentMachine, usePrimaryEnvironmentId } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -102,12 +64,7 @@ import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
 import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
-import {
-  alternatePreviewRuntime,
-  rendersServerTabNatively,
-  useDesktopLoadsLoopback,
-  useRendersServerTabNatively,
-} from "~/browser/previewRuntime";
+import { alternatePreviewRuntime, rendersServerTabNatively, useDesktopLoadsLoopback, useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { cn } from "~/lib/utils";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
@@ -115,20 +72,10 @@ import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import { PreviewFindBar } from "./PreviewFindBar";
-import {
-  findActiveBrowserRecordingRuntimeTabId,
-  isBrowserRecordingStartCancelledError,
-  startBrowserRecording,
-  stopBrowserRecording,
-  type SavedBrowserRecording,
-  useActiveBrowserRecordingTabIds,
-} from "~/browser/browserRecording";
+import { findActiveBrowserRecordingRuntimeTabId, isBrowserRecordingStartCancelledError, startBrowserRecording, stopBrowserRecording, type SavedBrowserRecording, useActiveBrowserRecordingTabIds } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
-import {
-  fileAttachmentTooLargeMessage,
-  uploadTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+import { fileAttachmentTooLargeMessage, uploadTooLargeMessage } from "@t2code/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";

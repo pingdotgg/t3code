@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-core",
+  "name": "@t2code/provider-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -54,8 +54,8 @@
     "./server/usageLimits": "./src/server/usageLimits.ts"
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@t2code/contracts": "workspace:*",
+    "@t2code/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

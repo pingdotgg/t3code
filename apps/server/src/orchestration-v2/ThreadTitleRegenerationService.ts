@@ -1,19 +1,11 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import {
-  CommandId,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import { graphemePrefix } from "@t2code/shared/graphemes";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
+import { isAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import { CommandId, type MessageId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { TextGenerationError } from "@t2code/contracts/git";
+import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage } from "@t2code/contracts/orchestrationV2";
+import type { ServerSettingsError } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -31,8 +23,8 @@ import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
-import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
-import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
+import { formatThreadTitleContext } from "@t2code/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@t2code/provider-core/server/textGenerationOperations";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,

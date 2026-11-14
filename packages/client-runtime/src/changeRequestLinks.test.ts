@@ -1,15 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  findProjectOnChangeRequestHost,
-  projectChangeRequestUrl,
-  pullRequestReferenceHostTarget,
-  resolveChangeRequestLinkTarget,
-  resolvePullRequestPreviewTarget,
-} from "./changeRequestLinks.ts";
+import { findProjectOnChangeRequestHost, projectChangeRequestUrl, pullRequestReferenceHostTarget, resolveChangeRequestLinkTarget, resolvePullRequestPreviewTarget } from "./changeRequestLinks.ts";
 
 describe("findProjectOnChangeRequestHost", () => {
   const project = (id: string, identity: Record<string, unknown>) =>

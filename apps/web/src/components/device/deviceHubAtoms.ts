@@ -1,4 +1,4 @@
-import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import type { DeviceHubAccess } from "@t2code/client-runtime/state/deviceHubAccess";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -107,7 +107,7 @@ export const androidFoldReadAtom = Atom.family(
         try: (signal) => readAndroidFold(input.access, input.deviceId, signal),
         catch: (cause) => ({ expired: isAndroidFoldError(cause) && cause.status === 401 }),
       }).pipe(
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- fold polling while the device view is mounted; an expired ticket (the while predicate) or atom disposal ends it
+        // oxlint-disable-next-line t2code/no-unbounded-retry -- fold polling while the device view is mounted; an expired ticket (the while predicate) or atom disposal ends it
         Effect.retry({
           while: (failure) => !failure.expired,
           schedule: Schedule.spaced(FOLD_RETRY_MS),

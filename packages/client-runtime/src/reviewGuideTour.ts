@@ -1,10 +1,6 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type {
-  PullRequestReviewGuideExcerpt,
-  PullRequestReviewGuideResult,
-  PullRequestReviewGuideStop,
-} from "@t3tools/contracts/pullRequestReviewGuide";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideResult, PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestReviewGuide";
+import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

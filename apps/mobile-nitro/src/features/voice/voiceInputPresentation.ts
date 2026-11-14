@@ -1,4 +1,4 @@
-import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputPhase, VoiceInputState } from "@t2code/client-runtime/voice-input";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";

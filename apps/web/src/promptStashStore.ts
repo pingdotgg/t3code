@@ -1,17 +1,11 @@
-import { EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import {
-  collectComposerContextReferences,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+import { EnvironmentId, ForwardCompatibleArray } from "@t2code/contracts/baseSchemas";
+import { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import { collectComposerContextReferences, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
-import {
-  PersistedComposerFileAttachment,
-  PersistedComposerImageAttachment,
-} from "./composerDraftStore";
-import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { PersistedComposerFileAttachment, PersistedComposerImageAttachment } from "./composerDraftStore";
+import { removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 
 export const PROMPT_STASH_STORAGE_KEY = "t3code:prompt-stash:v2";

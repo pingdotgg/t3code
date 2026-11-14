@@ -1,34 +1,15 @@
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
-import {
-  resolveProviderSkillSourceKind,
-  type ProviderSkillSourceKind,
-} from "@t3tools/client-runtime/providerSkills";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectEntry } from "@t3tools/contracts/project";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
-import {
-  BlocksIcon,
-  FolderIcon,
-  MessagesSquareIcon,
-  PackageIcon,
-  SettingsIcon,
-  UserRoundIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
+import type { ComposerPathSearchTarget } from "@t2code/client-runtime/state/threads";
+import { resolveProviderSkillSourceKind, type ProviderSkillSourceKind } from "@t2code/client-runtime/providerSkills";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ProjectEntry } from "@t2code/contracts/project";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t2code/contracts/server";
+import { BlocksIcon, FolderIcon, MessagesSquareIcon, PackageIcon, SettingsIcon, UserRoundIcon, type LucideIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import {
-  memo,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";

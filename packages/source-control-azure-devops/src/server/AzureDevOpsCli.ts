@@ -5,24 +5,16 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import {
-  NonNegativeInt,
-  TrimmedNonEmptyString,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts/baseSchemas";
-import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
-import type { VcsError, VcsProcessExitFailureKind } from "@t3tools/contracts/vcs";
+import { NonNegativeInt, TrimmedNonEmptyString, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import type { SourceControlRepositoryVisibility } from "@t2code/contracts/sourceControl";
+import type { VcsError, VcsProcessExitFailureKind } from "@t2code/contracts/vcs";
 
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import { AzureCliInstallLocation } from "./azureCliLauncher.ts";
-import {
-  decodeAzureDevOpsPullRequestJson,
-  decodeAzureDevOpsPullRequestListJson,
-  type NormalizedAzureDevOpsPullRequestRecord,
-} from "./azureDevOpsPullRequests.ts";
-import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { decodeAzureDevOpsPullRequestJson, decodeAzureDevOpsPullRequestListJson, type NormalizedAzureDevOpsPullRequestRecord } from "./azureDevOpsPullRequests.ts";
+import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 
 // Endpoint security that scans each of the ~800 files az opens can make it take a minute to start.
 export const AZ_TIMEOUT_MS = 120_000;

@@ -1,10 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  McpCapabilityUnavailableError,
-  PreviewAutomationUnavailableError,
-} from "@t3tools/contracts/previewAutomation";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { McpCapabilityUnavailableError, PreviewAutomationUnavailableError } from "@t2code/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";

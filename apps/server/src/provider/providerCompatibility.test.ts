@@ -1,12 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import * as ModelManifest from "./ModelManifest.ts";
-import {
-  applyProviderCompatibility,
-  ProviderCompatibilityPolicy,
-  resolveProviderCompatibility,
-} from "./providerCompatibility.ts";
+import { applyProviderCompatibility, ProviderCompatibilityPolicy, resolveProviderCompatibility } from "./providerCompatibility.ts";
 const driver = ProviderDriverKind.make("codex");
 const policy: ProviderCompatibilityPolicy = {
   driver,

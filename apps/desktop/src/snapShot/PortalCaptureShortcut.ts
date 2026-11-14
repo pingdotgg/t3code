@@ -1,18 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Stable shortcut IDs and unique portal request tokens.
 // oxlint-disable effecttsgo/global-timers -- Bounded D-Bus calls and user-consent requests at the native boundary.
 import * as NodeCrypto from "node:crypto";
-import {
-  DBusError,
-  Message,
-  MessageFlag,
-  MessageType,
-  Variant,
-  sessionBus,
-  type MessageBus,
-  type MessageLike,
-} from "dbus-next";
+import { DBusError, Message, MessageFlag, MessageType, Variant, sessionBus, type MessageBus, type MessageLike } from "dbus-next";
 import * as Schema from "effect/Schema";
-import type { SnapShotKeyChord } from "@t3tools/contracts/settings";
+import type { SnapShotKeyChord } from "@t2code/contracts/settings";
 import { HYPRLAND_CAPTURE_ACTION, portalShortcutTrigger } from "./linuxCaptureSession.ts";
 export { portalShortcutTrigger } from "./linuxCaptureSession.ts";
 

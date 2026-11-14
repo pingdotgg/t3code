@@ -1,19 +1,13 @@
-import type {
-  EnvironmentPresentation,
-  PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import type { EnvironmentPresentation, PreparedConnection } from "@t2code/client-runtime/connection";
+import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerConfig } from "@t2code/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  createRemoteEnvironmentProjectionAtoms,
-  createSavedEnvironmentLabelsAtom,
-} from "./remote-environment-projections";
+import { createRemoteEnvironmentProjectionAtoms, createSavedEnvironmentLabelsAtom } from "./remote-environment-projections";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const OTHER_ENVIRONMENT_ID = EnvironmentId.make("environment-2");

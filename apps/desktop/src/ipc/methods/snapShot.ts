@@ -1,16 +1,5 @@
-import {
-  DesktopPendingSnapShot,
-  DesktopSnapShot as DesktopSnapShotSchema,
-  DesktopSnapShotAnimationDestination,
-  DesktopSnapShotId,
-  DesktopSnapShotShortcutAvailability,
-  DesktopSnapShotState,
-  DesktopSnapShotSetupAction,
-  DesktopCaptureConfigRequest,
-  DesktopCaptureConfigPreview,
-  DesktopCaptureConfigApplied,
-} from "@t3tools/contracts/ipc";
-import { SnapShotShortcut } from "@t3tools/contracts/settings";
+import { DesktopPendingSnapShot, DesktopSnapShot as DesktopSnapShotSchema, DesktopSnapShotAnimationDestination, DesktopSnapShotId, DesktopSnapShotShortcutAvailability, DesktopSnapShotState, DesktopSnapShotSetupAction, DesktopCaptureConfigRequest, DesktopCaptureConfigPreview, DesktopCaptureConfigApplied } from "@t2code/contracts/ipc";
+import { SnapShotShortcut } from "@t2code/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

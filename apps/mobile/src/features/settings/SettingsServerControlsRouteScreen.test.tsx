@@ -1,6 +1,6 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t2code/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -148,10 +148,7 @@ vi.mock("./settings-environment-filter", () => ({
   }),
 }));
 
-import {
-  SettingsThreadsRouteScreen,
-  SettingsWorktreesRouteScreen,
-} from "./SettingsServerControlsRouteScreen";
+import { SettingsThreadsRouteScreen, SettingsWorktreesRouteScreen } from "./SettingsServerControlsRouteScreen";
 
 function environment(environmentId: string, label: string) {
   return {

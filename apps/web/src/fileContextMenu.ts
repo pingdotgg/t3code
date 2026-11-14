@@ -1,26 +1,20 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t3tools/contracts/editor";
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t2code/contracts/editor";
+import type { ContextMenuItem, ContextMenuSource } from "@t2code/contracts/ipc";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
 import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
-import {
-  revealInFileExplorerLabelForKind,
-  revealInFileExplorerLabelForOs,
-} from "~/components/preview/fileExplorerLabel";
+import { revealInFileExplorerLabelForKind, revealInFileExplorerLabelForOs } from "~/components/preview/fileExplorerLabel";
 import { useFileCopy } from "./components/files/useFileCopy";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
-import {
-  openRemoteEditorUrl,
-  useRemoteCapableEditors,
-  useRemoteOpenResolution,
-} from "./remoteOpen";
+import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenResolution } from "./remoteOpen";
 import { serverEnvironment } from "./state/server";
 import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
+
 import { toastManager } from "./components/ui/toast";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";

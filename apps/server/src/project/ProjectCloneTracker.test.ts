@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
-import {
-  type SourceControlCloneProtocol,
-  SourceControlProviderKind,
-  SourceControlRepositoryError,
-} from "@t3tools/contracts/sourceControl";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
+import { type SourceControlCloneProtocol, SourceControlProviderKind, SourceControlRepositoryError } from "@t2code/contracts/sourceControl";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

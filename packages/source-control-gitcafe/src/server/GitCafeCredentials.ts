@@ -1,8 +1,5 @@
-import {
-  requireSettingsSecretLiteral,
-  type SettingsSecretUnresolvedError,
-} from "@t3tools/contracts/settingsSecretValue";
-import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { requireSettingsSecretLiteral, type SettingsSecretUnresolvedError } from "@t2code/contracts/settingsSecretValue";
+import { normalizeHost } from "@t2code/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -13,9 +10,9 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import { readSourceControlHostSettings } from "@t2code/source-control-core/shared/definition";
 
 import * as GitCafeClient from "../shared/definition.ts";
 
@@ -82,7 +79,7 @@ export class GitCafeCredentials extends Context.Service<
       host: string,
     ) => Effect.Effect<Readonly<Record<string, string>>, SettingsSecretUnresolvedError>;
   }
->()("@t3tools/source-control-gitcafe/server/GitCafeCredentials") {}
+>()("@t2code/source-control-gitcafe/server/GitCafeCredentials") {}
 
 const DEFAULT_HOST = "git.cafe";
 

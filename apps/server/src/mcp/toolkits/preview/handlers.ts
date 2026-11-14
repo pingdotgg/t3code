@@ -2,33 +2,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { PreviewTabId } from "@t3tools/contracts/preview";
-import {
-  PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-  PreviewAutomationRecordingTransferError,
-  PreviewAutomationRecordingDesktopUpdateRequiredError,
-  PreviewAutomationRecordingArtifact,
-  PreviewAutomationActInputs,
-  type PreviewAutomationOperation,
-  type PreviewAutomationOpenInput,
-  type PreviewAutomationRecordingStatus,
-  type PreviewAutomationResizeResult,
-  type PreviewAutomationSetColorSchemeResult,
-  type PreviewAutomationSnapshot,
-  type PreviewAutomationSnapshotMetadata,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts/previewAutomation";
-import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import type { PreviewTabId } from "@t2code/contracts/preview";
+import { PREVIEW_RECORDING_STOP_TIMEOUT_MS, PreviewAutomationRecordingTransferError, PreviewAutomationRecordingDesktopUpdateRequiredError, PreviewAutomationRecordingArtifact, PreviewAutomationActInputs, type PreviewAutomationOperation, type PreviewAutomationOpenInput, type PreviewAutomationRecordingStatus, type PreviewAutomationResizeResult, type PreviewAutomationSetColorSchemeResult, type PreviewAutomationSnapshot, type PreviewAutomationSnapshotMetadata, type PreviewAutomationStatus } from "@t2code/contracts/previewAutomation";
+import type { ToolActivityIcon } from "@t2code/contracts/providerRuntime";
 
-import {
-  parseAttachmentUuid,
-  parseAttachmentFileExtension,
-  PENDING_ATTACHMENT_THREAD_SEGMENT,
-  toSafeThreadAttachmentSegment,
-} from "../../../attachmentStore.ts";
+import { parseAttachmentUuid, parseAttachmentFileExtension, PENDING_ATTACHMENT_THREAD_SEGMENT, toSafeThreadAttachmentSegment } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -57,7 +38,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   tabId?: PreviewTabId,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts/previewAutomation").PreviewAutomationError,
+  import("@t2code/contracts/previewAutomation").PreviewAutomationError,
   McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");

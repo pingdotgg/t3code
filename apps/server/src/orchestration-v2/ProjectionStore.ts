@@ -1,119 +1,24 @@
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import {
-  type PlanId,
-  type GuestShareId,
-  type ProviderThreadId,
-  type ProviderTurnId,
-  type RunAttemptId,
-  RunId,
-  MessageId,
-  RuntimeRequestId,
-  CheckpointScopeId,
-  CheckpointId,
-  EnvironmentId,
-  ThreadId,
-  TurnItemId,
-  NodeId,
-  ProjectId,
-} from "@t3tools/contracts/baseSchemas";
-import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
-import {
-  isIntermediateCheckpointBaseline,
-  isOrchestrationV2WorkActive,
-  findProviderHandoffAtRewindBoundary,
-  applyOrchestrationV2ThreadVisit,
-  IDLE_COMPACTION_TEXT,
-  idleCompactionOf,
-  isProviderNativeSubagentThread,
-  isQueuedProviderThreadPlaceholder,
-  OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
-  OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema,
-  OrchestrationV2Subagent as OrchestrationV2SubagentSchema,
-  OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
-  OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
-  OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema,
-  OrchestrationV2ContextTransferJson as OrchestrationV2ContextTransferJsonSchema,
-  OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
-  OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
-  OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
-  OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema,
-  OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema,
-  OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema,
-  OrchestrationV2RunAttemptJson as OrchestrationV2RunAttemptJsonSchema,
-  OrchestrationV2RunJson as OrchestrationV2RunJsonSchema,
-  OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
-  OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
-  OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
-  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  orchestrationV2RunWorkStartedAt,
-  type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2SearchThreadResult,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2PendingRuntimeRequestSummary,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ContextTransfer,
-  type OrchestrationV2DelegatedCompletionTaskDeliveryState,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2OlderSettledCount,
-  type OrchestrationV2OlderSettledCursor,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2ThreadForkSourcePoint,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShellSnapshot,
-  type OrchestrationV2ShellThreadStatus,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
+import type { ProjectThreadAwarenessV2Input } from "@t2code/shared/agentAwareness";
+import { type PlanId, type GuestShareId, type ProviderThreadId, type ProviderTurnId, type RunAttemptId, RunId, MessageId, RuntimeRequestId, CheckpointScopeId, CheckpointId, EnvironmentId, ThreadId, TurnItemId, NodeId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { pendingGuestMessageCount } from "@t2code/contracts/guestShare";
+import { isIntermediateCheckpointBaseline, isOrchestrationV2WorkActive, findProviderHandoffAtRewindBoundary, applyOrchestrationV2ThreadVisit, IDLE_COMPACTION_TEXT, idleCompactionOf, isProviderNativeSubagentThread, isQueuedProviderThreadPlaceholder, OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema, OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema, OrchestrationV2Subagent as OrchestrationV2SubagentSchema, OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema, OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema, OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema, OrchestrationV2ContextTransferJson as OrchestrationV2ContextTransferJsonSchema, OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema, OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema, OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema, OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema, OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema, OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema, OrchestrationV2RunAttemptJson as OrchestrationV2RunAttemptJsonSchema, OrchestrationV2RunJson as OrchestrationV2RunJsonSchema, OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema, OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema, OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema, ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES, orchestrationV2RunWorkStartedAt, type OrchestrationV2ThreadLinkMetadata, type OrchestrationV2SearchThreadInput, type OrchestrationV2SearchThreadResult, type OrchestrationV2ThreadHistoryPage, type OrchestrationV2AppThread, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2ExecutionNode, type OrchestrationV2PlanArtifact, type OrchestrationV2PendingBackgroundTask, type OrchestrationV2PendingRuntimeRequestSummary, type OrchestrationV2ConversationMessage, type OrchestrationV2ContextHandoff, type OrchestrationV2ContextTransfer, type OrchestrationV2DelegatedCompletionTaskDeliveryState, type OrchestrationV2DomainEvent, type OrchestrationV2StoredEvent, type OrchestrationV2OlderSettledCount, type OrchestrationV2OlderSettledCursor, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2ThreadForkSourcePoint, type OrchestrationV2Run, type OrchestrationV2RunAttempt, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2ShellThreadStatus, type OrchestrationV2ThreadShell, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ProviderRequestKind } from "@t2code/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
+import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t2code/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
-import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
-import {
-  latestRootProviderFailure,
-  latestUnheldRun,
-  refusedContinuationRetryAt,
-  runRanAfter,
-  threadErrorSummary,
-  usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+import { unsentManualContinuationSource } from "@t2code/shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@t2code/shared/toolActivity";
+import { latestRootProviderFailure, latestUnheldRun, refusedContinuationRetryAt, runRanAfter, threadErrorSummary, usageLimitRunPresentedAsLatest } from "@t2code/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
-import {
-  anchorsModelSwitch,
-  isModelSwitchCandidate,
-  isShownUserMessageItem,
-} from "./modelSwitch.ts";
-import {
-  createOrchestrationV2TurnItemVisibility,
-  withPreviousProviderTurnUsage,
-} from "@t3tools/shared/orchestrationV2Timeline";
-import {
-  deriveBlockedOnThreadWait,
-  derivePendingBackgroundWork,
-  deriveRunningSubagentCount,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { anchorsModelSwitch, isModelSwitchCandidate, isShownUserMessageItem } from "./modelSwitch.ts";
+import { createOrchestrationV2TurnItemVisibility, withPreviousProviderTurnUsage } from "@t2code/shared/orchestrationV2Timeline";
+import { deriveBlockedOnThreadWait, derivePendingBackgroundWork, deriveRunningSubagentCount } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -124,68 +29,18 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
-import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import {
-  homeWidgetIdFromToolItem,
-  htmlRenderFromToolItem,
-  sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import { MCP_APP_OUTPUT_KEY } from "@t2code/shared/mcpApp";
+import { homeWidgetIdFromToolItem, htmlRenderFromToolItem, sentMessageFromToolItem } from "@t2code/shared/toolOutput";
+import { normalizeProjectPathForComparison } from "@t2code/shared/path";
+import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t2code/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
-import {
-  DEFERRED_COMMAND_MESSAGE_CONDITION,
-  JAVASCRIPT_TRIM_WHITESPACE,
-} from "./deferredCommandMessage.ts";
+import { DEFERRED_COMMAND_MESSAGE_CONDITION, JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
-import {
-  OPEN_REMOTE_DELEGATED_TASK,
-  REMOTE_DELEGATED_TASK_CONDITION,
-} from "./remoteDelegatedTask.ts";
-import {
-  isFoldableTurnItemCandidate,
-  isFoldableWorkItem,
-  isThreadHistoryHumanUserMessage,
-  isThreadHistoryUserTurn,
-  isConversationHistoryItem,
-  OLDER_THREAD_HISTORY_PAGE_POLICY,
-  normalizeDeferredWorkMode,
-  planDeferredWorkGroups,
-  type DeferredWorkGroup,
-  THREAD_HISTORY_DETACH_MIN_ROWS,
-  THREAD_HISTORY_DETACHED_LEAD_ROWS,
-  THREAD_HISTORY_DETACHED_LEAD_TURNS,
-  THREAD_HISTORY_DETACHED_PAGE_POLICY,
-  THREAD_HISTORY_DETACHED_TRAILING_ROWS,
-  THREAD_HISTORY_MAX_RAW_TURNS,
-  missingInterruptRequests,
-  DEFERRED_WORK_ITEM_TYPES,
-  STEP_NODE_ITEM_TYPES,
-  isStepNodeItem,
-  decodeThreadHistoryCursor,
-  deferWorkHistoryRows,
-  findCursorEndIndex,
-  selectDeferredWorkPage,
-  selectTurnFoldCandidateRuns,
-  encodeThreadHistoryCursor,
-  olderHistoryPagePolicy,
-  projectedRowEncodedBytes,
-  selectHistoryPageFromCursor,
-  selectRecentTimelineWindow,
-  THREAD_HISTORY_PAGE_POLICY,
-  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
-  THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES,
-  THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
-  type DeferredWorkMode,
-  type DetachedPrompt,
-  type SelectTimelinePageResult,
-  type ThreadHistoryPagePolicy,
-  type ThreadHistoryPrefix,
-  type TurnFoldCandidateRun,
-} from "./threadHistoryPaging.ts";
-import { routineSpan } from "@t3tools/shared/observability";
+import { OPEN_REMOTE_DELEGATED_TASK, REMOTE_DELEGATED_TASK_CONDITION } from "./remoteDelegatedTask.ts";
+import { isFoldableTurnItemCandidate, isFoldableWorkItem, isThreadHistoryHumanUserMessage, isThreadHistoryUserTurn, isConversationHistoryItem, OLDER_THREAD_HISTORY_PAGE_POLICY, normalizeDeferredWorkMode, planDeferredWorkGroups, type DeferredWorkGroup, THREAD_HISTORY_DETACH_MIN_ROWS, THREAD_HISTORY_DETACHED_LEAD_ROWS, THREAD_HISTORY_DETACHED_LEAD_TURNS, THREAD_HISTORY_DETACHED_PAGE_POLICY, THREAD_HISTORY_DETACHED_TRAILING_ROWS, THREAD_HISTORY_MAX_RAW_TURNS, missingInterruptRequests, DEFERRED_WORK_ITEM_TYPES, STEP_NODE_ITEM_TYPES, isStepNodeItem, decodeThreadHistoryCursor, deferWorkHistoryRows, findCursorEndIndex, selectDeferredWorkPage, selectTurnFoldCandidateRuns, encodeThreadHistoryCursor, olderHistoryPagePolicy, projectedRowEncodedBytes, selectHistoryPageFromCursor, selectRecentTimelineWindow, THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT, THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT, type DeferredWorkMode, type DetachedPrompt, type SelectTimelinePageResult, type ThreadHistoryPagePolicy, type ThreadHistoryPrefix, type TurnFoldCandidateRun } from "./threadHistoryPaging.ts";
+import { routineSpan } from "@t2code/shared/observability";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",

@@ -1,13 +1,9 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  flattenQueuedThreadMessages,
-  groupQueuedThreadMessages,
-  type QueuedThreadMessage,
-} from "./thread-outbox-model";
+import { flattenQueuedThreadMessages, groupQueuedThreadMessages, type QueuedThreadMessage } from "./thread-outbox-model";
 import type { ThreadOutboxStorage } from "./thread-outbox-storage";
 
 export class ThreadOutboxManagerError extends Schema.TaggedError<ThreadOutboxManagerError>()(

@@ -1,11 +1,7 @@
-import {
-  AuthOrchestrationOperateScope,
-  AuthPreviewOperateScope,
-  AuthTerminalOperateScope,
-} from "@t3tools/contracts/auth";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { AuthOrchestrationOperateScope, AuthPreviewOperateScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { getTerminalLabel } from "@t2code/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
@@ -17,12 +13,7 @@ import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
 import { readThreadPreviewState, setActivePreviewTab } from "../previewStateStore";
-import {
-  selectActiveRightPanelSurface,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-  type RightPanelSurface,
-} from "../rightPanelStore";
+import { selectActiveRightPanelSurface, selectThreadRightPanelState, useRightPanelStore, type RightPanelSurface } from "../rightPanelStore";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";

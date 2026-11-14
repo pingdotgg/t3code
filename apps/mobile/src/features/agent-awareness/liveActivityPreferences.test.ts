@@ -4,14 +4,11 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ManagedRelay } from "@t2code/client-runtime/relay";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
-import {
-  MobilePreferencesSaveError,
-  MobilePreferencesStore,
-} from "../../persistence/mobile-preferences";
+import { MobilePreferencesSaveError, MobilePreferencesStore } from "../../persistence/mobile-preferences";
 import { MobileStorage } from "../../persistence/mobile-storage";
 import { CloudEnvironmentLinkError } from "../cloud/linkEnvironment";
 import { setLiveActivityUpdatesEnabled } from "./liveActivityPreferences";

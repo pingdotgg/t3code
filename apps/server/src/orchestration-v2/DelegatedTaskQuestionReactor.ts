@@ -1,22 +1,13 @@
-import {
-  CommandId,
-  MessageId,
-  type RuntimeRequestId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-} from "@t3tools/contracts/orchestrationV2";
+import { CommandId, MessageId, type RuntimeRequestId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { reportLabel } from "@t3tools/provider-core/server/notification";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { reportLabel } from "@t2code/provider-core/server/notification";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";

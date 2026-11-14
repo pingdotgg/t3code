@@ -1,18 +1,11 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 
-import {
-  consumePendingTerminalFocus,
-  focusTerminal,
-  focusTerminalOnNavigation,
-  focusTerminalViewport,
-  registerTerminalFocusTarget,
-  restoreFocusOnThreadEnter,
-} from "./terminalFocus";
+import { consumePendingTerminalFocus, focusTerminal, focusTerminalOnNavigation, focusTerminalViewport, registerTerminalFocusTarget, restoreFocusOnThreadEnter } from "./terminalFocus";
 
 // The drawer's collapsed shape: a 0fr grid row that clips the viewport, which
 // stays focusable, around a surface whose input refuses focus while hidden.

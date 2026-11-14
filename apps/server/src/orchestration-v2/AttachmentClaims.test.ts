@@ -5,14 +5,11 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ChatAttachmentId, type ChatAttachment } from "@t2code/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  createPendingAttachmentId,
-  parseThreadSegmentFromAttachmentId,
-} from "../attachmentStore.ts";
+import { createPendingAttachmentId, parseThreadSegmentFromAttachmentId } from "../attachmentStore.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ServerConfig from "../config.ts";
 import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";

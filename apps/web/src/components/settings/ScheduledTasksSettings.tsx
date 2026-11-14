@@ -1,125 +1,46 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
-import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
-import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { connectionStatusTitle } from "@t2code/client-runtime/connection";
+import { isServerConfigPending } from "@t2code/client-runtime/state/shared-settings";
+import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  AlarmClockIcon,
-  ArrowRightIcon,
-  CalendarClockIcon,
-  ChevronDownIcon,
-  Clock3Icon,
-  CopyIcon,
-  FlaskConicalIcon,
-  InboxIcon,
-  MessageSquareIcon,
-  MoreHorizontalIcon,
-  PackageIcon,
-  PencilIcon,
-  PlayIcon,
-  GitBranchIcon,
-  PlusIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { AlarmClockIcon, ArrowRightIcon, CalendarClockIcon, ChevronDownIcon, Clock3Icon, CopyIcon, FlaskConicalIcon, InboxIcon, MessageSquareIcon, MoreHorizontalIcon, PackageIcon, PencilIcon, PlayIcon, GitBranchIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ScheduledTaskId,
-  type ThreadId,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts/baseSchemas";
-import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
-import type {
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  OrchestrationV2ThreadReference,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  type ScheduledTask,
-  type ScheduledTaskThreadMode,
-  type ScheduledTaskSendMode,
-  type ScheduledTaskUpsertInput,
-  type ScheduledTaskWebhookDeliverySummary,
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  MAX_WEBHOOK_FILTERS,
-  MIN_SCHEDULED_TASK_INTERVAL_MS,
-  reportedScheduledRunStatus,
-  scheduledTaskThreadMode,
-} from "@t3tools/contracts/scheduledTask";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import {
-  DEFAULT_WEBHOOK_PROMPT,
-  emptyWebhookFilterDraft,
-  parseWebhookFilterDrafts,
-  removeWebhookFilterDraft,
-  WEBHOOK_FILTER_OPS,
-  webhookFilterDraftsChanged,
-  type WebhookFilterDraft,
-  cannotInheritWebhookSettings,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import {
-  nextLocalHour,
-  scheduleTimeZoneLabel,
-} from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
-import {
-  SCHEDULED_TASK_TEMPLATES,
-  type ScheduledTaskTemplate,
-} from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import {
-  SCHEDULED_TASK_SEND_MODE_COPY,
-  SCHEDULED_TASK_SEND_MODES,
-} from "@t3tools/client-runtime/scheduled-task-send-mode";
-import {
-  isAtomCommandInterrupted,
-  atomCommandFailureMessage,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  getMessages,
-  msg,
-  T,
-  useGT,
-  useLocale,
-  useMessages,
-  Var,
-  plural,
-  part,
-  type Msg,
-} from "gt-react";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { type EnvironmentId, type ProjectId, type ScheduledTaskId, type ThreadId, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { clampManagedRuntimeMode } from "@t2code/contracts/managedPolicy";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy, OrchestrationV2ThreadReference } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { type ScheduledTask, type ScheduledTaskThreadMode, type ScheduledTaskSendMode, type ScheduledTaskUpsertInput, type ScheduledTaskWebhookDeliverySummary, MAX_WEBHOOK_DELIVERY_AGE_MINUTES, MAX_WEBHOOK_FILTERS, MIN_SCHEDULED_TASK_INTERVAL_MS, reportedScheduledRunStatus, scheduledTaskThreadMode } from "@t2code/contracts/scheduledTask";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
+import { DEFAULT_WEBHOOK_PROMPT, emptyWebhookFilterDraft, parseWebhookFilterDrafts, removeWebhookFilterDraft, WEBHOOK_FILTER_OPS, webhookFilterDraftsChanged, type WebhookFilterDraft, cannotInheritWebhookSettings } from "@t2code/client-runtime/scheduled-task-webhook";
+import { nextLocalHour, scheduleTimeZoneLabel } from "@t2code/client-runtime/scheduled-task-time-zone";
+import { scheduledTaskDefaultModel } from "@t2code/client-runtime/scheduled-task-model";
+import { SCHEDULED_TASK_TEMPLATES, type ScheduledTaskTemplate } from "@t2code/client-runtime/scheduled-task-templates";
+import { scheduledTaskWorktreeBaseRef } from "@t2code/client-runtime/scheduled-task-worktree";
+import { SCHEDULED_TASK_SEND_MODE_COPY, SCHEDULED_TASK_SEND_MODES } from "@t2code/client-runtime/scheduled-task-send-mode";
+import { isAtomCommandInterrupted, atomCommandFailureMessage, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { getMessages, msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { webhookAddress } from "@t2code/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
-import {
-  useEnvironment,
-  useEnvironmentHttpBaseUrl,
-  type EnvironmentPresentation,
-} from "../../state/environments";
-import {
-  useDestinationThreadShells,
-  useProjects,
-  useQuietThreadShellSelector,
-  useThreadModelSelection,
-} from "../../state/entities";
+import { useEnvironment, useEnvironmentHttpBaseUrl, type EnvironmentPresentation } from "../../state/environments";
+import { useDestinationThreadShells, useProjects, useQuietThreadShellSelector, useThreadModelSelection } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { useLinkedThreadOpen } from "../../state/linkedThreadView";
 import { useThreadTitle } from "../../state/threadTitles";
-import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadReferenceRef } from "@t2code/client-runtime/thread-origin";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -130,7 +51,7 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t2code/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -139,23 +60,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import {
-  WEBHOOK_SIGNATURE_DEFAULTS,
-  changeDraftProject,
-  scheduleDraftErrors,
-  toDateTimeLocalValue,
-  webhookDeliveryLabel,
-  defaultScheduledTaskProjectId,
-  matchesScheduledTaskScope,
-  scheduleFromDraft,
-  scheduleLabel,
-  weekdayShortLabel,
-  taskToDraft,
-  unbindDraftFromThread,
-  type DraftState,
-  type ScheduleMode,
-  type WorkspaceMode,
-} from "./scheduledTasksSettings.logic";
+import { WEBHOOK_SIGNATURE_DEFAULTS, changeDraftProject, scheduleDraftErrors, toDateTimeLocalValue, webhookDeliveryLabel, defaultScheduledTaskProjectId, matchesScheduledTaskScope, scheduleFromDraft, scheduleLabel, weekdayShortLabel, taskToDraft, unbindDraftFromThread, type DraftState, type ScheduleMode, type WorkspaceMode } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
@@ -163,40 +68,18 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "..
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection } from "@t2code/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  Combobox,
-  ComboboxEmpty,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxPopup,
-  ComboboxSearchInput,
-  ComboboxTrigger,
-} from "../ui/combobox";
-import {
-  Dialog,
-  DialogClose,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "../ui/combobox";
+import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSearchableSetting } from "./settingsSearch";
-import {
-  SettingsPageContainer,
-  SettingsRow,
-  SettingsSection,
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
-} from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow, SettingsSection, SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;

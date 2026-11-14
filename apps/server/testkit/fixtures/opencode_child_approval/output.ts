@@ -1,15 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertAssistantTextIncludes,
-  assertBaseProjection,
-  assertSemanticProjectionIntegrity,
-  assertUserMessagesInclude,
-  OPENCODE_SUBAGENT_PROMPT,
-  projectionFor,
-} from "../shared.ts";
+import { assertAssistantTextIncludes, assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, OPENCODE_SUBAGENT_PROMPT, projectionFor } from "../shared.ts";
 
 export function assertOpenCodeChildApprovalOutput(
   result: OrchestratorV2ScenarioResult,

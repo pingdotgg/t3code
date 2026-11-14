@@ -1,6 +1,6 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
 import type { CursorSettings } from "../settings.ts";
-import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
+import { CURSOR_USAGE_WINDOWS } from "@t2code/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -8,11 +8,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-  makeUsageLimits,
-} from "@t3tools/provider-core/server/usageLimits";
+import { clampPercent, makeUnavailableUsageLimits, makeUsageLimits } from "@t2code/provider-core/server/usageLimits";
 import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
 
 const CursorUsageResponse = Schema.Struct({

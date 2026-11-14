@@ -3,17 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 
-import type {
-  DirItem,
-  FileItem,
-  FileFinder as FileFinderType,
-  GrepCursor,
-  GrepMatch,
-  MixedItem,
-  Result,
-  WatchEvent,
-  WatchUnsubscribe,
-} from "@ff-labs/fff-node";
+import type { DirItem, FileItem, FileFinder as FileFinderType, GrepCursor, GrepMatch, MixedItem, Result, WatchEvent, WatchUnsubscribe } from "@ff-labs/fff-node";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -26,18 +16,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import type {
-  ProjectEntry,
-  ProjectEntryKind,
-  ProjectListEntriesResult,
-  ProjectSearchContentsInput,
-  ProjectSearchContentsResult,
-  ProjectSearchEntriesResult,
-} from "@t3tools/contracts/project";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
-import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
+import type { ProjectEntry, ProjectEntryKind, ProjectListEntriesResult, ProjectSearchContentsInput, ProjectSearchContentsResult, ProjectSearchEntriesResult } from "@t2code/contracts/project";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t2code/shared/projectFavicon";
+import { scoreSubsequenceMatch } from "@t2code/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";

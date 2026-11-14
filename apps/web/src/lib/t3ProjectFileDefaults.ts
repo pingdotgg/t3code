@@ -1,15 +1,12 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t2code/contracts/project";
+import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t2code/contracts/t3ProjectFile";
+import { parseT3ProjectFile } from "@t2code/shared/t3ProjectFile";
+import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import {
-  getProjectFileQueryAtom,
-  resolveProjectFileQueryData,
-} from "~/components/files/projectFilesQueryState";
+import { getProjectFileQueryAtom, resolveProjectFileQueryData } from "~/components/files/projectFilesQueryState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 function toT3ProjectFile(

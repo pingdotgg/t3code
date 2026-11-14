@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Schema from "effect/Schema";
 
 export class InvalidScopedProjectKeyError extends Schema.TaggedError<InvalidScopedProjectKeyError>()(

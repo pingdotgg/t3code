@@ -1,40 +1,10 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  GuestShareId,
-  CommandId,
-  CheckpointId,
-  ContextTransferId,
-  CheckpointRef,
-  CheckpointScopeId,
-  ContextHandoffId,
-  MessageId,
-  NodeId,
-  PlanId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RuntimeRequestId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadShellSnapshot,
-  isLiveSubagentShell,
-  isListedThreadLineage,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, EventId, GuestShareId, CommandId, CheckpointId, ContextTransferId, CheckpointRef, CheckpointScopeId, ContextHandoffId, MessageId, NodeId, PlanId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RuntimeRequestId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2DelegatedFrom, type OrchestrationV2DomainEvent, type OrchestrationV2TurnItem, type OrchestrationV2ThreadHistoryPage, type OrchestrationV2ThreadShellSnapshot, isLiveSubagentShell, isListedThreadLineage } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -49,45 +19,19 @@ import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
-import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
-import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { historicalMessage, limitCommandOutput } from "@t2code/provider-core/server/handoffBudget";
+import { projectThreadAwarenessV2 } from "@t2code/shared/agentAwareness";
+import { MCP_APP_OUTPUT_KEY } from "@t2code/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import {
-  buildBoundedThreadProjection,
-  decodeThreadHistoryCursor,
-  encodeThreadHistoryCursor,
-  OLDER_THREAD_HISTORY_PAGE_POLICY,
-  projectedRowEncodedBytes,
-  selectHistoryPageFromCursor,
-  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
-  THREAD_HISTORY_PAGE_POLICY,
-  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-  THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
-} from "./threadHistoryPaging.ts";
+import { buildBoundedThreadProjection, decodeThreadHistoryCursor, encodeThreadHistoryCursor, OLDER_THREAD_HISTORY_PAGE_POLICY, projectedRowEncodedBytes, selectHistoryPageFromCursor, THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT, THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT } from "./threadHistoryPaging.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
-import {
-  makeDynamicToolItem,
-  makeMessage,
-  makeNode,
-  makeProviderSession,
-  makeProviderThread,
-  makeRun,
-  makeThread,
-  makeTurnItem,
-  messageUpdatedEvent,
-  nodeUpdatedEvent,
-  providerThreadUpdatedEvent,
-  runEvent,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeDynamicToolItem, makeMessage, makeNode, makeProviderSession, makeProviderThread, makeRun, makeThread, makeTurnItem, messageUpdatedEvent, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {

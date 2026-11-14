@@ -1,7 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
-import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerConfig, ServerConfigStreamEvent } from "@t2code/contracts/server";
+import { UsageDay, type UsageSummary } from "@t2code/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -16,24 +16,8 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
-import {
-  diagnosticsHistorySinceTimestamp,
-  hydrateUsageSummary,
-  isLegacyUpdateHandoffLoss,
-  matchesServerUpdateReadyEvent,
-  mergeIncrementalDiagnosticsBuckets,
-  nudgeReconnectDuringUpdateRestart,
-  resolveServerUpdateProgressResult,
-  serverUpdateStateAtom,
-  splitMoreInfoLink,
-  validateServerUpdateReadyEvent,
-  waitForDesktopUpdateTarget,
-} from "./server.ts";
-import {
-  recordFetchedWorkspaceSnapshot,
-  resolveServerConfigValue,
-  withFetchedWorkspaceSnapshots,
-} from "./environmentServers.ts";
+import { diagnosticsHistorySinceTimestamp, hydrateUsageSummary, isLegacyUpdateHandoffLoss, matchesServerUpdateReadyEvent, mergeIncrementalDiagnosticsBuckets, nudgeReconnectDuringUpdateRestart, resolveServerUpdateProgressResult, serverUpdateStateAtom, splitMoreInfoLink, validateServerUpdateReadyEvent, waitForDesktopUpdateTarget } from "./server.ts";
+import { recordFetchedWorkspaceSnapshot, resolveServerConfigValue, withFetchedWorkspaceSnapshots } from "./environmentServers.ts";
 
 const CONFIG = {
   availableEditors: [],

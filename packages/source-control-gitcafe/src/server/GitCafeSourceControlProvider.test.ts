@@ -1,5 +1,5 @@
-import { GitCommandError } from "@t3tools/contracts/git";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { GitCommandError } from "@t2code/contracts/git";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,8 +9,8 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 
 import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeCredentials from "./GitCafeCredentials.ts";

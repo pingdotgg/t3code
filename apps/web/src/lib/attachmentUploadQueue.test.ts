@@ -1,16 +1,10 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
-import {
-  composerFileNeedsReattach,
-  DraftId,
-  useComposerDraftStore,
-  type ComposerFileAttachment,
-  type ComposerImageAttachment,
-} from "../composerDraftStore";
+import { composerFileNeedsReattach, DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment } from "../composerDraftStore";
 
 const mocks = vi.hoisted(() => ({
   checkHttpOrigin: Symbol("check-http-origin"),
@@ -39,7 +33,7 @@ const mocks = vi.hoisted(() => ({
     ),
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+vi.mock("@t2code/client-runtime/state/runtime", async () => {
   const Effect = await import("effect/Effect");
   return {
     awaitAtomResult: (...args: ReadonlyArray<unknown>) =>
@@ -90,17 +84,7 @@ vi.mock("./voiceRecordingStore", () => ({
   readVoiceRecording: mocks.readVoiceRecording,
 }));
 
-import {
-  awaitAttachmentUploads,
-  getUploadedAttachments,
-  readAttachmentUpload,
-  refreshExpiredAttachmentUploads,
-  releaseAttachmentUpload,
-  releaseDraftAttachments,
-  retryAttachmentUpload,
-  startAttachmentUpload,
-  useAttachmentUploadStore,
-} from "./attachmentUploadQueue";
+import { awaitAttachmentUploads, getUploadedAttachments, readAttachmentUpload, refreshExpiredAttachmentUploads, releaseAttachmentUpload, releaseDraftAttachments, retryAttachmentUpload, startAttachmentUpload, useAttachmentUploadStore } from "./attachmentUploadQueue";
 
 type ProgressListener = (event: {
   readonly lengthComputable: boolean;

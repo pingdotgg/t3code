@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { secondTick } from "@t3tools/client-runtime/clock";
-import {
-  vcsActionLabelText,
-  type VcsActionState,
-  type VcsActionTarget,
-} from "@t3tools/client-runtime/state/vcs";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { secondTick } from "@t2code/client-runtime/clock";
+import { vcsActionLabelText, type VcsActionState, type VcsActionTarget } from "@t2code/client-runtime/state/vcs";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { msg, useMessages } from "gt-react-native";

@@ -1,19 +1,16 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { parsePullRequestAnchor } from "@t2code/shared/pullRequestAnchor";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 import { useMessages, msg } from "gt-react";
 
-import {
-  resolveChangeRequestLinkTarget,
-  resolvePullRequestPreviewTarget,
-} from "@t3tools/client-runtime/change-request-links";
+import { resolveChangeRequestLinkTarget, resolvePullRequestPreviewTarget } from "@t2code/client-runtime/change-request-links";
 
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
@@ -21,11 +18,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
 import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-import {
-  selectThreadBranchBaseRef,
-  selectThreadDiffPanelSelection,
-  useDiffPanelStore,
-} from "../diffPanelStore";
+import { selectThreadBranchBaseRef, selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, useProjects } from "../state/entities";

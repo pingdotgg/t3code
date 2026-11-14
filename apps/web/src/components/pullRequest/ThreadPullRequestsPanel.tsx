@@ -1,43 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  sourceControlClients,
-  UNKNOWN_SOURCE_CONTROL_CLIENT,
-} from "@t3tools/client-runtime/source-control-clients";
-import {
-  LINKED_PULL_REQUEST_SORTS,
-  type LinkedPullRequestSort,
-  type PullRequestListLine,
-  type PullRequestRankStatus,
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
-  sortPullRequestListLines,
-  visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PullRequestRef, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { sourceControlClients, UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t2code/client-runtime/source-control-clients";
+import { LINKED_PULL_REQUEST_SORTS, type LinkedPullRequestSort, type PullRequestListLine, type PullRequestRankStatus, pullRequestListLines, resolveThreadPullRequestChains, sortPullRequestListLines, visibleThreadPullRequests } from "@t2code/client-runtime/thread-pull-requests";
+import { canStartThreadPullRequestWatch } from "@t2code/client-runtime/thread-pull-request-compatibility";
 import * as Schema from "effect/Schema";
-import {
-  ArrowDownUpIcon,
-  ArrowUpRightIcon,
-  EyeIcon,
-  EyeOffIcon,
-  HashIcon,
-  LinkIcon,
-  MoreHorizontalIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ArrowDownUpIcon, ArrowUpRightIcon, EyeIcon, EyeOffIcon, HashIcon, LinkIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 import { memo, useState } from "react";
 
-import {
-  COMPOSER_PULL_REQUEST_DRAG_TYPE,
-  encodePullRequestDragPayload,
-} from "~/components/chat/composerMentionDrag";
+import { COMPOSER_PULL_REQUEST_DRAG_TYPE, encodePullRequestDragPayload } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import type { Unresolved } from "~/i18n/messages";
@@ -45,11 +21,7 @@ import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequest
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
-import {
-  linkedThreadPullRequestReference,
-  sharedPullRequestSummaryAtom,
-  useSharedPullRequestSummary,
-} from "~/state/pullRequests";
+import { linkedThreadPullRequestReference, sharedPullRequestSummaryAtom, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useProjects, useServerConfigs, useQuietThreadShell } from "~/state/entities";
@@ -66,26 +38,11 @@ import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
 import { resolveFilterOptions, SORT_OPTIONS } from "./pullRequestListOptions";
-import {
-  PULL_REQUEST_ROW_CLASS,
-  PULL_REQUEST_ROW_NUMBER_CLASS,
-  PullRequestRowAuthor,
-  PullRequestRowBranches,
-  PullRequestRowGlyph,
-  PullRequestRowLines,
-} from "./PullRequestListRow";
-import {
-  PullRequestDiffStat,
-  PullRequestReviewDecisionGlyph,
-  pullRequestChecksStatePresentation,
-} from "./pullRequestPresentation";
+import { PULL_REQUEST_ROW_CLASS, PULL_REQUEST_ROW_NUMBER_CLASS, PullRequestRowAuthor, PullRequestRowBranches, PullRequestRowGlyph, PullRequestRowLines } from "./PullRequestListRow";
+import { PullRequestDiffStat, PullRequestReviewDecisionGlyph, pullRequestChecksStatePresentation } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
-import {
-  PullRequestSpeedActions,
-  PullRequestSpeedModeContext,
-  usePullRequestSpeedMode,
-} from "./PullRequestSpeedActions";
+import { PullRequestSpeedActions, PullRequestSpeedModeContext, usePullRequestSpeedMode } from "./PullRequestSpeedActions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

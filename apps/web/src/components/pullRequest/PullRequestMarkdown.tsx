@@ -1,12 +1,12 @@
 import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
-import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { markdownImageSourceFragment } from "@t2code/client-runtime/markdown-images";
+import { makePullRequestMediaKindAtom } from "@t2code/client-runtime/pull-request-markdown";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 
@@ -17,11 +17,7 @@ import { PULL_REQUESTS_PANEL_REF } from "~/rightPanelStore";
 import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageSource } from "../chat/ChatMarkdownMedia";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
-import {
-  pullRequestFootnoteExtensions,
-  splitPullRequestBody,
-  type PullRequestBodySegment,
-} from "./pullRequestMarkdown.logic";
+import { pullRequestFootnoteExtensions, splitPullRequestBody, type PullRequestBodySegment } from "./pullRequestMarkdown.logic";
 
 export const PullRequestMarkdownContext = createContext<{
   /** Stable per repository, so comments share one renderer and its parse cache. */

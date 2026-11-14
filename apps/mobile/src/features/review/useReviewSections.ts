@@ -1,18 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
-import {
-  branchChangesStatusRevision,
-  revisionedQuery,
-  workingTreeStatusRevision,
-} from "@t3tools/client-runtime/state/revisionedQuery";
+import { resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
+import { branchChangesStatusRevision, revisionedQuery, workingTreeStatusRevision } from "@t2code/client-runtime/state/revisionedQuery";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
+import { deriveThreadCheckpointSummaries } from "@t2code/client-runtime/state/thread-checkpoints";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ReviewDiffPreviewSource } from "@t2code/contracts/review";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useCheckpointDiff } from "../../state/queries";
@@ -20,23 +16,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
-import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import { reviewTurnDiffText } from "@t2code/client-runtime/state/thread-repositories";
 import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
-import {
-  buildReviewSectionItems,
-  getReadyReviewCheckpoints,
-  getReviewSectionIdForCheckpoint,
-  resolveReviewSelectedSectionId,
-  reviewDefaultSectionFor,
-  reviewTurnDiffsBySectionId,
-  type ReviewGitSectionKind,
-  type ReviewSectionItem,
-} from "./reviewModel";
+import { buildReviewSectionItems, getReadyReviewCheckpoints, getReviewSectionIdForCheckpoint, resolveReviewSelectedSectionId, reviewDefaultSectionFor, reviewTurnDiffsBySectionId, type ReviewGitSectionKind, type ReviewSectionItem } from "./reviewModel";
 import { setReviewSelectedSectionId, type ReviewCacheForThread } from "./reviewState";
 
 const NO_GIT_SECTIONS_ATOM = Atom.make<ReadonlyArray<ReviewDiffPreviewSource>>([]).pipe(

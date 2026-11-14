@@ -7,7 +7,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount } from "@t2code/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";

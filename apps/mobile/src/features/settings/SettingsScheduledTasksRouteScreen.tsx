@@ -1,58 +1,24 @@
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
+import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
+import { weekdayShortLabel } from "@t2code/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts/baseSchemas";
-import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
-import {
-  type ScheduledTask,
-  type ScheduledTaskThreadMode,
-  type ScheduledTaskUpsertInput,
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  MAX_WEBHOOK_FILTERS,
-  scheduledTaskThreadMode,
-} from "@t3tools/contracts/scheduledTask";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import {
-  resolveProjectProviderInstanceEnabled,
-  resolveReportedProviderEnabled,
-} from "@t3tools/contracts/settings";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { type EnvironmentId, type ProjectId, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { clampManagedRuntimeMode } from "@t2code/contracts/managedPolicy";
+import { type ScheduledTask, type ScheduledTaskThreadMode, type ScheduledTaskUpsertInput, MAX_WEBHOOK_DELIVERY_AGE_MINUTES, MAX_WEBHOOK_FILTERS, scheduledTaskThreadMode } from "@t2code/contracts/scheduledTask";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
+import { resolveProjectProviderInstanceEnabled, resolveReportedProviderEnabled } from "@t2code/contracts/settings";
 import { readEnvironmentScope } from "../../state/session";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
-import {
-  isAtomCommandInterrupted,
-  atomCommandFailureMessage,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { resolvePastedPath } from "@t3tools/shared/path";
-import {
-  DEFAULT_WEBHOOK_PROMPT,
-  emptyWebhookFilterDraft,
-  parseMaxDeliveryAge,
-  parseWebhookFilterDrafts,
-  removeWebhookFilterDraft,
-  WEBHOOK_FILTER_OPS,
-  webhookFilterDraftsChanged,
-  type WebhookFilterDraft,
-  cannotInheritWebhookSettings,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
-import {
-  SCHEDULED_TASK_TEMPLATES,
-  type ScheduledTaskTemplate,
-} from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import {
-  nextLocalHour,
-  scheduleTimeZoneLabel,
-} from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { resolvePastedPath } from "@t2code/shared/path";
+import { DEFAULT_WEBHOOK_PROMPT, emptyWebhookFilterDraft, parseMaxDeliveryAge, parseWebhookFilterDrafts, removeWebhookFilterDraft, WEBHOOK_FILTER_OPS, webhookFilterDraftsChanged, type WebhookFilterDraft, cannotInheritWebhookSettings } from "@t2code/client-runtime/scheduled-task-webhook";
+import { scheduledTaskDefaultModel } from "@t2code/client-runtime/scheduled-task-model";
+import { SCHEDULED_TASK_TEMPLATES, type ScheduledTaskTemplate } from "@t2code/client-runtime/scheduled-task-templates";
+import { scheduledTaskWorktreeBaseRef } from "@t2code/client-runtime/scheduled-task-worktree";
+import { nextLocalHour, scheduleTimeZoneLabel } from "@t2code/client-runtime/scheduled-task-time-zone";
 import type { MessageResolver } from "../../i18n/messages";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
@@ -63,20 +29,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "../../components/ui/Button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import {
-  EnvironmentMachineSymbol,
-  ENVIRONMENT_MACHINE_SYMBOLS,
-} from "../../components/EnvironmentMachineSymbol";
+import { EnvironmentMachineSymbol, ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
-import {
-  SCHEDULED_TASK_SEND_MODE_COPY,
-  SCHEDULED_TASK_SEND_MODES,
-} from "@t3tools/client-runtime/scheduled-task-send-mode";
+import { webhookAddress } from "@t2code/client-runtime/webhook-address";
+import { SCHEDULED_TASK_SEND_MODE_COPY, SCHEDULED_TASK_SEND_MODES } from "@t2code/client-runtime/scheduled-task-send-mode";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
@@ -94,29 +54,11 @@ import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import {
-  changeDraftProject,
-  editDraft,
-  parseIntervalMinutes,
-  scheduleDraftForTask,
-  scheduleFromDraft,
-  unbindDraftFromThread,
-  type ScheduledTaskDraft as Draft,
-} from "./scheduledTaskDraft";
+import { changeDraftProject, editDraft, parseIntervalMinutes, scheduleDraftForTask, scheduleFromDraft, unbindDraftFromThread, type ScheduledTaskDraft as Draft } from "./scheduledTaskDraft";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
-import {
-  useScheduledTaskDestinationLabel,
-  useScheduledTaskEditor,
-  useScheduledTaskThread,
-} from "./scheduled-task-editor";
-import {
-  discardScheduledTaskEditor,
-  markScheduledTaskEditorSaved,
-} from "./scheduled-task-editor-state";
-import {
-  formatNextScheduledTaskRun,
-  formatScheduledTaskInterval,
-} from "./scheduledTaskPresentation";
+import { useScheduledTaskDestinationLabel, useScheduledTaskEditor, useScheduledTaskThread } from "./scheduled-task-editor";
+import { discardScheduledTaskEditor, markScheduledTaskEditorSaved } from "./scheduled-task-editor-state";
+import { formatNextScheduledTaskRun, formatScheduledTaskInterval } from "./scheduledTaskPresentation";
 
 type ScheduledTaskRoutes = {
   SettingsScheduledTaskNew: undefined;

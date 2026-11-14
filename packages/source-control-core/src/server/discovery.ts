@@ -1,17 +1,8 @@
 import * as NodeUtil from "node:util";
-import type {
-  SourceControlProviderAuth,
-  SourceControlProviderDiscoveryItem,
-  SourceControlProviderInfo,
-  SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
-import {
-  VcsProcessExitError,
-  VcsProcessSpawnError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts/vcs";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import type { SourceControlProviderAuth, SourceControlProviderDiscoveryItem, SourceControlProviderInfo, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { VcsProcessExitError, VcsProcessSpawnError, VcsProcessTimeoutError } from "@t2code/contracts/vcs";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -2,12 +2,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type ProjectListEntriesResult,
-  type ProjectReadFileResult,
-  ProjectReadFileError,
-} from "@t3tools/contracts/project";
+import { type ProjectListEntriesResult, type ProjectReadFileResult, ProjectReadFileError } from "@t3tools/contracts/project";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import { type EnvironmentId, type ProjectListEntriesResult, ProjectReadFileError, type ProjectReadFileResult, T3_PROJECT_FILE_NAME } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -20,8 +17,8 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import { revisionedQuery } from "@t2code/client-runtime/state/revisionedQuery";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(

@@ -1,27 +1,12 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import previewStreamScript from "@t3tools/mobile-preview-stream";
-import {
-  previewStreamControlLabel,
-  previewStreamHostSetupMessage,
-  type PreviewStreamControl,
-  type PreviewStreamDownload,
-  type PreviewStreamFileChooser,
-  type PreviewStreamInput,
-  type PreviewStreamSelectMenu,
-} from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
-import {
-  useEffectEvent,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import previewStreamScript from "@t2code/mobile-preview-stream";
+import { previewStreamControlLabel, previewStreamHostSetupMessage, type PreviewStreamControl, type PreviewStreamDownload, type PreviewStreamFileChooser, type PreviewStreamInput, type PreviewStreamSelectMenu } from "@t2code/client-runtime/preview/server-browser-stream";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PreviewStreamHostSetup } from "@t2code/contracts/preview";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { type M, getMessages, msg, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
@@ -38,11 +23,7 @@ import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
 
-import {
-  previewStreamDocument,
-  previewStreamMessage,
-  type PreviewStreamConfiguration,
-} from "./preview-stream-document";
+import { previewStreamDocument, previewStreamMessage, type PreviewStreamConfiguration } from "./preview-stream-document";
 
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;

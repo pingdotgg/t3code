@@ -2,22 +2,12 @@ import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
-import {
-  absoluteFilePathMatches,
-  inlineCodeFileLinkRegexFor,
-  isInlineCodeFileLink,
-  parseMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
-import {
-  markdownWithNativeAutolinks,
-  mayHoldNativeMath,
-  nativeAutolinkEdit,
-  needsOwnAutolinkParse,
-} from "@t3tools/shared/markdownNativeAutolinks";
-import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
-import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
-import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+import { remarkKeepWindowsProsePaths } from "@t2code/shared/markdownWindowsPaths";
+import { absoluteFilePathMatches, inlineCodeFileLinkRegexFor, isInlineCodeFileLink, parseMarkdownFileLink } from "@t2code/shared/markdownLinks";
+import { markdownWithNativeAutolinks, mayHoldNativeMath, nativeAutolinkEdit, needsOwnAutolinkParse } from "@t2code/shared/markdownNativeAutolinks";
+import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t2code/shared/path";
+import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t2code/shared/markdownMath";
+import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t2code/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;

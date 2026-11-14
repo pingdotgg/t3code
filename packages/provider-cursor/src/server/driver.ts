@@ -1,6 +1,6 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { ProviderSetupError } from "@t2code/contracts/providerSetup";
+import type { ServerProviderModel } from "@t2code/contracts/server";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
@@ -13,31 +13,20 @@ import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
-import {
-  makeLazyProviderAdapter,
-  makeLazyProviderTextGeneration,
-} from "@t3tools/provider-core/server/lazyAdapter";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import type { CursorAdapterDriverEnv } from "./adapter.ts";
 import { CursorProviderCapabilities } from "./capabilities.ts";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import { ProviderDriverError } from "@t2code/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderDriver,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import {
-  haveProviderSnapshotSettingsChanged,
-  makeProviderSnapshotSettingsSource,
-  type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
+import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
+import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
+import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
 import { DEFAULT_CURSOR_API_ENDPOINT } from "./apiKey.ts";
 import { readCursorEnabledPlugins } from "./enabledPlugins.ts";
 import { probeCursorSkills } from "./skills.ts";

@@ -1,8 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
-import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
+import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t2code/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,17 +28,7 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
-import {
-  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
-  CLOUD_ENDPOINT_RUNTIME_CONFIG,
-  CLOUD_HOST_REQUEST_SECRET,
-  CLOUD_LINKED_USER_ID,
-  CLOUD_MINT_PUBLIC_KEY,
-  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
-  PUBLISH_AGENT_ACTIVITY_SECRET,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-  RELAY_URL_SECRET,
-} from "./config.ts";
+import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_HOST_REQUEST_SECRET, CLOUD_LINKED_USER_ID, CLOUD_MINT_PUBLIC_KEY, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "./config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 

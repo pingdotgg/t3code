@@ -31,7 +31,7 @@ export const config: VercelConfig = {
   },
   // Vercel's cached node_modules is linked to the workspace's .pnpm-store.
   installCommand:
-    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --ignore-scripts --filter '@t3tools/scripts...' --filter '@t2code/web...'",
+    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --ignore-scripts --filter '@t2code/scripts...' --filter '@t2code/web...'",
   routes: [
     {
       src: "/__t3code/channel",

@@ -1,16 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertBaseProjection,
-  assertSemanticProjectionIntegrity,
-  assertTurnItemTypes,
-  assertUserMessagesInclude,
-  assertVisibleTurnItemsMirrorLocalTurnItems,
-  OPENCODE2_INTERRUPT_PROMPT,
-  projectionFor,
-} from "../shared.ts";
+import { assertBaseProjection, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, OPENCODE2_INTERRUPT_PROMPT, projectionFor } from "../shared.ts";
 
 export function assertOpenCode2InterruptOutput(
   result: OrchestratorV2ScenarioResult,

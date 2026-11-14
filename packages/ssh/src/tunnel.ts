@@ -1,24 +1,13 @@
-import {
-  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t3tools/contracts/desktopBootstrap";
-import type {
-  DesktopSshEnvironmentBootstrap,
-  DesktopSshEnvironmentEnsureOptions,
-  DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts/ipc";
-import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
-import {
-  DATABASE_MIGRATION_PROGRESS_MESSAGE,
-  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
-  DATABASE_MIGRATIONS_STARTED_MESSAGE,
-} from "@t3tools/shared/databaseMigrationLog";
-import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import * as NetService from "@t3tools/shared/Net";
-import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
-import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts/desktopBootstrap";
+import type { DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentEnsureOptions, DesktopSshEnvironmentTarget } from "@t2code/contracts/ipc";
+import { waitForHttpReady as waitForHttpReadyShared } from "@t2code/shared/httpReadiness";
+import { cliReleaseDownloadBaseUrl } from "@t2code/shared/cliRelease";
+import { DATABASE_MIGRATION_PROGRESS_MESSAGE, DATABASE_MIGRATIONS_FINISHED_MESSAGE, DATABASE_MIGRATIONS_STARTED_MESSAGE } from "@t2code/shared/databaseMigrationLog";
+import { redactConfiguredUrl } from "@t2code/shared/httpObservability";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import * as NetService from "@t2code/shared/Net";
+import { extractJsonObject, fromLenientJson } from "@t2code/shared/schemaJson";
+import { satisfiesSemverRange } from "@t2code/shared/semver";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -38,29 +27,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as SshAuth from "./auth.ts";
-import {
-  baseSshArgs,
-  buildSshHostSpecEffect,
-  controlMasterArgs,
-  findLiveControlPath,
-  getLastNonEmptyOutputLine,
-  remoteStateKey,
-  resolveSshCommand,
-  resolveSshTarget,
-  runSshCommand,
-  shellSingleQuote,
-  sshTargetLogFields,
-  targetConnectionKey,
-} from "./command.ts";
-import {
-  SshCommandError,
-  SshHttpBridgeError,
-  SshInvalidTargetError,
-  SshLaunchError,
-  SshPairingError,
-  SshPasswordPromptError,
-  SshReadinessError,
-} from "./errors.ts";
+import { baseSshArgs, buildSshHostSpecEffect, controlMasterArgs, findLiveControlPath, getLastNonEmptyOutputLine, remoteStateKey, resolveSshCommand, resolveSshTarget, runSshCommand, shellSingleQuote, sshTargetLogFields, targetConnectionKey } from "./command.ts";
+import { SshCommandError, SshHttpBridgeError, SshInvalidTargetError, SshLaunchError, SshPairingError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
 
 const DEFAULT_REMOTE_PORT = 3772;
 const REMOTE_PORT_SCAN_WINDOW = 200;
@@ -2656,7 +2624,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 export class SshEnvironmentManager extends Context.Service<
   SshEnvironmentManager,
   SshEnvironmentManagerShape
->()("@t3tools/ssh/tunnel/SshEnvironmentManager") {
+>()("@t2code/ssh/tunnel/SshEnvironmentManager") {
   static readonly layer = (options: SshEnvironmentManagerOptions = {}) =>
     Layer.effect(SshEnvironmentManager, makeSshEnvironmentManager(options));
 }

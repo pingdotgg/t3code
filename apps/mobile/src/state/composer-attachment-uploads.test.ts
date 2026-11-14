@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -151,10 +151,10 @@ vi.mock("./attachments", async () => {
   };
 });
 vi.mock("./assets", () => ({ assetEnvironment: { createUrl: (input: unknown) => input } }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
+vi.mock("@t2code/client-runtime/state/runtime", async (importOriginal) => {
   const Effect = await import("effect/Effect");
   return {
-    ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+    ...(await importOriginal<typeof import("@t2code/client-runtime/state/runtime")>()),
     createEnvironmentRpcCommand: () => Symbol("rpc-command"),
     awaitAtomResult: (
       _registry: unknown,
@@ -191,25 +191,12 @@ vi.mock("./use-thread-outbox", async () => {
   };
 });
 
-import {
-  composerAttachmentUploadBlockReason,
-  composerAttachmentUploadKey,
-} from "../lib/composerAttachmentUploadQueue";
+import { composerAttachmentUploadBlockReason, composerAttachmentUploadKey } from "../lib/composerAttachmentUploadQueue";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  composerAttachmentUploadRequests,
-  composerAttachmentUploadsAtom,
-  createComposerAttachmentUploadWorker,
-} from "./composer-attachment-uploads";
-import {
-  confirmThreadOutboxMessageQueued,
-  enqueueThreadOutboxMessage,
-  flattenQueuedThreadMessages,
-  flushThreadOutbox,
-  threadOutboxManager,
-} from "./thread-outbox";
+import { composerAttachmentUploadRequests, composerAttachmentUploadsAtom, createComposerAttachmentUploadWorker } from "./composer-attachment-uploads";
+import { confirmThreadOutboxMessageQueued, enqueueThreadOutboxMessage, flattenQueuedThreadMessages, flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import * as drafts from "./use-composer-drafts";
 import { prepareQueuedMessageAttachments } from "./threadOutboxDelivery";

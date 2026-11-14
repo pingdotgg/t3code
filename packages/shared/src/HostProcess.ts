@@ -6,12 +6,12 @@ import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 
-export const Platform = Context.Reference<NodeJS.Platform>("@t3tools/shared/HostProcess/Platform", {
+export const Platform = Context.Reference<NodeJS.Platform>("@t2code/shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
 });
 
 export const Architecture = Context.Reference<NodeJS.Architecture>(
-  "@t3tools/shared/HostProcess/Architecture",
+  "@t2code/shared/HostProcess/Architecture",
   {
     defaultValue: () => process.arch,
   },
@@ -47,7 +47,7 @@ function readGlibcVersionRuntime(): string | undefined {
 }
 
 export const LinuxLibc = Context.Reference<"gnu" | "musl">(
-  "@t3tools/shared/HostProcess/LinuxLibc",
+  "@t2code/shared/HostProcess/LinuxLibc",
   {
     defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
   },
@@ -55,17 +55,17 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
 
 /** The running glibc, such as `2.39`; undefined off glibc. */
 export const GlibcVersion = Context.Reference<string | undefined>(
-  "@t3tools/shared/HostProcess/GlibcVersion",
+  "@t2code/shared/HostProcess/GlibcVersion",
   {
     defaultValue: readGlibcVersionRuntime,
   },
 );
 
-export const Hostname = Context.Reference<string>("@t3tools/shared/HostProcess/Hostname", {
+export const Hostname = Context.Reference<string>("@t2code/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
 });
 
-export const Username = Context.Reference<string | null>("@t3tools/shared/HostProcess/Username", {
+export const Username = Context.Reference<string | null>("@t2code/shared/HostProcess/Username", {
   defaultValue: () => {
     try {
       return NodeOS.userInfo().username.trim() || null;
@@ -76,46 +76,46 @@ export const Username = Context.Reference<string | null>("@t3tools/shared/HostPr
 });
 
 export const HomeDirectory = Context.Reference<string>(
-  "@t3tools/shared/HostProcess/HomeDirectory",
+  "@t2code/shared/HostProcess/HomeDirectory",
   {
     defaultValue: () => NodeOS.homedir(),
   },
 );
 
 export const Environment = Context.Reference<NodeJS.ProcessEnv>(
-  "@t3tools/shared/HostProcess/Environment",
+  "@t2code/shared/HostProcess/Environment",
   {
     defaultValue: () => process.env,
   },
 );
 
 export const WorkingDirectory = Context.Reference<string>(
-  "@t3tools/shared/HostProcess/WorkingDirectory",
+  "@t2code/shared/HostProcess/WorkingDirectory",
   {
     defaultValue: () => process.cwd(),
   },
 );
 
 export const ExecutablePath = Context.Reference<string>(
-  "@t3tools/shared/HostProcess/ExecutablePath",
+  "@t2code/shared/HostProcess/ExecutablePath",
   {
     defaultValue: () => process.execPath,
   },
 );
 
 export const Arguments = Context.Reference<ReadonlyArray<string>>(
-  "@t3tools/shared/HostProcess/Arguments",
+  "@t2code/shared/HostProcess/Arguments",
   {
     defaultValue: () => process.argv,
   },
 );
 
 /** Original shell command spelling; argv[0] and execPath instead identify the resolved binary. */
-export const InvokedAs = Context.Reference<string>("@t3tools/shared/HostProcess/InvokedAs", {
+export const InvokedAs = Context.Reference<string>("@t2code/shared/HostProcess/InvokedAs", {
   defaultValue: () => process.argv0,
 });
 
-export const IsExecutable = Context.Reference<boolean>("@t3tools/shared/HostProcess/IsExecutable", {
+export const IsExecutable = Context.Reference<boolean>("@t2code/shared/HostProcess/IsExecutable", {
   defaultValue: () => NodeSea.isSea(),
 });
 
@@ -130,7 +130,7 @@ export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>
 
 /** Includes hostname-resolved addresses absent from interfaces, such as Debian's 127.0.1.1 used by Firefox locks. */
 export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
-  "@t3tools/shared/HostProcess/Addresses",
+  "@t2code/shared/HostProcess/Addresses",
   {
     // The enclosing operation owns the span for this inline handler.
     defaultValue: Effect.fnUntraced(function* () {
@@ -155,7 +155,7 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
  * (macOS utun, WireGuard, tun), which no LAN peer reaches.
  */
 export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
-  "@t3tools/shared/HostProcess/TunnelAddresses",
+  "@t2code/shared/HostProcess/TunnelAddresses",
   {
     defaultValue: () =>
       Effect.sync(
@@ -173,7 +173,7 @@ export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<strin
 
 export const NetworkInterfaces = Context.Reference<
   () => ReturnType<typeof NodeOS.networkInterfaces>
->("@t3tools/shared/HostProcess/NetworkInterfaces", {
+>("@t2code/shared/HostProcess/NetworkInterfaces", {
   defaultValue: () => NodeOS.networkInterfaces,
 });
 
@@ -209,13 +209,13 @@ export const AvailableMemoryBytes = Context.Reference<() => number>(
 );
 
 export const TotalMemoryBytes = Context.Reference<() => number>(
-  "@t3tools/shared/HostProcess/TotalMemoryBytes",
+  "@t2code/shared/HostProcess/TotalMemoryBytes",
   {
     defaultValue: () => NodeOS.totalmem,
   },
 );
 
-export const UserId = Context.Reference<number | undefined>("@t3tools/shared/HostProcess/UserId", {
+export const UserId = Context.Reference<number | undefined>("@t2code/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });
 

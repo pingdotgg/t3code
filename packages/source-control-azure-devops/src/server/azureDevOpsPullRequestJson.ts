@@ -1,22 +1,11 @@
-import {
-  trimOptionalString as trimmed,
-  normalizeRefName,
-} from "@t3tools/source-control-core/server/pullRequestUtils";
+import { trimOptionalString as trimmed, normalizeRefName } from "@t2code/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestActor,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestLabel,
-  PullRequestMergeMethod,
-  PullRequestMergeability,
-  PullRequestState,
-} from "@t3tools/contracts/pullRequest";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import { GitRefName, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import type { PullRequestActor, PullRequestCheck, PullRequestComment, PullRequestLabel, PullRequestMergeMethod, PullRequestMergeability, PullRequestState } from "@t2code/contracts/pullRequest";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
 
 import { azureDevOpsPullRequestWebUrl } from "./azureDevOpsPullRequests.ts";
 

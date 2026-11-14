@@ -65,7 +65,7 @@ export class DesktopLifecycle extends Context.Service<
       isInstallActive: Effect.Effect<boolean>,
     ) => Effect.Effect<void, never, Scope.Scope | DesktopLifecycleRegistrationServices>;
   }
->()("@t3tools/desktop/app/DesktopLifecycle") {}
+>()("@t2code/desktop/app/DesktopLifecycle") {}
 
 const { logInfo: logLifecycleInfo, logError: logLifecycleError } =
   makeComponentLogger("desktop-lifecycle");

@@ -1,5 +1,5 @@
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -7,14 +7,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
-import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
+import { PullRequestReviewGuide } from "@t2code/contracts/pullRequestReviewGuide";
+import { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
 
-import {
-  PersistenceDecodeError,
-  PersistenceSqlError,
-  type PullRequestReviewGuideRepositoryError,
-} from "./Errors.ts";
+import { PersistenceDecodeError, PersistenceSqlError, type PullRequestReviewGuideRepositoryError } from "./Errors.ts";
 
 const GuideRow = Schema.Struct({
   guide: Schema.fromJsonString(PullRequestReviewGuide),

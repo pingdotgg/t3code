@@ -1,10 +1,6 @@
-import {
-  sessionGrantsScope,
-  type AuthSessionState,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import { sessionGrantsScope, type AuthSessionState, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { clientRpcRequiredScopes } from "@t2code/contracts/clientRpcPermissions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText } from "@t2code/shared/path";
 
 export interface ZipEntry {
   readonly path: string;

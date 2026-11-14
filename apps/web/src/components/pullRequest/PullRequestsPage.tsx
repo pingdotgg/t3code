@@ -1,41 +1,20 @@
-import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  type EnvironmentPullRequestEntry,
-  type MergedPullRequestList,
-  sortPullRequestsByRecency,
-  rememberPullRequestHosts,
-  resetPullRequestHosts,
-  type PullRequestHostRead,
-} from "@t3tools/client-runtime/pull-request-list-merge";
+import { heldPullRequestListEntriesAtom } from "@t2code/client-runtime/state/pull-requests";
+import { type EnvironmentPullRequestEntry, type MergedPullRequestList, sortPullRequestsByRecency, rememberPullRequestHosts, resetPullRequestHosts, type PullRequestHostRead } from "@t2code/client-runtime/pull-request-list-merge";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import {
-  pullRequestAuthenticationSettingsProvider,
-  sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
-import {
-  applyPullRequestFilterChange,
-  pullRequestMenuFilters,
-} from "@t3tools/client-runtime/pull-request-query";
-import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
-import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import { pullRequestAuthenticationSettingsProvider, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { applyPullRequestFilterChange, pullRequestMenuFilters } from "@t2code/client-runtime/pull-request-query";
+import { parsePullRequestReference } from "@t2code/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@t2code/shared/pullRequestAnchor";
 import { Spinner } from "~/components/ui/spinner";
 import type { PullRequestSpeedActionResult } from "~/components/pullRequest/PullRequestSpeedActions";
 import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullRequestActions";
 import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { resolveSidebarSweepKeys } from "~/components/Sidebar.logic";
-import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestAction,
-  PullRequestInvolvement,
-  PullRequestListCursors,
-  PullRequestListInput,
-  PullRequestListResult,
-  PullRequestListState,
-  PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { sortProjectsByGroupOrder } from "@t2code/client-runtime/state/project-grouping";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestAction, PullRequestInvolvement, PullRequestListCursors, PullRequestListInput, PullRequestListResult, PullRequestListState, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
@@ -43,62 +22,20 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
-import {
-  collectPullRequestListFacets,
-  narrowPullRequestsToFilters,
-  mergePullRequestDiffStats,
-  pullRequestDiffStatKey,
-  pullRequestEntryKey,
-  pullRequestListAnsweredEmpty,
-  rankPullRequestMatches,
-  pullRequestStatsRefreshBatches,
-  pullRequestStatsRequestBatches,
-  retainVisiblePullRequestStatsBatches,
-  type PullRequestDiffStats,
-  type PullRequestStatsBatch,
-  type PullRequestStatsPolicy,
-  type PullRequestStatsScope,
-  type PullRequestPartitionsSnapshot,
-  type PullRequestListOverride,
-  pullRequestOverrideAfterAction,
-  reusePullRequestEntries,
-  settlePullRequestOverrides,
-  largestPullRequestReadCount,
-  samePullRequestListCursors,
-} from "./pullRequestList.logic";
-import {
-  pullRequestListPreferences,
-  type PullRequestListPreferencePatch,
-  writePullRequestListPreferences,
-} from "./pullRequestListPreferences";
+import { collectPullRequestListFacets, narrowPullRequestsToFilters, mergePullRequestDiffStats, pullRequestDiffStatKey, pullRequestEntryKey, pullRequestListAnsweredEmpty, rankPullRequestMatches, pullRequestStatsRefreshBatches, pullRequestStatsRequestBatches, retainVisiblePullRequestStatsBatches, type PullRequestDiffStats, type PullRequestStatsBatch, type PullRequestStatsPolicy, type PullRequestStatsScope, type PullRequestPartitionsSnapshot, type PullRequestListOverride, pullRequestOverrideAfterAction, reusePullRequestEntries, settlePullRequestOverrides, largestPullRequestReadCount, samePullRequestListCursors } from "./pullRequestList.logic";
+import { pullRequestListPreferences, type PullRequestListPreferencePatch, writePullRequestListPreferences } from "./pullRequestListPreferences";
 import { SavedViewsMenu } from "../SavedViewsMenu";
 import { PULL_REQUEST_SAVED_VIEWS, pullRequestSavedViewPatch } from "./pullRequestSavedViews";
 import { environmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
-import {
-  PullRequestFiltersMenu,
-  PullRequestSearchInput,
-  pullRequestHostLabel,
-  pullRequestProjectKey,
-  type PullRequestFilterOption,
-} from "./PullRequestListFilters";
+import { PullRequestFiltersMenu, PullRequestSearchInput, pullRequestHostLabel, pullRequestProjectKey, type PullRequestFilterOption } from "./PullRequestListFilters";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
-import {
-  INVOLVEMENT_TABS,
-  resolveFilterOptions,
-  SORT_OPTIONS,
-  STATE_TABS,
-} from "./pullRequestListOptions";
+import { INVOLVEMENT_TABS, resolveFilterOptions, SORT_OPTIONS, STATE_TABS } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
-import {
-  usePullRequestDisplayGroups,
-  usePullRequestQueryFilters,
-  usePullRequestScope,
-  type PullRequestsSearch,
-} from "./usePullRequestListView";
+import { usePullRequestDisplayGroups, usePullRequestQueryFilters, usePullRequestScope, type PullRequestsSearch } from "./usePullRequestListView";
 import { pullRequestGroups, pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
 import { PullRequestListGhost } from "./PullRequestGhosts";
@@ -119,26 +56,9 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { copyActiveReference } from "~/lib/copyThreadReference";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
-import {
-  PULL_REQUESTS_PANEL_REF,
-  selectActiveRightPanelSurface,
-  selectSelectedRightPanelSurface,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-  type PullRequestSurface,
-  type RightPanelSurface,
-} from "~/rightPanelStore";
+import { PULL_REQUESTS_PANEL_REF, selectActiveRightPanelSurface, selectSelectedRightPanelSurface, selectThreadRightPanelState, useRightPanelStore, type PullRequestSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
-import {
-  pullRequestEnvironment,
-  withObservedMergeability,
-  usePullRequestHostList,
-  usePullRequestListStats,
-  restoredPullRequestList,
-  usePullRequestTurnRefreshes,
-  useSharedPullRequestSummary,
-  type EnvironmentQueryTarget,
-} from "~/state/pullRequests";
+import { pullRequestEnvironment, withObservedMergeability, usePullRequestHostList, usePullRequestListStats, restoredPullRequestList, usePullRequestTurnRefreshes, useSharedPullRequestSummary, type EnvironmentQueryTarget } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";

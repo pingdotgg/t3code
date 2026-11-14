@@ -1,21 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  MessageId,
-  ProviderThreadId,
-  ProviderTurnId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { CommandId, MessageId, ProviderThreadId, ProviderTurnId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProviderSession, OrchestrationV2ProviderThread, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -48,8 +37,8 @@ import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 
 const PROJECT_ID = "project:cutover";

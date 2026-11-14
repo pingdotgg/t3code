@@ -1,19 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EventId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ProviderSession,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { EventId, ProjectId, ProviderSessionId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2AppThread, OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,8 +16,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { AcpProviderCapabilities } from "@t2code/provider-acp/server/adapter";
+import type { ProviderInstance } from "@t2code/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import { makeProviderSession, makeThread } from "../../testkit/PersistenceFixtures.ts";

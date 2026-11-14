@@ -1,22 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  NodeId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
-import type {
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointScope,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { OrchestrationGetTurnDiffResult } from "@t2code/contracts/checkpointDiff";
+import type { OrchestrationV2Checkpoint, OrchestrationV2CheckpointScope, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,20 +17,9 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import {
-  makeRun,
-  makeThread,
-  runEvent,
-  threadCreatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeRun, makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import {
-  checkpointCapturedEvent,
-  checkpointScopeCreatedEvent,
-  checkpointStoreTestLayer,
-  makeCheckpoint,
-  makeCheckpointScope,
-} from "../../testkit/CheckpointFixtures.ts";
+import { checkpointCapturedEvent, checkpointScopeCreatedEvent, checkpointStoreTestLayer, makeCheckpoint, makeCheckpointScope } from "../../testkit/CheckpointFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";

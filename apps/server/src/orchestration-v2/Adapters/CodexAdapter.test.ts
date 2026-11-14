@@ -2,37 +2,17 @@ import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { historyResponseItems } from "@t2code/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
-import {
-  makeProviderTextDeltaCoalescer,
-  type ProviderTextDeltaUpdate,
-} from "./ProviderTextDeltaCoalescer.ts";
-import {
-  CheckpointId,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
+import { makeProviderTextDeltaCoalescer, type ProviderTextDeltaUpdate } from "./ProviderTextDeltaCoalescer.ts";
+import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, OrchestrationV2RuntimeRequest } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
+import { ProviderSetupError } from "@t2code/contracts/providerSetup";
+import type { ServerProviderModel } from "@t2code/contracts/server";
+import { CodexSettings, ServerSettingsError } from "@t2code/contracts/settings";
 import { assert, describe, it } from "@effect/vitest";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -53,14 +33,14 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
-import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t2code/provider-core/server/promptSuggestion";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t2code/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -71,12 +51,7 @@ import { resolveProviderCompatibility } from "../../provider/providerCompatibili
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
-import {
-  codexRpcError,
-  codexTransportError,
-  makeFakeCodexClient,
-  type FakeCodexClientOptions,
-} from "./CodexFakeClient.ts";
+import { codexRpcError, codexTransportError, makeFakeCodexClient, type FakeCodexClientOptions } from "./CodexFakeClient.ts";
 
 const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest());
 const isProviderAdapterEventStreamError = Schema.is(

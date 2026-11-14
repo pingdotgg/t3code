@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSelfUpdateInput } from "@t3tools/contracts/server";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerSelfUpdateInput } from "@t2code/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

@@ -68,7 +68,7 @@ describe("pull request review drafts", () => {
   });
 
   it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
-    const storageKey = "t3code:pull-request-review-drafts:v1";
+    const storageKey = "t2code:pull-request-review-drafts:v1";
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());

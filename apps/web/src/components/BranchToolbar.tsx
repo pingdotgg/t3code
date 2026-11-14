@@ -1,43 +1,22 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
-import {
-  ClipboardApiUnavailableError,
-  ClipboardWriteError,
-  writeTextToClipboard,
-} from "../hooks/useCopyToClipboard";
+import { ClipboardApiUnavailableError, ClipboardWriteError, writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { formatFilePathForClipboard } from "@t2code/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
-import {
-  Fragment,
-  type Ref,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
-  memo,
-  useImperativeHandle,
-  useRef,
-  useState,
-} from "react";
+import { Fragment, type Ref, type MouseEvent as ReactMouseEvent, type ReactNode, memo, useImperativeHandle, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { useAtomValue } from "@effect/atom-react";
-import {
-  useComposerDraftStore,
-  type ComposerThreadTarget,
-  type DraftId,
-} from "../composerDraftStore";
-import {
-  handleHighlightedPinKeyDown,
-  isPinnedSectionBoundary,
-  useSetEnvironmentPinned,
-} from "../hooks/useEnvironmentPin";
+import { useComposerDraftStore, type ComposerThreadTarget, type DraftId } from "../composerDraftStore";
+import { handleHighlightedPinKeyDown, isPinnedSectionBoundary, useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -45,23 +24,8 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
-import {
-  ADD_TO_MACHINE_LABEL_CLASS,
-  type EnvMode,
-  type EnvironmentOption,
-  type PreviousWorktreeSeed,
-  resolveContextStripLabelsCompact,
-  resolveCurrentWorkspaceLabel,
-  resolveEnvModeLabel,
-  resolveLockedWorkspaceLabel,
-  resolvePreviousWorktreeLabel,
-  resolvePreviousWorktreeSeed,
-  shouldShowEnvironmentIndicator,
-} from "./BranchToolbar.logic";
-import {
-  BranchToolbarBranchSelector,
-  type BranchToolbarBranchSelectorHandle,
-} from "./BranchToolbarBranchSelector";
+import { ADD_TO_MACHINE_LABEL_CLASS, type EnvMode, type EnvironmentOption, type PreviousWorktreeSeed, resolveContextStripLabelsCompact, resolveCurrentWorkspaceLabel, resolveEnvModeLabel, resolveLockedWorkspaceLabel, resolvePreviousWorktreeLabel, resolvePreviousWorktreeSeed, shouldShowEnvironmentIndicator } from "./BranchToolbar.logic";
+import { BranchToolbarBranchSelector, type BranchToolbarBranchSelectorHandle } from "./BranchToolbarBranchSelector";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
@@ -70,25 +34,9 @@ import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 import { useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
-import {
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-} from "./chat/threadDetailsPanelStyles";
+import { THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./chat/threadDetailsPanelStyles";
 import { ComposerControl } from "./chat/ComposerControl";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-  MenuTrigger,
-} from "./ui/menu";
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "./ui/menu";
 import { Separator } from "./ui/separator";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { ComposerSurface } from "./chat/ComposerSurface";

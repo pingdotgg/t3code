@@ -1,9 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ComposerContextId,
-  type OrchestrationMessageContext,
-} from "@t3tools/contracts/composerContext";
+import { EventId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ComposerContextId, type OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

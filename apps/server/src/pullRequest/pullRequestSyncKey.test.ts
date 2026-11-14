@@ -1,6 +1,6 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";

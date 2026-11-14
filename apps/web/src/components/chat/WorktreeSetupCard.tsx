@@ -1,19 +1,9 @@
 import { T, msg, useGT, useMessages } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
-import type { WorktreeSetupSnapshot, WorktreeSetupStage } from "@t3tools/contracts/worktreeSetup";
-import { worktreeSetupStageLabel } from "@t3tools/client-runtime/contract-labels";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import {
-  CheckIcon,
-  CircleAlertIcon,
-  CircleIcon,
-  LaptopIcon,
-  MinusIcon,
-  TerminalIcon,
-  XIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-} from "lucide-react";
+import type { WorktreeSetupSnapshot, WorktreeSetupStage } from "@t2code/contracts/worktreeSetup";
+import { worktreeSetupStageLabel } from "@t2code/client-runtime/contract-labels";
+import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
+import { CheckIcon, CircleAlertIcon, CircleIcon, LaptopIcon, MinusIcon, TerminalIcon, XIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";

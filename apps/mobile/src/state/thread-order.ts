@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createPendingThreadOrderHold } from "@t3tools/client-runtime/state/thread-order-hold";
+import { createPendingThreadOrderHold } from "@t2code/client-runtime/state/thread-order-hold";
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";

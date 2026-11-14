@@ -1,16 +1,16 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
+import { serverUpdateFailureText, splitMoreInfoLink } from "@t2code/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
+import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { managedUpdatesDenial } from "@t2code/client-runtime/contract-labels";
+import { sessionPermissionsUnavailableMessage } from "@t2code/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -36,11 +36,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import {
-  canMaintainEnvironment,
-  canUpdateEnvironmentProvider,
-  supportsEnvironmentUpdate,
-} from "./environment-maintenance";
+import { canMaintainEnvironment, canUpdateEnvironmentProvider, supportsEnvironmentUpdate } from "./environment-maintenance";
 import { environmentReleaseCheckAtom, releaseCheckValue } from "./environmentUpdateCheck";
 
 export function SettingsEnvironmentDetailRouteScreen({

@@ -1,9 +1,5 @@
-import type {
-  ModelCapabilities,
-  ProviderOptionChoice,
-  ProviderOptionDescriptor,
-} from "@t3tools/contracts/model";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import type { ModelCapabilities, ProviderOptionChoice, ProviderOptionDescriptor } from "@t2code/contracts/model";
+import { createModelCapabilities } from "@t2code/shared/model";
 import * as Predicate from "effect/Predicate";
 import { PI_ANTHROPIC_FAST_MODE_MODELS } from "./mcpExtensionSource.ts";
 

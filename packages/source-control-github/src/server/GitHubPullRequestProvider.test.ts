@@ -4,15 +4,12 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
-import type {
-  GitHubPullRequestCore,
-  GitHubPullRequestSearchItem,
-} from "./gitHubPullRequestJson.ts";
+import type { GitHubPullRequestCore, GitHubPullRequestSearchItem } from "./gitHubPullRequestJson.ts";
 import { gitHubViewerPermissions, make } from "./GitHubPullRequestProvider.ts";
 
 const mockGitHubPullRequestApi = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi);

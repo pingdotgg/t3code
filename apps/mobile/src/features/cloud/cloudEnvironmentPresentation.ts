@@ -1,10 +1,10 @@
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import type { RelayEnvironmentStatusResponse } from "@t2code/contracts/relay";
 import {
   orchestrationProtocolCompatibilityError,
   type EnvironmentConnectionPhase,
-} from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
+} from "@t2code/client-runtime/connection";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { relayOfflineReasonMessage } from "@t2code/client-runtime/relay";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

@@ -3,39 +3,22 @@ import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ChatAttachment, MessageId, ModelSelection, OrchestrationMessageContext, RunId, UploadChatAttachment } from "@t2code/contracts";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
-import {
-  replaceComposerContextReferences,
-  stripAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  collectComposerInlineTokens,
-  restoreTrailingTokenSpace,
-} from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import {
-  makeQueuedRunEditStore,
-  resolveQueuedEditExit,
-  type QueuedRunsAtom,
-} from "@t3tools/client-runtime/queued-run-edit";
+import { replaceComposerContextReferences, stripAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import { collectComposerInlineTokens, restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t2code/shared/markdownMath";
+import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { makeQueuedRunEditStore, resolveQueuedEditExit, type QueuedRunsAtom } from "@t2code/client-runtime/queued-run-edit";
 
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { abortComposerDraftOperations } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
-import {
-  clearComposerDraft,
-  getComposerDraftSnapshot,
-  mergeComposerDraftContent,
-  removeComposerDraftAttachment,
-  setComposerDraftContext,
-  setComposerDraftText,
-  updateComposerDraftSettings,
-} from "./use-composer-drafts";
+import { clearComposerDraft, getComposerDraftSnapshot, mergeComposerDraftContent, removeComposerDraftAttachment, setComposerDraftContext, setComposerDraftText, updateComposerDraftSettings } from "./use-composer-drafts";
 
 export interface QueuedRunEdit {
   readonly modelSelection?: ModelSelection;

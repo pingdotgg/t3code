@@ -2,27 +2,15 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderTurnId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { managedPolicyDeniedMessage } from "@t3tools/contracts/managedPolicy";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadListItem } from "@t3tools/contracts/orchestratorMcp";
-import { Project } from "@t3tools/contracts/project";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { SourceControlCloneRepositoryInput } from "@t3tools/contracts/sourceControl";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import type { AuthMcpClientAccess } from "@t2code/contracts/auth";
+import { EnvironmentId, EventId, MessageId, ProjectId, ProviderTurnId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { managedPolicyDeniedMessage } from "@t2code/contracts/managedPolicy";
+import type { OrchestrationV2DomainEvent, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpThreadListItem } from "@t2code/contracts/orchestratorMcp";
+import { Project } from "@t2code/contracts/project";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { SourceControlCloneRepositoryInput } from "@t2code/contracts/sourceControl";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

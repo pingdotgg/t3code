@@ -1,4 +1,5 @@
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
+import type { ProviderAuthResponse } from "@t2code/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";

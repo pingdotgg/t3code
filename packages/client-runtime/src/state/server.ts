@@ -1,42 +1,12 @@
-import {
-  errorI18nMessage,
-  type MarkedText,
-  markedTextEnglish,
-  resolveMarkedText,
-  thrownErrorMessage,
-  withI18nMessage,
-} from "../errors/translatable.ts";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
-  type ServerConfig,
-  type ServerFeatureFlags,
-  type ServerLifecycleStreamReadyEvent,
-  type ServerSelfUpdateProgressEvent,
-  type ServerSelfUpdateResult,
-  ServerSelfUpdateError,
-} from "@t3tools/contracts/server";
-import {
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  resolveProviderInstanceEnabled,
-  canReclaimDatabase,
-  shouldRecommendDatabaseCompaction,
-} from "@t3tools/contracts/settings";
-import {
-  USAGE_CONTRACT_VERSION,
-  UsageSummary,
-  type UsageSummaryInput,
-} from "@t3tools/contracts/usage";
-import {
-  applyWorkflowRunsUpdate,
-  type WorkflowRunsAboutInput,
-  type WorkflowRunsSnapshot,
-} from "@t3tools/contracts/workflow";
-import {
-  KEYBINDINGS_DEFAULTS_DIGEST,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+import { errorI18nMessage, type MarkedText, markedTextEnglish, resolveMarkedText, thrownErrorMessage, withI18nMessage } from "../errors/translatable.ts";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { DesktopUpdateChannel } from "@t2code/contracts/ipc";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { type ServerConfig, type ServerFeatureFlags, type ServerLifecycleStreamReadyEvent, type ServerSelfUpdateProgressEvent, type ServerSelfUpdateResult, ServerSelfUpdateError } from "@t2code/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST, resolveProviderInstanceEnabled, canReclaimDatabase, shouldRecommendDatabaseCompaction } from "@t2code/contracts/settings";
+import { USAGE_CONTRACT_VERSION, UsageSummary, type UsageSummaryInput } from "@t2code/contracts/usage";
+import { applyWorkflowRunsUpdate, type WorkflowRunsAboutInput, type WorkflowRunsSnapshot } from "@t2code/contracts/workflow";
+import { KEYBINDINGS_DEFAULTS_DIGEST, mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -53,60 +23,26 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  createAtomCommandScheduler,
-  createEnvironmentRpcCommand,
-  createEnvironmentQueryAtomFamily,
-  createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-  createEnvironmentSubscriptionAtomFamily,
-  createRuntimeCommand,
-} from "./runtime.ts";
+import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentQueryAtomFamily, createEnvironmentRpcQueryAtomFamily, createEnvironmentRpcSubscriptionAtomFamily, createEnvironmentSubscriptionAtomFamily, createRuntimeCommand } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import {
-  allWorkflowRunNodes,
-  groupWorkflowRuns,
-  type WorkflowRunNode,
-  workflowRunRefreshKey,
-} from "../workflows.ts";
-import {
-  currentSession,
-  isRpcClientError,
-  request,
-  requestGuarded,
-  requestInSession,
-  runStream,
-  runStreamInSession,
-  subscribe,
-  subscribeDynamicWithSession,
-  type EnvironmentRpcInput,
-} from "../rpc/client.ts";
+import { allWorkflowRunNodes, groupWorkflowRuns, type WorkflowRunNode, workflowRunRefreshKey } from "../workflows.ts";
+import { currentSession, isRpcClientError, request, requestGuarded, requestInSession, runStream, runStreamInSession, subscribe, subscribeDynamicWithSession, type EnvironmentRpcInput } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
-import {
-  EMPTY_SERVER_LIFECYCLE_STATE,
-  type EnvironmentServerLifecycleState,
-  type FetchedWorkspaceSnapshot,
-  makeServerConfigValueResolver,
-  resolveServerWelcomeState,
-} from "./environmentServers.ts";
+import { EMPTY_SERVER_LIFECYCLE_STATE, type EnvironmentServerLifecycleState, type FetchedWorkspaceSnapshot, makeServerConfigValueResolver, resolveServerWelcomeState } from "./environmentServers.ts";
 
 // Exported server state includes this type in its inferred public return type.
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
-export {
-  type EnvironmentServerWelcomeState,
-  type FetchedMachineCatalog,
-  type ServerConfigSubscriptionOptions,
-} from "./environmentServers.ts";
+export { type EnvironmentServerWelcomeState, type FetchedMachineCatalog, type ServerConfigSubscriptionOptions } from "./environmentServers.ts";
 export * as EnvironmentServers from "./environmentServers.ts";
 
 function mapLifecycleResult<A, E>(

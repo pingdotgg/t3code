@@ -1,29 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ContextTransferId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ContextTransferId, EnvironmentId, MessageId, ProjectId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import type { OrchestrationV2AppThread, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
 const layerTest = ContextHandoffService.layer.pipe(
@@ -343,7 +331,7 @@ it.effect("caps the side chat context block without summarizing discarded parent
     assert.isTrue(context.isWellFormed());
     assert.isTrue(
       context.endsWith(
-        `Use t3_thread_read on thread ${parentThreadId} to see the main thread's live state.`,
+        `Use t2_thread_read on thread ${parentThreadId} to see the main thread's live state.`,
       ),
     );
 

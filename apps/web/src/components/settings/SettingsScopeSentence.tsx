@@ -1,16 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
+import { fileDisplayName, foldSearchText } from "@t2code/shared/path";
+
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import {
-  handleHighlightedPinKeyDown,
-  isPinnedSectionBoundary,
-  useSetEnvironmentPinned,
-} from "../../hooks/useEnvironmentPin";
+import { handleHighlightedPinKeyDown, isPinnedSectionBoundary, useSetEnvironmentPinned } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -22,44 +19,12 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
-import {
-  Combobox,
-  ComboboxEmpty,
-  ComboboxItem,
-  ComboboxPopup,
-  ComboboxSearchInput,
-  ComboboxTrigger,
-} from "../ui/combobox";
-import {
-  Menu,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "../ui/combobox";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
-import {
-  ALL_CHECKOUTS_VALUE,
-  ALL_ENVIRONMENTS_VALUE,
-  ALL_PROJECTS_VALUE,
-  countProjectDisplayNames,
-  environmentAxisValue,
-  projectAxisValue,
-  projectScopeMenuGroups,
-  selectCheckoutAxis,
-  selectEnvironmentAxis,
-  selectProjectAxis,
-  settingsScopeCheckoutChoices,
-  settingsScopeCheckoutLabel,
-  settingsScopeEnvironmentAddress,
-  settingsScopeEnvironmentLabel,
-  settingsScopeEnvironmentLabels,
-  settingsScopeProjectMachines,
-} from "./settingsScopeAxis";
+import { ALL_CHECKOUTS_VALUE, ALL_ENVIRONMENTS_VALUE, ALL_PROJECTS_VALUE, countProjectDisplayNames, environmentAxisValue, projectAxisValue, projectScopeMenuGroups, selectCheckoutAxis, selectEnvironmentAxis, selectProjectAxis, settingsScopeCheckoutChoices, settingsScopeCheckoutLabel, settingsScopeEnvironmentAddress, settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels, settingsScopeProjectMachines } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 

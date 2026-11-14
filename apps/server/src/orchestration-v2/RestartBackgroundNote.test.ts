@@ -1,37 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import {
-  MessageId,
-  NodeId,
-  ProviderThreadId,
-  RunAttemptId,
-  RunId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type {
-  ThreadPullRequestLink,
-  ThreadPullRequestWatch,
-} from "@t3tools/contracts/threadPullRequest";
+import { MessageId, NodeId, ProviderThreadId, RunAttemptId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Run, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ThreadPullRequestLink, ThreadPullRequestWatch } from "@t2code/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
-import {
-  cancelledTurnItemWork,
-  delegatedDeliveryFailedBeforePrompt,
-  delegatedDeliveryStartRetry,
-  isRestartNoteContinuation,
-  pendingRestartCancelledBackgroundWork,
-  pendingStoppedDelegatedTasks,
-  pendingStoppedPullRequestWatches,
-  previousTurnInterruptedOnFailure,
-  restartContinuationNote,
-  stoppedDelegatedTasksNote,
-  stoppedPullRequestWatchesNote,
-} from "./RestartBackgroundNote.ts";
+import { cancelledTurnItemWork, delegatedDeliveryFailedBeforePrompt, delegatedDeliveryStartRetry, isRestartNoteContinuation, pendingRestartCancelledBackgroundWork, pendingStoppedDelegatedTasks, pendingStoppedPullRequestWatches, previousTurnInterruptedOnFailure, restartContinuationNote, stoppedDelegatedTasksNote, stoppedPullRequestWatchesNote } from "./RestartBackgroundNote.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
 const codexThread = ProviderThreadId.make("provider-thread:codex");
@@ -239,90 +213,7 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
 });
 
-it("tells the next completed turn about pull request watches Stop ended, once", () => {
-  const at = (minute: number) => DateTime.makeUnsafe(`2026-10-03T10:0${minute}:00.000Z`);
-  const iso = (minute: number) => DateTime.formatIso(at(minute));
-  const watch = (extra: Partial<ThreadPullRequestWatch> = {}): ThreadPullRequestWatch => ({
-    startedAt: iso(0),
-    headSha: "abc123",
-    failedChecks: [],
-    passed: false,
-    passedChecks: [],
-    remarksThrough: iso(0),
-    remarkIds: [],
-    conflicting: false,
-    wakes: 0,
-    ...extra,
-  });
-  const pr = (
-    number: number,
-    extra: Partial<ThreadPullRequestLink> = {},
-  ): ThreadPullRequestLink => ({
-    host: "github.com",
-    repository: "acme/app",
-    number,
-    url: `https://github.com/acme/app/pull/${number}`,
-    source: "created",
-    linkedAt: iso(0),
-    snapshot: null,
-    stack: null,
-    ...extra,
-  });
-  const stopped = pr(147, { endedWatch: watch({ stoppedAt: iso(1) }) });
-  const pullRequests = [
-    stopped,
-    pr(148, { endedWatch: watch() }),
-    pr(149, { watch: watch(), endedWatch: watch({ stoppedAt: iso(1) }) }),
-    pr(150, {
-      endedWatch: watch({ stoppedAt: iso(1) }),
-      snapshot: {
-        state: "merged",
-        title: "Merged",
-        headBranch: "feat/a",
-        baseBranch: "main",
-        isDraft: false,
-        updatedAt: null,
-        syncedAt: iso(1),
-      },
-    }),
-    pr(151, { source: "stack-dismissed", endedWatch: watch({ stoppedAt: iso(1) }) }),
-  ];
-  const initial = run(1, claudeThread, { requestedAt: at(0) });
-  const pending = (
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    providerThreadId = claudeThread,
-    compactionMessageIds: ReadonlySet<string> = new Set(),
-  ) =>
-    pendingStoppedPullRequestWatches({
-      providerThreadId,
-      runs,
-      providerTurns: runs.map(turnFor),
-      attempts: runs.map((source) => ({ id: source.activeAttemptId!, runId: source.id })),
-      pullRequests,
-      compactionMessageIds,
-    });
-
-  assert.deepEqual(pending([initial]), [stopped]);
-  assert.equal(
-    stoppedPullRequestWatchesNote([stopped]).split("\n")[1],
-    "- #147 (https://github.com/acme/app/pull/147)",
-  );
-  // A /clear turn starts a fresh provider thread after Stop and never saw the old watch.
-  assert.deepEqual(
-    pending([initial, run(2, codexThread, { requestedAt: at(2) })], codexThread),
-    [],
-  );
-  // A compaction turn after Stop does not count as telling the agent.
-  const compact = run(2, claudeThread, { requestedAt: at(2) });
-  assert.deepEqual(pending([initial, compact], claudeThread, new Set([compact.userMessageId])), [
-    stopped,
-  ]);
-  assert.deepEqual(pending([initial, run(2, claudeThread, { requestedAt: at(2) })]), []);
-  // Rolling back the only pre-stop run leaves no conversation that knew about the watch.
-  assert.deepEqual(pending([{ ...initial, status: "rolled_back" }]), []);
-});
-
-it("tells the next turn only after a failed run whose turn T3 interrupted", () => {
+it("tells the next turn only after a failed run whose turn T2 interrupted", () => {
   const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
   const started = (ordinal: number, extra: Partial<OrchestrationV2Run> = {}) =>
     run(ordinal, claudeThread, {

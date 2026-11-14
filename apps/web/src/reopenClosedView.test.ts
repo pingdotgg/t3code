@@ -1,6 +1,6 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,12 +9,7 @@ import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
 import { __setClientSettingsForTests } from "./hooks/useSettings";
 import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStateStore";
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
-import {
-  selectThreadRightPanelState,
-  showPanelOnPage,
-  type ThreadRightPanelState,
-  useRightPanelStore,
-} from "./rightPanelStore";
+import { selectThreadRightPanelState, showPanelOnPage, type ThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 
 const threadRef = {
   environmentId: "local" as ScopedThreadRef["environmentId"],

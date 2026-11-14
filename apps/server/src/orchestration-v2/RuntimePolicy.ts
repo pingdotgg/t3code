@@ -1,9 +1,9 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { managedRuntimeModeCeilingMessage } from "@t2code/contracts/managedPolicy";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { OrchestrationV2AppThread } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { isRuntimeModeAbove, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";

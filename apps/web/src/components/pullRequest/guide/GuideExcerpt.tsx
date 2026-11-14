@@ -1,41 +1,22 @@
-import type {
-  DiffLineAnnotation,
-  FileDiffContentsLoader,
-  FileDiffMetadata,
-  SelectedLineRange,
-} from "@pierre/diffs";
+import type { DiffLineAnnotation, FileDiffContentsLoader, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { PullRequestReviewPosition } from "@t2code/contracts/pullRequest";
+import type { PullRequestReviewGuideExcerpt } from "@t2code/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
 import { type M, useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
-import {
-  getRenderablePatch,
-  useDiffThemeName,
-  resolveFileDiffPreviousPath,
-} from "~/lib/diffRendering";
+import { getRenderablePatch, useDiffThemeName, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
-import {
-  buildDiffReviewComment,
-  diffReviewSelectionId,
-  resolveDiffReviewAnchor,
-  type ReviewCommentContext,
-} from "~/reviewCommentContext";
+import { buildDiffReviewComment, diffReviewSelectionId, resolveDiffReviewAnchor, type ReviewCommentContext } from "~/reviewCommentContext";
 
 import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
-import {
-  explainUnanchoredReviewSelection,
-  getReviewPositionAnchor,
-  PendingReviewCommentCard,
-  toViewerSide,
-} from "../PullRequestReviewAnnotation";
+import { explainUnanchoredReviewSelection, getReviewPositionAnchor, PendingReviewCommentCard, toViewerSide } from "../PullRequestReviewAnnotation";
 import type { PendingReviewComment } from "../pullRequestReviewStore";
-import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
+import { excerptRows, fileDiffRows, rowsToPatch } from "@t2code/client-runtime/review-guide-tour";
 import type { PullRequestCompletionScope } from "../PullRequestMarkdownTextarea";
 import { excerptLoader } from "./GuideExcerpt.logic";
 import { GuideNoteMarker } from "./GuideNotes";

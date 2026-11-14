@@ -1,16 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  OrchestratorMcpFailure,
-  OrchestratorMcpThreadInterruptInput,
-  OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadReadInput,
-  OrchestratorMcpThreadReadResult,
-  OrchestratorMcpThreadWaitInput,
-  OrchestratorMcpThreadWaitResult,
-  type OrchestratorMcpEnvironmentLinksResult,
-} from "@t3tools/contracts/orchestratorMcp";
-import type { PeerLinkError } from "@t3tools/contracts/peerLink";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { OrchestratorMcpFailure, OrchestratorMcpThreadInterruptInput, OrchestratorMcpThreadInterruptResult, OrchestratorMcpThreadReadInput, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadWaitInput, OrchestratorMcpThreadWaitResult, type OrchestratorMcpEnvironmentLinksResult } from "@t2code/contracts/orchestratorMcp";
+import type { PeerLinkError } from "@t2code/contracts/peerLink";
+import { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -24,13 +15,7 @@ import type * as Tool from "effect/ai/Tool";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import {
-  DEFAULT_WAIT_TIMEOUT_MS,
-  MAX_WAIT_TIMEOUT_MS,
-  readCaller,
-  unavailable,
-  validateThreadWaitTimeoutMs,
-} from "../mcp/threadAccess.ts";
+import { DEFAULT_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS, readCaller, unavailable, validateThreadWaitTimeoutMs } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";

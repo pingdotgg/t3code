@@ -6,24 +6,10 @@ import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 import * as Result from "effect/Result";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
-import {
-  buildReviewCommentTarget,
-  clearReviewCommentTarget,
-  completeReviewCommentRange,
-  formatReviewSelectedRangeLabel,
-  getSelectedReviewCommentLines,
-  nextReviewSheetId,
-  reviewCommentComposerDraft,
-  reviewCommentRangeText,
-  reviewCommentSelectionScope,
-  selectReviewCommentAnchor,
-  setReviewCommentTarget,
-  startReviewCommentRange,
-  useReviewCommentSelection,
-} from "./reviewCommentSelection";
+import { buildReviewCommentTarget, clearReviewCommentTarget, completeReviewCommentRange, formatReviewSelectedRangeLabel, getSelectedReviewCommentLines, nextReviewSheetId, reviewCommentComposerDraft, reviewCommentRangeText, reviewCommentSelectionScope, selectReviewCommentAnchor, setReviewCommentTarget, startReviewCommentRange, useReviewCommentSelection } from "./reviewCommentSelection";
 import type { NativeReviewDiffData } from "./nativeReviewDiffAdapter";
 
 export interface ReviewSelectionActionState {

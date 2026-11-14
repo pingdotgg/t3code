@@ -1,7 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { RelayClientInstallProgressEvent } from "@t3tools/contracts/relayClient";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { ServerConfig, ServerLifecycleStreamEvent } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { RelayClientInstallProgressEvent } from "@t2code/contracts/relayClient";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { ServerConfig, ServerLifecycleStreamEvent } from "@t2code/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -17,12 +17,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 
-import {
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";

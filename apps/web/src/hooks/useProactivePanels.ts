@@ -1,29 +1,15 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import type { RunId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadLinkedPullRequest } from "@t2code/contracts/threadPullRequest";
+import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { sideThreadComposer, sideThreadKindOf } from "@t2code/client-runtime/side-thread";
 import { useEffect, useRef } from "react";
 import { useDiffPanelStore } from "../diffPanelStore";
-import {
-  selectActiveRightPanelSurface,
-  pullRequestSurface,
-  useRightPanelStore,
-  withPullRequestUrlHost,
-} from "../rightPanelStore";
+import { selectActiveRightPanelSurface, pullRequestSurface, useRightPanelStore, withPullRequestUrlHost } from "../rightPanelStore";
 import { readThreadShell } from "../state/entities";
 import { isThreadPoppedOut } from "../threadPopoutStore";
 import type { TurnDiffSummary } from "../types";
-import {
-  observeProactivePanelUserChoice,
-  resolveProactiveSubagentsOfferRevision,
-  resolveProactiveTurnDiffAction,
-  resolveProactiveTurnDiffRevision,
-  shouldOpenProactivePullRequest,
-  shouldOpenProactiveSubagents,
-  shouldOpenProactiveTurnDiff,
-  shouldRetargetThreadPullRequestPanel,
-} from "../components/ChatView.logic";
+import { observeProactivePanelUserChoice, resolveProactiveSubagentsOfferRevision, resolveProactiveTurnDiffAction, resolveProactiveTurnDiffRevision, shouldOpenProactivePullRequest, shouldOpenProactiveSubagents, shouldOpenProactiveTurnDiff, shouldRetargetThreadPullRequestPanel } from "../components/ChatView.logic";
 
 // Settings and drafts unmount ChatView; remember links until the page reloads.
 const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | null>();

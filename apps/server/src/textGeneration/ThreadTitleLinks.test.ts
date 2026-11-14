@@ -1,10 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  SourceControlProviderError,
-  SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { SourceControlProviderError, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

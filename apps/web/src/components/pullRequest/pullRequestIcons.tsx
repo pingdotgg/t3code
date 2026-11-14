@@ -1,14 +1,5 @@
-import {
-  GitMergeIcon,
-  GitPullRequestArrowIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  LayersIcon,
-  Link2Icon,
-  Unlink2Icon,
-  TriangleAlertIcon,
-} from "lucide-react";
-import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+import { GitMergeIcon, GitPullRequestArrowIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, LayersIcon, Link2Icon, Unlink2Icon, TriangleAlertIcon } from "lucide-react";
+import type { PullRequestState } from "@t2code/contracts/pullRequest";
 import { msg } from "gt-react";
 import type { Unresolved } from "~/i18n/messages";
 

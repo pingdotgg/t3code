@@ -1,51 +1,7 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import {
-  OrchestrationV2StopWorkflowInput,
-  OrchestrationV2ForceStopThreadResult,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  OrchestratorMcpCapabilitiesInput,
-  OrchestratorMcpCapabilitiesResult,
-  OrchestratorMcpEnvironmentLinkInput,
-  OrchestratorMcpEnvironmentLinkResult,
-  OrchestratorMcpEnvironmentLinksResult,
-  OrchestratorMcpEnvironmentUnlinkInput,
-  OrchestratorMcpEnvironmentUnlinkResult,
-  OrchestratorMcpThreadHandoffInput,
-  OrchestratorMcpThreadHandoffResult,
-  OrchestratorMcpCreateThreadsInput,
-  OrchestratorMcpCreateThreadsResult,
-  OrchestratorMcpDelegateTaskInput,
-  OrchestratorMcpDelegateTaskResult,
-  OrchestratorMcpDeleteScheduledTaskInput,
-  OrchestratorMcpDeleteScheduledTaskResult,
-  OrchestratorMcpEnvironmentTarget,
-  OrchestratorMcpRequestSecretInput,
-  OrchestratorMcpRequestSecretResult,
-  OrchestratorMcpFailure,
-  OrchestratorMcpListScheduledTasksInput,
-  OrchestratorMcpListScheduledTasksResult,
-  OrchestratorMcpSaveScheduledTaskInput,
-  OrchestratorMcpScheduleTaskResult,
-  OrchestratorMcpTaskCancelInput,
-  OrchestratorMcpTaskCancelResult,
-  OrchestratorMcpTaskStatusInput,
-  OrchestratorMcpThreadForceStopInput,
-  OrchestratorMcpThreadInterruptInput,
-  OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadListInput,
-  OrchestratorMcpThreadListResult,
-  OrchestratorMcpThreadReadInput,
-  OrchestratorMcpThreadReadResult,
-  OrchestratorMcpThreadSendInput,
-  OrchestratorMcpThreadSendResult,
-  OrchestratorMcpThreadWaitInput,
-  OrchestratorMcpThreadWaitResult,
-} from "@t3tools/contracts/orchestratorMcp";
-import {
-  ThreadMetadataMcpUpdateInput,
-  ThreadMetadataMcpUpdateResult,
-} from "@t3tools/contracts/threadMetadataMcp";
+import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { OrchestrationV2StopWorkflowInput, OrchestrationV2ForceStopThreadResult } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpCapabilitiesInput, OrchestratorMcpCapabilitiesResult, OrchestratorMcpEnvironmentLinkInput, OrchestratorMcpEnvironmentLinkResult, OrchestratorMcpEnvironmentLinksResult, OrchestratorMcpEnvironmentUnlinkInput, OrchestratorMcpEnvironmentUnlinkResult, OrchestratorMcpThreadHandoffInput, OrchestratorMcpThreadHandoffResult, OrchestratorMcpCreateThreadsInput, OrchestratorMcpCreateThreadsResult, OrchestratorMcpDelegateTaskInput, OrchestratorMcpDelegateTaskResult, OrchestratorMcpDeleteScheduledTaskInput, OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpEnvironmentTarget, OrchestratorMcpRequestSecretInput, OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure, OrchestratorMcpListScheduledTasksInput, OrchestratorMcpListScheduledTasksResult, OrchestratorMcpSaveScheduledTaskInput, OrchestratorMcpScheduleTaskResult, OrchestratorMcpTaskCancelInput, OrchestratorMcpTaskCancelResult, OrchestratorMcpTaskStatusInput, OrchestratorMcpThreadForceStopInput, OrchestratorMcpThreadInterruptInput, OrchestratorMcpThreadInterruptResult, OrchestratorMcpThreadListInput, OrchestratorMcpThreadListResult, OrchestratorMcpThreadReadInput, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendInput, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitInput, OrchestratorMcpThreadWaitResult } from "@t2code/contracts/orchestratorMcp";
+import { ThreadMetadataMcpUpdateInput, ThreadMetadataMcpUpdateResult } from "@t2code/contracts/threadMetadataMcp";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";

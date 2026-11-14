@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PersistedSavedEnvironmentRecord } from "@t3tools/contracts/ipc";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PersistedSavedEnvironmentRecord } from "@t2code/contracts/ipc";
+import { fromLenientJson } from "@t2code/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
@@ -143,7 +143,7 @@ export class DesktopSavedEnvironments extends Context.Service<
       environmentId: string,
     ) => Effect.Effect<Option.Option<string>, DesktopSavedEnvironmentsGetSecretError>;
   }
->()("@t3tools/desktop/settings/DesktopSavedEnvironments") {}
+>()("@t2code/desktop/settings/DesktopSavedEnvironments") {}
 
 function toPersistedSavedEnvironmentRecord(
   record: PersistedSavedEnvironmentStorageRecord,

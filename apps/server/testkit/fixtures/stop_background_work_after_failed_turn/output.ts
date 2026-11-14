@@ -1,13 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertBaseProjection,
-  assertSemanticProjectionIntegrity,
-  assertUserMessagesInclude,
-  projectionFor,
-} from "../shared.ts";
+import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, projectionFor } from "../shared.ts";
 import { STOP_BACKGROUND_WORK_AFTER_FAILED_TURN_PROMPT } from "./input.ts";
 
 export function assertStopBackgroundWorkAfterFailedTurnOutput(

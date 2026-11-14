@@ -1,10 +1,7 @@
-import {
-  managedRuntimeModeDenial,
-  providerRuntimeModeLimitMessage,
-} from "@t3tools/client-runtime/contract-labels";
-import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
+import { managedRuntimeModeDenial, providerRuntimeModeLimitMessage } from "@t2code/client-runtime/contract-labels";
+import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ProviderRuntimeModeLimit } from "@t2code/contracts/server";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -106,4 +103,4 @@ export function compatibleRuntimeModeForChoices(
     : (choices[0]?.mode ?? runtimeMode);
 }
 
-export { selectableProviderOptionChoices as selectableChoices } from "@t3tools/client-runtime/model-traits";
+export { selectableProviderOptionChoices as selectableChoices } from "@t2code/client-runtime/model-traits";

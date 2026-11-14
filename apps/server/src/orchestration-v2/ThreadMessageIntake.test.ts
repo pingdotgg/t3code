@@ -4,30 +4,14 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  CommandId,
-  EventId,
-  GuestMessageId,
-  GuestShareId,
-  MessageId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2ServerCommand,
-} from "@t3tools/contracts/orchestrationV2";
+import { CommandId, EventId, GuestMessageId, GuestShareId, MessageId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
+import type { OrchestrationV2Command, OrchestrationV2ServerCommand } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  createAttachmentId,
-  createPendingAttachmentId,
-  resolveAttachmentPath,
-} from "../attachmentStore.ts";
+import { createAttachmentId, createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -37,14 +21,7 @@ import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
-import {
-  makeMessage,
-  makeRun,
-  makeThread,
-  messageUpdatedEvent,
-  runEvent,
-  threadCreatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeMessage, makeRun, makeThread, messageUpdatedEvent, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const dispatchCommand = (command: OrchestrationV2Command, sender = { managesProviders: true }) =>

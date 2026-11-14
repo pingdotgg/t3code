@@ -1,26 +1,23 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
-import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { orderPinnedEnvironmentsFirst } from "@t2code/client-runtime/state/presentation";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
+import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
+import { normalizeSelectionOptions, trimMessageText } from "@t2code/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
-import type { ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type RuntimeMode,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-} from "@t3tools/contracts/providerPolicy";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
+import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t2code/contracts/environment";
+import type { ProviderOptionSelection } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type RuntimeMode, DEFAULT_PROVIDER_INTERACTION_MODE } from "@t2code/contracts/providerPolicy";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { threadContextsOutsideEnvironment } from "@t2code/shared/composerContextReferences";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@t2code/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 
@@ -28,14 +25,7 @@ import { useProjects, useServerConfigs, useThreadShells } from "../../state/enti
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
-import {
-  buildModelOptions,
-  groupByProvider,
-  resolveDefaultableModelSelection,
-  resolveNewTaskModelSelection,
-  resolveSelectableModelSelection,
-  serverConfigForCwd,
-} from "../../lib/modelOptions";
+import { buildModelOptions, groupByProvider, resolveDefaultableModelSelection, resolveNewTaskModelSelection, resolveSelectableModelSelection, serverConfigForCwd } from "../../lib/modelOptions";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -43,79 +33,29 @@ import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  appendComposerDraftAttachments,
-  type ComposerDraftInsertion,
-  type ComposerDraftWorkspaceSelection,
-  composerDraftsLoadedAtom,
-  createNewTaskDraft,
-  getComposerDraftSnapshot,
-  isNewTaskDraftKey,
-  removeComposerDraftAttachment,
-  replaceComposerDraftAttachments,
-  newWorktreeBase,
-  retargetNewTaskDraft,
-  setComposerDraftText,
-  setStickyComposerModelSelection,
-  updateComposerDraftSettings,
-  useComposerDraft,
-  useStickyComposerModelSelection,
-} from "../../state/use-composer-drafts";
-import {
-  rememberModelOptions,
-  withRememberedModelOptions,
-} from "../../state/use-model-option-memory";
+import { appendComposerDraftAttachments, type ComposerDraftInsertion, type ComposerDraftWorkspaceSelection, composerDraftsLoadedAtom, createNewTaskDraft, getComposerDraftSnapshot, isNewTaskDraftKey, removeComposerDraftAttachment, replaceComposerDraftAttachments, newWorktreeBase, retargetNewTaskDraft, setComposerDraftText, setStickyComposerModelSelection, updateComposerDraftSettings, useComposerDraft, useStickyComposerModelSelection } from "../../state/use-composer-drafts";
+import { rememberModelOptions, withRememberedModelOptions } from "../../state/use-model-option-memory";
 import { useBranches, usePaginatedBranches } from "../../state/queries";
 import { vcsEnvironment } from "../../state/vcs";
 import { type QueuedThreadMessage } from "../../state/thread-outbox";
-import {
-  setPendingConnectionError,
-  useRemoteConnectionStatus,
-  useSavedRemoteConnections,
-} from "../../state/use-remote-environment-registry";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
-import {
-  buildHomeProjectScopes,
-  sortHomeProjectScopes,
-  type HomeProjectScope,
-} from "../home/homeThreadList";
+import { setPendingConnectionError, useRemoteConnectionStatus, useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { availableScratchWorkspaceRoot } from "@t2code/client-runtime/operations/projects";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { readRefExists, type VcsRef } from "@t2code/client-runtime/state/vcs";
+import { type VcsRef } from "@t2code/client-runtime/state/vcs";
+import { buildHomeProjectScopes, sortHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import {
-  resolveNewTaskDraftWorkspace,
-  resolveNewTaskBranchWorktreePath,
-  resolveNewTaskLocalWorkspaceSelection,
-} from "./new-task-context-presentation";
-import {
-  isSameRepository,
-  resolveEnvironmentProjectMatch,
-  workspaceFolderName,
-} from "./new-task-project-selection";
+import { resolveNewTaskDraftWorkspace, resolveNewTaskBranchWorktreePath, resolveNewTaskLocalWorkspaceSelection } from "./new-task-context-presentation";
+import { isSameRepository, resolveEnvironmentProjectMatch, workspaceFolderName } from "./new-task-project-selection";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
-import {
-  INACTIVE_FLOW_KEY,
-  type NewTaskFlowState,
-  newTaskFlowStateAtom,
-  readNewTaskFlowState,
-  resolveRouteDraft,
-  type RouteDraftResolution,
-  updateNewTaskFlowState,
-} from "./new-task-flow-state";
+import { INACTIVE_FLOW_KEY, type NewTaskFlowState, newTaskFlowStateAtom, readNewTaskFlowState, resolveRouteDraft, type RouteDraftResolution, updateNewTaskFlowState } from "./new-task-flow-state";
 import { usePrepareTriage } from "../triage/usePrepareTriage";
 import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { useWorktreeRepositoryChoices } from "../../state/use-worktree-repository-choices";
-import {
-  resolveWorktreeRepositorySelection,
-  type WorktreeRepositoryChoice,
-  type WorktreeRepositorySelection,
-} from "@t3tools/client-runtime/state/thread-repositories";
+import { resolveWorktreeRepositorySelection, type WorktreeRepositoryChoice, type WorktreeRepositorySelection } from "@t2code/client-runtime/state/thread-repositories";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -964,11 +904,11 @@ export function NewTaskFlowProvider(
   const offersNoRepositoryChoice =
     workspaceMode === "worktree" && worktreeRepositoryChoices?.length === 0;
   const refreshRepositoryChoices = useEffectEvent(refreshWorktreeRepositoryChoices);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden repository picker has nothing to press; re-read the folders when it is offered, as a repository may have had its first commit since
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a hidden repository picker has nothing to press; re-read the folders when it is offered, as a repository may have had its first commit since
   useEffect(() => {
     if (offersNoRepositoryChoice) refreshRepositoryChoices();
   }, [offersNoRepositoryChoice]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the app's return to re-read folders changed outside the app, whatever workspace mode the draft holds
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to the app's return to re-read folders changed outside the app, whatever workspace mode the draft holds
   useEffect(() => {
     if (!awaitsRepositoryChoice) return;
     return subscribeAppActive(() => refreshRepositoryChoices());

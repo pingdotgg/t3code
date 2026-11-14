@@ -1,22 +1,9 @@
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { CommandId, EnvironmentId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { isThreadWorking } from "@t2code/client-runtime/state/thread-inbox";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  pendingThreadCreationShell,
-  resolvePendingThreadCreation,
-  selectThreadCreationDetail,
-  withLaunchingThreads,
-  type PendingThreadCreation,
-} from "./pending-thread-creation";
+import { pendingThreadCreationShell, resolvePendingThreadCreation, selectThreadCreationDetail, withLaunchingThreads, type PendingThreadCreation } from "./pending-thread-creation";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const creation: QueuedThreadMessage = {

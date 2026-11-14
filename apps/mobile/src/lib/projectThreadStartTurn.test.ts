@@ -1,13 +1,10 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeComposerMessageForServer } from "./composerContext";
 
-import {
-  buildProjectThreadStartTurnInput,
-  type ProjectThreadStartTurnSpec,
-} from "./projectThreadStartTurn";
+import { buildProjectThreadStartTurnInput, type ProjectThreadStartTurnSpec } from "./projectThreadStartTurn";
 
 describe("project thread title", () => {
   it.each([

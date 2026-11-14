@@ -1,25 +1,10 @@
-import {
-  compactProviderModelCapabilities,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-} from "@t3tools/contracts/server";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
-} from "@t3tools/contracts/settings";
-import {
-  DEFAULT_RESOLVED_KEYBINDINGS,
-  compileResolvedKeybindingsConfig,
-} from "@t3tools/shared/keybindings";
+import { compactProviderModelCapabilities, type ServerConfig, type ServerConfigStreamEvent } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, diffServerSettingsWire, encodeSparseServerSettings } from "@t2code/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS, compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  applyServerConfigProjection,
-  expandServerConfigStreamEvent,
-  reuseUnchanged,
-} from "./serverConfigProjection.ts";
+import { applyServerConfigProjection, expandServerConfigStreamEvent, reuseUnchanged } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
   const provider = (checkedAt: string, skills: ReadonlyArray<string>) => ({

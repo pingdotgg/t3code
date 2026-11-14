@@ -1,16 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertAssistantTextIncludes,
-  assertBaseProjection,
-  assertSemanticProjectionIntegrity,
-  assertUserMessagesInclude,
-  projectionFor,
-  SKILL_INVOCATION_CURSOR_MESSAGE,
-  SKILL_INVOCATION_PROMPT,
-} from "../shared.ts";
+import { assertAssistantTextIncludes, assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, projectionFor, SKILL_INVOCATION_CURSOR_MESSAGE, SKILL_INVOCATION_PROMPT } from "../shared.ts";
 import { SKILL_INVOCATION_FINAL } from "./input.ts";
 
 export function assertSkillInvocationCursorOutput(

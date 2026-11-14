@@ -1,22 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
-import type { ProviderOptionSelection } from "@t3tools/contracts/model";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import type { ProviderOptionSelection } from "@t2code/contracts/model";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { getProviderOptionDescriptors } from "@t2code/shared/model";
 
 import type { ModelOption } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { modelOptionMemoryAtom } from "../../state/use-composer-drafts";
-import {
-  rememberModelOptions,
-  withRememberedModelOptions,
-} from "../../state/use-model-option-memory";
-import {
-  canCommitPendingModel,
-  favoriteCatalogModels,
-  pendingModelAfterPress,
-} from "./thread-settings-sheet-state";
+import { rememberModelOptions, withRememberedModelOptions } from "../../state/use-model-option-memory";
+import { canCommitPendingModel, favoriteCatalogModels, pendingModelAfterPress } from "./thread-settings-sheet-state";
 
 function modelOption(
   model: string,

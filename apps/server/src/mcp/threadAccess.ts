@@ -1,29 +1,11 @@
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-} from "../orchestration-v2/ProjectionStore.ts";
-import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  OrchestratorMcpFailure,
-  orchestratorMcpReadOnlySubagentSend,
-} from "@t3tools/contracts/orchestratorMcp";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  isRuntimeModeAbove,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
-import {
-  hasThreadLinks,
-  parseThreadLinkHref,
-  threadLinkCandidates,
-  threadLinkRefs,
-} from "@t3tools/shared/threadLinks";
-import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type { ProjectionRecordField, ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
+import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t2code/contracts/baseSchemas";
+import { isProviderNativeSubagentThread, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpFailure, orchestratorMcpReadOnlySubagentSend } from "@t2code/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { isRuntimeModeAbove, type ProviderInteractionMode, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { hasThreadLinks, parseThreadLinkHref, threadLinkCandidates, threadLinkRefs } from "@t2code/shared/threadLinks";
+import { hasPendingBackgroundSubagent } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

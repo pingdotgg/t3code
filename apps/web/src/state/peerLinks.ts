@@ -1,17 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  linkableMachines,
-  linkedEnvironmentName,
-  linkedEnvironmentNames,
-  offersLinkedEnvironments,
-} from "@t3tools/client-runtime/link-request";
-import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
-import {
-  createPeerLinkEnvironmentAtoms,
-  linkThroughRoutes,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { linkableMachines, linkedEnvironmentName, linkedEnvironmentNames, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { linkBackOffer, type LinkBackOffer } from "@t2code/client-runtime/link-batch";
+import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "@t2code/client-runtime/state/peerLinks";
+import { AuthAccessReadScope, AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent } from "react";

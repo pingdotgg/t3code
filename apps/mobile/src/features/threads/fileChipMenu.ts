@@ -1,19 +1,14 @@
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { fileBasename } from "@t3tools/shared/path";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { formatFilePathForClipboard } from "@t2code/client-runtime/media-actions";
+import { fileBasename } from "@t2code/shared/path";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import type { MarkdownFileContextMenu } from "../../native/SelectableMarkdownText.types";
-import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { hostPreviewMimeTypeFromExtension } from "@t2code/shared/filePreview";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-import {
-  isAbsolutePath,
-  resolveFileLinkPath,
-  resolveWorkspaceFilePath,
-  resolveWorkspaceRelativeFilePath,
-} from "../files/filePath";
+import { isAbsolutePath, resolveFileLinkPath, resolveWorkspaceFilePath, resolveWorkspaceRelativeFilePath } from "../files/filePath";
 
 export interface FileChipTarget {
   readonly fullPath?: string;

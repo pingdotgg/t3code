@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ServerConfig } from "@t2code/contracts/server";
+import type { RelayEnvironmentStatusResponse } from "@t2code/contracts/relay";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -8,18 +8,7 @@ import { BearerConnectionProfile } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
-import {
-  ANOTHER_ADDRESS,
-  linkableMachines,
-  linkedEnvironmentName,
-  linkedEnvironmentNames,
-  linkPairing,
-  linkRequestAnswerInput,
-  linkRequestFailureMessage,
-  linkRequestTarget,
-  linkRequestTargetName,
-  staleLinkChoices,
-} from "./linkRequest.ts";
+import { ANOTHER_ADDRESS, linkableMachines, linkedEnvironmentName, linkedEnvironmentNames, linkPairing, linkRequestAnswerInput, linkRequestFailureMessage, linkRequestTarget, linkRequestTargetName, staleLinkChoices } from "./linkRequest.ts";
 
 const item = {
   id: TurnItemId.make("turn-item:link-request:1"),

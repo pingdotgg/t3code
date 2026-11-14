@@ -1,4 +1,4 @@
-import type { EnvironmentTheme } from "@t3tools/contracts/server";
+import type { EnvironmentTheme } from "@t2code/contracts/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const publishedThemes = vi.hoisted(() => ({
@@ -13,13 +13,7 @@ const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  createVividThemeColors,
-  getStandardThemeColors,
-  getThemeDefinition,
-  publishedThemeDefinitions,
-  toCanonicalThemeColor,
-} from "../themePalette";
+import { createVividThemeColors, getStandardThemeColors, getThemeDefinition, publishedThemeDefinitions, toCanonicalThemeColor } from "../themePalette";
 
 const NIGHTFALL_THEME = {
   id: "nightfall",

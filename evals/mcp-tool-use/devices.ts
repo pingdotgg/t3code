@@ -7,18 +7,10 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  DeviceError,
-  DeviceOperationError,
-  LOCAL_DEVICE_HOST_ID,
-  LOCAL_DEVICE_HOST_LABEL,
-  type DeviceHostId,
-  type DevicePlatform,
-  type DeviceSummary,
-} from "@t3tools/contracts/device";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { DeviceError, DeviceOperationError, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL, type DeviceHostId, type DevicePlatform, type DeviceSummary } from "@t2code/contracts/device";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -35,10 +27,7 @@ import * as McpServer from "effect/ai/McpServer";
 
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as AgentDeviceShim from "../../apps/server/src/device/AgentDeviceShim.ts";
-import {
-  agentDeviceConfigPath,
-  agentDeviceSession,
-} from "../../apps/server/src/device/AgentDeviceTarget.ts";
+import { agentDeviceConfigPath, agentDeviceSession } from "../../apps/server/src/device/AgentDeviceTarget.ts";
 import type * as DeviceHost from "../../apps/server/src/device/DeviceHost.ts";
 import * as DeviceService from "../../apps/server/src/device/DeviceService.ts";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
@@ -538,7 +527,7 @@ const decodeDeviceError = Schema.decodeUnknownOption(DeviceError);
 export const deviceFailure = (mock: unknown) => Option.getOrUndefined(decodeDeviceError(mock));
 
 const Injected = Context.Reference<DeviceError | undefined>(
-  "@t3tools/evals/mcp-tool-use/devices/Injected",
+  "@t2code/evals/mcp-tool-use/devices/Injected",
   { defaultValue: () => undefined },
 );
 const failing = <A, R>(effect: Effect.Effect<A, DeviceError, R>) =>

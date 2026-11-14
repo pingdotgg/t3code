@@ -1,30 +1,17 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  projectCloneDisplayName,
-  type ProjectCloneSnapshot,
-} from "@t3tools/contracts/projectClone";
-import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
+import { scopedProjectKey, scopeProjectRef } from "@t2code/client-runtime/environment";
+import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
+import { projectCloneProgressSummary } from "@t2code/client-runtime/contract-labels";
 import { useEffect, useRef } from "react";
 import { getMessages, useLocale, useMessages, msg } from "gt-react";
 
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRemoveClonedProject } from "../hooks/useRemoveClonedProject";
 import { useEnvironmentIdentities } from "../state/environments";
-import {
-  isProjectCloneToastSilenced,
-  silenceProjectCloneToasts,
-  unsilenceProjectCloneToasts,
-  useEnvironmentProjectClones,
-  useProjectCloneToastHolds,
-} from "../state/projectClones";
+import { isProjectCloneToastSilenced, silenceProjectCloneToasts, unsilenceProjectCloneToasts, useEnvironmentProjectClones, useProjectCloneToastHolds } from "../state/projectClones";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";

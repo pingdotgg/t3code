@@ -4,39 +4,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type {
-  PullRequestAction,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestInvolvement,
-  PullRequestLabel,
-  PullRequestListState,
-  PullRequestMergeMethod,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestCheck, PullRequestComment, PullRequestInvolvement, PullRequestLabel, PullRequestListState, PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestCheck, PullRequestComment, PullRequestInvolvement, PullRequestLabel, PullRequestListState, PullRequestMergeMethod } from "@t2code/contracts";
 
 import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import { blobContent, readBlobZip } from "./azureDevOpsBlobZip.ts";
-import {
-  decodeItemContentJson,
-  decodeIterationChangesJson,
-  decodeIterationsJson,
-  decodeLabelsJson,
-  decodePolicyChecksJson,
-  decodePullRequestCompletionJson,
-  decodePullRequestJson,
-  decodePullRequestListJson,
-  decodeThreadsJson,
-  decodeViewerJson,
-  type AzureDevOpsChangeEntry,
-  type AzureDevOpsItemContent,
-  type AzureDevOpsIteration,
-  type AzureDevOpsMergeStrategy,
-  type AzureDevOpsPullRequest,
-  type AzureDevOpsRepositoryLocation,
-} from "./azureDevOpsPullRequestJson.ts";
-import type { ProviderListCursor } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { decodeItemContentJson, decodeIterationChangesJson, decodeIterationsJson, decodeLabelsJson, decodePolicyChecksJson, decodePullRequestCompletionJson, decodePullRequestJson, decodePullRequestListJson, decodeThreadsJson, decodeViewerJson, type AzureDevOpsChangeEntry, type AzureDevOpsItemContent, type AzureDevOpsIteration, type AzureDevOpsMergeStrategy, type AzureDevOpsPullRequest, type AzureDevOpsRepositoryLocation } from "./azureDevOpsPullRequestJson.ts";
+import type { ProviderListCursor } from "@t2code/source-control-core/server/PullRequestProvider";
 
 export class AzureDevOpsPullRequestReadError extends Schema.TaggedError<AzureDevOpsPullRequestReadError>()(
   "AzureDevOpsPullRequestReadError",

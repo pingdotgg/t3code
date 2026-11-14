@@ -2,8 +2,8 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { effectiveSnoozed } from "@t2code/client-runtime/state/thread-settled";
 import {
   getThreadListOrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -13,7 +13,7 @@ import {
 import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
+} from "@t2code/client-runtime/state/thread-inbox";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
@@ -33,7 +33,7 @@ import {
   steadyShellsHoldingAtom,
   useLiveThreadRows,
 } from "../../state/threads";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { sortSettledThreads } from "@t2code/client-runtime/state/thread-sort";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,

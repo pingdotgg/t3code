@@ -1,5 +1,5 @@
-import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
-import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
+import { resolveThreadAlertKinds } from "@t2code/client-runtime/state/thread-alert-kinds";
+import type { RelayDeviceRegistrationRequest } from "@t2code/contracts/relay";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";

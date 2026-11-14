@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  backgroundWorkHoldsCompletion,
-  derivePendingBackgroundWork,
-  deriveRunningSubagentCount,
-  monitorHoldsWakeCompletion,
-} from "./orchestrationV2PendingBackgroundWork.ts";
+import { ProviderThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { backgroundWorkHoldsCompletion, derivePendingBackgroundWork, deriveRunningSubagentCount, monitorHoldsWakeCompletion } from "./orchestrationV2PendingBackgroundWork.ts";
 
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([

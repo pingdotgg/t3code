@@ -1,11 +1,5 @@
-import {
-  pullRequestConversationThreads,
-  type PullRequestActivity,
-  type PullRequestActor,
-  type PullRequestComment,
-  type PullRequestConversationThread,
-} from "@t3tools/contracts/pullRequest";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestActor, type PullRequestComment, type PullRequestConversationThread } from "@t2code/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
 export interface ActivityFilter {
   readonly kind: "all" | "comments" | "commits";

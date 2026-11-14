@@ -1,11 +1,11 @@
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 
 const RESERVE_RATIO = 0.1;
 
@@ -52,7 +52,7 @@ export class GitHubQuota extends Context.Service<
       headers: Readonly<Record<string, string | undefined>>,
     ) => Effect.Effect<GitHubQuotaResource | undefined>;
   }
->()("@t3tools/source-control-github/server/GitHubQuota") {}
+>()("@t2code/source-control-github/server/GitHubQuota") {}
 
 const make = Effect.gen(function* () {
   const lowBalances = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<QuotaSnapshot>>>(new Map());

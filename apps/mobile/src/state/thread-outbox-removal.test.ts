@@ -1,10 +1,4 @@
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({

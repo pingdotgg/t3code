@@ -1,15 +1,9 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";
-import {
-  managedSettingReason,
-  planMobileScopedSettingsClear,
-  planMobileScopedSettingsPatch,
-  resolveMobileSettingsTargets,
-  uniformMobileSetting,
-} from "./settings-scoped-server";
+import { managedSettingReason, planMobileScopedSettingsClear, planMobileScopedSettingsPatch, resolveMobileSettingsTargets, uniformMobileSetting } from "./settings-scoped-server";
 
 const firstId = "first" as EnvironmentId;
 const secondId = "second" as EnvironmentId;

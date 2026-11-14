@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 
 import type { ComposerThreadTarget } from "./composerDraftStore";
 

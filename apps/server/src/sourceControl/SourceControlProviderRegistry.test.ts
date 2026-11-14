@@ -1,6 +1,6 @@
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -13,15 +13,11 @@ import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import type {
-  SourceControlCliDiscoverySpec,
-  SourceControlManagedCliDiscoverySpec,
-  SourceControlProviderDiscoverySpec,
-} from "@t3tools/source-control-core/server/discovery";
-import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { fakeSourceControlProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import type { SourceControlCliDiscoverySpec, SourceControlManagedCliDiscoverySpec, SourceControlProviderDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import { fakeSourceControlProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";

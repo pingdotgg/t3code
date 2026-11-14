@@ -1,43 +1,20 @@
-import {
-  collectComposerModelMentions,
-  type ComposerModelMentionOccurrence,
-} from "@t3tools/client-runtime/composer-model-mentions";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { videoMimeType } from "@t3tools/shared/video";
+import { collectComposerModelMentions, type ComposerModelMentionOccurrence } from "@t2code/client-runtime/composer-model-mentions";
+import { isProviderSkillUserInvocable } from "@t2code/client-runtime/providerSkills";
+import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
+import { filePreviewKind } from "@t2code/shared/filePreview";
+import { videoMimeType } from "@t2code/shared/video";
 import { type M, mSource, msg } from "gt-react-native";
-import {
-  assistantCitationLabel,
-  collectAssistantCitations,
-  expandAssistantCitationsForProvider,
-} from "@t3tools/shared/assistantCitations";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import {
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  ComposerContextId,
-  OrchestrationMessageContext,
-  type ComposerContextRecord,
-  type EnvironmentContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import { assistantCitationLabel, collectAssistantCitations, expandAssistantCitationsForProvider } from "@t2code/shared/assistantCitations";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
+import { COMPOSER_CONTEXT_MAX_RECORDS, ComposerContextId, OrchestrationMessageContext, type ComposerContextRecord, type EnvironmentContextRecord } from "@t2code/contracts/composerContext";
+import type { ServerProviderSkill } from "@t2code/contracts/server";
 import * as Schema from "effect/Schema";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  collectComposerContextReferences,
-  isImageReferencesOnly,
-  sanitizeComposerContextLabel,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  collectComposerInlineTokens,
-  composerMathRanges,
-  excludeOverlappingRanges,
-  type ComposerInlineToken,
-} from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, collectComposerContextReferences, isImageReferencesOnly, sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
+import { collectComposerInlineTokens, composerMathRanges, excludeOverlappingRanges, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t2code/shared/markdownMath";
 
-export { reidentifyComposerContext } from "@t3tools/shared/composerContextReferences";
+export { reidentifyComposerContext } from "@t2code/shared/composerContextReferences";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);

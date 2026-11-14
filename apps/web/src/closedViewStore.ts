@@ -1,8 +1,8 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
-import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
-import { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import { ChatFileAttachment } from "@t2code/contracts/chatAttachment";
+import { ScopedThreadRef } from "@t2code/contracts/environment";
+import { PreviewSessionSnapshot } from "@t2code/contracts/preview";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";

@@ -1,35 +1,17 @@
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
-import {
-  applyShellStreamEvent,
-  createEnvironmentSnapshotAtom,
-  EMPTY_SHELL_STATE,
-  type EnvironmentShellState,
-  type EnvironmentShellStatus,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  v2ShellSnapshot,
-  v2ThreadShell,
-} from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
+import { createEnvironmentThreadShellAtoms } from "@t2code/client-runtime/state/threads";
+import { applyShellStreamEvent, createEnvironmentSnapshotAtom, EMPTY_SHELL_STATE, type EnvironmentShellState, type EnvironmentShellStatus } from "@t2code/client-runtime/state/shell";
+import { v2ShellSnapshot, v2ThreadShell } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell, OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { onTestFinished, vi } from "vite-plus/test";
 
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
@@ -161,7 +143,7 @@ vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("./session", () => ({ environmentSession: {} }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@t2code/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
   executeAtomQuery: () => {
     throw new Error("Unexpected network query in the inline read test");
@@ -181,52 +163,11 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 }));
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
-import {
-  appendComposerDraftAttachments,
-  captureComposerDraftInsertion,
-  countComposerDraftAttachmentsAfterSelection,
-  getComposerDraftAfterSelection,
-  archiveCloudComposerDrafts,
-  clearComposerDraftContent,
-  clearComposerDraftContentState,
-  subscribeComposerDraftModelReconciliation,
-  clearComposerDraftsEnvironment,
-  composerDraftsAtom,
-  composerCloudDraftsAtom,
-  createNewTaskDraft,
-  createComposerDraftContextHistory,
-  findLocalComposerClipboardAttachment,
-  setComposerDraftContext,
-  decodePersistedComposerState,
-  ensureComposerDraftsLoaded,
-  type ComposerDraft,
-  findNewTaskDraftKeys,
-  flushComposerDrafts,
-  getComposerCloudAccountId,
-  getComposerDraftSnapshot,
-  mergeComposerDraftContentState,
-  migrateLegacyNewTaskDraft,
-  modelOptionMemoryAtom,
-  releaseUnusedComposerAttachmentFiles,
-  removeComposerDraftsForEnvironment,
-  replaceComposerDraftAttachments,
-  resetComposerDraftsLoadState,
-  restoreCloudComposerDrafts,
-  retargetNewTaskDraft,
-  setComposerDraftText,
-  cutComposerDraftImageIds,
-  insertComposerDraftContext,
-  rememberComposerDraftSelection,
-  setComposerDraftAttachmentUpload,
-  waitForComposerDraftsLoaded,
-  stickyComposerModelSelectionAtom,
-  undoComposerDraftMergeState,
-  updateComposerDraftSettings,
-} from "./use-composer-drafts";
+import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, archiveCloudComposerDrafts, clearComposerDraftContent, clearComposerDraftContentState, subscribeComposerDraftModelReconciliation, clearComposerDraftsEnvironment, composerDraftsAtom, composerCloudDraftsAtom, createNewTaskDraft, createComposerDraftContextHistory, findLocalComposerClipboardAttachment, setComposerDraftContext, decodePersistedComposerState, ensureComposerDraftsLoaded, type ComposerDraft, findNewTaskDraftKeys, flushComposerDrafts, getComposerCloudAccountId, getComposerDraftSnapshot, mergeComposerDraftContentState, migrateLegacyNewTaskDraft, modelOptionMemoryAtom, releaseUnusedComposerAttachmentFiles, removeComposerDraftsForEnvironment, replaceComposerDraftAttachments, resetComposerDraftsLoadState, restoreCloudComposerDrafts, retargetNewTaskDraft, setComposerDraftText, cutComposerDraftImageIds, insertComposerDraftContext, rememberComposerDraftSelection, setComposerDraftAttachmentUpload, waitForComposerDraftsLoaded, stickyComposerModelSelectionAtom, undoComposerDraftMergeState, updateComposerDraftSettings } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
   text: "hello",
@@ -686,7 +627,7 @@ describe("mobile composer drafts", () => {
       );
       const empty = getComposerDraftSnapshot(key);
       expect(empty.text).toBe(
-        "[clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
+        "[clip.mp4](t2-context://v1/file/clip) [notes.txt](t2-context://v1/file/notes) ",
       );
       expect(empty.attachments).toEqual([image, pickedImage, video, notes]);
 
@@ -695,7 +636,7 @@ describe("mobile composer drafts", () => {
       const insertion = captureComposerDraftInsertion(textKey, { start: 8, end: 8 });
       expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
       expect(getComposerDraftSnapshot(textKey).text).toBe(
-        "Look at ![photo.png](t3-context://v1/image/photo) ",
+        "Look at ![photo.png](t2-context://v1/image/photo) ",
       );
     });
   });

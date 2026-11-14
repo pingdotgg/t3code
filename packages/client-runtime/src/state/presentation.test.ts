@@ -1,16 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
-import {
-  createEnvironmentPresentationAtoms,
-  createEnvironmentSummaryAtoms,
-} from "./presentation.ts";
+import { createEnvironmentPresentationAtoms, createEnvironmentSummaryAtoms } from "./presentation.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 
 const FIRST = EnvironmentId.make("first");

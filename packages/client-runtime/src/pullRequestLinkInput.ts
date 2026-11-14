@@ -1,5 +1,5 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { canonicalizeGitCafePullRequestUrl } from "@t2code/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";

@@ -8,7 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import { discardResponseBody, responsePayloads } from "@t2code/shared/mcpResponsePayloads";
 
 import {
   MCP_TOOL_EXPOSURE_HEADER,

@@ -3,65 +3,27 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import { McpServerName } from "@t3tools/contracts/agentTools";
-import {
-  CheckpointId,
-  EnvironmentId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  ACP_EMPTY_OPTION_VALUE,
-  ACP_LITERAL_EMPTY_OPTION_VALUE,
-} from "@t3tools/provider-acp/server/sessionConfig";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import {
-  AcpProviderCapabilities,
-  type AcpAdapterExtensionContext,
-  type AcpAdapterFlavor,
-  type AcpAdapterOptions,
-  type AcpPromptBackgroundActivity,
-  acpPerTurnPromptUsage,
-  acpScopedNativeId,
-  acpToolCallDiffPatch,
-  makeAcpAdapter,
-} from "@t3tools/provider-acp/server/adapter";
-import {
-  acpRequestError,
-  acpTransportError,
-  defaultAcpInitializeResult,
-  makeFakeAcpRuntime,
-  type FakeAcpRuntimeAttachment,
-  type FakeAcpRuntimeController,
-  type FakeAcpRuntimeOptions,
-} from "@t3tools/provider-acp/testing";
-import {
-  acpRegistryPromptFailure,
-  extractCopilotSubagentUpdate,
-  extractDevinSubagentUpdate,
-  makeCopilotSubagentRouting,
-  normalizeDevinSessionUpdate,
-  normalizeDevinToolCall,
-  registerMistralVibeAcpExtensions,
-} from "@t3tools/provider-acp-registry/testing";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { McpServerName } from "@t2code/contracts/agentTools";
+import { CheckpointId, EnvironmentId, ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread, OrchestrationV2TurnItem, OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderUserInputAnswers, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { ACP_EMPTY_OPTION_VALUE, ACP_LITERAL_EMPTY_OPTION_VALUE } from "@t2code/provider-acp/server/sessionConfig";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { AcpProviderCapabilities, type AcpAdapterExtensionContext, type AcpAdapterFlavor, type AcpAdapterOptions, type AcpPromptBackgroundActivity, acpPerTurnPromptUsage, acpScopedNativeId, acpToolCallDiffPatch, makeAcpAdapter } from "@t2code/provider-acp/server/adapter";
+import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeAttachment, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
+import { acpRegistryPromptFailure, extractCopilotSubagentUpdate, extractDevinSubagentUpdate, makeCopilotSubagentRouting, normalizeDevinSessionUpdate, normalizeDevinToolCall, registerMistralVibeAcpExtensions } from "@t2code/provider-acp-registry/testing";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import { t3AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -86,10 +48,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeTurnInput } from "./AcpAdapter.testkit.ts";
-import {
-  antigravityApprovalPresentation,
-  normalizeAntigravityToolCall,
-} from "../../provider/acp/AntigravityProtocol.ts";
+import { antigravityApprovalPresentation, normalizeAntigravityToolCall } from "../../provider/acp/AntigravityProtocol.ts";
 
 const layerTest = AdapterHarness.testLayer();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

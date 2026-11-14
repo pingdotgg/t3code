@@ -1,18 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  type PullRequestComment,
-  type PullRequestDetail,
-  PullRequestOperationError,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t2code/contracts/issue";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { type PullRequestComment, type PullRequestDetail, PullRequestOperationError } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

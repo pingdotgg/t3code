@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t2code/contracts/project";
+import { fileContentRevision } from "@t2code/shared/fileContentRevision";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const registryTasks = vi.hoisted(() => new Set<() => void>());
@@ -18,14 +18,7 @@ vi.mock("~/rpc/atomRegistry", async () => {
     }),
   };
 });
-import {
-  clearProjectFileQueryData,
-  confirmProjectFileQueryData,
-  getOptimisticProjectFileQueryData,
-  getUnsavedProjectFile,
-  resolveProjectFileQueryData,
-  setProjectFileQueryData,
-} from "./projectFilesQueryState";
+import { clearProjectFileQueryData, confirmProjectFileQueryData, getOptimisticProjectFileQueryData, getUnsavedProjectFile, resolveProjectFileQueryData, setProjectFileQueryData } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
 

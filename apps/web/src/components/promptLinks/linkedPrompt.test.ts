@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -7,10 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { clearPendingKeysWhere, hasPendingKeys, usePendingKeys } from "../chat/pendingKeys";
 
-import {
-  addPreparingComposerImages,
-  countPreparingComposerImages,
-} from "../chat/preparingComposerImages";
+import { addPreparingComposerImages, countPreparingComposerImages } from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
 import { placeLinkedPrompt } from "./linkedPrompt";
 

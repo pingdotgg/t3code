@@ -1,15 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { createDraft } from "./scheduledTaskDraft";
-import {
-  readScheduledTaskEditor,
-  scheduledTaskEditorSessionAtom,
-  startScheduledTaskEditor,
-  takeScheduledTaskNewLink,
-  updateScheduledTaskEditor,
-} from "./scheduled-task-editor-state";
+import { readScheduledTaskEditor, scheduledTaskEditorSessionAtom, startScheduledTaskEditor, takeScheduledTaskNewLink, updateScheduledTaskEditor } from "./scheduled-task-editor-state";
 
 afterEach(() => appAtomRegistry.set(scheduledTaskEditorSessionAtom, null));
 

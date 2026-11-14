@@ -1,48 +1,17 @@
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ThreadId,
-  NodeId,
-  ProviderSessionId,
-  RuntimeRequestId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, EventId, MessageId, ThreadId, NodeId, ProviderSessionId, RuntimeRequestId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { togglePendingUserInputOptionSelection } from "./pendingUserInput.ts";
-import {
-  applyOrchestrationV2ProjectionEvent,
-  getProjectionArrayReplacementIndex,
-} from "./orchestrationV2Projection.ts";
+import { applyOrchestrationV2ProjectionEvent, getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import {
-  createQuestionHistoryProjector,
-  createChildThreadApprovalsAtom,
-  type PendingThreadRequests,
-  derivePendingThreadRequests,
-  approvalTextParts,
-  declinePendingApprovals,
-  sendApprovalFeedback,
-  makeThreadRequestsResolvedAnnouncer,
-  onThreadRequestsResolved,
-  appendUnsentAnswers,
-  displacedCustomAnswer,
-  pruneResolvedUserInputDrafts,
-  seedUserInputDraftAnswers,
-  unsentCustomAnswers,
-  userInputDraftKey,
-  type ApprovalResponder,
-  type ThreadRequestsResolved,
-  type ThreadPendingApproval,
-} from "./threadRequests.ts";
+import { createQuestionHistoryProjector, createChildThreadApprovalsAtom, type PendingThreadRequests, derivePendingThreadRequests, approvalTextParts, declinePendingApprovals, sendApprovalFeedback, makeThreadRequestsResolvedAnnouncer, onThreadRequestsResolved, appendUnsentAnswers, displacedCustomAnswer, pruneResolvedUserInputDrafts, seedUserInputDraftAnswers, unsentCustomAnswers, userInputDraftKey, type ApprovalResponder, type ThreadRequestsResolved, type ThreadPendingApproval } from "./threadRequests.ts";
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");

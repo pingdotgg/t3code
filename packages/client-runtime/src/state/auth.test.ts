@@ -1,5 +1,5 @@
-import type { AuthAccessSnapshot, AuthAccessStreamSnapshotEvent } from "@t3tools/contracts/auth";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { AuthAccessSnapshot, AuthAccessStreamSnapshotEvent } from "@t2code/contracts/auth";
+import { AuthSessionId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Queue from "effect/Queue";
@@ -9,11 +9,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createdPairingLinkEnded } from "../environmentAccess.ts";
-import {
-  applyAuthAccessStreamEvent,
-  EMPTY_AUTH_ACCESS_SNAPSHOT,
-  rereadAuthAccess,
-} from "./auth.ts";
+import { applyAuthAccessStreamEvent, EMPTY_AUTH_ACCESS_SNAPSHOT, rereadAuthAccess } from "./auth.ts";
 
 describe("applyAuthAccessStreamEvent", () => {
   it("accumulates rapid pairing-link and client updates into one snapshot", () => {

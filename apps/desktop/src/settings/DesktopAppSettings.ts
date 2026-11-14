@@ -1,11 +1,6 @@
-import {
-  DesktopServerExposureModeSchema,
-  DesktopUpdateChannelSchema,
-  type DesktopServerExposureMode,
-  type DesktopUpdateChannel,
-} from "@t3tools/contracts/ipc";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { DesktopServerExposureModeSchema, DesktopUpdateChannelSchema, type DesktopServerExposureMode, type DesktopUpdateChannel } from "@t2code/contracts/ipc";
+import { fromLenientJson } from "@t2code/shared/schemaJson";
+import { resolveSymlinkTarget } from "@t2code/shared/symlink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -19,12 +14,8 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import {
-  DEFAULT_LINUX_PASSWORD_STORE,
-  normalizeLinuxPasswordStorePreference,
-  type LinuxPasswordStorePreference,
-} from "../linuxSecretStorage.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { DEFAULT_LINUX_PASSWORD_STORE, normalizeLinuxPasswordStorePreference, type LinuxPasswordStorePreference } from "../linuxSecretStorage.ts";
+import { desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 const CustomFrontend = Schema.Union([
@@ -199,7 +190,7 @@ export class DesktopAppSettings extends Context.Service<
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
     readonly useWindowsForLaunch: Effect.Effect<void>;
   }
->()("@t3tools/desktop/settings/DesktopAppSettings") {}
+>()("@t2code/desktop/settings/DesktopAppSettings") {}
 
 export function resolveDefaultDesktopSettings(appVersion: string): DesktopSettings {
   return {

@@ -2,16 +2,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
-import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
+import { NonNegativeInt } from "@t2code/contracts/baseSchemas";
+import { TextGenerationError } from "@t2code/contracts/git";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { settingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
+import { brokenVersionDetail } from "@t2code/provider-core/server/compatibility";
 import type { OpenCodeSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@t2code/shared/model";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 

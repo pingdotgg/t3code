@@ -1,37 +1,20 @@
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { downloadWithRetry, readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { downloadWithRetry } from "@t3tools/client-runtime/file-preview";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { filePreviewDelimiter } from "@t2code/shared/delimitedPreview";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t2code/contracts";
+import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
+import { readFilePreviewResponse } from "@t2code/client-runtime/file-preview";
+import { settlePromise } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import {
-  type FilePreviewDecodeError,
-  isFilePreviewDecodeError,
-  filePreviewKind,
-  officePreviewKind,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
-} from "@t3tools/shared/filePreview";
-import {
-  ChevronRightIcon,
-  DownloadIcon,
-  FolderOpenIcon,
-  MessageSquarePlusIcon,
-  Trash2Icon,
-  WrapTextIcon,
-  XIcon,
-  CheckIcon,
-  Code2Icon,
-  CopyIcon,
-  EyeIcon,
-  Table2Icon,
-} from "lucide-react";
+import { type FilePreviewDecodeError, isFilePreviewDecodeError, filePreviewKind, officePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t2code/shared/filePreview";
+import { ChevronRightIcon, DownloadIcon, FolderOpenIcon, MessageSquarePlusIcon, Trash2Icon, WrapTextIcon, XIcon, CheckIcon, Code2Icon, CopyIcon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -41,7 +24,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
@@ -58,14 +41,7 @@ import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
-import {
-  FILE_SURFACE_SUBHEADER_CLASS,
-  FileSurfaceAction,
-  FileSurfaceFailure,
-  FileSurfaceLoading,
-  FileSurfaceNotice,
-  selectRenderedContentOnSelectAll,
-} from "./fileSurfaceChrome";
+import { FILE_SURFACE_SUBHEADER_CLASS, FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -246,7 +222,7 @@ export function AttachmentFilePreview(props: {
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
   const retriedDownload = useRef(false);
   const reauthorize = useEffectEvent(() => refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
     if (!file) return;

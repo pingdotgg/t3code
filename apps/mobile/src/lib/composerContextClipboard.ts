@@ -2,27 +2,14 @@ import { requireNativeModule } from "expo";
 import { getMessages, msg } from "gt-react-native";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
-import {
-  type ComposerContextRecord,
-  COMPOSER_CONTEXT_MAX_RECORDS,
-} from "@t3tools/contracts/composerContext";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { type ComposerContextRecord, COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
-import {
-  decodeComposerContextClipboardHtml,
-  decodeComposerContextFragment,
-  encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import {
-  threadContextsOutsideEnvironment,
-  threadLinkContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { type ComposerContextClipboardFragment, type ComposerContextRecord, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, COMPOSER_CONTEXT_MAX_RECORDS, type EnvironmentId } from "@t2code/contracts";
+import { decodeComposerContextClipboardHtml, decodeComposerContextFragment, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import { threadContextsOutsideEnvironment, threadLinkContextReferences } from "@t2code/shared/composerContextReferences";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -31,17 +18,10 @@ import { environmentThreadShells } from "../state/threads";
 import { workspaceConnections } from "../state/workspace";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
-import {
-  persistComposerAttachmentFile,
-  removePersistedComposerAttachmentFile,
-  type DraftComposerAttachment,
-} from "./composerImages";
+import { persistComposerAttachmentFile, removePersistedComposerAttachmentFile, type DraftComposerAttachment } from "./composerImages";
 import { referencedComposerContext, reidentifyComposerContext } from "./composerContext";
 import { uuidv4 } from "./uuid";
-import {
-  findLocalComposerClipboardAttachment,
-  waitForComposerDraftsLoaded,
-} from "../state/use-composer-drafts";
+import { findLocalComposerClipboardAttachment, waitForComposerDraftsLoaded } from "../state/use-composer-drafts";
 import { loadLocalAttachmentPreview } from "./localAttachmentPreview";
 
 export interface NativeContextClipboard {

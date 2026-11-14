@@ -1,14 +1,9 @@
-import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  OrchestratorMcpFailure,
-  type OrchestratorMcpDelegateTaskInput,
-  type OrchestratorMcpInteractionMode,
-  type OrchestratorMcpRuntimeMode,
-} from "@t3tools/contracts/orchestratorMcp";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
-import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { OrchestratorMcpFailure, type OrchestratorMcpDelegateTaskInput, type OrchestratorMcpInteractionMode, type OrchestratorMcpRuntimeMode } from "@t2code/contracts/orchestratorMcp";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { ACP_SESSION_MODE_OPTION_ID } from "@t2code/provider-acp/server/sessionConfig";
+import { SLASH_COMMAND_PATTERN } from "@t2code/shared/model";
 import * as Effect from "effect/Effect";
 
 /** How much a runtime mode allows, narrowest first. */

@@ -1,21 +1,15 @@
 import type { HighlightScheme } from "../../lib/highlights";
 
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useRef, useState } from "react";
 
-import {
-  highlightNativeReviewDiffVisibleRows,
-  type NativeReviewDiffHighlightChunk,
-} from "../diffs/nativeReviewDiffHighlighter";
+import { highlightNativeReviewDiffVisibleRows, type NativeReviewDiffHighlightChunk } from "../diffs/nativeReviewDiffHighlighter";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import { diffHighlightTraceId, traceDiffHighlight } from "../diffs/nativeReviewDiffTrace";
 
-import {
-  createReviewDiffHighlightScheduler,
-  type NativeReviewVisibleRange,
-} from "./reviewDiffHighlightScheduler";
+import { createReviewDiffHighlightScheduler, type NativeReviewVisibleRange } from "./reviewDiffHighlightScheduler";
 
 function createEmptyTokenPatch(resetKey: string): string {
   return JSON.stringify({ resetKey, tokensByRowId: {} });

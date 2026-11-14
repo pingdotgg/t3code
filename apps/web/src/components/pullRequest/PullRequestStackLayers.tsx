@@ -1,4 +1,4 @@
-import type { PullRequestRef, PullRequestStack } from "@t3tools/contracts/pullRequest";
+import type { PullRequestRef, PullRequestStack } from "@t2code/contracts/pullRequest";
 import { CheckIcon } from "lucide-react";
 import { MenuItem, MenuGroupLabel } from "../ui/menu";
 import { PullRequestStackLayerContent } from "./PullRequestStackLayerContent";

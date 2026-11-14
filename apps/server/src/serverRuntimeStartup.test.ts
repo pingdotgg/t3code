@@ -1,19 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  EnvironmentId,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts/baseSchemas";
-import { GitCommandError } from "@t3tools/contracts/git";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { CommandId, EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { GitCommandError } from "@t2code/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

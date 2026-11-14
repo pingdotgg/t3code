@@ -1,11 +1,6 @@
-import {
-  parseScopedProjectKey,
-  scopedProjectKey,
-  scopedThreadKey,
-  scopeProjectRef,
-} from "@t3tools/client-runtime/environment";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
+import { parseScopedProjectKey, scopedProjectKey, scopedThreadKey, scopeProjectRef } from "@t2code/client-runtime/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
+import type { DesktopPreviewFavicon } from "@t2code/contracts/ipc";
 import * as Option from "effect/Option";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -14,18 +9,7 @@ import { normalizeHostname } from "~/browser/browserTargetResolver";
 import { readThreadShell, useThreadWorkspace } from "~/state/entities";
 import { readPreparedConnection, usePreparedConnection } from "~/state/session";
 
-import {
-  BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY,
-  type BrowserFaviconEntry,
-  canCanonicalizeFaviconWithoutEnvironment,
-  evictExcessFavicons,
-  faviconKey,
-  faviconStorageLocation,
-  isStorableFaviconDataUrl,
-  isValidFaviconCapturedAt,
-  migratePersistedBrowserFaviconState,
-  readPersistedBrowserFaviconState,
-} from "./browserFaviconLogic";
+import { BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY, type BrowserFaviconEntry, canCanonicalizeFaviconWithoutEnvironment, evictExcessFavicons, faviconKey, faviconStorageLocation, isStorableFaviconDataUrl, isValidFaviconCapturedAt, migratePersistedBrowserFaviconState, readPersistedBrowserFaviconState } from "./browserFaviconLogic";
 import { useComposerDraftStore } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 

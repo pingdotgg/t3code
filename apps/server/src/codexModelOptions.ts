@@ -1,8 +1,5 @@
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  getModelSelectionBooleanOptionValue,
-  getModelSelectionStringOptionValue,
-} from "@t3tools/shared/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { getModelSelectionBooleanOptionValue, getModelSelectionStringOptionValue } from "@t2code/shared/model";
 
 export function getCodexServiceTierOptionValue(
   modelSelection: ModelSelection | null | undefined,

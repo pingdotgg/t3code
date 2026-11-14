@@ -1,10 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { type M, msg } from "gt-react-native";
 
 type RefreshProvidersTarget = {

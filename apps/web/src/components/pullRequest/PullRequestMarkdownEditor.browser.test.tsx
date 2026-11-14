@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../../test/render";
-import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { AuthSourceControlWriteScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

@@ -1,14 +1,9 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useMemo } from "react";
 
 import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
-import {
-  isAbsolutePath,
-  isAudioPreviewFile,
-  isVideoPreviewFile,
-  resolveWorkspaceFilePath,
-} from "./filePath";
+import { isAbsolutePath, isAudioPreviewFile, isVideoPreviewFile, resolveWorkspaceFilePath } from "./filePath";
 
 export function useWorkspaceFileAssetUrlState(props: {
   readonly cwd: string | null;

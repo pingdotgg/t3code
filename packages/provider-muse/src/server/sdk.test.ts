@@ -2,8 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import { spawnMspConnection, type MspHandshake, type SpawnedMspConnection } from "@muse-code/sdk";
 import { it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, onTestFinished, vi } from "vite-plus/test";
 import {

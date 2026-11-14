@@ -1,11 +1,6 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import {
-  UsageLimitSourceError,
-  type ProviderConsumeResetCreditResult,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceAccount,
-} from "@t3tools/contracts/providerUsageLimits";
-import type { UsageLimitSourceConfig } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { UsageLimitSourceError, type ProviderConsumeResetCreditResult, type ServerProviderUsageWindow, type UsageLimitSourceAccount } from "@t2code/contracts/providerUsageLimits";
+import type { UsageLimitSourceConfig } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -24,11 +19,7 @@ import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientEr
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-  makeUsageLimits,
-} from "@t3tools/provider-core/server/usageLimits";
+import { clampPercent, makeUnavailableUsageLimits, makeUsageLimits } from "@t2code/provider-core/server/usageLimits";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {
@@ -514,7 +505,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         account,
         provider.header(account),
         url,
-        "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
+        "The provider is rate-limiting usage checks for this account. T2 Code retries on the next refresh.",
         data,
       );
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(

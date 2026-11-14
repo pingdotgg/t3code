@@ -1,20 +1,9 @@
-import {
-  CHATGPT_ACCOUNT_HINT,
-  OTHER_CHATGPT_ACCOUNT_METHOD,
-  savedChatGptAccounts,
-} from "@t3tools/client-runtime/chatgpt-accounts";
+import { CHATGPT_ACCOUNT_HINT, OTHER_CHATGPT_ACCOUNT_METHOD, savedChatGptAccounts } from "@t2code/client-runtime/chatgpt-accounts";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
-import type { ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
+import type { ProviderAuthMethod } from "@t2code/contracts/providerSetup";
 import { RadioGroup, Radio } from "../ui/radio-group";
-import {
-  Dialog,
-  DialogPopup,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "../ui/dialog";
+import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 

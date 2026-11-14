@@ -1,12 +1,8 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { createStore } from "zustand";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
-import {
-  DETAILS_CARD_CLEARANCE,
-  resolveChatCanvasLayout,
-  type ChatCanvasPreview,
-} from "./chatCanvasLayout";
+import { DETAILS_CARD_CLEARANCE, resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 
 interface CanvasEdges {

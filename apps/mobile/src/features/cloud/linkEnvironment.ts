@@ -3,24 +3,14 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schema from "effect/Schema";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
-import {
-  EnvironmentHttpBadRequestError,
-  EnvironmentHttpConflictError,
-  EnvironmentHttpForbiddenError,
-  EnvironmentHttpInternalServerError,
-  EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts/environmentConnectHttp";
-import { EnvironmentCloudEndpointUnavailableError } from "@t3tools/contracts/environmentHttp";
-import {
-  RelayOkResponse,
-  type RelayEnvironmentLinkResponse as RelayEnvironmentLinkResponseType,
-  type RelayManagedEndpointProviderKind,
-} from "@t3tools/contracts/relay";
-import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
-import { findErrorTraceId } from "@t3tools/client-runtime/errors";
-import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
+import { EnvironmentHttpBadRequestError, EnvironmentHttpConflictError, EnvironmentHttpForbiddenError, EnvironmentHttpInternalServerError, EnvironmentHttpUnauthorizedError } from "@t2code/contracts/environmentConnectHttp";
+import { EnvironmentCloudEndpointUnavailableError } from "@t2code/contracts/environmentHttp";
+import { RelayOkResponse, type RelayEnvironmentLinkResponse as RelayEnvironmentLinkResponseType, type RelayManagedEndpointProviderKind } from "@t2code/contracts/relay";
+import { EnvironmentSupervisor } from "@t2code/client-runtime/connection";
+import { findErrorTraceId } from "@t2code/client-runtime/errors";
+import { ManagedRelay, relayRequestFailureDetail } from "@t2code/client-runtime/relay";
 
-import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
+import { executeConnectedEnvironmentHttpRequest } from "@t2code/client-runtime/state/environmentHttpAuth";
 import { type M, getMessages, msg } from "gt-react-native";
 
 import * as MobileStorage from "../../persistence/mobile-storage";

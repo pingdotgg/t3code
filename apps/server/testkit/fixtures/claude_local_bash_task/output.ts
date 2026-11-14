@@ -1,16 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertBaseProjection,
-  assertSemanticProjectionIntegrity,
-  assertUserMessagesInclude,
-  assertVisibleTurnItemsMirrorLocalTurnItems,
-  assistantTexts,
-  CLAUDE_LOCAL_BASH_TASK_PROMPT,
-  projectionFor,
-} from "../shared.ts";
+import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, assistantTexts, CLAUDE_LOCAL_BASH_TASK_PROMPT, projectionFor } from "../shared.ts";
 
 export function assertClaudeLocalBashTaskOutput(
   result: OrchestratorV2ScenarioResult,
@@ -51,6 +43,6 @@ export function assertClaudeLocalBashTaskOutput(
 
   const command = projection.turnItems.find((item) => item.type === "command_execution");
   assert.isDefined(command);
-  assert.include(JSON.stringify(command ?? null), "vp run --filter @t3tools/web typecheck");
+  assert.include(JSON.stringify(command ?? null), "vp run --filter @t2code/web typecheck");
   assert.include(JSON.stringify(command?.output ?? null), "tsgo --noEmit");
 }

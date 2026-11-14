@@ -1,7 +1,7 @@
-import { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { stableStringify } from "@t3tools/shared/relaySigning";
+import { MessageId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import { stableStringify } from "@t2code/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -13,18 +13,8 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  isThreadManagementError,
-  stableCommandId,
-  threadManagementFailure,
-} from "../../OrchestratorMcpService.ts";
-import {
-  assertSendableThread,
-  dispatchFailure,
-  newCommandId,
-  readThread,
-  unavailable,
-} from "../../threadAccess.ts";
+import { isThreadManagementError, stableCommandId, threadManagementFailure } from "../../OrchestratorMcpService.ts";
+import { assertSendableThread, dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (

@@ -1,22 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@t2code/contracts/environment";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  collectChannelSwitchTargets,
-  localSwitchBlockReason,
-  collectServerUpdateTargets,
-  describeUpdateCapsule,
-  finishMachineProviders,
-  machineProviderFailure,
-  resolveUpdateRunMachineStatus,
-  resolveFleetTargetVersion,
-  resolveRestoredRetry,
-  runUpdateEverything,
-  type UpdateEverythingMachine,
-  type UpdateRunMachine,
-} from "./updateEverything.logic";
+import { collectChannelSwitchTargets, localSwitchBlockReason, collectServerUpdateTargets, describeUpdateCapsule, finishMachineProviders, machineProviderFailure, resolveUpdateRunMachineStatus, resolveFleetTargetVersion, resolveRestoredRetry, runUpdateEverything, type UpdateEverythingMachine, type UpdateRunMachine } from "./updateEverything.logic";
 
 function machine(
   id: string,

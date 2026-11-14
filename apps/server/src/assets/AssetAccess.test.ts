@@ -1,24 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
-import {
-  AssetAccessError,
-  AssetCreateUrlInput,
-  AssetCreateUrlResult,
-  AssetPreviewTypeValidationError,
-  SOURCE_CONTROL_MEDIA_ASSET,
-} from "@t3tools/contracts/assets";
-import {
-  CommandId,
-  EventId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
-import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
+import { AssetAccessError, AssetCreateUrlInput, AssetCreateUrlResult, AssetPreviewTypeValidationError, SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
+import { CommandId, EventId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t2code/shared/projectFavicon";
+import { MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -50,19 +38,19 @@ import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from 
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as GitHubDriver from "@t3tools/source-control-github/server/driver";
-import * as TanStackSourceDriver from "@t3tools/source-control-tanstack-source/server/driver";
-import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import * as GitHubDriver from "@t2code/source-control-github/server/driver";
+import * as TanStackSourceDriver from "@t2code/source-control-tanstack-source/server/driver";
+import { fakeSourceControlDriverInstance } from "@t2code/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
@@ -2048,7 +2036,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-            prefix: "t3-asset-preview-dep-",
+            prefix: "t2-asset-preview-dep-",
           });
           const htmlPath = path.join(workspaceRoot, "report.html");
           const cssPath = path.join(workspaceRoot, "report.css");

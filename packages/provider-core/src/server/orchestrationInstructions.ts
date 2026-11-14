@@ -1,4 +1,4 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderInteractionMode } from "@t2code/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 

@@ -1,65 +1,16 @@
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  type NodeId,
-  type ProviderSessionId,
-  type ScheduledTaskId,
-  type TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
-import {
-  type ChatAttachment,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2SearchThreadResult,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2StopWorkflowInput,
-  type OrchestrationV2ForceStopThreadInput,
-  type OrchestrationV2ForceStopThreadResult,
-  type OrchestrationV2Actor,
-  type OrchestrationV2Command,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2LinkedSender,
-  type OrchestrationV2ThreadReference,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShellSnapshot,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadTranscript,
-  type OrchestrationV2TurnItem,
-  isCompactionCommandMessage,
-  isDelegatedAppThread,
-  isListedThreadLineage,
-  isOrchestrationV2WorkActive,
-  OrchestrationV2StopWorkflowError,
-  OrchestrationV2ForceStopThreadError,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
-import type {
-  ActiveThreadListEntry,
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-  ProjectionRecords,
-  ShellSnapshotOptions,
-} from "./ProjectionStore.ts";
-import {
-  delegatedTaskProgress,
-  delegatedTaskReportRuns,
-} from "@t3tools/provider-core/server/subagentProjection";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { CommandId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, type NodeId, type ProviderSessionId, type ScheduledTaskId, type TurnItemId } from "@t2code/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t2code/contracts/canonicalDigest";
+import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2SearchThreadInput, type OrchestrationV2SearchThreadResult, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2StopWorkflowInput, type OrchestrationV2ForceStopThreadInput, type OrchestrationV2ForceStopThreadResult, type OrchestrationV2Actor, type OrchestrationV2Command, type OrchestrationV2GetTurnItemResult, type OrchestrationV2ServerCommand, type OrchestrationV2ConversationMessage, type OrchestrationV2CreationSource, type OrchestrationV2LinkedSender, type OrchestrationV2ThreadReference, type OrchestrationV2Run, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadTranscript, type OrchestrationV2TurnItem, isCompactionCommandMessage, isDelegatedAppThread, isListedThreadLineage, isOrchestrationV2WorkActive, OrchestrationV2StopWorkflowError, OrchestrationV2ForceStopThreadError } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { resolveProjectProviderInstanceEnabled } from "@t2code/contracts/settings";
+import type { ActiveThreadListEntry, ProjectionRecordField, ProjectionRecordFilter, ProjectionRecords, ShellSnapshotOptions } from "./ProjectionStore.ts";
+import { delegatedTaskProgress, delegatedTaskReportRuns } from "@t2code/provider-core/server/subagentProjection";
+import { derivePendingBackgroundWork } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import { latestUnheldRun, runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
+import { threadTranscriptHeader } from "@t2code/shared/threadTranscript";
+import { AgentScope } from "@t2code/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -88,18 +39,13 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
-import {
-  cancelledBeforeStart,
-  carriesAwaitedWorkOf,
-  latestRestartContinuation,
-  neverStarted,
-} from "./RestartBackgroundNote.ts";
+import { cancelledBeforeStart, carriesAwaitedWorkOf, latestRestartContinuation, neverStarted } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
-import { routineSpan } from "@t3tools/shared/observability";
+import { routineSpan } from "@t2code/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 

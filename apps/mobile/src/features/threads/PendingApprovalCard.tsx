@@ -1,19 +1,9 @@
 import { Button } from "../../components/ui/Button";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ProviderApprovalDecision,
-  ProviderApprovalOption,
-} from "@t3tools/contracts/providerPolicy";
-import {
-  type ApprovalTextPart,
-  approvalTextParts,
-  FULL_ACCESS_OVERRIDE_QUESTION,
-  fullAccessOverrideExplanation,
-  PROJECT_APPROVAL_LABEL,
-  PUSH_HOOKS_APPROVAL_QUESTION,
-  pushHooksApprovalRows,
-} from "@t3tools/client-runtime/state/thread-requests";
+import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import { AuthSettingsWriteScope, type EnvironmentId, type ProviderApprovalDecision, type ProviderApprovalOption, type RuntimeRequestId } from "@t2code/contracts";
+import { type ApprovalTextPart, approvalTextParts, FULL_ACCESS_OVERRIDE_QUESTION, fullAccessOverrideExplanation, PROJECT_APPROVAL_LABEL, PUSH_HOOKS_APPROVAL_QUESTION, pushHooksApprovalRows } from "@t2code/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";

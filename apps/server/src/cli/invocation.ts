@@ -4,16 +4,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { ServerInstallation } from "@t3tools/contracts/environment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import type { ServerInstallation } from "@t2code/contracts/environment";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveCommandPath } from "@t2code/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
-import {
-  findPosixLauncher,
-  readPosixLauncherTarget,
-  resolveLauncherPath,
-} from "../cloud/pinnedRuntime.ts";
+import { findPosixLauncher, readPosixLauncherTarget, resolveLauncherPath } from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
 const MAX_SYMLINK_HOPS = 40;

@@ -1,12 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  FILESYSTEM_METADATA_BATCH_LIMIT,
-  type FilesystemEntryMetadata,
-} from "@t3tools/contracts/filesystem";
-import type { ProjectEntry } from "@t3tools/contracts/project";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { FILESYSTEM_METADATA_BATCH_LIMIT, type FilesystemEntryMetadata } from "@t2code/contracts/filesystem";
+import type { ProjectEntry } from "@t2code/contracts/project";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t2code/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,11 +17,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import {
-  request,
-  type EnvironmentRpcFailure,
-  EnvironmentRpcUnavailableError,
-} from "../rpc/client.ts";
+import { request, type EnvironmentRpcFailure, EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 

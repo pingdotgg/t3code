@@ -1,20 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- `node:crypto` names the backup of an undecryptable catalog by its content.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  BearerConnectionTarget,
-  RelayConnectionTarget,
-  SshConnectionProfile,
-  SshConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import {
-  ConnectionCatalogDocument as RuntimeConnectionCatalogDocument,
-  type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType,
-} from "@t3tools/client-runtime/platform";
-import type { PersistedSavedEnvironmentRecord } from "@t3tools/contracts/ipc";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionTarget, RelayConnectionTarget, SshConnectionProfile, SshConnectionTarget } from "@t2code/client-runtime/connection";
+import { ConnectionCatalogDocument as RuntimeConnectionCatalogDocument, type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType } from "@t2code/client-runtime/platform";
+import type { PersistedSavedEnvironmentRecord } from "@t2code/contracts/ipc";
+import { fromLenientJson } from "@t2code/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -173,7 +163,7 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       DesktopConnectionCatalogStoreWriteError | DesktopConnectionCatalogStoreProtectionError
     >;
   }
->()("@t3tools/desktop/app/DesktopConnectionCatalogStore") {}
+>()("@t2code/desktop/app/DesktopConnectionCatalogStore") {}
 
 function decodeSecretBytes(
   catalogPath: string,

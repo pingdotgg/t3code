@@ -1,4 +1,4 @@
-import type { ThreadTitleMessage } from "@t3tools/provider-core/server/threadTitleContext";
+import type { ThreadTitleMessage } from "@t2code/provider-core/server/threadTitleContext";
 
 const siteRequests = [
   "Let's go for whiter text and pull everything in. One column instead of two.",

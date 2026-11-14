@@ -1,7 +1,7 @@
-import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
+import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { environmentSession } from "../../state/session";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";

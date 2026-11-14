@@ -1,24 +1,16 @@
-import type { CustomModelSetting, ModelCapabilities } from "@t3tools/contracts/model";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
-import type {
-  ServerProvider,
-  ServerProviderAuth,
-  ServerProviderSkill,
-  ServerProviderSlashCommand,
-  ServerProviderModel,
-  ServerProviderUpdateRequiredModel,
-  ServerProviderState,
-} from "@t3tools/contracts/server";
+import type { CustomModelSetting, ModelCapabilities } from "@t2code/contracts/model";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ServerProviderUsageLimits } from "@t2code/contracts/providerUsageLimits";
+import type { ServerProvider, ServerProviderAuth, ServerProviderSkill, ServerProviderSlashCommand, ServerProviderModel, ServerProviderUpdateRequiredModel, ServerProviderState } from "@t2code/contracts/server";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { readCustomModelEntries } from "@t3tools/shared/model";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readCustomModelEntries } from "@t2code/shared/model";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { createProviderVersionAdvisory } from "./maintenanceResolver.ts";
 import { collectUint8StreamText } from "./collectStreamText.ts";
 

@@ -1,8 +1,4 @@
-import type {
-  PullRequestCheck,
-  PullRequestChecks,
-  PullRequestDetail,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestCheck, PullRequestChecks, PullRequestDetail } from "@t2code/contracts/pullRequest";
 
 export function resolvePullRequestDetailChecks(
   detail: PullRequestDetail | null,

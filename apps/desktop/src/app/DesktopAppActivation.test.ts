@@ -4,13 +4,10 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  DesktopAppActivationRequest,
-  DesktopAppActivationResponse,
-} from "@t3tools/contracts/desktopAppActivation";
-import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DesktopAppActivationRequest, DesktopAppActivationResponse } from "@t2code/contracts/desktopAppActivation";
+import { resolveDesktopAppControlAddress } from "@t2code/shared/desktopAppControl";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect } from "vite-plus/test";

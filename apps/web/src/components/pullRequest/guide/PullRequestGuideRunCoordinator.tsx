@@ -1,17 +1,13 @@
 import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
-import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { PullRequestReviewGuideResult } from "@t2code/contracts/pullRequestReviewGuide";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
-import {
-  hasDesktopNotifications,
-  hasNotificationSound,
-  playNotificationSound,
-} from "~/threadNotifications";
+import { hasDesktopNotifications, hasNotificationSound, playNotificationSound } from "~/threadNotifications";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";

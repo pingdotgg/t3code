@@ -1,17 +1,10 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { expect, it } from "@effect/vitest";
 
 import { projectEvent } from "./eventProjection.ts";
-import {
-  type AgentThread,
-  agentToolProperties,
-  handoffSettings,
-  modelLabel,
-  providerAuthKind,
-  toolOutcome,
-} from "./ProviderDimensions.ts";
+import { type AgentThread, agentToolProperties, handoffSettings, modelLabel, providerAuthKind, toolOutcome } from "./ProviderDimensions.ts";
 
 const provider = (
   instanceId: string,

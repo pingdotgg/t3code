@@ -1,28 +1,16 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as browserDefaults from "~/browser/browserDefaults";
-import {
-  BrowserSettingsReadError,
-  openFileInPreview,
-  openUrlInPreview,
-} from "~/browser/openFileInPreview";
+import { BrowserSettingsReadError, openFileInPreview, openUrlInPreview } from "~/browser/openFileInPreview";
 import * as previewRuntime from "~/browser/previewRuntime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import {
-  hostRightPanel,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "~/rightPanelStore";
-import {
-  applyPreviewServerSnapshot,
-  readThreadPreviewState,
-  resetPreviewStateForTests,
-} from "~/previewStateStore";
+import { hostRightPanel, selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { applyPreviewServerSnapshot, readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
 
 import { addBrowserSurface } from "./addBrowserSurface";
 import { openPreviewSession } from "./openPreviewSession";

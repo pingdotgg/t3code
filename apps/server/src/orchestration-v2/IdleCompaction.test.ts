@@ -1,26 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointScopeId,
-  CommandId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  IDLE_COMPACTION_TEXT,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { CheckpointId, CheckpointScopeId, CommandId, EventId, MessageId, NodeId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { IDLE_COMPACTION_TEXT, type OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

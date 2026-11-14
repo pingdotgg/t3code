@@ -1,27 +1,13 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2FileSearchResult,
-  OrchestrationV2ThreadReference,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { commandItemOutput } from "@t3tools/shared/commandOutput";
-import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import {
-  collectToolFilePaths,
-  isJavaScriptReplTool,
-  truncatedCommandNotificationPrefix,
-} from "@t3tools/shared/toolActivity";
-import {
-  compactDynamicToolOutput,
-  mcpToolResultOutput,
-  THREAD_ACTION_TOOLS,
-  toolOutputImageBlocks,
-  toolOutputImages,
-} from "@t3tools/shared/toolOutput";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import type { AssetResource } from "@t2code/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2FileSearchResult, OrchestrationV2ThreadReference, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { commandItemOutput } from "@t2code/shared/commandOutput";
+import { MCP_APP_OUTPUT_KEY } from "@t2code/shared/mcpApp";
+import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
+import { collectToolFilePaths, isJavaScriptReplTool, truncatedCommandNotificationPrefix } from "@t2code/shared/toolActivity";
+import { compactDynamicToolOutput, mcpToolResultOutput, THREAD_ACTION_TOOLS, toolOutputImageBlocks, toolOutputImages } from "@t2code/shared/toolOutput";
+import { resolveT3McpToolId } from "@t2code/shared/t3McpToolPresentation";
+import { replaceThreadLinks, threadLinkCandidates } from "@t2code/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;

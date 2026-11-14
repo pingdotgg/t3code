@@ -1,4 +1,4 @@
-import type { DesktopPreviewRecordingInput } from "@t3tools/contracts/ipc";
+import type { DesktopPreviewRecordingInput } from "@t2code/contracts/ipc";
 
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 

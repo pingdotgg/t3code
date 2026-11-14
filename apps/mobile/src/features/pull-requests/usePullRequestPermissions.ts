@@ -1,14 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  canEditPullRequestChangeRequest,
-  canEditPullRequestComment,
-  canEditPullRequestMaintainerEdits,
-} from "@t3tools/client-runtime/pull-request-editing";
-import {
-  canReactPullRequestComment,
-  canReactPullRequestDescription,
-} from "@t3tools/client-runtime/pull-request-reactions";
-import type { PullRequestComment, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { canEditPullRequestChangeRequest, canEditPullRequestComment, canEditPullRequestMaintainerEdits } from "@t2code/client-runtime/pull-request-editing";
+import { canReactPullRequestComment, canReactPullRequestDescription } from "@t2code/client-runtime/pull-request-reactions";
+import type { PullRequestComment, PullRequestDetail } from "@t2code/contracts/pullRequest";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { composerPullRequests } from "../../state/pull-requests";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";

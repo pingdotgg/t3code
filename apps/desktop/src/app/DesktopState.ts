@@ -25,7 +25,7 @@ export class DesktopState extends Context.Service<
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
->()("@t3tools/desktop/app/DesktopState") {}
+>()("@t2code/desktop/app/DesktopState") {}
 
 const make = Effect.all({
   backendReady: Ref.make(false),

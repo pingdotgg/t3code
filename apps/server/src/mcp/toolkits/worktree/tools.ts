@@ -1,15 +1,7 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
-import {
-  OrchestratorMcpEnvironmentTarget,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts/orchestratorMcp";
-import {
-  WorktreeMcpFailure,
-  WorktreeMcpHandoffInput,
-  WorktreeMcpHandoffResult,
-  WorktreeMcpStatusResult,
-} from "@t3tools/contracts/worktreeMcp";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { VcsListRefsInput, VcsListRefsResult } from "@t2code/contracts/git";
+import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import { WorktreeMcpFailure, WorktreeMcpHandoffInput, WorktreeMcpHandoffResult, WorktreeMcpStatusResult } from "@t2code/contracts/worktreeMcp";
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

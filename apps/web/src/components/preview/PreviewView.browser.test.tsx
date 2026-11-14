@@ -1,13 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  BUILT_IN_BROWSER_PROFILES,
-  DEFAULT_BROWSER_PROFILE_ID,
-} from "@t3tools/contracts/browserProfile";
-import {
-  DEFAULT_PREVIEW_APPEARANCE,
-  DEFAULT_PREVIEW_ZOOM_FACTOR,
-  FILL_PREVIEW_VIEWPORT,
-} from "@t3tools/contracts/preview";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { BUILT_IN_BROWSER_PROFILES, DEFAULT_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import { DEFAULT_PREVIEW_APPEARANCE, DEFAULT_PREVIEW_ZOOM_FACTOR, FILL_PREVIEW_VIEWPORT } from "@t2code/contracts/preview";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

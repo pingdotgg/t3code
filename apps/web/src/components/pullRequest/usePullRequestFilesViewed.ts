@@ -1,18 +1,13 @@
 import { useMessages } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
 import { useSyncExternalStore } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { filesViewedScope } from "./filesViewedStore";
-import {
-  countViewedFiles,
-  isFileViewed,
-  isStaleViewedState,
-  toFileViewedStates,
-} from "./pullRequestFilesViewed.logic";
+import { countViewedFiles, isFileViewed, isStaleViewedState, toFileViewedStates } from "./pullRequestFilesViewed.logic";
 
 export interface PullRequestFilesViewedView {
   readonly enabled: boolean;

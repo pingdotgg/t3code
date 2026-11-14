@@ -1,9 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { UserInputAttachments } from "@t2code/contracts/providerPolicy";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
+import type { getQuestionAnswerHistory } from "@t2code/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";

@@ -1,16 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
-import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProviderCompatibilityAdvisory } from "@t3tools/contracts/server";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
-import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { cliArchiveTarCommand } from "@t2code/shared/cliRelease";
+import { compareSemverVersions } from "@t2code/shared/semver";
+import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProviderCompatibilityAdvisory } from "@t2code/contracts/server";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t2code/shared/nodeRuntime";
+import { resolveCommandPath, resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -44,22 +44,10 @@ import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  ANTIGRAVITY_CLI_MANIFEST_BASE,
-  antigravityCliTarget,
-  parseAntigravityCliRelease,
-  type AntigravityCliReleaseAsset,
-} from "./antigravityCliRelease.ts";
+import { ANTIGRAVITY_CLI_MANIFEST_BASE, antigravityCliTarget, parseAntigravityCliRelease, type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
 import { antigravityServesT3Code } from "./acp/AntigravityConfig.ts";
-import {
-  buildAntigravityAcpSpawnInput,
-  prepareAntigravityProfile,
-} from "./antigravityAuthSupport.ts";
-import {
-  isLauncherExecutable,
-  localBinaryFingerprint,
-  makeLocalBinaryProbeCache,
-} from "./localBinaryProbe.ts";
+import { buildAntigravityAcpSpawnInput, prepareAntigravityProfile } from "./antigravityAuthSupport.ts";
+import { isLauncherExecutable, localBinaryFingerprint, makeLocalBinaryProbeCache } from "./localBinaryProbe.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";

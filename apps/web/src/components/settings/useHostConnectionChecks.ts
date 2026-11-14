@@ -1,16 +1,11 @@
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { SshDeviceHostConfig } from "@t2code/contracts/device";
 import { readEnvironmentScope } from "../../state/session";
 import { useRef, useState } from "react";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  checkDeviceHostConnections,
-  deviceHostConnectionKey,
-  type DeviceHostCheck,
-  type DeviceHostCheckTarget,
-} from "./deviceHostConnectionChecks";
+import { checkDeviceHostConnections, deviceHostConnectionKey, type DeviceHostCheck, type DeviceHostCheckTarget } from "./deviceHostConnectionChecks";
 import { useMessages, msg } from "gt-react";
 
 export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTarget>) {

@@ -1,14 +1,6 @@
-import {
-  connectionRoutes,
-  type ConnectionRoute,
-  type ConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  REMOTE_CAPABLE_EDITOR_IDS,
-  type EditorId,
-  type RemoteOpenTarget,
-} from "@t3tools/contracts/editor";
+import { connectionRoutes, type ConnectionRoute, type ConnectionTarget } from "@t2code/client-runtime/connection";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { REMOTE_CAPABLE_EDITOR_IDS, type EditorId, type RemoteOpenTarget } from "@t2code/contracts/editor";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";

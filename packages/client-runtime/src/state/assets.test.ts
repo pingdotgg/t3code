@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  type AssetCreateUrlResult,
-  type AssetResource,
-  AssetWorkspaceAssetNotFoundError,
-} from "@t3tools/contracts/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type AssetCreateUrlResult, type AssetResource, AssetWorkspaceAssetNotFoundError } from "@t2code/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,26 +13,14 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  AVAILABLE_CONNECTION_STATE,
-  type PreparedConnection,
-  PrimaryConnectionTarget,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, type PreparedConnection, PrimaryConnectionTarget, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
-import {
-  AssetUrlMinter,
-  createAssetEnvironmentAtoms,
-  makeRevisionedAssetUrlFamily,
-  createProjectFaviconUrlAtomFamily,
-  isAssetUrlRefused,
-  retainShownAssetUrl,
-} from "./assets.ts";
+import { AssetUrlMinter, createAssetEnvironmentAtoms, makeRevisionedAssetUrlFamily, createProjectFaviconUrlAtomFamily, isAssetUrlRefused, retainShownAssetUrl } from "./assets.ts";
 
 describe("project favicon URLs", () => {
   it.effect("mints one URL per environment, folder and icon path, shared by its readers", () => {

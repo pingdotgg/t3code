@@ -1,43 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
-import {
-  DesktopPreviewAnnotationVoiceEventSchema,
-  DesktopPreviewRecordingInputSchema,
-  DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
-  type DesktopPreviewAnnotationTheme,
-  type DesktopPreviewAnnotationVoiceConfig,
-  type DesktopPreviewAnnotationVoiceState,
-  type DesktopPreviewColorScheme,
-  type DesktopPreviewFavicon,
-  type DesktopPreviewFindResultEvent,
-  type DesktopPreviewOpenLinkEvent,
-  type DesktopPreviewPointerEvent,
-  type PreviewAnnotationPayload,
-  type PreviewAnnotationRect,
-  type PreviewAnnotationSubmissionResult,
-  type DesktopPreviewRecordingArtifact,
-  type DesktopPreviewRecordingFrame,
-  type DesktopPreviewRecordingInputEvent,
-  type DesktopPreviewScreenshotArtifact,
-  type DesktopPreviewTabDefaults,
-} from "@t3tools/contracts/ipc";
-import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
-import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import {
-  BrowserWindow,
-  ClipboardItem,
-  app,
-  type Session,
-  clipboard,
-  nativeImage,
-  shell,
-  webContents,
-} from "electron";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import { DesktopPreviewAnnotationVoiceEventSchema, DesktopPreviewRecordingInputSchema, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER, type DesktopPreviewAnnotationTheme, type DesktopPreviewAnnotationVoiceConfig, type DesktopPreviewAnnotationVoiceState, type DesktopPreviewColorScheme, type DesktopPreviewFavicon, type DesktopPreviewFindResultEvent, type DesktopPreviewOpenLinkEvent, type DesktopPreviewPointerEvent, type PreviewAnnotationPayload, type PreviewAnnotationRect, type PreviewAnnotationSubmissionResult, type DesktopPreviewRecordingArtifact, type DesktopPreviewRecordingFrame, type DesktopPreviewRecordingInputEvent, type DesktopPreviewScreenshotArtifact, type DesktopPreviewTabDefaults } from "@t2code/contracts/ipc";
+import type { PreviewForwardedShortcut } from "@t2code/contracts/keybindings";
+import type { PreviewAutomationLoadError } from "@t2code/contracts/previewAutomation";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { matchesKeybindingShortcut, resolveEventKeys } from "@t2code/shared/keybindings";
+import { normalizePreviewUrl } from "@t2code/shared/preview";
+import { BrowserWindow, ClipboardItem, app, type Session, clipboard, nativeImage, shell, webContents } from "electron";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -66,32 +37,12 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
-import {
-  MENU_ACTION_CHANNEL,
-  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-  PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
-} from "../ipc/channels.ts";
+import { MENU_ACTION_CHANNEL, PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
-import {
-  ANNOTATION_CAPTURED_CHANNEL,
-  ANNOTATION_SEND_ENABLED_CHANNEL,
-  ANNOTATION_VOICE_EVENT_CHANNEL,
-  ANNOTATION_VOICE_STATE_CHANNEL,
-  ANNOTATION_THEME_CHANNEL,
-  CANCEL_PICK_CHANNEL,
-  ELEMENT_PICKED_CHANNEL,
-  HUMAN_INPUT_CHANNEL,
-  PAGE_UNHANDLED_SHORTCUT_CHANNEL,
-  RECORDING_CURSOR_CHANNEL,
-  RECORDING_INPUT_CHANNEL,
-  RECORDING_CONTROLLER_CHANNEL,
-  RECORDING_POINTER_CHANNEL,
-  START_PICK_CHANNEL,
-  THUMB_PRESS_CHANNEL,
-} from "./GuestProtocol.ts";
+import { ANNOTATION_CAPTURED_CHANNEL, ANNOTATION_SEND_ENABLED_CHANNEL, ANNOTATION_VOICE_EVENT_CHANNEL, ANNOTATION_VOICE_STATE_CHANNEL, ANNOTATION_THEME_CHANNEL, CANCEL_PICK_CHANNEL, ELEMENT_PICKED_CHANNEL, HUMAN_INPUT_CHANNEL, PAGE_UNHANDLED_SHORTCUT_CHANNEL, RECORDING_CURSOR_CHANNEL, RECORDING_INPUT_CHANNEL, RECORDING_CONTROLLER_CHANNEL, RECORDING_POINTER_CHANNEL, START_PICK_CHANNEL, THUMB_PRESS_CHANNEL } from "./GuestProtocol.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
@@ -4272,7 +4223,7 @@ export class PreviewManager extends Context.Service<
       listener: RecordingInputListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t3tools/desktop/preview/Manager/PreviewManager") {}
+>()("@t2code/desktop/preview/Manager/PreviewManager") {}
 
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {

@@ -1,33 +1,16 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { AuthAccessTokenType, connectDeviceVerificationCode } from "@t3tools/contracts/auth";
-import { type ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import {
-  exchangeRemoteDpopAccessToken,
-  type RemoteEnvironmentAuthError,
-  resolveDirectBearerWebSocketConnection,
-  resolveRemoteDpopWebSocketConnectionUrl,
-  resolveRemoteWebSocketConnectionUrl,
-} from "./remote.ts";
-import {
-  credentialMissingError,
-  environmentMismatchError,
-  mapManagedRelayError,
-  mapRemoteDpopEnvironmentError,
-  mapRemoteEnvironmentError,
-} from "../connection/errors.ts";
+import { AuthAccessTokenType, connectDeviceVerificationCode } from "@t2code/contracts/auth";
+import { type ClientConnectionMethod, EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import { RelayEnvironmentConnectScope } from "@t2code/contracts/relay";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import { withRelayClientTracing } from "@t2code/shared/relayTracing";
+import { exchangeRemoteDpopAccessToken, type RemoteEnvironmentAuthError, resolveDirectBearerWebSocketConnection, resolveRemoteDpopWebSocketConnectionUrl, resolveRemoteWebSocketConnectionUrl } from "./remote.ts";
+import { credentialMissingError, environmentMismatchError, mapManagedRelayError, mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "../connection/errors.ts";
 import { DpopConnectionCredential } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
-import {
-  ConnectionBlockedError,
-  ConnectionTransientError,
-  type ConnectionAttemptError,
-  type DirectDpopConnection,
-} from "../connection/model.ts";
+import { ConnectionBlockedError, ConnectionTransientError, type ConnectionAttemptError, type DirectDpopConnection } from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
@@ -46,10 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
-import {
-  DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
-  type PreparedHttpAuthorization,
-} from "../connection/model.ts";
+import { DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS, type PreparedHttpAuthorization } from "../connection/model.ts";
 
 export interface AuthorizedRemoteEnvironment {
   readonly environmentId: EnvironmentId;
@@ -135,7 +115,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly directConnection?: DirectDpopConnection;
     }) => Effect.Effect<void, ConnectionAttemptError>;
   }
->()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
+>()("@t2code/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;

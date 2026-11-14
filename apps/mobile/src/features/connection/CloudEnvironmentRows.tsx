@@ -4,16 +4,11 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { useAuth } from "@clerk/expo";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import {
-  hasSavedBearerRoute,
-  type EnvironmentConnectionPhase,
-} from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  EnvironmentMachineKind,
-  ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind, ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { hasSavedBearerRoute, type EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
+import { type EnvironmentId, type EnvironmentMachineKind, type ExecutionEnvironmentDescriptor, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { Pressable, type TextLayoutEvent, View } from "react-native";

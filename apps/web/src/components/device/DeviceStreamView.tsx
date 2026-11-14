@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { DevicePlatform } from "@t2code/contracts/device";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
-import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
+import { resolveDeviceShape } from "@t2code/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
@@ -21,12 +21,8 @@ import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
 import { deviceScreenKey } from "./deviceStreamScreen";
-import {
-  deviceStreamSessionAtom,
-  type DeviceStreamSession,
-  IDLE_DEVICE_STREAM_STATE,
-} from "./deviceStreamSession";
-import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
+import { deviceStreamSessionAtom, type DeviceStreamSession, IDLE_DEVICE_STREAM_STATE } from "./deviceStreamSession";
+import type { DeviceHardwareButton, DeviceScreenSize } from "@t2code/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
 import { isPressMove } from "~/lib/pressPointer";
 

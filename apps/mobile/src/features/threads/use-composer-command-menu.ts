@@ -1,73 +1,29 @@
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  type ComposerEnvironmentCandidate,
-  type ComposerProjectCandidate,
-  matchComposerEnvironmentItems,
-  matchComposerProjectItems,
-  matchComposerThreadItems,
-} from "@t3tools/client-runtime/composerThreadItems";
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t2code/contracts/composerContext";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { type ComposerEnvironmentCandidate, type ComposerProjectCandidate, matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
+import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
+import type { ForkLatest } from "@t2code/client-runtime/state/composer-dispatch";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-import {
-  formatComposerContextReference,
-  isInsideMarkdownCode,
-  threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import {
-  assistantCitationDraftWithinLimit,
-  environmentComposerContext,
-} from "../../lib/composerContext";
+import { formatComposerContextReference, isInsideMarkdownCode, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
+import { assistantCitationDraftWithinLimit, environmentComposerContext } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
-import {
-  type ComposerDraftInsertion,
-  getComposerDraftSnapshot,
-  composerContextImportsAtom,
-  setComposerContextImporting,
-  setComposerDraftContext,
-  useComposerDraftSelection,
-} from "../../state/use-composer-drafts";
-import { foldSearchText } from "@t3tools/shared/path";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import {
-  detectComposerTrigger,
-  isTriggerAtPromptStart,
-  replaceTextRange,
-  serializeComposerFileLink,
-  type ComposerTrigger,
-} from "@t3tools/shared/composerTrigger";
-import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
-import {
-  providerSkillHasFile,
-  providerSkillInstructions,
-  dedupeProviderSkillsByName,
-  dedupeSlashMenuItems,
-  getProviderSkillsForSlashMenu,
-  getProviderSlashCommandsForSlashMenu,
-  isProviderSkillUserInvocable,
-  providerSkillSearchText,
-  resolveProviderSkillsForCwd,
-  resolveProviderSlashCommandsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
-import {
-  formatComposerModelMention,
-  rankComposerModelMentions,
-} from "@t3tools/client-runtime/composer-model-mentions";
+import { type ComposerDraftInsertion, getComposerDraftSnapshot, composerContextImportsAtom, setComposerContextImporting, setComposerDraftContext, useComposerDraftSelection } from "../../state/use-composer-drafts";
+import { foldSearchText } from "@t2code/shared/path";
+import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
+import { detectComposerTrigger, isTriggerAtPromptStart, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
+import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
+import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, dedupeSlashMenuItems, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
+import { formatComposerModelMention, rankComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
@@ -75,17 +31,13 @@ import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
-import {
-  useComposerPathSearch,
-  useComposerPullRequestSearch,
-  useThreadSearch,
-} from "../../state/queries";
+import { useComposerPathSearch, useComposerPullRequestSearch, useThreadSearch } from "../../state/queries";
 import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
-import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomResult, settleAsyncResult } from "@t2code/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";

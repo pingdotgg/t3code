@@ -1,10 +1,5 @@
-import {
-  errorDisplayMessage,
-  MarkedText,
-  messageFromError,
-  translatableMessage,
-} from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { errorDisplayMessage, MarkedText, messageFromError, translatableMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,18 +1,6 @@
-import type {
-  GitCommandError,
-  VcsSwitchRefInput,
-  VcsSwitchRefResult,
-} from "@t3tools/contracts/git";
-import type {
-  ServerSettings,
-  ServerSettingsError,
-  ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
-import type {
-  VcsError,
-  VcsListRemotesResult,
-  VcsProcessExitFailureKind,
-} from "@t3tools/contracts/vcs";
+import type { GitCommandError, VcsSwitchRefInput, VcsSwitchRefResult } from "@t2code/contracts/git";
+import type { ServerSettings, ServerSettingsError, ServerSettingsPatch } from "@t2code/contracts/settings";
+import type { VcsError, VcsListRemotesResult, VcsProcessExitFailureKind } from "@t2code/contracts/vcs";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -145,4 +133,4 @@ export class SourceControlHost extends Context.Service<
       ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
     };
   }
->()("@t3tools/source-control-core/server/SourceControlHost") {}
+>()("@t2code/source-control-core/server/SourceControlHost") {}

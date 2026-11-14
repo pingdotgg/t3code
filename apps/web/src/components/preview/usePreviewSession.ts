@@ -1,22 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  parseScopedThreadKey,
-  scopeThreadRef,
-  scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewEvent, PreviewListResult } from "@t3tools/contracts/preview";
+import { parseScopedThreadKey, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import { type EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewEvent, PreviewListResult } from "@t2code/contracts/preview";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import {
-  applyPreviewServerEvent,
-  previewStateAtom,
-  readThreadPreviewState,
-  reconcilePreviewServerSessions,
-} from "~/previewStateStore";
+import { applyPreviewServerEvent, previewStateAtom, readThreadPreviewState, reconcilePreviewServerSessions } from "~/previewStateStore";
 import { isElectron } from "~/env";
 import { previewEnvironment } from "~/state/preview";
 

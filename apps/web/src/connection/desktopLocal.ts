@@ -1,9 +1,5 @@
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
-import {
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type DesktopBridge,
-  type DesktopEnvironmentBootstrap,
-} from "@t3tools/contracts/ipc";
+import type { ConnectionTarget } from "@t2code/client-runtime/connection";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopBridge, type DesktopEnvironmentBootstrap } from "@t2code/contracts/ipc";
 
 const DESKTOP_LOCAL_CONNECTION_ID_PREFIX = "local:";
 

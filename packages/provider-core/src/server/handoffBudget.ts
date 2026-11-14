@@ -1,15 +1,7 @@
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2HistoricalMessage,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2TurnItem,
-  isCompactionCommandMessage,
-  withMessageSenderNote,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2ThreadProjection, type OrchestrationV2ContextHandoff, type OrchestrationV2HistoricalMessage, type OrchestrationV2ProviderThread, type OrchestrationV2TurnItem, isCompactionCommandMessage, withMessageSenderNote } from "@t2code/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@t2code/contracts/providerRuntime";
 
 import * as Config from "effect/Config";
 

@@ -1,54 +1,14 @@
-import {
-  resolvePullRequestAuthorFilter,
-  type PullRequestAction,
-  type PullRequestCapabilities,
-  type PullRequestMergeMethod,
-  type PullRequestViewerPermissions,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { resolvePullRequestAuthorFilter, type PullRequestAction, type PullRequestCapabilities, type PullRequestMergeMethod, type PullRequestViewerPermissions } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
 import * as ForgejoCli from "./ForgejoCli.ts";
-import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
-import {
-  PullRequestProviderError,
-  type ProviderChangeRequestDetail,
-  type ProviderChangeRequestSummary,
-  type ProviderRepositoryRef,
-  type PullRequestProviderApi,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
-import {
-  ForgejoPullRequest,
-  ForgejoRepository,
-  ForgejoUser,
-  ForgejoComment,
-  ForgejoReview,
-  ForgejoReviewComment,
-  ForgejoCommit,
-  ForgejoStatus,
-  ForgejoLabel,
-  ForgejoReaction,
-  ForgejoTimelineEvent,
-  FORGEJO_REACTIONS,
-  forgejoAutoMergeScheduled,
-  forgejoChangeRequest,
-  forgejoActor,
-  forgejoComment,
-  forgejoReview,
-  forgejoReviewThread,
-  forgejoCommit,
-  forgejoChecks,
-  forgejoReactions,
-} from "./forgejoPullRequestJson.ts";
-import {
-  addForgejoWipPrefix,
-  exceedsForgejoTitleByteLimit,
-  FORGEJO_TITLE_MAX_BYTES,
-  isForgejoWipTitle,
-  stripForgejoWipPrefix,
-} from "./forgejoPullRequests.ts";
+import { parseDiffFileRevisions } from "@t2code/source-control-core/server/diffFileRevisions";
+import { PullRequestProviderError, type ProviderChangeRequestDetail, type ProviderChangeRequestSummary, type ProviderRepositoryRef, type PullRequestProviderApi } from "@t2code/source-control-core/server/PullRequestProvider";
+import { ForgejoPullRequest, ForgejoRepository, ForgejoUser, ForgejoComment, ForgejoReview, ForgejoReviewComment, ForgejoCommit, ForgejoStatus, ForgejoLabel, ForgejoReaction, ForgejoTimelineEvent, FORGEJO_REACTIONS, forgejoAutoMergeScheduled, forgejoChangeRequest, forgejoActor, forgejoComment, forgejoReview, forgejoReviewThread, forgejoCommit, forgejoChecks, forgejoReactions } from "./forgejoPullRequestJson.ts";
+import { addForgejoWipPrefix, exceedsForgejoTitleByteLimit, FORGEJO_TITLE_MAX_BYTES, isForgejoWipTitle, stripForgejoWipPrefix } from "./forgejoPullRequests.ts";
 import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoRequiredChecks.ts";
 import { definition } from "../shared/definition.ts";
 

@@ -1,35 +1,20 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CheckpointId,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
-import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compactDynamicToolOutput, toolOutputImages } from "@t3tools/shared/toolOutput";
+import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2Subagent, type OrchestrationV2TurnItem, OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t2code/provider-core/server/promptSuggestion";
+import { handoffBudget } from "@t2code/provider-core/server/handoffBudget";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { AgentScope } from "@t2code/shared/AgentScope";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { compactDynamicToolOutput, toolOutputImages } from "@t2code/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -53,29 +38,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { PI_PROVIDER } from "./adapter.ts";
-import {
-  FAKE_SESSION_FILE,
-  type FakePi,
-  PI_COMPACTING_PROMPT_ERROR,
-  PI_INSTANCE_ID,
-  at,
-  makeFakeChildHandle,
-  makeFakePi,
-  makeFakePiAdapter,
-  makeSessionTreeFake,
-  pi,
-  piRef,
-  recordedIdleState,
-  sessionMessage,
-  textResult,
-} from "./fakePi.testkit.ts";
+import { FAKE_SESSION_FILE, type FakePi, PI_COMPACTING_PROMPT_ERROR, PI_INSTANCE_ID, at, makeFakeChildHandle, makeFakePi, makeFakePiAdapter, makeSessionTreeFake, pi, piRef, recordedIdleState, sessionMessage, textResult } from "./fakePi.testkit.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import {
-  PI_T3_COMPACTION_POINT_COMMAND,
-  PI_T3_COMPACTION_POINT_STATUS,
-  PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_SERVICE_TIER_COMMAND,
-} from "./mcpExtensionSource.ts";
+import { PI_T3_COMPACTION_POINT_COMMAND, PI_T3_COMPACTION_POINT_STATUS, PI_T3_PREPARED_COMPACTION_COMMAND, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
 const layerTest = AdapterHarness.testLayer();

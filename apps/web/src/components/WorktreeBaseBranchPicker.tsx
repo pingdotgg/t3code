@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { trimAsciiWhitespace, type EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
@@ -9,11 +9,7 @@ import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../state/query
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
-import {
-  resolveBranchTriggerLabel,
-  sanitizeNewRefName,
-  shouldIncludeBranchPickerItem,
-} from "./BranchToolbar.logic";
+import { resolveBranchTriggerLabel, sanitizeNewRefName, shouldIncludeBranchPickerItem } from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
@@ -59,7 +55,7 @@ export function WorktreeBaseBranchPicker({
   const reconcileRefs = useEffectEvent(() => {
     if (cwd !== null) void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
   useEffect(() => {
     if (statusReady) reconcileRefs();
   }, [statusReady]);

@@ -1,9 +1,6 @@
-import type { ServerProvider } from "@t3tools/contracts/server";
-import {
-  DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
-  ServerSettingsError,
-} from "@t3tools/contracts/settings";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL, ServerSettingsError } from "@t2code/contracts/settings";
+import { resolveServerBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -21,12 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Tracer from "effect/Tracer";
 
 import * as ProviderHost from "./ProviderHost.ts";
-import {
-  applyUsageLimitsUpdate,
-  makeUsageLimits,
-  resolveUsageLimitsAfterProbe,
-  usageProbeTime,
-} from "./usageLimits.ts";
+import { applyUsageLimitsUpdate, makeUsageLimits, resolveUsageLimitsAfterProbe, usageProbeTime } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {

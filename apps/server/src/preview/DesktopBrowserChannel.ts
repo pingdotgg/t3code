@@ -2,12 +2,8 @@
 /** Playwright needs a CDP WebSocket; the secret loopback endpoint relays desktop debugger frames over bootstrap fds. */
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
-import {
-  DesktopBrowserCommand,
-  DesktopBrowserEvent,
-  type DesktopBrowserCommand as DesktopBrowserCommandType,
-} from "@t3tools/contracts/desktopBrowser";
-import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
+import { DesktopBrowserCommand, DesktopBrowserEvent, type DesktopBrowserCommand as DesktopBrowserCommandType } from "@t2code/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t2code/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

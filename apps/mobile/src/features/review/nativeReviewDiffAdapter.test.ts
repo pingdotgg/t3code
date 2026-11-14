@@ -1,23 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
 
 import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPages";
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
-import {
-  buildNativeReviewDiffData,
-  buildReviewCommentPatch,
-  getCachedNativeReviewDiffData,
-} from "./nativeReviewDiffAdapter";
-import {
-  parseReviewInlineComments,
-  relocateDraftReviewComments,
-  reviewCommentComposerDraft,
-  type ReviewInlineComment,
-} from "./reviewCommentSelection";
+import { buildNativeReviewDiffData, buildReviewCommentPatch, getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
+import { parseReviewInlineComments, relocateDraftReviewComments, reviewCommentComposerDraft, type ReviewInlineComment } from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });

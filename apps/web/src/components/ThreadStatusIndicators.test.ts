@@ -1,12 +1,9 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { VcsStatusResult } from "@t3tools/contracts/git";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { VcsStatusResult } from "@t2code/contracts/git";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  resolveDisplayedThreadPr,
-  resolveDisplayedThreadPrProvider,
-} from "./ThreadStatusIndicators";
+import { resolveDisplayedThreadPr, resolveDisplayedThreadPrProvider } from "./ThreadStatusIndicators";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {

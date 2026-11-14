@@ -1,62 +1,30 @@
 import { getMessages, useMessages, msg } from "gt-react";
-import { trimMessageText } from "@t3tools/shared/model";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { trimMessageText } from "@t2code/shared/model";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
-import {
-  makeQueuedRunEditStore,
-  makeQueuedRunsAtom,
-  queuedRunEditBlockedReason,
-} from "@t3tools/client-runtime/queued-run-edit";
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type ChatAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  EnvironmentContextRecord,
-  ResponseContextRecord,
-  OrchestrationMessageContext,
-  ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  restoreAttachmentOnlyBootstrapPrompt,
-  stripAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
-import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+import { makeQueuedRunEditStore, makeQueuedRunsAtom, queuedRunEditBlockedReason } from "@t2code/client-runtime/queued-run-edit";
+import type { ComposerDispatchMode } from "@t2code/client-runtime/state/composer-dispatch";
+import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
+import { deriveThreadQueueWorkflowState } from "@t2code/client-runtime/state/thread-workflows";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ComposerContextRecord, EnvironmentContextRecord, ResponseContextRecord, OrchestrationMessageContext, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { restoreAttachmentOnlyBootstrapPrompt, stripAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
-import {
-  composerDraftHasUserContent,
-  queuedRunEditDraftId,
-  useComposerDraftStore,
-  type ComposerFileAttachment,
-  type ComposerImageAttachment,
-  type ComposerThreadTarget,
-} from "../../composerDraftStore";
+import { composerDraftHasUserContent, queuedRunEditDraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  awaitAttachmentUploads,
-  getUploadedAttachments,
-  refreshExpiredAttachmentUploads,
-  releaseDraftAttachments,
-  startAttachmentUpload,
-} from "../../lib/attachmentUploadQueue";
-import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import { awaitAttachmentUploads, getUploadedAttachments, refreshExpiredAttachmentUploads, releaseDraftAttachments, startAttachmentUpload } from "../../lib/attachmentUploadQueue";
+import { collectComposerPromptInlineTokens } from "@t2code/client-runtime/composer-editor/mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
-import {
-  collectInlineContextIds,
-  removeInlineContextReference,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectInlineContextIds, removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
@@ -64,26 +32,13 @@ import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  threadEnvironment,
-} from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
-import {
-  environmentFileUploadLimit,
-  fileAttachmentCapabilityBlockReason,
-} from "./composerAttachmentFiles";
+import { environmentFileUploadLimit, fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
-import {
-  attachmentContextIdsForRecord,
-  discardQueuedEditDraft,
-  isQueuedFileAttachment,
-  prepareQueuedEditAttachments,
-  recoverQueuedMessageEdit,
-} from "./queuedMessageEdit";
+import { attachmentContextIdsForRecord, discardQueuedEditDraft, isQueuedFileAttachment, prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
 

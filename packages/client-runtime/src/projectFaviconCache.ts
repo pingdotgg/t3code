@@ -1,10 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { mediaMimeType } from "@t3tools/shared/mediaPreview";
-import {
-  getProjectFaviconCacheKey,
-  getProjectFaviconResourceKey,
-  isProjectFaviconFallbackUrl,
-} from "@t3tools/shared/projectFavicon";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { mediaMimeType } from "@t2code/shared/mediaPreview";
+import { getProjectFaviconCacheKey, getProjectFaviconResourceKey, isProjectFaviconFallbackUrl } from "@t2code/shared/projectFavicon";
 import * as Base64 from "effect/encoding/Base64";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

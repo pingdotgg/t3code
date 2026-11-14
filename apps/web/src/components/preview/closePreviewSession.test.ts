@@ -1,16 +1,12 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewCloseInput, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewCloseInput, PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  applyPreviewServerSnapshot,
-  readThreadPreviewState,
-  resetPreviewStateForTests,
-} from "~/previewStateStore";
+import { applyPreviewServerSnapshot, readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
 
 import { useClosedViewStore } from "~/closedViewStore";
 import { useRightPanelStore } from "~/rightPanelStore";

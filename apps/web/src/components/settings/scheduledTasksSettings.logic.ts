@@ -1,35 +1,17 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
-import {
-  isWebhookDedupeTemplate,
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  scheduledTaskThreadMode,
-  type ScheduledTask,
-  type ScheduledTaskSchedule,
-  type ScheduledTaskThreadMode,
-  type ScheduledTaskSendMode,
-  type ScheduledTaskUpsertSchedule,
-} from "@t3tools/contracts/scheduledTask";
-import {
-  parseMaxDeliveryAge,
-  parseWebhookFilterDrafts,
-  webhookDedupeDraft,
-  webhookDedupeDraftChanged,
-  webhookFilterDrafts,
-  webhookFilterDraftsChanged,
-  type WebhookDedupeDraft,
-  type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { RuntimeMode, ProviderInteractionMode } from "@t2code/contracts/providerPolicy";
+import { isWebhookDedupeTemplate, MAX_WEBHOOK_DELIVERY_AGE_MINUTES, scheduledTaskThreadMode, type ScheduledTask, type ScheduledTaskSchedule, type ScheduledTaskThreadMode, type ScheduledTaskSendMode, type ScheduledTaskUpsertSchedule } from "@t2code/contracts/scheduledTask";
+import { parseMaxDeliveryAge, parseWebhookFilterDrafts, webhookDedupeDraft, webhookDedupeDraftChanged, webhookFilterDrafts, webhookFilterDraftsChanged, type WebhookDedupeDraft, type WebhookFilterDraft } from "@t2code/client-runtime/scheduled-task-webhook";
+import { scheduleTimeZoneLabel } from "@t2code/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t2code/client-runtime/weekday-label";
+import type { TimestampFormat } from "@t2code/contracts/settings";
 import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";

@@ -1,13 +1,6 @@
-import { TrimmedNonEmptyString, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
-import {
-  SourceControlFailureReason,
-  SourceControlProviderKind,
-  SourceControlProviderError,
-  type ChangeRequest,
-  type SourceControlProviderDiscoveryItem,
-  type SourceControlRepositoryCloneUrls,
-} from "@t3tools/contracts/sourceControl";
+import { TrimmedNonEmptyString, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { requireSettingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
+import { SourceControlFailureReason, SourceControlProviderKind, SourceControlProviderError, type ChangeRequest, type SourceControlProviderDiscoveryItem, type SourceControlRepositoryCloneUrls } from "@t2code/contracts/sourceControl";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -23,10 +16,10 @@ import * as Option from "effect/Option";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { normalizeGitRemoteUrl } from "@t2code/shared/git";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
+import { isSshRemoteUrl } from "@t2code/shared/sourceControl";
 
 import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -34,49 +27,18 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
-import {
-  normalizeGitHubPullRequestRecord,
-  type NormalizedGitHubPullRequestRecord,
-} from "./gitHubPullRequests.ts";
-import {
-  gitHubApiHostForRemote,
-  parseFetchRemotes,
-  parseGitHubRepositorySelector,
-  parsePullRequestReference,
-  resolveGitHubRepository,
-  type GitHubRepositoryLocator,
-} from "./gitHubRepositoryResolution.ts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import {
-  effectiveGitHubAccount,
-  findAuthenticatedGitHubAccount,
-  parseGitHubAuthStatus,
-  type GitHubAuthStatusAccount,
-} from "./gitHubAuthStatus.ts";
-import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
-import {
-  combinedAuthOutput,
-  firstSafeAuthLine,
-  probeSourceControlProvider,
-  providerAuth,
-  type SourceControlAuthProbeInput,
-  type SourceControlCliDiscoverySpec,
-  type SourceControlManagedCliDiscoverySpec,
-} from "@t3tools/source-control-core/server/discovery";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import {
-  parseGitRemoteHost,
-  readSourceControlHostSettings,
-  unknownRemoteProvider,
-} from "@t3tools/source-control-core/shared/definition";
+import { normalizeGitHubPullRequestRecord, type NormalizedGitHubPullRequestRecord } from "./gitHubPullRequests.ts";
+import { gitHubApiHostForRemote, parseFetchRemotes, parseGitHubRepositorySelector, parsePullRequestReference, resolveGitHubRepository, type GitHubRepositoryLocator } from "./gitHubRepositoryResolution.ts";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import { effectiveGitHubAccount, findAuthenticatedGitHubAccount, parseGitHubAuthStatus, type GitHubAuthStatusAccount } from "./gitHubAuthStatus.ts";
+import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
+import { combinedAuthOutput, firstSafeAuthLine, probeSourceControlProvider, providerAuth, type SourceControlAuthProbeInput, type SourceControlCliDiscoverySpec, type SourceControlManagedCliDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import { parseGitRemoteHost, readSourceControlHostSettings, unknownRemoteProvider } from "@t2code/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
-import {
-  PullRequestByNumber,
-  PullRequestNode,
-  PullRequestsByHead,
-} from "./sourceControlProvider.graphql.ts";
+import { PullRequestByNumber, PullRequestNode, PullRequestsByHead } from "./sourceControlProvider.graphql.ts";
 
 // Decode rows separately to isolate malformed PRs within shared documents.
 const LenientPullRequestsByHead = GraphQL.query(PullRequestsByHead.name, {

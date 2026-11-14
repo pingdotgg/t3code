@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 export interface ProviderEnvironmentOptionLike {
   readonly environmentId: EnvironmentId;

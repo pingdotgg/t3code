@@ -1,16 +1,10 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentAuthorizationError,
-} from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EDITORS, EditorId } from "@t3tools/contracts/editor";
-import {
-  mapAtomCommandResult,
-  type AtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
-import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import { AuthOrchestrationOperateScope, EDITORS, EditorId, EnvironmentAuthorizationError, EnvironmentId } from "@t2code/contracts";
+import { mapAtomCommandResult, type AtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { parseFileUrlHref, splitFilePathPosition } from "@t2code/shared/fileLinks";
+import { safeDecodeURIComponent } from "@t2code/shared/markdownLinks";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

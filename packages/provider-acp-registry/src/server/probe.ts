@@ -1,17 +1,7 @@
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
-  ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
-  AcpRegistryListProvidersResult,
-  AcpRegistryOperationError,
-  AcpRegistryProbeResult,
-  type AcpRegistryListSessionsResult,
-  type AcpRegistryProbeAuthMethod,
-  type AcpRegistryProbeModel,
-  type AcpRegistryUrlAuthAction,
-} from "@t3tools/contracts/acpRegistry";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
+import { ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH, ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH, AcpRegistryListProvidersResult, AcpRegistryOperationError, AcpRegistryProbeResult, type AcpRegistryListSessionsResult, type AcpRegistryProbeAuthMethod, type AcpRegistryProbeModel, type AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t2code/contracts/server";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -27,19 +17,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import * as PtyAdapter from "@t2code/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import {
-  findModelConfigOption,
-  parseSessionModeState,
-} from "@t3tools/provider-acp/server/runtimeModel";
-import {
-  acpProviderOptionDescriptors,
-  flattenSelectChoices,
-  isAcpThoughtLevelOption,
-} from "@t3tools/provider-acp/server/sessionConfig";
+import { findModelConfigOption, parseSessionModeState } from "@t2code/provider-acp/server/runtimeModel";
+import { acpProviderOptionDescriptors, flattenSelectChoices, isAcpThoughtLevelOption } from "@t2code/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 
 const MAX_AUTH_METHODS = 32;
 const MAX_ID_LENGTH = 128;

@@ -1,31 +1,9 @@
-import {
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Command as OrchestrationCommand,
-  OrchestrationV2InternalCommand,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-  OrchestrationV2AppThread,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  PullRequestOperationError,
-  type PullRequestRef,
-  type PullRequestStack,
-  type PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type {
-  ThreadPullRequestKey,
-  ThreadPullRequestLink,
-  ThreadPullRequestSnapshot,
-} from "@t3tools/contracts/threadPullRequest";
+import { EventId, MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Command as OrchestrationCommand, OrchestrationV2InternalCommand, OrchestrationV2DomainEvent, OrchestrationV2Run, OrchestrationV2AppThread } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { PullRequestOperationError, type PullRequestRef, type PullRequestStack, type PullRequestSummary } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import type { ThreadPullRequestKey, ThreadPullRequestLink, ThreadPullRequestSnapshot } from "@t2code/contracts/threadPullRequest";
 import * as Stream from "effect/Stream";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
@@ -47,18 +25,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import {
-  gitManagerTestLayer,
-  pullRequestServiceTestLayer,
-} from "../../testkit/PullRequestFixtures.ts";
-import {
-  makeRun,
-  makeThread,
-  makeTurnItem,
-  runEvent,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { gitManagerTestLayer, pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import { makeRun, makeThread, makeTurnItem, runEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 
 const NOW = "2026-08-28T12:00:00.000Z";
 const PROJECT_ID = ProjectId.make("sync-project");

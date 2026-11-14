@@ -7,27 +7,15 @@ import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import {
-  useRouter,
-  type AnyRouter,
-  type ParsedLocation,
-  type useNavigate,
-} from "@tanstack/react-router";
-import {
-  formatAssistantCitationHref,
-  MAX_CITATION_HREF_LENGTH,
-  parseAssistantCitationHref,
-} from "@t3tools/shared/assistantCitations";
+import type { AssistantCitation, OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@t2code/contracts";
+import { useRouter, type AnyRouter, type ParsedLocation, type useNavigate } from "@tanstack/react-router";
+import { formatAssistantCitationHref, MAX_CITATION_HREF_LENGTH, parseAssistantCitationHref } from "@t2code/shared/assistantCitations";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 import { useEffect } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
-import {
-  isThreadPoppedOut,
-  revealThreadPopout,
-  showThreadPopoutCitation,
-} from "../threadPopoutStore";
+import { isThreadPoppedOut, revealThreadPopout, showThreadPopoutCitation } from "../threadPopoutStore";
 import { environmentThreadShells } from "~/state/threads";
 import { randomUUID } from "./utils";
 

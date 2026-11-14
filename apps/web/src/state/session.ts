@@ -1,15 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  createEnvironmentSessionAtoms,
-  sessionDeniesScope,
-} from "@t3tools/client-runtime/state/session";
-import {
-  type AuthEnvironmentScope,
-  type AuthSessionState,
-  AuthRelayConfigureScope,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "@t2code/client-runtime/state/session";
+import { type AuthEnvironmentScope, type AuthSessionState, AuthRelayConfigureScope, sessionGrantsScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

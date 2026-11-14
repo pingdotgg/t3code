@@ -1,28 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  ClientSettingsSchema,
-  globalIdleCompaction,
-  idleCompactionPatch,
-  isNullableProjectSettingsOverride,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  ServerSettings,
-  type ClientSettingsPatch,
-  type ProjectScopedServerSettingKey,
-  type ProjectSettingsOverrides,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
+import { ClientSettingsSchema, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, PROJECT_SCOPED_SERVER_SETTING_KEYS, ServerSettings, type ClientSettingsPatch, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import {
-  clearProjectSettingsOverrides,
-  resolveProjectSettings,
-  resolveWorktreeCleanup,
-  type ProjectSettingSource,
-} from "@t3tools/shared/projectSettings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { ClientSettingsSchema, type ClientSettingsPatch, type EnvironmentId, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, readsIdleCompactionModes, PROJECT_SCOPED_SERVER_SETTING_KEYS, type ProjectId, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, ServerSettings, type T3ProjectFile, type ServerSettingsPatch } from "@t2code/contracts";
+import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
+import { resolveServerBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
+import { clearProjectSettingsOverrides, resolveProjectSettings, resolveWorktreeCleanup, type ProjectSettingSource } from "@t2code/shared/projectSettings";
+import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";

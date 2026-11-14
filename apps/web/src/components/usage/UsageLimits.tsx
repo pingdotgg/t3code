@@ -1,24 +1,12 @@
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type ProviderConsumeResetCreditOutcome,
-  ProviderConsumeResetCreditInput,
-  ServerProviderResetCredits,
-  ServerProviderUsageWindow,
-} from "@t3tools/contracts/providerUsageLimits";
-import { ServerProvider } from "@t3tools/contracts/server";
-import { UsageProviderKind } from "@t3tools/contracts/usage";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type ProviderConsumeResetCreditOutcome, ProviderConsumeResetCreditInput, ServerProviderResetCredits, ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
+import { ServerProvider } from "@t2code/contracts/server";
+import { UsageProviderKind } from "@t2code/contracts/usage";
 import { useAtomValue } from "@effect/atom-react";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
-import {
-  type LimitPace,
-  paceOf,
-  paceRemainingPercent,
-  remainingPercent,
-  usageLimitDisplayPercent,
-  type ResetCreditChoice,
-} from "@t3tools/shared/usageLimits";
+import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
+import { resetCreditFailureText } from "@t2code/client-runtime/state/usage";
+import { type LimitPace, paceOf, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type ResetCreditChoice } from "@t2code/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
@@ -30,18 +18,10 @@ import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
+import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { formatResetsIn, resetCreditChoices } from "@t2code/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

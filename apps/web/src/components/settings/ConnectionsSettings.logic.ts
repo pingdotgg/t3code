@@ -1,25 +1,16 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import type { TimestampFormat } from "@t2code/contracts/settings";
 import { mSource, msg } from "gt-react";
 
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
+import { getPairingTokenFromUrl } from "@t2code/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
-import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
-import type {
-  DesktopBridge,
-  DesktopServerExposureState,
-  DesktopSshEnvironmentTarget,
-  DesktopUpdateState,
-  DesktopWslState,
-} from "@t3tools/contracts/ipc";
-import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
-import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
-import {
-  getDesktopUpdateDownloadedVersion,
-  resolveDesktopUpdateButtonAction,
-} from "../desktopUpdate.logic";
+import type { AuthClientMetadata, ServerAuthPolicy } from "@t2code/contracts/auth";
+import type { DesktopBridge, DesktopServerExposureState, DesktopSshEnvironmentTarget, DesktopUpdateState, DesktopWslState } from "@t2code/contracts/ipc";
+import type { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t2code/contracts/server";
+import { getDesktopUpdateDownloadedVersion, resolveDesktopUpdateButtonAction } from "../desktopUpdate.logic";
 
 type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistro" | "setWslOnly">;
 

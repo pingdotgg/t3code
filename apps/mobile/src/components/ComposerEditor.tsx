@@ -1,43 +1,22 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
-import {
-  pastedSecretReferenceFiles,
-  secretRequestPrivacyNote,
-} from "@t3tools/client-runtime/secret-request";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { providerSkillHasFile } from "@t2code/client-runtime/providerSkills";
+import { pastedSecretReferenceFiles, secretRequestPrivacyNote } from "@t2code/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
-import {
-  collectAssistantCitations,
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+import { encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import { resolveComposerChipRange } from "@t2code/shared/composerInlineTokens";
+import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
-import {
-  appendComposerDraftAttachments,
-  composerContextImportsAtom,
-  createComposerDraftContextHistory,
-  cutComposerDraftImageIds,
-  getComposerDraftAfterSelection,
-  getComposerDraftSnapshot,
-  insertComposerDraftContext,
-  insertComposerDraftText,
-  rememberComposerDraftSelection,
-  setComposerDraftContext,
-  setComposerContextImporting,
-  useComposerDraft,
-  useComposerDraftResetGeneration,
-} from "../state/use-composer-drafts";
+import { appendComposerDraftAttachments, composerContextImportsAtom, createComposerDraftContextHistory, cutComposerDraftImageIds, getComposerDraftAfterSelection, getComposerDraftSnapshot, insertComposerDraftContext, insertComposerDraftText, rememberComposerDraftSelection, setComposerDraftContext, setComposerContextImporting, useComposerDraft, useComposerDraftResetGeneration } from "../state/use-composer-drafts";
 import { importComposerContextClipboard } from "../lib/composerContextClipboard";
 import { startComposerDraftOperation } from "../state/composerDraftOperations";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -49,12 +28,7 @@ import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { ComposerContextSheet } from "./ComposerContextSheet";
 import { AppText as Text } from "./ui/AppText";
-import {
-  assistantCitationDraftWithinLimit,
-  composerDocumentAttachment,
-  composerMentionPath,
-  type ComposerDocumentAttachment,
-} from "../lib/composerContext";
+import { assistantCitationDraftWithinLimit, composerDocumentAttachment, composerMentionPath, type ComposerDocumentAttachment } from "../lib/composerContext";
 
 export type ComposerEditorProps = NativeComposerEditorProps & {
   readonly acceptPendingContextPaste?: boolean;
@@ -397,8 +371,4 @@ export function ComposerEditor({
     </>
   );
 }
-export type {
-  ComposerEditorHandle,
-  ComposerEditorSelection,
-  ComposerTextPaste,
-} from "../native/T3ComposerEditor";
+export type { ComposerEditorHandle, ComposerEditorSelection, ComposerTextPaste } from "../native/T3ComposerEditor";

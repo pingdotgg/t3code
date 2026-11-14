@@ -1,16 +1,7 @@
-import {
-  acknowledgedThreadMessagesAtom,
-  pruneCaughtUpAcknowledgedThreadMessages,
-} from "./acknowledged-thread-messages";
+import { acknowledgedThreadMessagesAtom, pruneCaughtUpAcknowledgedThreadMessages } from "./acknowledged-thread-messages";
 import * as Effect from "effect/Effect";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -166,11 +157,7 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-import {
-  completeQueuedMessageDelivery,
-  prepareQueuedMessageAttachments,
-  restoreRejectedQueuedMessage,
-} from "./threadOutboxDelivery";
+import { completeQueuedMessageDelivery, prepareQueuedMessageAttachments, restoreRejectedQueuedMessage } from "./threadOutboxDelivery";
 
 function queuedMessage(input: {
   readonly messageId: string;

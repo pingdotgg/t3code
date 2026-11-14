@@ -1,13 +1,10 @@
-import {
-  resolveProviderSkillSourceKind,
-  type ProviderSkillSourceKind,
-} from "@t3tools/client-runtime/providerSkills";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
-import type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { resolveProviderSkillSourceKind, type ProviderSkillSourceKind } from "@t2code/client-runtime/providerSkills";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t2code/contracts/server";
+import type { ComposerTriggerKind } from "@t2code/shared/composerTrigger";
+import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
 import { type M, msg, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";

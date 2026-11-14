@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectWriteFileInput } from "@t3tools/contracts/project";
-import type { ReviewDiffPreviewInput } from "@t3tools/contracts/review";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProjectWriteFileInput } from "@t2code/contracts/project";
+import type { ReviewDiffPreviewInput } from "@t2code/contracts/review";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,12 +13,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";

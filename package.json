@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/monorepo",
+  "name": "@t2code/monorepo",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,7 +14,7 @@
     "dev:fake-github": "node scripts/dev-fake-github.ts",
     "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",
     "start": "vp run --filter @t2code/cli start",
-    "start:desktop": "vp run --filter @t3tools/desktop start",
+    "start:desktop": "vp run --filter @t2code/desktop start",
     "start:marketing": "vp run --filter @t2code/marketing preview",
     "start:mock-update-server": "node scripts/mock-update-server.ts",
     "screenshots:mobile": "node scripts/mobile-showcase.ts",
@@ -26,8 +26,8 @@
     "icons:export:android": "node scripts/export-android-icons.ts",
     "build": "vp run --filter './apps/*' build",
     "build:marketing": "vp run --filter @t2code/marketing build",
-    "build:desktop": "vp run --filter @t3tools/desktop --filter @t2code/cli build",
-    "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
+    "build:desktop": "vp run --filter @t2code/desktop --filter @t2code/cli build",
+    "build:desktop:bundle": "vp run --filter @t2code/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "check": "vp run --filter @t3tools/marketing typecheck && effect-tsgo vp check",
     "check:changed": "node scripts/check-changed.ts",

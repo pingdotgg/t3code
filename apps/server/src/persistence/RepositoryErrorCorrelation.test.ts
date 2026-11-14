@@ -1,5 +1,5 @@
-import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

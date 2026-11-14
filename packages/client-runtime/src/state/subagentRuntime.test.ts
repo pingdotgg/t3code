@@ -1,20 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Subagent,
-  OrchestrationV2SubagentWorkflow,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Subagent, OrchestrationV2SubagentWorkflow } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import {
-  deriveWorkflowGroups,
-  isWorkflowScriptMessage,
-  projectedSubagentsToRuntime,
-  promptTitle,
-  resolveWorkflowOpening,
-  workflowMemberModelSelection,
-} from "./subagentRuntime.ts";
+import { deriveWorkflowGroups, isWorkflowScriptMessage, projectedSubagentsToRuntime, promptTitle, resolveWorkflowOpening, workflowMemberModelSelection } from "./subagentRuntime.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { formatSubagentEffort } from "./threadExecution.ts";
 

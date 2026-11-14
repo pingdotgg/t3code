@@ -1,25 +1,12 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import {
-  composerChipSizeSuffix,
-  contextChipIcon,
-  contextChipPresentation,
-  contextRecordFileName,
-  type ContextChipIconRef,
-  UNAVAILABLE_CONTEXT_CHIP_PRESENTATION,
-} from "./composerChipPresentation";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import { composerChipSizeSuffix, contextChipIcon, contextChipPresentation, contextRecordFileName, type ContextChipIconRef, UNAVAILABLE_CONTEXT_CHIP_PRESENTATION } from "./composerChipPresentation";
 import type { MessageResolver } from "../i18n/messages";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
-import type {
-  SelectableMarkdownModel,
-  SelectableMarkdownSkill,
-} from "../native/SelectableMarkdownText.types";
-import {
-  formatComposerContextHref,
-  parseComposerContextHref,
-} from "@t3tools/shared/composerContextReferences";
-import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
+import type { SelectableMarkdownModel, SelectableMarkdownSkill } from "../native/SelectableMarkdownText.types";
+import { formatComposerContextHref, parseComposerContextHref } from "@t2code/shared/composerContextReferences";
+import { hasThreadLinks, parseThreadLinkHref } from "@t2code/shared/threadLinks";
+import { INLINE_CODE_FILE_LINK_REGEX } from "@t2code/shared/markdownLinks";
 
 export function enrichedContextLinkPresentation(
   href: string,

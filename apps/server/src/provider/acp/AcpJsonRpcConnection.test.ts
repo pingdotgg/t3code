@@ -16,8 +16,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect } from "vite-plus/test";
 
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { AgentScope } from "@t2code/shared/AgentScope";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -475,18 +475,18 @@ describe("AcpSessionRuntime", () => {
             ?.mcpServers ?? []
         ).map((server) => server.name);
         expect(names).toEqual(
-          acceptsUnadvertisedHttpMcp ? ["t3-code", "better-auth"] : ["t3-code"],
+          acceptsUnadvertisedHttpMcp ? ["t2-code", "better-auth"] : ["t2-code"],
         );
       }).pipe(
         Effect.provide(
           AcpSessionRuntime.layer({
             spawn: { command: mockAgentCommand, args: mockAgentArgs },
             cwd: process.cwd(),
-            clientInfo: { name: "t3-test", version: "0.0.0" },
+            clientInfo: { name: "t2-test", version: "0.0.0" },
             authMethodId: "test",
             ...(acceptsUnadvertisedHttpMcp ? { acceptsUnadvertisedHttpMcp } : {}),
             mcpServers: [
-              { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
+              { name: "t2-code", command: "/usr/bin/node", args: [], env: [] },
               {
                 type: "http",
                 name: "better-auth",
@@ -495,7 +495,7 @@ describe("AcpSessionRuntime", () => {
               },
             ],
             httpMcpServers: [
-              { type: "http", name: "t3-code", url: "http://127.0.0.1:1/mcp", headers: [] },
+              { type: "http", name: "t2-code", url: "http://127.0.0.1:1/mcp", headers: [] },
               {
                 type: "http",
                 name: "better-auth",

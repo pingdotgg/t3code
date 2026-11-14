@@ -1,18 +1,11 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import {
-  isModifierPairShortcut,
-  type SnapShotModifier,
-  type SnapShotShortcut,
-} from "@t3tools/contracts/settings";
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { isModifierPairShortcut, type SnapShotModifier, type SnapShotShortcut } from "@t2code/contracts/settings";
+import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
 import { useMessages, useGT } from "gt-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
-import {
-  formatSnapShotShortcutLabel,
-  parseDesktopSnapShotShortcut,
-} from "../../lib/snapShotShortcut";
+import { formatSnapShotShortcutLabel, parseDesktopSnapShotShortcut } from "../../lib/snapShotShortcut";
 import { SnapShotShortcutKeys } from "../desktop/SnapShotShortcutKeys";
 import { Button } from "../ui/button";
 import { keybindingFromKeyboardEvent } from "./KeybindingsSettings.logic";

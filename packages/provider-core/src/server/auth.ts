@@ -1,10 +1,4 @@
-import type {
-  ChatGptReconnectProfile,
-  ChatGptTransferredProfile,
-  ProviderAuthRespondInput,
-  ProviderAuthState,
-  ProviderSetupError,
-} from "@t3tools/contracts/providerSetup";
+import type { ChatGptReconnectProfile, ChatGptTransferredProfile, ProviderAuthRespondInput, ProviderAuthState, ProviderSetupError } from "@t2code/contracts/providerSetup";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";

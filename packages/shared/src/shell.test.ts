@@ -2,8 +2,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { DesktopHostTelemetryMessage } from "@t2code/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -16,36 +16,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  applyShellEnvironment,
-  pathSetupCommand,
-  CommandAvailability,
-  CommandResolutionCache,
-  makePathDirectoryListings,
-  PathDirectoryListings,
-  type CommandAvailabilityChecker,
-  makeWindowsPathReader,
-  readWindowsRegistryPath,
-  gitForWindowsBash,
-  isCommandAvailable,
-  listLoginShellCandidates,
-  mergePathEntries,
-  mergePathValues,
-  npmShimExecutable,
-  type PosixProbe,
-  preferGitForWindowsBinary,
-  readEnvironmentFromLoginShell,
-  readEnvironmentFromWindowsShell,
-  resolveCommandPath,
-  resolveSpawnCommand,
-  resolveWindowsEnvironment,
-  runsGitWithoutConsole,
-  SpawnExecutableResolution,
-  WindowsPathRegistry,
-  WindowsShellEnvironment,
-  type WindowsShellEnvironmentReader,
-  XcodeGitLocation,
-} from "./shell.ts";
+import { applyShellEnvironment, pathSetupCommand, CommandAvailability, CommandResolutionCache, makePathDirectoryListings, PathDirectoryListings, type CommandAvailabilityChecker, makeWindowsPathReader, readWindowsRegistryPath, gitForWindowsBash, isCommandAvailable, listLoginShellCandidates, mergePathEntries, mergePathValues, npmShimExecutable, type PosixProbe, preferGitForWindowsBinary, readEnvironmentFromLoginShell, readEnvironmentFromWindowsShell, resolveCommandPath, resolveSpawnCommand, resolveWindowsEnvironment, runsGitWithoutConsole, SpawnExecutableResolution, WindowsPathRegistry, WindowsShellEnvironment, type WindowsShellEnvironmentReader, XcodeGitLocation } from "./shell.ts";
 
 const decodeDesktopHostMessage = Schema.decodeUnknownSync(DesktopHostTelemetryMessage);
 

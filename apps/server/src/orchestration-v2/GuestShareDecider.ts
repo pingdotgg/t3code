@@ -1,19 +1,7 @@
-import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
-import type {
-  GuestMessageAttribution,
-  OrchestrationMessageContext,
-} from "@t3tools/contracts/composerContext";
-import {
-  GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
-  GUEST_PENDING_MESSAGE_LIMIT,
-  GUEST_RESOLVED_MESSAGE_LIMIT,
-  type ThreadGuestMessage,
-  type ThreadGuestShare,
-} from "@t3tools/contracts/guestShare";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ServerCommand,
-} from "@t3tools/contracts/orchestrationV2";
+import type { GuestMessageId } from "@t2code/contracts/baseSchemas";
+import type { GuestMessageAttribution, OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { GUEST_PENDING_ATTACHMENT_BYTES_LIMIT, GUEST_PENDING_MESSAGE_LIMIT, GUEST_RESOLVED_MESSAGE_LIMIT, type ThreadGuestMessage, type ThreadGuestShare } from "@t2code/contracts/guestShare";
+import type { OrchestrationV2AppThread, OrchestrationV2ServerCommand } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 

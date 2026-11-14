@@ -1,11 +1,7 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { useParams } from "@tanstack/react-router";
 
-import {
-  resolveThreadRouteRef,
-  resolveThreadRouteTarget,
-  type ThreadRouteTarget,
-} from "../threadRoutes";
+import { resolveThreadRouteRef, resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 
 function useThreadRouteIds() {
   const environmentId = useParams({ strict: false, select: (params) => params.environmentId });

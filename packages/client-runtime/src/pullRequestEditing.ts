@@ -1,8 +1,4 @@
-import type {
-  PullRequestComment,
-  PullRequestDetail,
-  PullRequestReviewThread,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestComment, PullRequestDetail, PullRequestReviewThread } from "@t2code/contracts/pullRequest";
 
 type EditingSubject = Pick<
   PullRequestDetail,

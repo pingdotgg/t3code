@@ -6,6 +6,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { type EnvironmentMachineKind, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import { useMemo } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,11 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
-import {
-  clearClientCacheAtom,
-  clientCacheSummaryAtom,
-  type EnvironmentClientCacheSummary,
-} from "../../state/client-cache-state";
+import { clearClientCacheAtom, clientCacheSummaryAtom, type EnvironmentClientCacheSummary } from "../../state/client-cache-state";
 import { useServerConfigs } from "../../state/entities";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";

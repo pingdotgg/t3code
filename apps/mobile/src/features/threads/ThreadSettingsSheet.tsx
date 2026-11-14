@@ -1,7 +1,4 @@
-import {
-  getPromptControlledTraits,
-  getTraitSelectChange,
-} from "@t3tools/client-runtime/model-traits";
+import { getPromptControlledTraits, getTraitSelectChange } from "@t2code/client-runtime/model-traits";
 import { Menu } from "../../components/ui/Menu";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -13,41 +10,22 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
-import {
-  modelFavoriteChanges,
-  modelPreferencesMigrationPatch,
-  resolveModelFavoriteSlug,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t2code/contracts";
+import { modelFavoriteChanges, modelPreferencesMigrationPatch, resolveModelFavoriteSlug, resolveModelPreferences } from "@t2code/shared/serverSettings";
+import type { EnvironmentId, ModelSelection, ProjectId, ProviderOptionDescriptor, ProviderOptionSelection, RuntimeMode, ServerSettings, ThreadId } from "@t2code/contracts";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import {
-  getProviderOptionCurrentLabel,
-  getProviderOptionCurrentValue,
-} from "@t3tools/shared/model";
+import { getProviderOptionCurrentLabel, getProviderOptionCurrentValue } from "@t2code/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  createContext,
-  use,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import Animated, {
-  FadeIn,
-  FadeOut,
-  LinearTransition,
-  useReducedMotion,
-} from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -59,32 +37,17 @@ import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
-import {
-  buildModelOptions,
-  groupByProvider,
-  serverConfigForCwd,
-  type ModelOption,
-  type ProviderGroup,
-  withStoredThreadModelOptions,
-} from "../../lib/modelOptions";
+import { buildModelOptions, groupByProvider, serverConfigForCwd, type ModelOption, type ProviderGroup, withStoredThreadModelOptions } from "../../lib/modelOptions";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
-import {
-  rememberModelOptions,
-  withRememberedModelOptions,
-} from "../../state/use-model-option-memory";
+import { rememberModelOptions, withRememberedModelOptions } from "../../state/use-model-option-memory";
 import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadReportedModelSelection } from "../../state/entities";
-import {
-  setComposerDraftText,
-  updateComposerDraftSettings,
-  useComposerDraft,
-  useComposerDraftSettings,
-} from "../../state/use-composer-drafts";
+import { setComposerDraftText, updateComposerDraftSettings, useComposerDraft, useComposerDraftSettings } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
@@ -97,31 +60,13 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import {
-  createProviderCatalogRefreshRunner,
-  providerCatalogRefreshError,
-} from "./provider-catalog-refresh";
+import { createProviderCatalogRefreshRunner, providerCatalogRefreshError } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
-import {
-  compatibleRuntimeModeForChoices,
-  runtimeModeChoicesForSupportedModes,
-  withManagedRuntimeModeLimits,
-  withProviderRuntimeModeLimits,
-  type RuntimeModeChoice,
-  selectableChoices,
-} from "./thread-settings-options";
-import {
-  canCommitPendingModel,
-  favoriteCatalogModels,
-  isCatalogModelVisible,
-  modelFavoriteKey,
-  pendingModelAfterPress,
-  searchCatalogModels,
-  providerSectionIsCollapsed,
-} from "./thread-settings-sheet-state";
-import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
+import { compatibleRuntimeModeForChoices, runtimeModeChoicesForSupportedModes, withManagedRuntimeModeLimits, withProviderRuntimeModeLimits, type RuntimeModeChoice, selectableChoices } from "./thread-settings-options";
+import { canCommitPendingModel, favoriteCatalogModels, isCatalogModelVisible, modelFavoriteKey, pendingModelAfterPress, searchCatalogModels, providerSectionIsCollapsed } from "./thread-settings-sheet-state";
+import { formatProviderUpdateRequiredNotice } from "@t2code/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */

@@ -1,5 +1,5 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
+import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import { msg, useMessages, type Msg } from "gt-react-native";
 
 import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";

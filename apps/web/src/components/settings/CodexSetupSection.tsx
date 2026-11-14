@@ -5,31 +5,16 @@ import * as Option from "effect/Option";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  ChatGptHandoffInput,
-  ChatGptTransferredProfile,
-} from "@t3tools/contracts/providerSetup";
+import type { ChatGptHandoffInput, ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { AuthProvidersManageScope } from "@t2code/contracts";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  isProviderInstallActive,
-  managedCodexStatus,
-  managedCodexUpdateAvailable,
-} from "@t3tools/client-runtime/provider-install";
-import {
-  CHATGPT_METHOD,
-  chatGptSignInHint,
-  chatGptSignOutWarning,
-  OTHER_CHATGPT_ACCOUNT_METHOD,
-  savedChatGptAccounts,
-} from "@t3tools/client-runtime/chatgpt-accounts";
-import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
-import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
+import { isProviderInstallActive, managedCodexStatus, managedCodexUpdateAvailable } from "@t3tools/client-runtime/provider-install";
+import { CHATGPT_METHOD, chatGptSignInHint, chatGptSignOutWarning, OTHER_CHATGPT_ACCOUNT_METHOD, savedChatGptAccounts } from "@t3tools/client-runtime/chatgpt-accounts";
+import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import type { ChatGptHandoffInput, ChatGptTransferredProfile, EnvironmentId, ProviderInstanceId, ServerProvider } from "@t2code/contracts";
+import { codexAuthHandoffUrl } from "@t2code/shared/codexAuthHandoff";
+import { providerAuthReturnUrl } from "@t2code/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -48,16 +33,8 @@ import { Input } from "../ui/input";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
-import {
-  isLocalConnection,
-  prefersClientCallback,
-  readChatGptSignInRouting,
-} from "./providerSignInRouting";
-import {
-  settleAuthorizationPage,
-  settleHandoffAuthorizationPage,
-  settleProviderInstall,
-} from "./CodexSetupSection.logic";
+import { isLocalConnection, prefersClientCallback, readChatGptSignInRouting } from "./providerSignInRouting";
+import { settleAuthorizationPage, settleHandoffAuthorizationPage, settleProviderInstall } from "./CodexSetupSection.logic";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 const noop = () => undefined;

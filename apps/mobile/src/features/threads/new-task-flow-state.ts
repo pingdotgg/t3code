@@ -1,6 +1,6 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
+import type { EnvironmentShellStatus } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { WorkspaceSelections } from "../../persistence/mobile-preferences";
@@ -8,11 +8,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { workspaceSelectionsIn } from "../layout/workspace/workspace-tab-navigation";
-import {
-  draftRouteIdentity,
-  isDraftThreadRoute,
-  type NewTaskDraftRouteParams,
-} from "./thread-route-state";
+import { draftRouteIdentity, isDraftThreadRoute, type NewTaskDraftRouteParams } from "./thread-route-state";
 
 /** The flow a provider serves while no draft route is on the stack. */
 export const INACTIVE_FLOW_KEY = "inactive";

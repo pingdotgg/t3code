@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as GitHubQuota from "./GitHubQuota.ts";
-import { CredentialScope } from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { CredentialScope } from "@t2code/source-control-core/server/SourceControlRateLimit";
 
 const RESET = Date.parse("2026-12-13T23:43:19-08:00");
 const headers = (remaining: number, resource = "graphql", reset = RESET) => ({

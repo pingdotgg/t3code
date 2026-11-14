@@ -1,10 +1,7 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-} from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "@t2code/contracts/providerPolicy";
 
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 

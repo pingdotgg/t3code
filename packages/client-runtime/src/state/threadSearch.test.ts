@@ -1,9 +1,6 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2SearchThreadsInput,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { OrchestrationSearchThreadsResult } from "@t3tools/contracts/threadSearch";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadsInput, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { OrchestrationSearchThreadsResult } from "@t2code/contracts/threadSearch";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -12,18 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { searchThreadList } from "./threadList.ts";
 
-import {
-  createThreadSearchResultsAtomFamily,
-  makeThreadOpenLedger,
-  filterSearchableThreads,
-  groupProjectIdsByEnvironment,
-  makeThreadSearchKey,
-  leadFor,
-  nextShownOrder,
-  type ShownOrder,
-  threadSearchMatchKey,
-  threadTitleMatchesQuery,
-} from "./threadSearch.ts";
+import { createThreadSearchResultsAtomFamily, makeThreadOpenLedger, filterSearchableThreads, groupProjectIdsByEnvironment, makeThreadSearchKey, leadFor, nextShownOrder, type ShownOrder, threadSearchMatchKey, threadTitleMatchesQuery } from "./threadSearch.ts";
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");

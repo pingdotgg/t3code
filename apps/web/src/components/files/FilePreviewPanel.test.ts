@@ -4,19 +4,12 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
-import {
-  remapFileCommentAnnotations,
-  restoreFileCommentAnnotations,
-} from "./fileCommentAnnotations";
+import { remapFileCommentAnnotations, restoreFileCommentAnnotations } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
-import {
-  resolveFilePreviewPath,
-  shouldShowFileExplorer,
-  workspaceAssetResource,
-} from "./filePreviewMode";
+import { resolveFilePreviewPath, shouldShowFileExplorer, workspaceAssetResource } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
   it("restores this file's comments under their last line, without quotes", () => {

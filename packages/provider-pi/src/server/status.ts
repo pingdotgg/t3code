@@ -1,15 +1,11 @@
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import type { CustomModelSetting } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
+import type { CustomModelSetting } from "@t2code/contracts/model";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t2code/contracts/server";
 import type { PiSettings } from "../settings.ts";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import {
-  brokenVersionDetail,
-  noCompatibilityPolicy,
-  type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+import { causeErrorTag } from "@t2code/shared/observability";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
+import { brokenVersionDetail, noCompatibilityPolicy, type ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,34 +20,12 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
-import {
-  makePiRpcConnection,
-  PiRpcError,
-  PiRpcTimeoutError,
-  piRecordField as recordField,
-  piRecordString as recordString,
-} from "./rpc.ts";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import {
-  buildServerProvider,
-  DEFAULT_TIMEOUT_MS,
-  isCommandMissingCause,
-  parseCliVersionResult,
-  providerModelsFromSettings,
-  providerProbeEnvironment,
-  spawnAndCollect,
-  type ServerProviderDraft,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
+import { makePiRpcConnection, PiRpcError, PiRpcTimeoutError, piRecordField as recordField, piRecordString as recordString } from "./rpc.ts";
+import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
+import { buildServerProvider, DEFAULT_TIMEOUT_MS, isCommandMissingCause, parseCliVersionResult, providerModelsFromSettings, providerProbeEnvironment, spawnAndCollect, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
+import { enrichProviderSnapshotWithVersionAdvisory, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
-import {
-  parsePiDiscoveredCommands,
-  withPiBuiltinSlashCommands,
-  type PiDiscoveredCommands,
-} from "./commands.ts";
+import { parsePiDiscoveredCommands, withPiBuiltinSlashCommands, type PiDiscoveredCommands } from "./commands.ts";
 
 const PI_PRESENTATION = {
   displayName: "Pi",

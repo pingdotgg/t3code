@@ -2,39 +2,15 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
-import {
-  filterSearchableThreads,
-  leadFor,
-  nextShownOrder,
-  type EnvironmentThreadSearchMatch,
-  type ShownOrder,
-} from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
-import {
-  foldSearchQuery,
-  isMessageWordMatch,
-  PALETTE_MESSAGE_LIMIT,
-  projectSearchPathTerm,
-  rankMessageMatches,
-  splitSearchText,
-  pickedQuery,
-  threadRecentUse,
-} from "@t3tools/shared/paletteSearch";
-import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
-import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
+import { filterSearchableThreads, leadFor, nextShownOrder, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
+import { foldSearchQuery, isMessageWordMatch, PALETTE_MESSAGE_LIMIT, projectSearchPathTerm, rankMessageMatches, splitSearchText, pickedQuery, threadRecentUse } from "@t2code/shared/paletteSearch";
+import { searchMatchHintLabel } from "@t2code/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t2code/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  Text as NativeText,
-  TextInput,
-  useWindowDimensions,
-  View,
-  type TextInputInstance,
-} from "react-native";
+import { KeyboardAvoidingView, Modal, Pressable, Text as NativeText, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
 
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
@@ -48,26 +24,18 @@ import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
-import {
-  readThreadShell,
-  usePaletteThreadShells,
-  useProjects,
-  useQuietThreadShell,
-} from "../../state/entities";
+import { readThreadShell, usePaletteThreadShells, useProjects, useQuietThreadShell } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { requestThreadMessageJump } from "@t2code/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
-import {
-  threadCanChangeProject,
-  threadCanStartHandoff,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import { threadCanChangeProject, threadCanStartHandoff } from "@t2code/client-runtime/state/peerLinks";
+import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
+import { pickTriageEnvironment } from "@t2code/client-runtime/state/triage-target";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -77,12 +45,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { useStartTriage } from "../triage/useStartTriage";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
-import {
-  filterCommandPaletteItems,
-  nextPaletteIndex,
-  type CommandPaletteItem,
-  type CommandPaletteResult,
-} from "./commandPaletteItems";
+import { filterCommandPaletteItems, nextPaletteIndex, type CommandPaletteItem, type CommandPaletteResult } from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";

@@ -1,24 +1,10 @@
-import {
-  ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
-  type AcpRegistryPrepareResult,
-  type AcpRegistrySearchAgent,
-} from "@t3tools/contracts/acpRegistry";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type ProviderInstanceConfig,
-  ProviderDriverKind,
-} from "@t3tools/contracts/providerInstance";
+import { ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH, type AcpRegistryPrepareResult, type AcpRegistrySearchAgent } from "@t2code/contracts/acpRegistry";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type ProviderInstanceConfig, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  acpRegistrySearchInput,
-  isConfiguredAcpRegistryAgent,
-  isFirstClassAcpAgent,
-} from "@t3tools/client-runtime/acp-agents";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { acpRegistrySearchInput, isConfiguredAcpRegistryAgent, isFirstClassAcpAgent } from "@t2code/client-runtime/acp-agents";
 import { ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { type M, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type FormEvent, useState } from "react";

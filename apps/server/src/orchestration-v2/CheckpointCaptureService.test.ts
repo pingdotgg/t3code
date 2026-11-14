@@ -1,23 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, NodeId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -42,26 +29,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import {
-  makeProviderThread,
-  makeRun,
-  makeThread,
-  nodeUpdatedEvent,
-  providerThreadUpdatedEvent,
-  runEvent,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeProviderThread, makeRun, makeThread, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import {
-  checkpointCapturedEvent,
-  checkpointScopeCreatedEvent,
-  checkpointStoreTestLayer,
-  makeCheckpoint,
-  makeCheckpointScope,
-  makeRootTurnNode,
-  workspaceFoldersTestLayer,
-} from "../../testkit/CheckpointFixtures.ts";
+import { checkpointCapturedEvent, checkpointScopeCreatedEvent, checkpointStoreTestLayer, makeCheckpoint, makeCheckpointScope, makeRootTurnNode, workspaceFoldersTestLayer } from "../../testkit/CheckpointFixtures.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {

@@ -1,6 +1,6 @@
-import type { MediaReference } from "@t3tools/client-runtime/media-reference";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MediaReference } from "@t2code/client-runtime/media-reference";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { FileBackedComposerAttachment } from "./composerImages";
 
 export type AttachPreviewFile = (

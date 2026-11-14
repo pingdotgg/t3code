@@ -1,26 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { GUEST_SHARE_TTL_MS } from "@t3tools/contracts/guestShare";
-import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
-import type {
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, EventId, MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
+import { GUEST_SHARE_TTL_MS } from "@t2code/contracts/guestShare";
+import type { GuestStreamEvent } from "@t2code/contracts/guestStream";
+import type { OrchestrationV2ThreadHistoryPage, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -31,12 +20,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  createAttachmentId,
-  resolveAttachmentPath,
-  resolveAttachmentPathById,
-  sweepStalePendingAttachments,
-} from "../attachmentStore.ts";
+import { createAttachmentId, resolveAttachmentPath, resolveAttachmentPathById, sweepStalePendingAttachments } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";

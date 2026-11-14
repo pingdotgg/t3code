@@ -1,11 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  createLinkedPullRequestSummaryAtomFamily,
-  pullRequestDetailToVcsStatus,
-} from "@t3tools/client-runtime/state/pull-requests";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { createLinkedPullRequestSummaryAtomFamily, pullRequestDetailToVcsStatus } from "@t2code/client-runtime/state/pull-requests";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react-native";
@@ -13,21 +10,12 @@ import { use, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  observePullRequestSummary,
-  useReconciledThreadPullRequests,
-} from "./pull-request-observations";
+import { observePullRequestSummary, useReconciledThreadPullRequests } from "./pull-request-observations";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
 import { useEnvironmentQuery } from "./query";
 import { ThreadPrDemandContext } from "./thread-pr-demand";
-import {
-  knownPullRequestSummary,
-  rememberBounded,
-  resolveThreadPrSource,
-  presentThreadPr,
-  type ThreadPrPresentation,
-} from "./thread-pr-presentation";
+import { knownPullRequestSummary, rememberBounded, resolveThreadPrSource, presentThreadPr, type ThreadPrPresentation } from "./thread-pr-presentation";
 
 const MAX_PULL_REQUEST_SNAPSHOTS = 500;
 

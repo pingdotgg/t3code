@@ -1,33 +1,8 @@
 import { assert, describe, it } from "vite-plus/test";
-import {
-  compileResolvedKeybindingsConfig,
-  DEFAULT_RESOLVED_KEYBINDINGS,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+import { compileResolvedKeybindingsConfig, DEFAULT_RESOLVED_KEYBINDINGS, mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
 
-import type {
-  KeybindingCommand,
-  KeybindingShortcut,
-  KeybindingWhenNode,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts/keybindings";
-import {
-  findStepFromShortcut,
-  formatShortcutLabel,
-  isRichTextBoldShortcut,
-  isRichTextFormattingShortcut,
-  isSidebarToggleShortcut,
-  isTerminalFindShortcut,
-  isTerminalNewShortcut,
-  isTerminalSplitShortcut,
-  resolveChatShortcutCommand,
-  resolveShortcutCommand,
-  shouldShowThreadJumpHintsForModifiers,
-  shortcutContextForCommand,
-  shortcutLabelForCommand,
-  terminalNavigationShortcutData,
-  type ShortcutEventLike,
-} from "./keybindings";
+import type { KeybindingCommand, KeybindingShortcut, KeybindingWhenNode, ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { findStepFromShortcut, formatShortcutLabel, isRichTextBoldShortcut, isRichTextFormattingShortcut, isSidebarToggleShortcut, isTerminalFindShortcut, isTerminalNewShortcut, isTerminalSplitShortcut, resolveChatShortcutCommand, resolveShortcutCommand, shouldShowThreadJumpHintsForModifiers, shortcutContextForCommand, shortcutLabelForCommand, terminalNavigationShortcutData, type ShortcutEventLike } from "./keybindings";
 
 function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   return {

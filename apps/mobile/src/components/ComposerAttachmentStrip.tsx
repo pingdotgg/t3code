@@ -3,11 +3,11 @@ import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
-import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
-import { imageMimeType } from "@t3tools/shared/image";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { wholeUploadPercent } from "@t2code/client-runtime/upload-progress";
+import { imageMimeType } from "@t2code/shared/image";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
-import { videoMimeType } from "@t3tools/shared/video";
+import { videoMimeType } from "@t2code/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -18,12 +18,7 @@ import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
-import {
-  isFileBackedComposerAttachment,
-  type DraftComposerAttachment,
-  type DraftComposerFileAttachment,
-  type DraftComposerImageAttachment,
-} from "../lib/composerImages";
+import { isFileBackedComposerAttachment, type DraftComposerAttachment, type DraftComposerFileAttachment, type DraftComposerImageAttachment } from "../lib/composerImages";
 import { resolveOwnedComposerAttachmentFileUri } from "../lib/composerAttachmentFiles";
 import { rememberDraftImage } from "../lib/sentImageHandoff";
 import { VideoAttachmentTile } from "./VideoAttachmentTile";
@@ -32,10 +27,8 @@ import { PresentationSource } from "./ui/NativePresentation";
 import type { FilePreviewSource } from "./ui/FilePreviewModal";
 import { isPdfFile } from "../lib/filePreview";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  retryComposerAttachmentUpload,
-  useComposerAttachmentUploadState,
-} from "../state/composer-attachment-uploads";
+import type { EnvironmentId } from "@t2code/contracts";
+import { retryComposerAttachmentUpload, useComposerAttachmentUploadState } from "../state/composer-attachment-uploads";
 
 export interface ComposerAttachmentStripProps {
   readonly environmentId?: EnvironmentId;

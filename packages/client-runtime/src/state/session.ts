@@ -1,16 +1,9 @@
 import * as Function from "effect/Function";
-import {
-  type AuthEnvironmentScope,
-  AuthSessionState,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
-import {
-  EnvironmentAuthInvalidError,
-  EnvironmentOperationForbiddenError,
-} from "@t3tools/contracts/environmentHttp";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { type AuthEnvironmentScope, AuthSessionState, sessionGrantsScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { EnvironmentScopeRequiredError } from "@t2code/contracts/environmentConnectHttp";
+import { EnvironmentAuthInvalidError, EnvironmentOperationForbiddenError } from "@t2code/contracts/environmentHttp";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -21,24 +14,11 @@ import * as Atom from "effect/reactivity/Atom";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { PreparedConnection } from "../connection/model.ts";
-import {
-  RemoteEnvironmentAuthFetchError,
-  RemoteEnvironmentAuthUndeclaredStatusError,
-} from "../rpc/http.ts";
+import { RemoteEnvironmentAuthFetchError, RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import {
-  EnvironmentSessions,
-  initialConfigChanges,
-  loadEnvironmentSessionState,
-  preparedConnectionChanges,
-  transportSessionChanges,
-} from "./environmentSessions.ts";
+import { EnvironmentSessions, initialConfigChanges, loadEnvironmentSessionState, preparedConnectionChanges, transportSessionChanges } from "./environmentSessions.ts";
 
-export {
-  fetchEnvironmentSessionState,
-  loadEnvironmentSessionState,
-  SessionHttpClientUnavailable,
-} from "./environmentSessions.ts";
+export { fetchEnvironmentSessionState, loadEnvironmentSessionState, SessionHttpClientUnavailable } from "./environmentSessions.ts";
 export * as EnvironmentSessions from "./environmentSessions.ts";
 
 const SESSION_STATE_RETRY_BASE_MS = 2_000;

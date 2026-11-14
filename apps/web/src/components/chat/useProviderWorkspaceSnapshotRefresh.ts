@@ -1,11 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  createProviderWorkspaceSnapshotRefreshAtomFamily,
-  isProviderWorkspaceSnapshotScanning,
-  type ProviderWorkspaceSnapshotRefreshState,
-} from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { createProviderWorkspaceSnapshotRefreshAtomFamily, isProviderWorkspaceSnapshotScanning, type ProviderWorkspaceSnapshotRefreshState } from "@t2code/client-runtime/providerSkills";
 import * as Atom from "effect/reactivity/Atom";
 
 import { serverEnvironment } from "../../state/server";

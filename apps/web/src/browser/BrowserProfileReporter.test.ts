@@ -1,15 +1,10 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  dispatchDueProfileReports,
-  type ProfileReport,
-  type ReportedProfiles,
-  takeDueProfileReports,
-} from "./BrowserProfileReporter";
+import { dispatchDueProfileReports, type ProfileReport, type ReportedProfiles, takeDueProfileReports } from "./BrowserProfileReporter";
 
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");

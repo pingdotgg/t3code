@@ -1,18 +1,6 @@
-import type { CommandId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadShellSnapshot,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type {
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts/providerPolicy";
+import type { CommandId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Command, OrchestrationV2DomainEvent, OrchestrationV2RuntimeRequest, OrchestrationV2Run, OrchestrationV2ThreadShellSnapshot, OrchestrationV2StoredEvent, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type { ProviderApprovalDecision, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -26,7 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import type { RecordedCommandOutput } from "./CommandOutputRecorder.ts";
-import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
 
 export type OrchestratorV2ScenarioStep =
   | {

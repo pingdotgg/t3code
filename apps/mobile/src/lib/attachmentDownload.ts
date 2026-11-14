@@ -1,4 +1,4 @@
-import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ChatFileAttachment } from "@t2code/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";

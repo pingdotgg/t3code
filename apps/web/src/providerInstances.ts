@@ -1,26 +1,11 @@
 import * as Function from "effect/Function";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  defaultInstanceIdForDriver,
-  ProviderInstanceId,
-  type ProviderDriverKind,
-} from "@t3tools/contracts/providerInstance";
-import type {
-  ServerProvider,
-  ServerProviderModel,
-  ServerProviderState,
-} from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
-import {
-  isProviderSnapshotHealthy,
-  isProviderSnapshotPickerReady,
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { defaultInstanceIdForDriver, ProviderInstanceId, type ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel, ServerProviderState } from "@t2code/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t2code/contracts/settings";
+import { isProviderSnapshotHealthy, isProviderSnapshotPickerReady, normalizeProviderAccentColor, resolveProviderInstanceDisplayName, resolveProviderInstanceInitials, shouldShowInstanceBadge } from "@t2code/client-runtime/state/provider-instance-display";
 
 export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 

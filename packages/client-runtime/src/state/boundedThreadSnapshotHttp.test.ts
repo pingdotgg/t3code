@@ -1,5 +1,5 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2ThreadBoundedSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { OrchestrationV2ThreadBoundedSnapshot } from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

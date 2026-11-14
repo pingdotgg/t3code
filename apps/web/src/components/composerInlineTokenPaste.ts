@@ -1,17 +1,10 @@
 import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  decodeComposerContextFragment,
-  decodeComposerContextClipboardHtml,
-} from "@t3tools/shared/composerContextClipboard";
-import {
-  collectComposerContextReferences,
-  formatComposerContextReference,
-  replaceComposerContextReferences,
-  threadLinkContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { ComposerContextId } from "@t2code/contracts";
+import type { ComposerContextClipboardFragment, ComposerContextRecord, ScopedThreadRef } from "@t2code/contracts";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME, decodeComposerContextFragment, decodeComposerContextClipboardHtml } from "@t2code/shared/composerContextClipboard";
+import { collectComposerContextReferences, formatComposerContextReference, replaceComposerContextReferences, threadLinkContextReferences } from "@t2code/shared/composerContextReferences";
 
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 import { readThreadShell } from "~/state/entities";

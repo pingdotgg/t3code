@@ -1,31 +1,11 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 
-import type {
-  EventId,
-  MessageId,
-  NodeId,
-  ProviderThreadId,
-  ProviderTurnId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Actor,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderRef,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-  isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { EventId, MessageId, NodeId, ProviderThreadId, ProviderTurnId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2AppThread, type OrchestrationV2Actor, type OrchestrationV2ConversationMessage, type OrchestrationV2CreationSource, type OrchestrationV2DomainEvent, type OrchestrationV2ProviderRef, type OrchestrationV2Run, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem, isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";

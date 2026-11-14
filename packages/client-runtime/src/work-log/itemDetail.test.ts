@@ -1,25 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  CheckpointId,
-  CheckpointScopeId,
-  NodeId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CheckpointId, CheckpointScopeId, NodeId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import {
-  fileReadExcerpt,
-  isJsonToolText,
-  toolArgumentLanguage,
-  toolCallLines,
-  turnItemHasDetail,
-  turnItemNeedsDetailFetch,
-  turnItemOutputImages,
-  turnItemOutputText,
-} from "./itemDetail.ts";
+import { fileReadExcerpt, isJsonToolText, toolArgumentLanguage, toolCallLines, turnItemHasDetail, turnItemNeedsDetailFetch, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
 
 describe("isJsonToolText", () => {
   it.each([

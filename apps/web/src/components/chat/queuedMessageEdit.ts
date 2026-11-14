@@ -1,34 +1,16 @@
-import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ChatAttachment,
-  ChatFileAttachment,
-  ChatImageAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextId,
-  ComposerContextRecord,
-  OrchestrationMessageContext,
-  ResponseContextRecord,
-} from "@t3tools/contracts/composerContext";
+import type { ChatAttachment, ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ComposerContextId, ComposerContextRecord, OrchestrationMessageContext, ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { resolveQueuedEditExit } from "@t2code/client-runtime/queued-run-edit";
+import type { ChatAttachment, ChatFileAttachment, ChatImageAttachment, ComposerContextId, ComposerContextRecord, EnvironmentId, ModelSelection, OrchestrationMessageContext, ResponseContextRecord } from "@t2code/contracts";
 import * as Equal from "effect/Equal";
-import {
-  composerDraftHasUserContent,
-  composerTargetKey,
-  useComposerDraftStore,
-  type ComposerFileAttachment,
-  type ComposerImageAttachment,
-  type ComposerThreadTarget,
-} from "../../composerDraftStore";
+import { composerDraftHasUserContent, composerTargetKey, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
 
 import { movePendingKeys } from "./pendingKeys";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
-import {
-  attachmentContextRecord,
-  isSameComposerContextPayload,
-} from "../../lib/composerContextRecords";
+import { attachmentContextRecord, isSameComposerContextPayload } from "../../lib/composerContextRecords";
 import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 export function isQueuedImageAttachment(

@@ -1,6 +1,6 @@
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t2code/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as Predicate from "effect/Predicate";
 import * as SqlError from "effect/sql/SqlError";
 

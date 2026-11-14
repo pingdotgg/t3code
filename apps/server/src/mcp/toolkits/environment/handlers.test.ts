@@ -1,17 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  SecretRef,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { EnvironmentId, EventId, MessageId, ProjectId, RunId, SecretRef, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

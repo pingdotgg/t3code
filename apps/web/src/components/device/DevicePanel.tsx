@@ -1,19 +1,13 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
-import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts/device";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t2code/contracts/device";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
-import {
-  rightPanelHostRef,
-  selectThreadRightPanelState,
-  startPanelOpen,
-  useRightPanelStore,
-  type RightPanelSurface,
-} from "~/rightPanelStore";
+import { rightPanelHostRef, selectThreadRightPanelState, startPanelOpen, useRightPanelStore, type RightPanelSurface } from "~/rightPanelStore";
 import { Button } from "~/components/ui/button";
 import { DiscoveryList } from "~/components/ui/discovery-list";
 import { Dialog } from "~/components/ui/dialog";
@@ -23,21 +17,11 @@ import { Spinner } from "~/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 import { focusPanelTerminalAfterClose } from "~/lib/terminalFocus";
-import {
-  deviceEnvironment,
-  deviceHostProbeAtom,
-  NO_DEVICE_PROBE_ATOM,
-  useDeviceState,
-} from "~/state/device";
+import { deviceEnvironment, deviceHostProbeAtom, NO_DEVICE_PROBE_ATOM, useDeviceState } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DeviceLoadingView } from "./DeviceLoadingView";
-import {
-  DeviceSetup,
-  deviceHubReadiness,
-  incompleteListings,
-  isAndroidDiscoveryUncertain,
-} from "./DeviceSetup";
+import { DeviceSetup, deviceHubReadiness, incompleteListings, isAndroidDiscoveryUncertain } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";

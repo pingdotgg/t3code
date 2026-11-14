@@ -1,17 +1,7 @@
-import {
-  type ComposerContextId,
-  type ElementContextRecord,
-  type PreviewAnnotationContextRecord,
-  type TerminalContextRecord,
-  ComposerContextRecord,
-  ReviewCommentContextRecord,
-} from "@t3tools/contracts/composerContext";
+import { type ComposerContextId, type ElementContextRecord, type PreviewAnnotationContextRecord, type TerminalContextRecord, ComposerContextRecord, ReviewCommentContextRecord } from "@t2code/contracts/composerContext";
 import * as Schema from "effect/Schema";
 
-import {
-  formatComposerContextReference,
-  sanitizeComposerContextLabel,
-} from "./composerContextReferences.ts";
+import { formatComposerContextReference, sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 
 /** Converts in memory on read; never rewrites event history. */
 

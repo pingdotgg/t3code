@@ -1,13 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import type { InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  ProviderReplayEntry,
-  type ProviderReplayTranscript,
-} from "@t3tools/contracts/orchestrationV2";
+import { ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderReplayEntry, type ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,19 +12,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
+import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import { ProviderAdapterDriverCreateError } from "@t2code/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
-import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
-import {
-  CURSOR_DEFAULT_INSTANCE_ID,
-  cursorSdkModelSelection,
-  makeCursorAgentOptions,
-  makeCursorAdapter,
-} from "@t3tools/provider-cursor/testing";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as CursorAgentSdk from "@t2code/provider-cursor/server/CursorAgentSdk";
+import { CURSOR_DEFAULT_INSTANCE_ID, cursorSdkModelSelection, makeCursorAgentOptions, makeCursorAdapter } from "@t2code/provider-cursor/testing";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../RuntimePolicy.ts";
 
 const CursorAgentSdkReplayTranscript = Schema.Struct({

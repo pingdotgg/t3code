@@ -1,16 +1,12 @@
-import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { Project } from "@t3tools/contracts/project";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
-import { sendingTelemetryTier } from "@t3tools/contracts/server";
-import {
-  DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
-  DEFAULT_SERVER_SETTINGS,
-  resolveProviderInstanceEnabled,
-} from "@t3tools/contracts/settings";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { CommandId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_MODEL } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { Project } from "@t2code/contracts/project";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t2code/contracts/providerPolicy";
+import { sendingTelemetryTier } from "@t2code/contracts/server";
+import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL, DEFAULT_SERVER_SETTINGS, resolveProviderInstanceEnabled } from "@t2code/contracts/settings";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Clock from "effect/Clock";

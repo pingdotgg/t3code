@@ -11,11 +11,8 @@ import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
-import {
-  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
-  currentDesktopBootstrapToken,
-} from "@t3tools/shared/desktopBootstrapToken";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
+import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS, currentDesktopBootstrapToken } from "@t2code/shared/desktopBootstrapToken";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";

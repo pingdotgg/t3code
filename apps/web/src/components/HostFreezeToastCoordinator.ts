@@ -1,4 +1,4 @@
-import { hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import { hostFreezeNotice } from "@t2code/client-runtime/connection";
 import type { MessageResolver } from "../i18n/messages";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";

@@ -1,8 +1,5 @@
-import {
-  createFilesystemEnvironmentAtoms,
-  resolveFilesystemReadAccess,
-} from "@t3tools/client-runtime/state/filesystem";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { createFilesystemEnvironmentAtoms, resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useMessages } from "gt-react";

@@ -1,14 +1,5 @@
-import type {
-  AuthAccessSnapshot,
-  AuthApproveConnectDeviceInput,
-  AuthRevokeConnectDeviceInput,
-  AuthAccessStreamEvent,
-  AuthAccessStreamSnapshotEvent,
-  AuthCreatePairingCredentialInput,
-  AuthRevokeClientSessionInput,
-  AuthRevokePairingLinkInput,
-} from "@t3tools/contracts/auth";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { AuthAccessSnapshot, AuthApproveConnectDeviceInput, AuthRevokeConnectDeviceInput, AuthAccessStreamEvent, AuthAccessStreamSnapshotEvent, AuthCreatePairingCredentialInput, AuthRevokeClientSessionInput, AuthRevokePairingLinkInput } from "@t2code/contracts/auth";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";

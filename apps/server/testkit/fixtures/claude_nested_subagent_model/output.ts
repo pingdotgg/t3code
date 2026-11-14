@@ -1,14 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertAssistantTextIncludes,
-  assertBaseProjection,
-  assertNoExtraAppRunsForProviderChildren,
-  assertSemanticProjectionIntegrity,
-  projectionFor,
-} from "../shared.ts";
+import { assertAssistantTextIncludes, assertBaseProjection, assertNoExtraAppRunsForProviderChildren, assertSemanticProjectionIntegrity, projectionFor } from "../shared.ts";
 
 const OUTER_TASK_ID = "a457ca677bc1ecd82";
 const NESTED_TASK_ID = "aac1d7a2af5371c7d";

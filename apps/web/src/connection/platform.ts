@@ -1,38 +1,14 @@
 import { getMessages, msg } from "gt-react";
-import {
-  ClientCapabilities,
-  PlatformConnectionSource,
-  Persistence,
-} from "@t3tools/client-runtime/platform";
-import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  BearerConnectionRegistration,
-  BearerConnectionTarget,
-  ConnectionBlockedError,
-  type ConnectionAttemptError,
-  ConnectionTransientError,
-  Connectivity,
-  mapRemoteEnvironmentError,
-  type PlatformConnectionRegistration,
-  PrimaryConnectionRegistration,
-  PrimaryConnectionTarget,
-  sshTargetKey,
-  Wakeups,
-} from "@t3tools/client-runtime/connection";
-import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
-import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type DesktopBridge,
-  type DesktopEnvironmentBootstrap,
-  type DesktopSshEnvironmentBootstrap,
-  type DesktopSshEnvironmentTarget,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts/ipc";
+import { type DesktopBridge, type DesktopEnvironmentBootstrap, type DesktopSshEnvironmentBootstrap, type DesktopSshEnvironmentTarget, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import { ClientCapabilities, PlatformConnectionSource, Persistence } from "@t2code/client-runtime/platform";
+import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration, BearerConnectionTarget, ConnectionBlockedError, type ConnectionAttemptError, ConnectionTransientError, Connectivity, mapRemoteEnvironmentError, type PlatformConnectionRegistration, PrimaryConnectionRegistration, PrimaryConnectionTarget, sshTargetKey, Wakeups } from "@t2code/client-runtime/connection";
+import { bootstrapRemoteBearerSession } from "@t2code/client-runtime/authorization";
+import { fetchRemoteEnvironmentDescriptor } from "@t2code/client-runtime/environment";
+import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t2code/client-runtime/relay";
+import { clearIssueCommentDraftsEnvironment } from "@t2code/client-runtime/state/issues";
+import { AuthStandardClientScopes, type DesktopBridge, type DesktopEnvironmentBootstrap, type DesktopSshEnvironmentBootstrap, type DesktopSshEnvironmentTarget, type EnvironmentId, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -48,20 +24,13 @@ import { APP_VERSION } from "../branding";
 import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
-import {
-  readPrimaryEnvironmentTarget,
-  type PrimaryEnvironmentTarget,
-} from "../environments/primary/target";
+import { readPrimaryEnvironmentTarget, type PrimaryEnvironmentTarget } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  desktopLocalConnectionId,
-  readDesktopBootstrapsResult,
-  type DesktopBootstrapsRead,
-} from "./desktopLocal";
+import { desktopLocalConnectionId, readDesktopBootstrapsResult, type DesktopBootstrapsRead } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
@@ -439,7 +408,7 @@ const layerCapabilities = Layer.effectContext(
         if (session === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
-            detail: m(msg("Sign in to T3 Connect to connect this environment.")),
+            detail: m(msg("Sign in to T2 Connect to connect this environment.")),
           });
         }
         const token = yield* session.readClerkToken().pipe(
@@ -454,7 +423,7 @@ const layerCapabilities = Layer.effectContext(
         if (token === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
-            detail: m(msg("The T3 Connect session is unavailable.")),
+            detail: m(msg("The T2 Connect session is unavailable.")),
           });
         }
         return token;

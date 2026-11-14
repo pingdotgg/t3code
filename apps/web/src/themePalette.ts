@@ -1,4 +1,4 @@
-import type { EnvironmentTheme } from "@t3tools/contracts/server";
+import type { EnvironmentTheme } from "@t2code/contracts/server";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -6,69 +6,12 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
-import {
-  canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition,
-  createVividThemeColors,
-  formatThemeColorNumber,
-  getDefaultThemeColors,
-  getStandardThemeColors,
-  isThemeColor,
-  mixThemeRgbColors,
-  parseThemeColor,
-  solveOklchLightness,
-  themeContrastRatio,
-  themeOklchToRgb,
-  themeRelativeLuminance,
-  themeRgbToHexColor,
-  toCanonicalThemeColor,
-  THEME_BLACK_FOREGROUND,
-  THEME_WHITE_FOREGROUND,
-  type ThemeRgbColor,
-} from "@t3tools/shared/themeColors";
-import {
-  getThemeColorsForMode,
-  getThemeModes,
-  isRecord,
-  isReservedThemeId,
-  isThemeAppearance,
-  isThemeCss,
-  isThemeId,
-  isThemeLabel,
-  parseThemeCollection,
-  parseThemeFile as parseSharedThemeFile,
-  parseThemeSyntax,
-  renameTheme as renameSharedTheme,
-  THEME_FILE_VERSION,
-  type ThemeFile,
-} from "@t3tools/shared/themeFile";
-import {
-  BUILT_IN_THEMES,
-  EMBER_THEME,
-  GROVE_THEME,
-  IRIS_THEME,
-  OCEAN_THEME,
-  T3_CHAT_THEME,
-  RESERVED_THEME_IDS,
-  APP_THEME_VARIABLES,
-  THEME_COLOR_ROLES,
-  type ThemeAppearance,
-  type ThemeColorRole,
-  type ThemeColors,
-  type ThemeDefinition,
-  type ThemeSyntax,
-  type ThemeVariants,
-} from "@t3tools/shared/themePalettes";
-import {
-  CONTEXT_CHIP_ACCENTS,
-  contextChipColorVariable,
-  type ContextChipAccentKind,
-} from "./lib/contextChipAccents";
+import { canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition, createVividThemeColors, formatThemeColorNumber, getDefaultThemeColors, getStandardThemeColors, isThemeColor, mixThemeRgbColors, parseThemeColor, solveOklchLightness, themeContrastRatio, themeOklchToRgb, themeRelativeLuminance, themeRgbToHexColor, toCanonicalThemeColor, THEME_BLACK_FOREGROUND, THEME_WHITE_FOREGROUND, type ThemeRgbColor } from "@t2code/shared/themeColors";
+import { getThemeColorsForMode, getThemeModes, isRecord, isReservedThemeId, isThemeAppearance, isThemeCss, isThemeId, isThemeLabel, parseThemeCollection, parseThemeFile as parseSharedThemeFile, parseThemeSyntax, renameTheme as renameSharedTheme, THEME_FILE_VERSION, type ThemeFile } from "@t2code/shared/themeFile";
+import { BUILT_IN_THEMES, EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, RESERVED_THEME_IDS, APP_THEME_VARIABLES, THEME_COLOR_ROLES, type ThemeAppearance, type ThemeColorRole, type ThemeColors, type ThemeDefinition, type ThemeSyntax, type ThemeVariants } from "@t2code/shared/themePalettes";
+import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable, type ContextChipAccentKind } from "./lib/contextChipAccents";
 
-import {
-  markedTextEnglish,
-  translatableError,
-  type MarkedText,
-} from "@t3tools/client-runtime/errors";
+import { markedTextEnglish, translatableError, type MarkedText } from "@t2code/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
@@ -76,27 +19,9 @@ import { themeServerEnvironmentThemesAtom } from "./state/server";
 
 export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
-export {
-  createVividThemeColors,
-  getStandardThemeColors,
-  isThemeColor,
-  themeColorToHex,
-  toCanonicalThemeColor,
-  updateThemeColorFamily,
-} from "@t3tools/shared/themeColors";
-export {
-  getThemeColorsForMode,
-  getThemeModes,
-  themeIdFromName,
-  THEME_FILE_VERSION,
-  withInstalledThemeId,
-} from "@t3tools/shared/themeFile";
-export type {
-  ThemeCollection,
-  ThemeColorOverrides,
-  ThemeFile,
-  ThemeVariantOverrides,
-} from "@t3tools/shared/themeFile";
+export { createVividThemeColors, getStandardThemeColors, isThemeColor, themeColorToHex, toCanonicalThemeColor, updateThemeColorFamily } from "@t2code/shared/themeColors";
+export { getThemeColorsForMode, getThemeModes, themeIdFromName, THEME_FILE_VERSION, withInstalledThemeId } from "@t2code/shared/themeFile";
+export type { ThemeCollection, ThemeColorOverrides, ThemeFile, ThemeVariantOverrides } from "@t2code/shared/themeFile";
 
 const T3_CHAT_THEME_ID = "t3-chat" as const;
 const GROVE_THEME_ID = "grove" as const;

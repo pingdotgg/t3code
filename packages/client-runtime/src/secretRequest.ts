@@ -1,19 +1,12 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  secretRequestPageUrl,
-  type SecretRequestAnswerInput,
-} from "@t3tools/contracts/secretRequest";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
-import {
-  formatComposerContextHref,
-  markdownLinkExclusionRanges,
-  toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { SecretReference, type SecretProviderId } from "@t2code/contracts/secretReference";
+import { secretRequestPageUrl, type SecretRequestAnswerInput } from "@t2code/contracts/secretRequest";
+import type { ServerConfig } from "@t2code/contracts/server";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
+import { builtInSecretProviderDefinitions } from "@t2code/secret-provider-definitions/registry";
+import { formatComposerContextHref, markdownLinkExclusionRanges, toComposerContextId } from "@t2code/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";

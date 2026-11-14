@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import { EventId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -18,10 +18,7 @@ import { afterEach, vi } from "vite-plus/test";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
-import {
-  makeScheduledTaskServiceLayer,
-  makeStubLaunchResult,
-} from "../../testkit/ScheduledTaskHarness.ts";
+import { makeScheduledTaskServiceLayer, makeStubLaunchResult } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 afterEach(() => vi.unstubAllEnvs());

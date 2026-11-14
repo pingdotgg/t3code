@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppStateStatus } from "react-native";
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 const mocks = vi.hoisted(() => ({
   focused: true,
@@ -111,15 +111,8 @@ vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => nu
 vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
-import {
-  ThreadMarkdownVideo,
-  ThreadMediaVisibleContext,
-} from "../features/threads/ThreadMarkdownVideo";
-import {
-  PullRequestMedia,
-  PullRequestMediaContext,
-  PullRequestMediaVisibleContext,
-} from "../features/pull-requests/PullRequestMedia";
+import { ThreadMarkdownVideo, ThreadMediaVisibleContext } from "../features/threads/ThreadMarkdownVideo";
+import { PullRequestMedia, PullRequestMediaContext, PullRequestMediaVisibleContext } from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 
 function createPlayer() {

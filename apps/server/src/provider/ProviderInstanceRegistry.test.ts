@@ -5,20 +5,14 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
-  type ResolvedProviderInstanceEnvironment,
-} from "@t3tools/contracts/providerInstance";
-import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
-import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
-import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId, type ProviderInstanceConfig, type ProviderInstanceConfigMap, type ResolvedProviderInstanceEnvironment } from "@t2code/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t2code/contracts/secretReference";
+import type { ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
+import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
+import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,7 +35,7 @@ import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -49,8 +43,8 @@ import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestra
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
+import type { AnyProviderDriver, ProviderInstance } from "@t2code/provider-core/server/driver";
 
 const layerTestHttpClient = Layer.succeed(
   HttpClient.HttpClient,

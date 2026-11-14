@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { RelayWebClientId } from "@t3tools/contracts/relay";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { RelayWebClientId } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { mSource } from "gt-i18n";
@@ -9,13 +9,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import { afterEach, vi } from "vite-plus/test";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  type PreparedConnection,
-  BearerConnectionTarget,
-  PrimaryConnectionTarget,
-  EnvironmentSupervisor,
-} from "./connection/index.ts";
+import { AVAILABLE_CONNECTION_STATE, type PreparedConnection, BearerConnectionTarget, PrimaryConnectionTarget, EnvironmentSupervisor } from "./connection/index.ts";
 import { type RpcSession } from "./rpc/index.ts";
 import { EnvironmentRegistry } from "./connection/index.ts";
 import { ManagedRelay } from "./relay/index.ts";
@@ -215,7 +209,7 @@ describe("unlinkEnvironmentFromCloud", () => {
       ),
     );
 
-  it.effect("removes the link from T3 Connect when the tunnel closes before it can answer", () =>
+  it.effect("removes the link from T2 Connect when the tunnel closes before it can answer", () =>
     Effect.gen(function* () {
       const requested: string[] = [];
       vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {

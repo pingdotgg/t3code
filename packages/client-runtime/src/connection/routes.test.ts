@@ -1,31 +1,13 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import {
-  BearerConnectionProfile,
-  type ConnectionCatalogEntry,
-  type ConnectionRoute,
-} from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry, type ConnectionRoute } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
-import {
-  connectionRouteId,
-  connectionRouteKind,
-  connectionRouteLabelText,
-  credentialConnectionId,
-  insertRoute,
-  entryWithRoutes,
-  mergeLearnedRoutes,
-  isDirectUploadConnection,
-  routeKeepsItsHost,
-  routesAfterRemoving,
-  sendsTokenInClear,
-  upsertRoute,
-  usableRoutes,
-} from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRouteLabelText, credentialConnectionId, insertRoute, entryWithRoutes, mergeLearnedRoutes, isDirectUploadConnection, routeKeepsItsHost, routesAfterRemoving, sendsTokenInClear, upsertRoute, usableRoutes } from "./routes.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 

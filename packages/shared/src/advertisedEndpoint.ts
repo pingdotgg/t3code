@@ -1,11 +1,4 @@
-import type {
-  AdvertisedEndpoint,
-  AdvertisedEndpointHostedHttpsCompatibility,
-  AdvertisedEndpointProvider,
-  AdvertisedEndpointReachability,
-  AdvertisedEndpointSource,
-  AdvertisedEndpointStatus,
-} from "@t3tools/contracts/remoteAccess";
+import type { AdvertisedEndpoint, AdvertisedEndpointHostedHttpsCompatibility, AdvertisedEndpointProvider, AdvertisedEndpointReachability, AdvertisedEndpointSource, AdvertisedEndpointStatus } from "@t2code/contracts/remoteAccess";
 
 export interface CreateAdvertisedEndpointInput {
   readonly id: string;

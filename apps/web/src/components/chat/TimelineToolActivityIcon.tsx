@@ -1,29 +1,12 @@
 import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
-import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
-import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
+import { type ToolActivityIcon } from "@t2code/contracts";
+import { toolActivityFaviconUrl } from "@t2code/shared/favicon";
+import { getProjectFaviconCacheKey } from "@t2code/shared/projectFavicon";
 import { use, useState } from "react";
 import { T3Wordmark } from "../T3Wordmark";
-import {
-  BotIcon,
-  BrainIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  EyeIcon,
-  GlobeIcon,
-  ListTodoIcon,
-  MessageCircleIcon,
-  SearchIcon,
-  SmartphoneIcon,
-  SquarePenIcon,
-  TerminalIcon,
-  HammerIcon,
-  WrenchIcon,
-  Code2Icon,
-  XIcon,
-  ZapIcon,
-} from "lucide-react";
+import { BotIcon, BrainIcon, CheckIcon, CircleAlertIcon, EyeIcon, GlobeIcon, ListTodoIcon, MessageCircleIcon, SearchIcon, SmartphoneIcon, SquarePenIcon, TerminalIcon, HammerIcon, WrenchIcon, Code2Icon, XIcon, ZapIcon } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";

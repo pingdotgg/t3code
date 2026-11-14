@@ -1,9 +1,5 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  DEFAULT_CLIENT_SETTINGS,
-  type ClientSettings,
-} from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t2code/contracts/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const persistenceMocks = vi.hoisted(() => ({
@@ -15,17 +11,8 @@ vi.mock("~/localApi", () => ({
   ensureLocalApi: () => ({ persistence: persistenceMocks }),
 }));
 
-import {
-  __resetClientSettingsPersistenceForTests,
-  __setClientSettingsForTests,
-  ensureClientSettingsHydrated,
-  getClientSettings,
-  mergeEnvironmentSettings,
-  persistClientSettingsPatch,
-  persistClientSettingsUpdate,
-  prepareModelPreferencesPatch,
-} from "./useSettings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { __resetClientSettingsPersistenceForTests, __setClientSettingsForTests, ensureClientSettingsHydrated, getClientSettings, mergeEnvironmentSettings, persistClientSettingsPatch, persistClientSettingsUpdate, prepareModelPreferencesPatch } from "./useSettings";
+import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
 
 beforeEach(() => {
   persistenceMocks.getClientSettings.mockReset().mockResolvedValue(null);

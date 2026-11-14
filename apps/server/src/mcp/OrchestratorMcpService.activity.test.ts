@@ -1,32 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import {
-  CommandId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ServerCommand,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  expandAssistantCitationsForProvider,
-  serializeAssistantCitation,
-} from "@t3tools/shared/assistantCitations";
+import { CommandId, EnvironmentId, EventId, MessageId, NodeId, ProjectId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Run, OrchestrationV2ServerCommand, OrchestrationV2ShellSnapshot, OrchestrationV2ThreadProjection, OrchestrationV2ThreadShell, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpThreadReadResult } from "@t2code/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { SECRET_REQUEST_UNSAVED_NOTE } from "@t2code/contracts/secretRequest";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { expandAssistantCitationsForProvider, serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -1,76 +1,26 @@
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER,
-  type EnvironmentDraftRow,
-  environmentRowBlocksPublish,
-  makeEnvironmentDraftRow,
-  nextProviderEnvironmentWithFieldSecret,
-  nextProviderEnvironmentWithFieldValue,
-  patchEnvironmentRow,
-  providerEnvironmentWithoutNames,
-  publishEnvironmentRows,
-  reconcileEnvironmentDraft,
-  seedEnvironmentDraft,
-  withEnvironmentRowSecret,
-} from "@t3tools/client-runtime/provider-environment-variables";
-import {
-  isProviderSwitchFixed,
-  managedInstanceLocks,
-  managedProviderEnableDenial,
-  readCodexSetupMode,
-  readProviderConfigText,
-  withProviderAccentColor,
-  withProviderConfig,
-  withProviderDisplayName,
-  withProviderEnabled,
-  withGenericProviderEnvironment,
-  withProviderEnvironment,
-} from "@t3tools/client-runtime/provider-instance-settings";
+import { ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER, type EnvironmentDraftRow, environmentRowBlocksPublish, makeEnvironmentDraftRow, nextProviderEnvironmentWithFieldSecret, nextProviderEnvironmentWithFieldValue, patchEnvironmentRow, providerEnvironmentWithoutNames, publishEnvironmentRows, reconcileEnvironmentDraft, seedEnvironmentDraft, withEnvironmentRowSecret } from "@t3tools/client-runtime/provider-environment-variables";
+import { isProviderSwitchFixed, managedInstanceLocks, managedProviderEnableDenial, readCodexSetupMode, readProviderConfigText, withProviderAccentColor, withProviderConfig, withProviderDisplayName, withProviderEnabled, withGenericProviderEnvironment, withProviderEnvironment } from "@t3tools/client-runtime/provider-instance-settings";
 import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
-import {
-  getProviderInstanceSummary,
-  getProviderStatusKey,
-  getProviderVersionLabel,
-  providerAuthLabel,
-} from "@t3tools/client-runtime/provider-status";
+import { getProviderInstanceSummary, getProviderStatusKey, getProviderVersionLabel, providerAuthLabel } from "@t3tools/client-runtime/provider-status";
 import { Spinner } from "~/components/ui/spinner";
 
-import {
-  AlertTriangleIcon,
-  CheckIcon,
-  ArrowUpCircleIcon,
-  CopyIcon,
-  DownloadIcon,
-  ExternalLinkIcon,
-  LayersIcon,
-  PlusIcon,
-  Trash2Icon,
-  XIcon,
-  LockIcon,
-  LockOpenIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, CheckIcon, ArrowUpCircleIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, LayersIcon, PlusIcon, Trash2Icon, XIcon, LockIcon, LockOpenIcon } from "lucide-react";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  isProviderDriverKind,
-  type ProviderInstanceConfig,
-  type ProviderInstanceEnvironmentVariable,
-  type ProviderInstanceId,
-  type ProviderDriverKind,
-} from "@t3tools/contracts/providerInstance";
+import { isProviderDriverKind, type ProviderInstanceConfig, type ProviderInstanceEnvironmentVariable, type ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { isProviderDriverKind, resolveProviderInstanceEnabled, type ProviderInstanceConfig, type ProviderInstanceEnvironmentVariable, type ProviderInstanceId, type AcpRegistryUrlAuthAction, type EnvironmentId, type ProjectId, type ProviderDriverKind, type SecretReference, type ServerProvider, type ServerProviderModel } from "@t2code/contracts";
 
-import {
-  readInstanceCustomModels,
-  withCustomModels,
-} from "@t3tools/client-runtime/custom-model-editor";
+import { readInstanceCustomModels, withCustomModels } from "@t3tools/client-runtime/custom-model-editor";
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
+import { type CustomModelDefinition, readCustomModelEntries, toCustomModelSetting } from "@t2code/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -84,11 +34,8 @@ import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import type {
-  ProviderClientDefinition,
-  ProviderEnvironmentField,
-} from "@t3tools/provider-core/client";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
+import type { ProviderClientDefinition, ProviderEnvironmentField } from "@t2code/provider-core/client";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -98,12 +45,7 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import {
-  type CustomModelSave,
-  customModelsKey,
-  pendingCustomModelSaves,
-  settleCustomModelSave,
-} from "./customModelSaves.logic";
+import { type CustomModelSave, customModelsKey, pendingCustomModelSaves, settleCustomModelSave } from "./customModelSaves.logic";
 import { PROVIDER_STATUS_STYLES } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

@@ -1,26 +1,7 @@
-import { isProviderSendTurnSupportedImageMimeType } from "@t3tools/contracts/chatAttachment";
-import {
-  GUEST_ATTACHMENT_ROUTE,
-  GUEST_COMMAND_OUTPUT_ROUTE,
-  GUEST_HISTORY_ROUTE,
-  GUEST_ITEM_ROUTE,
-  GUEST_MEDIA_ROUTE,
-  GUEST_RENDER_ROUTE,
-  GUEST_ROUTE_PREFIX,
-  GUEST_SHARE_PARAM,
-  GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
-  GUEST_MESSAGE_MAX_ATTACHMENTS,
-  GUEST_SHARE_TTL_MS,
-  GuestRedeemRequest,
-  GuestSubmitRequest,
-  guestSessionCookieName,
-} from "@t3tools/contracts/guestShare";
-import { GuestStreamEvent } from "@t3tools/contracts/guestStream";
-import {
-  OrchestrationV2CommandOutputFrame,
-  OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadHistoryPage,
-} from "@t3tools/contracts/orchestrationV2";
+import { isProviderSendTurnSupportedImageMimeType } from "@t2code/contracts/chatAttachment";
+import { GUEST_ATTACHMENT_ROUTE, GUEST_COMMAND_OUTPUT_ROUTE, GUEST_HISTORY_ROUTE, GUEST_ITEM_ROUTE, GUEST_MEDIA_ROUTE, GUEST_RENDER_ROUTE, GUEST_ROUTE_PREFIX, GUEST_SHARE_PARAM, GUEST_MESSAGE_MAX_ATTACHMENT_BYTES, GUEST_MESSAGE_MAX_ATTACHMENTS, GUEST_SHARE_TTL_MS, GuestRedeemRequest, GuestSubmitRequest, guestSessionCookieName } from "@t2code/contracts/guestShare";
+import { GuestStreamEvent } from "@t2code/contracts/guestStream";
+import { OrchestrationV2CommandOutputFrame, OrchestrationV2GetTurnItemResult, OrchestrationV2ThreadHistoryPage } from "@t2code/contracts/orchestrationV2";
 import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -32,7 +13,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Multipart from "effect/http/Multipart";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
-import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
+import { htmlRenderFileName } from "@t2code/shared/htmlRender";
 
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";

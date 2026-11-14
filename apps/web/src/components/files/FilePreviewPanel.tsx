@@ -1,14 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import {
-  DownloadIcon,
-  CopyIcon,
-  CheckIcon,
-  Code2Icon,
-  EyeIcon,
-  QuoteIcon,
-  Table2Icon,
-} from "lucide-react";
+import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { type MessageResolver } from "~/i18n/messages";
@@ -22,54 +14,22 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import {
-  isWorkspaceAudioPreviewPath,
-  isWorkspaceImagePreviewPath,
-  isWorkspaceFontPreviewPath,
-  isWorkspaceVideoPreviewPath,
-  officePreviewKind,
-  binaryPreviewKind,
-} from "@t3tools/shared/filePreview";
+import { AuthFilesystemWriteScope } from "@t2code/contracts";
+import { filePreviewDelimiter } from "@t2code/shared/delimitedPreview";
+import { isWorkspaceAudioPreviewPath, isWorkspaceImagePreviewPath, isWorkspaceFontPreviewPath, isWorkspaceVideoPreviewPath, officePreviewKind, binaryPreviewKind } from "@t2code/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import {
-  uniformLineEndings,
-  VirtualizedFile,
-  type File as FileInstance,
-  type FileContents,
-  type PostRenderPhase,
-  type SelectedLineRange,
-} from "@pierre/diffs";
-import {
-  Editor,
-  type EditorChangeEvent,
-  type EditorFactory,
-  type EditorOptions,
-} from "@pierre/diffs/edit";
+import { uniformLineEndings, VirtualizedFile, type File as FileInstance, type FileContents, type PostRenderPhase, type SelectedLineRange } from "@pierre/diffs";
+import { Editor, type EditorChangeEvent, type EditorFactory, type EditorOptions } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "./useEditableAfterHighlight";
 import { useFilesystemReadAccess } from "~/state/filesystem";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { mediaFileReference } from "@t2code/client-runtime/media-reference";
 import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import {
-  lazy,
-  Suspense,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { lazy, Suspense, useContext, useEffect, useEffectEvent, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -92,16 +52,12 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { isHostPath } from "@t2code/shared/path";
+import { resolvePathLinkTarget } from "@t2code/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import {
-  buildFileReviewComment,
-  fileLineRange,
-  type ReviewCommentContext,
-} from "~/reviewCommentContext";
+import { buildFileReviewComment, fileLineRange, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -126,36 +82,11 @@ import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./fileP
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
-import {
-  type FileCommentAnnotationEntry,
-  type FileCommentAnnotationGroup,
-  type FileCommentLineAnnotation,
-  formatFileCommentRange,
-  nextFileCommentId,
-  normalizeFileCommentRange,
-  remapFileCommentAnnotations,
-  promptFileCommentEntries,
-  restoreFileCommentAnnotations,
-} from "./fileCommentAnnotations";
+import { type FileCommentAnnotationEntry, type FileCommentAnnotationGroup, type FileCommentLineAnnotation, formatFileCommentRange, nextFileCommentId, normalizeFileCommentRange, remapFileCommentAnnotations, promptFileCommentEntries, restoreFileCommentAnnotations } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
-import {
-  FILE_LINK_REVEAL_ATTRIBUTE,
-  FILE_LINK_REVEAL_UNSAFE_CSS,
-  FILE_SURFACE_SUBHEADER_CLASS,
-  FileSurfaceAction,
-  FileSurfaceFailure,
-  FileSurfaceLoading,
-} from "./fileSurfaceChrome";
+import { FILE_LINK_REVEAL_ATTRIBUTE, FILE_LINK_REVEAL_UNSAFE_CSS, FILE_SURFACE_SUBHEADER_CLASS, FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
-import {
-  type FileLineSelectionRange,
-  FileSelectionToolbar,
-  hasNonCollapsedEditorSelection,
-  type ResolvedFileSelection,
-  resolveEditorSelectedLineRange,
-  resolveMountedLineSelectionPlacement,
-  resolveVisibleSelectionPlacement,
-} from "./FileSelectionToolbar";
+import { type FileLineSelectionRange, FileSelectionToolbar, hasNonCollapsedEditorSelection, type ResolvedFileSelection, resolveEditorSelectedLineRange, resolveMountedLineSelectionPlacement, resolveVisibleSelectionPlacement } from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
 import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
@@ -163,30 +94,11 @@ import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
-import {
-  filePreviewReadErrorMessage,
-  isMarkdownPreviewFile,
-  RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
-  RENDER_MARKDOWN_STORAGE_KEY,
-  resolveFilePreviewPath,
-  shouldShowFileExplorer,
-  workspaceAssetResource,
-} from "./filePreviewMode";
+import { filePreviewReadErrorMessage, isMarkdownPreviewFile, RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY, RENDER_MARKDOWN_STORAGE_KEY, resolveFilePreviewPath, shouldShowFileExplorer, workspaceAssetResource } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import {
-  changeFileSaveSession,
-  dropFileDraft,
-  saveOverChangedFile,
-  useFileSaveSession,
-} from "./fileSaveSessions";
+import { changeFileSaveSession, dropFileDraft, saveOverChangedFile, useFileSaveSession } from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
-import {
-  getOptimisticProjectFileQueryData,
-  getProjectFileContents,
-  getProjectFileQueryAtom,
-  setProjectFileQueryData,
-  useProjectFileQuery,
-} from "./projectFilesQueryState";
+import { getOptimisticProjectFileQueryData, getProjectFileContents, getProjectFileQueryAtom, setProjectFileQueryData, useProjectFileQuery } from "./projectFilesQueryState";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
@@ -226,9 +138,9 @@ const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
 
-const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
-const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
-const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
+const FILE_EXPLORER_STORAGE_KEY = "t2code.fileExplorerOpen";
+const RENDER_BROWSER_FILE_STORAGE_KEY = "t2code.renderBrowserFile";
+const RENDER_TABLE_STORAGE_KEY = "t2code.renderTable";
 type FilePostRender = <LAnnotation>(
   fileContainer: HTMLElement,
   instance: FileInstance<LAnnotation, undefined>,
@@ -1721,7 +1633,7 @@ function FilePreviewPanelContent({
   const isMarkdown = previewPath ? isMarkdownPreviewFile(previewPath) : false;
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
   const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
-    "t3code.renderMermaid",
+    "t2code.renderMermaid",
     true,
     Schema.Boolean,
   );

@@ -1,21 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  DeviceHostUnavailableError,
-  DeviceId,
-  DeviceOperationError,
-} from "@t3tools/contracts/device";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import { EnvironmentId, EventId, MessageId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { DeviceHostUnavailableError, DeviceId, DeviceOperationError } from "@t2code/contracts/device";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NetService from "@t2code/shared/Net";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";

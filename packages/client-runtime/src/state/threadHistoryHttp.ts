@@ -1,15 +1,12 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import { restoreHistoryPageBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import {
-  executeAuthenticatedEnvironmentHttpRequest,
-  withOrchestrationProtocolHeader,
-} from "./environmentHttpAuth.ts";
+import { executeAuthenticatedEnvironmentHttpRequest, withOrchestrationProtocolHeader } from "./environmentHttpAuth.ts";
 
 // The deadline covers the body download, and a page of a long thread over a slow
 // Tailscale or relay link can take far longer than the server needs to build it.

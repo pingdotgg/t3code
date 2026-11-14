@@ -1,23 +1,4 @@
-import {
-  AuthAccessReadScope,
-  AuthAccessWriteScope,
-  AuthDiagnosticsReadScope,
-  AuthEnvironmentMaintainScope,
-  AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  AuthPreviewOperateScope,
-  AuthProvidersManageScope,
-  AuthRelayReadScope,
-  AuthRelayConfigureScope,
-  AuthRelayWriteScope,
-  AuthSettingsWriteScope,
-  AuthSourceControlWriteScope,
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type AuthGrantScope,
-} from "@t3tools/contracts/auth";
+import { AuthAccessReadScope, AuthAccessWriteScope, AuthDiagnosticsReadScope, AuthEnvironmentMaintainScope, AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthPreviewOperateScope, AuthProvidersManageScope, AuthRelayReadScope, AuthRelayConfigureScope, AuthRelayWriteScope, AuthSettingsWriteScope, AuthSourceControlWriteScope, AuthTerminalOperateScope, AuthTerminalReadScope, type AuthGrantScope } from "@t2code/contracts/auth";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

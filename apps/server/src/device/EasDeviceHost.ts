@@ -5,15 +5,9 @@ import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
  * bounds each one, stops all of them when it stops, and stops sessions a
  * previous server left behind. It never touches sessions it did not start.
  */
-import {
-  DeviceBootError,
-  DeviceHostUnavailableError,
-  DeviceOperationError,
-  type DeviceHostSummary,
-  type DevicePlatform,
-  type EasDeviceHostConfig,
-} from "@t3tools/contracts/device";
+import { DeviceBootError, DeviceHostUnavailableError, DeviceOperationError, type DeviceHostSummary, type DevicePlatform, type EasDeviceHostConfig } from "@t3tools/contracts/device";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { DeviceBootError, type DeviceHostSummary, DeviceHostUnavailableError, DeviceOperationError, type DevicePlatform, type EasDeviceHostConfig, type SettingsSecretValue } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -32,8 +26,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";

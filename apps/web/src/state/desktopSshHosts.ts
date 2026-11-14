@@ -1,4 +1,5 @@
 import type { DesktopBridge, DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
+import type { DesktopBridge, DesktopDiscoveredSshHost } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";

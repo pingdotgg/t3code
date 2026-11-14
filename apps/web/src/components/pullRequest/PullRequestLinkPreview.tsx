@@ -1,18 +1,10 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t2code/client-runtime/state/runtime";
 import { T, useMessages, Var } from "gt-react";
-import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import {
-  cloneElement,
-  useRef,
-  useState,
-  type ComponentPropsWithoutRef,
-  type MouseEvent,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t2code/shared/pullRequestAnchor";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import { cloneElement, useRef, useState, type ComponentPropsWithoutRef, type MouseEvent, type ReactElement, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
@@ -23,11 +15,7 @@ import { textDirection } from "~/textDirection";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { pullRequestLinkSubject, pullRequestReviewOutcome } from "./pullRequestDetail.logic";
-import {
-  PullRequestActorAvatar,
-  PullRequestReviewOutcomeBadge,
-  resolvePullRequestState,
-} from "./pullRequestPresentation";
+import { PullRequestActorAvatar, PullRequestReviewOutcomeBadge, resolvePullRequestState } from "./pullRequestPresentation";
 
 interface PullRequestLinkPreviewTarget {
   readonly environmentId: EnvironmentId;

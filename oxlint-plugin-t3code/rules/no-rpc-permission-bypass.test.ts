@@ -3,6 +3,7 @@ const state = createOxlintRuleHarness("t3code/no-rpc-permission-bypass", {
   filename: "fixture.ts",
 });
 state.invalid("blocks direct session calls", "session.client[tag](input);");
+state.invalid("blocks extracting the raw client", 'const raw = session["client"];');
 state.invalid(
   "blocks replacing the permission guard",
   'import { RpcPermissionGuard as Guard } from "../rpc/client.ts";',
@@ -27,16 +28,28 @@ const app = createOxlintRuleHarness("t3code/no-rpc-permission-bypass", {
 });
 app.invalid(
   "blocks guard imports through the barrel",
-  'import { RpcPermissionGuard as Guard } from "@t3tools/client-runtime/rpc";',
+  'import { RpcPermissionGuard as Guard } from "@t2code/client-runtime/rpc";',
+);
+app.invalid(
+  "blocks explicit index imports",
+  'import { RpcPermissionGuard } from "@t2code/client-runtime/rpc/index.ts";',
+);
+app.invalid(
+  "blocks raw session access in subscription callbacks",
+  "subscribeDynamic(tag, session => session.client[method](input));",
 );
 app.invalid(
   "blocks raw client destructuring",
   "const { client: raw } = session; raw[method](input);",
 );
+app.valid(
+  "allows public typed RPC helpers",
+  'import { request, runStream } from "@t2code/client-runtime/rpc";',
+);
 
 rpc.invalid(
   "raw client allowance does not permit installing the guard",
-  'import { RpcPermissionGuard } from "@t3tools/client-runtime/rpc";',
+  'import { RpcPermissionGuard } from "@t2code/client-runtime/rpc";',
 );
 const boundary = createOxlintRuleHarness("t3code/no-rpc-permission-bypass", {
   filename: "fixture.ts",
@@ -44,9 +57,13 @@ const boundary = createOxlintRuleHarness("t3code/no-rpc-permission-bypass", {
 });
 boundary.valid(
   "permits guard installation when configured",
-  'import { RpcPermissionGuard } from "@t3tools/client-runtime/rpc"; RpcPermissionGuard.of({ authorize });',
+  'import { RpcPermissionGuard } from "@t2code/client-runtime/rpc"; RpcPermissionGuard.of({ authorize });',
 );
 boundary.invalid(
   "guard installation allowance does not permit raw clients",
   "session.client[tag](input);",
+);
+boundary.invalid(
+  "guard installation allowance does not permit raw protocol imports",
+  'import { makeWsRpcProtocolClient } from "../rpc/protocol.ts";',
 );

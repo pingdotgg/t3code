@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "./atom-registry";
 

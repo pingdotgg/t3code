@@ -1,19 +1,6 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { insertLead } from "@t3tools/client-runtime/state/thread-search";
-import {
-  foldSearchQuery,
-  isMessagePhraseMatch,
-  isWholeNameMatch,
-  PALETTE_SECONDARY_LIMIT,
-  PALETTE_THREAD_LIMIT,
-  rankSearchGroups,
-  scoreSearchTerms,
-  scoreThreadSearch,
-  type SearchMatchHint,
-  type SearchRange,
-  type SearchTermsMatch,
-  type ThreadSearchSubject,
-} from "@t3tools/shared/paletteSearch";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { insertLead } from "@t2code/client-runtime/state/thread-search";
+import { foldSearchQuery, isMessagePhraseMatch, isWholeNameMatch, PALETTE_SECONDARY_LIMIT, PALETTE_THREAD_LIMIT, rankSearchGroups, scoreSearchTerms, scoreThreadSearch, type SearchMatchHint, type SearchRange, type SearchTermsMatch, type ThreadSearchSubject } from "@t2code/shared/paletteSearch";
 
 export interface CommandPaletteItem {
   readonly key: string;

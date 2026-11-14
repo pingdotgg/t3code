@@ -1,20 +1,10 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import {
-  AuthTerminalReadScope,
-  AuthTerminalOperateScope,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type TerminalWriteInput, DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
-import {
-  createTerminalPasteSession,
-  hostPlatformFromOs,
-  resolveModifiedTerminalInput,
-  type HostPlatform,
-  type PendingModifier,
-} from "@t3tools/client-runtime/mobile-terminal-input";
-import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
+import { AuthTerminalReadScope, AuthTerminalOperateScope, sessionGrantsScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { type TerminalWriteInput, DEFAULT_TERMINAL_ID } from "@t2code/contracts/terminal";
+import { createTerminalPasteSession, hostPlatformFromOs, resolveModifiedTerminalInput, type HostPlatform, type PendingModifier } from "@t2code/client-runtime/mobile-terminal-input";
+import { type KnownTerminalSession } from "@t2code/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -31,17 +21,9 @@ import { hasNativeTerminalSurface, supportsNativeTerminalOutput } from "./native
 import * as Clipboard from "expo-clipboard";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  KeyboardController,
-  KeyboardStickyView,
-  useKeyboardState,
-} from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 
-import {
-  ComposerToolbarButton,
-  ComposerToolbarRow,
-  ComposerToolbarScroller,
-} from "../../components/ComposerToolbar";
+import { ComposerToolbarButton, ComposerToolbarRow, ComposerToolbarScroller } from "../../components/ComposerToolbar";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { LoadingScreen } from "../../components/LoadingScreen";
@@ -57,17 +39,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
 import { useServerConfigs } from "../../state/entities";
 import { useConnectionsReady } from "../../state/workspace";
-import {
-  MAX_TERMINAL_FONT_SIZE,
-  MIN_TERMINAL_FONT_SIZE,
-  TERMINAL_FONT_SIZE_STEP,
-  stepTerminalFontSize,
-} from "../../lib/appearancePreferences";
+import { MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, TERMINAL_FONT_SIZE_STEP, stepTerminalFontSize } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import {
-  useAttachedTerminalSession,
-  useKnownTerminalSessions,
-} from "../../state/use-terminal-session";
+import { useAttachedTerminalSession, useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
@@ -75,20 +49,8 @@ import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { TerminalSurface, type TerminalSurfaceHandle } from "./NativeTerminalSurface";
 import { getMobileTerminalTheme } from "./terminalTheme";
 import { useTerminalExitNavigation } from "./useTerminalExitNavigation";
-import {
-  useInitialTerminalLaunchLocation,
-  takePendingTerminalLaunch,
-  type PendingTerminalLaunch,
-} from "./terminalLaunchContext";
-import {
-  basename,
-  buildTerminalMenuSessions,
-  getTerminalStatusLabel,
-  nextOpenTerminalId,
-  previousLiveTerminalId,
-  resolveTerminalSessionLabel,
-  type TerminalMenuSession,
-} from "./terminalMenu";
+import { useInitialTerminalLaunchLocation, takePendingTerminalLaunch, type PendingTerminalLaunch } from "./terminalLaunchContext";
+import { basename, buildTerminalMenuSessions, getTerminalStatusLabel, nextOpenTerminalId, previousLiveTerminalId, resolveTerminalSessionLabel, type TerminalMenuSession } from "./terminalMenu";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
 

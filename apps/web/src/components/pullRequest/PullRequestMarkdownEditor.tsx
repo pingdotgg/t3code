@@ -1,8 +1,8 @@
 import { T, useGT } from "gt-react";
 import { useState } from "react";
-import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { AuthSourceControlWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 
 import { cn } from "~/lib/utils";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -10,10 +10,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
-import {
-  PullRequestMarkdownTextarea,
-  type PullRequestCompletionScope,
-} from "./PullRequestMarkdownTextarea";
+import { PullRequestMarkdownTextarea, type PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 
 export function PullRequestMarkdownEditor({
   value,

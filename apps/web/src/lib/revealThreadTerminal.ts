@@ -1,10 +1,6 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 
-import {
-  selectThreadRightPanelState,
-  useRightPanelStore,
-  withoutConversationSurfaces,
-} from "../rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore, withoutConversationSurfaces } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isThreadPoppedOut } from "../threadPopoutStore";
 import { closeRightPanel } from "./closeRightPanel";

@@ -1,6 +1,6 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectScript } from "@t3tools/contracts/project";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ProjectScript } from "@t2code/contracts/project";
+import type { ServerSettings } from "@t2code/contracts/settings";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,

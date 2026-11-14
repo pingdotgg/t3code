@@ -3,14 +3,9 @@ import * as NodeEvents from "node:events";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type {
-  DesktopPreviewFindResultEvent,
-  DesktopPreviewRecordingInputEvent,
-  PreviewAnnotationPayload,
-  PreviewAnnotationRect,
-} from "@t3tools/contracts/ipc";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import type { DesktopPreviewFindResultEvent, DesktopPreviewRecordingInputEvent, PreviewAnnotationPayload, PreviewAnnotationRect } from "@t2code/contracts/ipc";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";

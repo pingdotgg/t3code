@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
@@ -16,14 +16,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import type { SettingsScopeSearch } from "./settingsScope";
-import {
-  countProjectDisplayNames,
-  projectScopeMenuGroups,
-  selectProjectAxis,
-  settingsScopeEnvironmentAddress,
-  settingsScopeEnvironmentLabels,
-  settingsScopeProjectMachines,
-} from "./settingsScopeAxis";
+import { countProjectDisplayNames, projectScopeMenuGroups, selectProjectAxis, settingsScopeEnvironmentAddress, settingsScopeEnvironmentLabels, settingsScopeProjectMachines } from "./settingsScopeAxis";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

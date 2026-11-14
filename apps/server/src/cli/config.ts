@@ -1,13 +1,9 @@
-import * as NetService from "@t3tools/shared/Net";
-import { isWildcardHost, normalizeHostname } from "@t3tools/shared/hostClassification";
-import {
-  OtlpHeadersFromString,
-  OtlpProtocol,
-  type SignalExport,
-} from "@t3tools/shared/observability";
-import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
-import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
+import * as NetService from "@t2code/shared/Net";
+import { isWildcardHost, normalizeHostname } from "@t2code/shared/hostClassification";
+import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "@t2code/shared/observability";
+import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
+import { parsePersistedServerObservabilitySettings } from "@t2code/shared/serverSettings";
+import { DesktopBackendBootstrap } from "@t2code/contracts/desktopBootstrap";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

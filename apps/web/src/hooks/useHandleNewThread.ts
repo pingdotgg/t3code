@@ -1,49 +1,20 @@
-import {
-  scopedProjectKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
+import { scopedProjectKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t2code/contracts/environment";
+import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import type { T3ProjectFile } from "@t2code/contracts/t3ProjectFile";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
-import {
-  composerDraftHasUserContent,
-  markPromotedDraftThreadByRef,
-  type DraftId,
-  type DraftThreadEnvMode,
-  type DraftThreadState,
-  useComposerDraftStore,
-} from "../composerDraftStore";
+import { composerDraftHasUserContent, markPromotedDraftThreadByRef, type DraftId, type DraftThreadEnvMode, type DraftThreadState, useComposerDraftStore } from "../composerDraftStore";
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
-import {
-  deriveLogicalProjectKeyFromSettings,
-  getProjectOrderKey,
-  resolveGroupDefaultProject,
-  selectProjectGroupingSettings,
-  type ProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import {
-  readProjects,
-  readThreadShell,
-  readThreadShells,
-  useProjects,
-  useQuietThreadShell,
-} from "../state/entities";
-import {
-  draftModelSelectionApplies,
-  hasExplicitComposerModelSelection,
-  resolveNewDraftStartFromOrigin,
-  resolveNewThreadModelSelectionOverride,
-  threadHasStarted,
-} from "../lib/chatThreadActions";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { deriveLogicalProjectKeyFromSettings, getProjectOrderKey, resolveGroupDefaultProject, selectProjectGroupingSettings, type ProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t2code/shared/projectSettings";
+import { readProjects, readThreadShell, readThreadShells, useProjects, useQuietThreadShell } from "../state/entities";
+import { draftModelSelectionApplies, hasExplicitComposerModelSelection, resolveNewDraftStartFromOrigin, resolveNewThreadModelSelectionOverride, threadHasStarted } from "../lib/chatThreadActions";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -59,7 +30,7 @@ import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);

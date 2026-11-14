@@ -1,8 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
-  type DesktopPreviewBridge,
-} from "@t3tools/contracts/ipc";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER, type DesktopPreviewBridge } from "@t2code/contracts/ipc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const {
@@ -81,11 +78,7 @@ vi.mock("~/hooks/useSettings", () => ({
   getClientSettings: () => clientSettings,
 }));
 
-import {
-  readActiveBrowserRecordingTabIds,
-  startBrowserRecording,
-  stopBrowserRecording,
-} from "./browserRecording";
+import { readActiveBrowserRecordingTabIds, startBrowserRecording, stopBrowserRecording } from "./browserRecording";
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 class FakeMediaRecorder {

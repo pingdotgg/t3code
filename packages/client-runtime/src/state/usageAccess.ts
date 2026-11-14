@@ -1,27 +1,14 @@
-import {
-  AuthDiagnosticsReadScope,
-  sessionGrantsScope,
-  type SessionGrantInput,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type ProviderDriverKind,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  withProviderUsageAccess,
-} from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
-import type { UsageAccessRequest, UsageSummary } from "@t3tools/contracts/usage";
+import { AuthDiagnosticsReadScope, sessionGrantsScope, type SessionGrantInput } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type ProviderDriverKind, type ProviderInstanceConfig, type ProviderInstanceId, withProviderUsageAccess } from "@t2code/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t2code/contracts/server";
+import type { UsageAccessRequest, UsageSummary } from "@t2code/contracts/usage";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "./runtime.ts";
+import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "./runtime.ts";
 
 export function resolveUsageAccess(
   input: {

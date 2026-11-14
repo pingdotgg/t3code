@@ -1,6 +1,6 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
+import type { OfficePreviewKind } from "@t2code/shared/filePreview";
 import { useMessages, msg, T, useGT } from "gt-react";
 import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 

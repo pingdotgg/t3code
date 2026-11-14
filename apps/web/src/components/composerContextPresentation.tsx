@@ -1,24 +1,15 @@
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import {
-  isFileQuoteReviewComment,
-  isFileReviewSectionId,
-  isUserAuthoredReviewComment,
-  resolveReviewCommentSectionTitle,
-} from "@t3tools/shared/reviewCommentFormat";
+import { isFileQuoteReviewComment, isFileReviewSectionId, isUserAuthoredReviewComment, resolveReviewCommentSectionTitle } from "@t2code/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextId,
-  EnvironmentContextRecord,
-  ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ComposerContextId, EnvironmentContextRecord, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
+import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { videoMimeType } from "@t3tools/shared/video";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { videoMimeType } from "@t2code/shared/video";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
@@ -28,27 +19,10 @@ import { ComposerContextActionsContext } from "./composerContextActions";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
-import {
-  attachmentUploadFailureText,
-  type AttachmentUploadState,
-} from "~/lib/attachmentUploadState";
+import { attachmentUploadFailureText, type AttachmentUploadState } from "~/lib/attachmentUploadState";
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import {
-  fileContextReference,
-  imageContextReference,
-  isPullRequestSummaryContext,
-  previewAnnotationContextId,
-  previewAnnotationContextLabel,
-  pullRequestContextDisplayState,
-  pullRequestContextKindLabel,
-  reviewCommentContextId,
-  reviewCommentContextLabel,
-  reviewCommentRangeText,
-  reviewCommentSectionText,
-  terminalContextReference,
-  uploadedAttachmentContextRecord,
-} from "~/lib/composerContextRecords";
+import { fileContextReference, imageContextReference, isPullRequestSummaryContext, previewAnnotationContextId, previewAnnotationContextLabel, pullRequestContextDisplayState, pullRequestContextKindLabel, reviewCommentContextId, reviewCommentContextLabel, reviewCommentRangeText, reviewCommentSectionText, terminalContextReference, uploadedAttachmentContextRecord } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
@@ -56,20 +30,9 @@ import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTermin
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
-import {
-  createContextPresentationRegistry,
-  type ContextPresentationCapability,
-} from "./contextPresentationRegistry";
+import { createContextPresentationRegistry, type ContextPresentationCapability } from "./contextPresentationRegistry";
 import type { ContextChipKind } from "./ContextChip";
-import {
-  ContextChipPopover,
-  ContextChipShell,
-  FileChip,
-  ImageChipButton,
-  PULL_REQUEST_CHIP_KINDS,
-  PullRequestChip,
-  UnresolvedChip,
-} from "./contextChipParts";
+import { ContextChipPopover, ContextChipShell, FileChip, ImageChipButton, PULL_REQUEST_CHIP_KINDS, PullRequestChip, UnresolvedChip } from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
@@ -100,10 +63,7 @@ export type ComposerDraftContextRecord =
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
-export {
-  ComposerContextActionsContext,
-  type ComposerContextActions,
-} from "./composerContextActions";
+export { ComposerContextActionsContext, type ComposerContextActions } from "./composerContextActions";
 
 export type ComposerDraftContextRecords = ReadonlyMap<string, ComposerDraftContextRecord>;
 

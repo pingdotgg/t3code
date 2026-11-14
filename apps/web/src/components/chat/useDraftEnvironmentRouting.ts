@@ -11,24 +11,15 @@ import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
+import { type EnvironmentId, type ProviderDriverKind, ProviderInstanceId, resolveReportedProviderEnabled, type ScopedProjectRef, type ThreadContextRecord } from "@t2code/contracts";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@t2code/shared/triagePrompt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  deriveLogicalProjectKeyFromSettings,
-  selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { deriveLogicalProjectKeyFromSettings, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
@@ -214,7 +205,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               query: branch.slice(0, 256),
               cursor,
               includeMatchingRemoteRefs: true,
-              // Only a refresh confirms a base created outside T3 Code since the last listing.
+              // Only a refresh confirms a base created outside T2 Code since the last listing.
               refresh: cursor === undefined,
             },
           },

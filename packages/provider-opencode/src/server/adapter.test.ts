@@ -3,35 +3,18 @@ import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { ToolPart } from "@opencode-ai/sdk/v2";
-import {
-  CheckpointId,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ProviderOptionSelection } from "@t3tools/contracts/model";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-  type McpProviderSessionTools,
-} from "@t3tools/provider-core/server/mcpSession";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ProviderOptionSelection } from "@t2code/contracts/model";
+import type { OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import { EMPTY_MCP_PROVIDER_SESSION_TOOLS, type McpProviderSessionTools } from "@t2code/provider-core/server/mcpSession";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { toolOutputImages } from "@t2code/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -49,15 +32,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { OpenCodeSettings } from "../settings.ts";
-import {
-  advanceOpenCodePromptAdmission,
-  makeOpenCodeAdapter,
-  makeOpenCodeProtocolLogger,
-  openCodeBoundaryAfterProviderTurn,
-  openCodeChildPermissionRules,
-  openCodePermissionRules,
-  OPENCODE_PROVIDER,
-} from "./adapter.ts";
+import { advanceOpenCodePromptAdmission, makeOpenCodeAdapter, makeOpenCodeProtocolLogger, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, OPENCODE_PROVIDER } from "./adapter.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 

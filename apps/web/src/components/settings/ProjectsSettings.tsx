@@ -1,5 +1,5 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon, FolderPlusIcon, LayersIcon, Trash2Icon } from "lucide-react";
@@ -16,11 +16,7 @@ import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import {
-  ALL_ENVIRONMENTS_VALUE,
-  projectScopeMenuGroups,
-  selectEnvironmentAxis,
-} from "./settingsScopeAxis";
+import { ALL_ENVIRONMENTS_VALUE, projectScopeMenuGroups, selectEnvironmentAxis } from "./settingsScopeAxis";
 import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {

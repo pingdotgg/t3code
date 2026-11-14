@@ -1,27 +1,17 @@
 import { msg, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount } from "@t2code/client-runtime/diff-count";
 
 import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
 import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
-import {
-  applyReviewDiffMetadata,
-  buildReviewParsedDiff,
-  filterReviewParsedDiffToFolder,
-  type ReviewParsedDiff,
-  type ReviewRenderableFile,
-  type ReviewSectionItem,
-} from "./reviewModel";
+import { applyReviewDiffMetadata, buildReviewParsedDiff, filterReviewParsedDiffToFolder, type ReviewParsedDiff, type ReviewRenderableFile, type ReviewSectionItem } from "./reviewModel";
 
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import {
-  REVIEW_FILE_GROUP_LIMIT,
-  type ReviewDiffFileStat,
-  type ReviewDiffPreviewSource,
-} from "@t3tools/contracts/review";
+import { REVIEW_FILE_GROUP_LIMIT, type ReviewDiffFileStat, type ReviewDiffPreviewSource } from "@t3tools/contracts/review";
+import type { EnvironmentId, OrchestrationMessageContext, ReviewDiffFileStat, ReviewDiffPreviewSource } from "@t2code/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -29,10 +19,7 @@ import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-run
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { reviewEnvironment } from "../../state/review";
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  filterPullRequestTestFiles,
-  shownPatchIndices,
-} from "../pull-requests/pullRequestFileFilters";
+import { filterPullRequestTestFiles, shownPatchIndices } from "../pull-requests/pullRequestFileFilters";
 import { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
 
 const EMPTY_INLINE_REVIEW_COMMENTS = Object.freeze([]);

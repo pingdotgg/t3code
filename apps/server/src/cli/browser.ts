@@ -2,7 +2,8 @@ import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentPreviewOpenUrl } from "@t3tools/contracts/environmentHttp";
 import type { BrowserLinkTarget } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { AuthPreviewOperateScope, type BrowserLinkTarget, EnvironmentPreviewOpenUrl, ThreadId } from "@t2code/contracts";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Console from "effect/Console";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
@@ -26,12 +27,7 @@ import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
-import {
-  authLocationFlags,
-  baseDirFlag,
-  type CliAuthLocationFlags,
-  resolveCliAuthConfig,
-} from "./config.ts";
+import { authLocationFlags, baseDirFlag, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveRootCliCommand } from "./invocation.ts";
 import { serverClient } from "./runningServer.ts";
 import { ThreadServerNotRunningError } from "./thread.ts";

@@ -1,15 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { RunId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 
-import {
-  canForkProjectedAssistantItem,
-  deriveThreadQueueWorkflowState,
-  resolveLatestMergeBackRun,
-  queuedRunMoves,
-  threadCanSteer,
-  threadSupportsProviderHandoff,
-} from "./threadWorkflows.ts";
+import { canForkProjectedAssistantItem, deriveThreadQueueWorkflowState, resolveLatestMergeBackRun, queuedRunMoves, threadCanSteer, threadSupportsProviderHandoff } from "./threadWorkflows.ts";
 
 const capabilities = (input?: {
   readonly queued?: boolean;

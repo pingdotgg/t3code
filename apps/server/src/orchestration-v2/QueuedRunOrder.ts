@@ -1,9 +1,5 @@
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
+import type { MessageId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage, OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable

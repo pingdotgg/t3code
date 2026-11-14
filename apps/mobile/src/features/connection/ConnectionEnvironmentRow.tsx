@@ -3,10 +3,11 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { hasSavedBearerRoute, hostFreezeNotice } from "@t2code/client-runtime/connection";
+import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -72,6 +73,9 @@ export function ConnectionEnvironmentRow(props: {
     setLocalUrl(nextUrl);
     props.onDraftUrlChange?.(props.environment.environmentId, nextUrl);
   };
+  const [label, setLabel] = useState(props.environment.environmentLabel);
+  const [url, setUrl] = useState(props.environment.displayUrl);
+  const [label, setLabel] = useState(props.environment.environmentLabel);
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );

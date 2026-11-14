@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { ServerProviderSkill } from "@t2code/contracts/server";
 import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;

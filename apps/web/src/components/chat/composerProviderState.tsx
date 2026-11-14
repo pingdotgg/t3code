@@ -1,25 +1,15 @@
 import { type M, mSource } from "gt-react";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import {
-  buildExplicitProviderOptionSelectionsFromDescriptors,
-  getProviderOptionCurrentValue,
-  getProviderOptionDescriptors,
-  isClaudeUltrathinkPrompt,
-  resolveSelectableModel,
-  withImplicitFastModeDefault,
-} from "@t3tools/shared/model";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ModelCapabilities, ProviderOptionSelection } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProviderModel } from "@t2code/contracts/server";
+import type { EffortDisplay } from "@t2code/contracts/settings";
+import { buildExplicitProviderOptionSelectionsFromDescriptors, getProviderOptionCurrentValue, getProviderOptionDescriptors, isClaudeUltrathinkPrompt, resolveSelectableModel, withImplicitFastModeDefault } from "@t2code/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
-import {
-  getReasoningTraitStep,
-  type PromptUltrathink,
-  type TraitsSelectionInput,
-} from "./TraitsPicker";
+import { getReasoningTraitStep, type PromptUltrathink, type TraitsSelectionInput } from "./TraitsPicker";
 
 type ComposerProviderStateInput = {
   provider: ProviderDriverKind;

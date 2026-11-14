@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
-import {
-  changeDraftProject,
-  editDraft,
-  DEFAULT_SCHEDULE,
-  scheduleDraftForTask,
-  scheduleFromDraft,
-} from "./scheduledTaskDraft";
+import { ProjectId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
+import { changeDraftProject, editDraft, DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
   it("keeps a webhook signature on save without sending a secret", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DesktopBrowserEvent } from "@t3tools/contracts/desktopBrowser";
+import { DesktopBrowserEvent } from "@t2code/contracts/desktopBrowser";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

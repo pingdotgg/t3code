@@ -1,10 +1,10 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,19 +13,8 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
-import {
-  openCodeForkContinuationSessionId,
-  openCodeForkMessages,
-  openCodeForkSchema,
-  openCodeForkSessions,
-  openCodeForkSourceAssistantId,
-  openCodeForkSourceSessionId,
-} from "./usage.fixture.ts";
-import {
-  awaitOpenCodeUsageCachePersisted,
-  openCodeUsageReader,
-  readOpenCodeUsage,
-} from "./usage.ts";
+import { openCodeForkContinuationSessionId, openCodeForkMessages, openCodeForkSchema, openCodeForkSessions, openCodeForkSourceAssistantId, openCodeForkSourceSessionId } from "./usage.fixture.ts";
+import { awaitOpenCodeUsageCachePersisted, openCodeUsageReader, readOpenCodeUsage } from "./usage.ts";
 
 const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false, mainReadOnlyOpens: 0 }));
 

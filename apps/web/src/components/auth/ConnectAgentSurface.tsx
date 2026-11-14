@@ -1,15 +1,8 @@
-import {
-  type AuthMcpApprovalDecision,
-  type AuthMcpApprovalDetails,
-  AuthMcpApprovalError,
-  AuthMcpClientAccess,
-  AuthMcpAuthorizationRequest,
-  parseMcpApprovalCode,
-} from "@t3tools/contracts/auth";
-import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
-import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
+import { type AuthMcpApprovalDecision, type AuthMcpApprovalDetails, AuthMcpApprovalError, AuthMcpClientAccess, AuthMcpAuthorizationRequest, parseMcpApprovalCode } from "@t2code/contracts/auth";
+import { isRuntimeModeAbove } from "@t2code/contracts/providerPolicy";
+import { managedRuntimeModeCeilingMessage } from "@t2code/client-runtime/contract-labels";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { isLoopbackHost } from "@t3tools/shared/preview";
+import { isLoopbackHost } from "@t2code/shared/preview";
 import { EyeIcon, type LucideIcon } from "lucide-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,11 +15,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
 import { runPrimaryHttp } from "~/lib/runtime";
 import { cn } from "~/lib/utils";
-import {
-  agentRedirectUrl,
-  resolveApprovalDecision,
-  resolveMcpAccess,
-} from "./ConnectAgentSurface.logic";
+import { agentRedirectUrl, resolveApprovalDecision, resolveMcpAccess } from "./ConnectAgentSurface.logic";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";

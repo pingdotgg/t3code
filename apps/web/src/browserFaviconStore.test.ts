@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const metadata = vi.hoisted(() => ({
@@ -17,11 +17,7 @@ vi.mock("~/state/session", () => ({
 }));
 
 import { useComposerDraftStore } from "./composerDraftStore";
-import {
-  recordFaviconForThread,
-  resetBrowserFaviconsForTests,
-  useBrowserFaviconStore,
-} from "./browserFaviconStore";
+import { recordFaviconForThread, resetBrowserFaviconsForTests, useBrowserFaviconStore } from "./browserFaviconStore";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadRef = { environmentId, threadId: ThreadId.make("thread-1") };

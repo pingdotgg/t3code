@@ -1,19 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import { type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2CommandOutputFrame,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  appendTerminalOutput,
-  EMPTY_TERMINAL_OUTPUT,
-  normalizeTerminalOutput,
-  TERMINAL_OUTPUT_TAIL_CHARS,
-  type TerminalOutputState,
-} from "@t3tools/shared/terminalOutput";
+import { type ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2AppThread, OrchestrationV2CommandOutputFrame, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { appendTerminalOutput, EMPTY_TERMINAL_OUTPUT, normalizeTerminalOutput, TERMINAL_OUTPUT_TAIL_CHARS, type TerminalOutputState } from "@t2code/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -26,7 +16,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;

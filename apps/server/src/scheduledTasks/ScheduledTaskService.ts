@@ -1,43 +1,8 @@
-import {
-  CommandId,
-  MessageId,
-  ScheduledTaskId,
-  ThreadId,
-  type ProjectId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import {
-  managedPolicyDeniedMessage,
-  managedRuntimeModeDenial,
-} from "@t3tools/contracts/managedPolicy";
-import {
-  type OrchestrationV2Run,
-  OrchestrationV2ThreadReference,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  ScheduledTask,
-  ScheduledTaskError,
-  ScheduledTaskWebhookDeliveryId,
-  scheduledTaskEffectiveSendMode,
-  scheduledTaskThreadMode,
-  type ScheduledTaskDeleteInput,
-  type ScheduledTaskDeleteResult,
-  type ScheduledTaskGetWebhookDeliveryInput,
-  type ScheduledTaskGetWebhookDeliveryResult,
-  type ScheduledTaskListWebhookDeliveriesInput,
-  type ScheduledTaskListWebhookDeliveriesResult,
-  type ScheduledTaskRotateWebhookTokenInput,
-  type ScheduledTaskWebhookDeliveryOutcome,
-  type ScheduledTaskWebhookFilter,
-  type ScheduledTaskListResult,
-  type ScheduledTaskMutationResult,
-  type ScheduledTaskRunNowInput,
-  type ScheduledTaskRunNowResult,
-  type ScheduledTaskSetEnabledInput,
-  type ScheduledTaskThreadMode,
-  type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts/scheduledTask";
+import { CommandId, MessageId, ScheduledTaskId, ThreadId, type ProjectId, type RunId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
+import { managedPolicyDeniedMessage, managedRuntimeModeDenial } from "@t2code/contracts/managedPolicy";
+import { type OrchestrationV2Run, OrchestrationV2ThreadReference } from "@t2code/contracts/orchestrationV2";
+import { ScheduledTask, ScheduledTaskError, ScheduledTaskWebhookDeliveryId, scheduledTaskEffectiveSendMode, scheduledTaskThreadMode, type ScheduledTaskDeleteInput, type ScheduledTaskDeleteResult, type ScheduledTaskGetWebhookDeliveryInput, type ScheduledTaskGetWebhookDeliveryResult, type ScheduledTaskListWebhookDeliveriesInput, type ScheduledTaskListWebhookDeliveriesResult, type ScheduledTaskRotateWebhookTokenInput, type ScheduledTaskWebhookDeliveryOutcome, type ScheduledTaskWebhookFilter, type ScheduledTaskListResult, type ScheduledTaskMutationResult, type ScheduledTaskRunNowInput, type ScheduledTaskRunNowResult, type ScheduledTaskSetEnabledInput, type ScheduledTaskThreadMode, type ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -46,10 +11,10 @@ import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSlashCommand } from "@t2code/shared/composerTrigger";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Duration from "effect/Duration";
@@ -69,49 +34,22 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import {
-  OrchestratorDispatchError,
-  OrchestratorThreadMovedError,
-} from "../orchestration-v2/Orchestrator.ts";
+import { OrchestratorDispatchError, OrchestratorThreadMovedError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  latestExecutedRun,
-  latestRootProviderFailure,
-  usageLimitContinuationChain,
-  usageLimitRecoveryResetAt,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import { latestExecutedRun, latestRootProviderFailure, usageLimitContinuationChain, usageLimitRecoveryResetAt } from "@t2code/shared/orchestrationV2ThreadError";
 import { MAX_OVERDUE_ARM_MS } from "../orchestration-v2/usageLimitRecovery.ts";
-import {
-  currentFixedTimeSlot,
-  isMissedFixedTimeRun,
-  isSameSchedule,
-  nextScheduledRunAt,
-  rezonedFixedTimeSlot,
-} from "./Schedule.ts";
-import {
-  redactHeaders,
-  redactQuery,
-  renderWebhookPrompt,
-  type WebhookRequest,
-} from "./webhookTemplate.ts";
-import {
-  acceptWebhookDedupe,
-  acceptImmediateWebhookDedupe,
-  releaseWebhookReplay,
-  decodePendingTask,
-  encodePendingTask,
-  decodePendingRequest,
-  dedupeError,
-} from "./webhookDedupe.ts";
+import { currentFixedTimeSlot, isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt, rezonedFixedTimeSlot } from "./Schedule.ts";
+import { redactHeaders, redactQuery, renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
+import { acceptWebhookDedupe, acceptImmediateWebhookDedupe, releaseWebhookReplay, decodePendingTask, encodePendingTask, decodePendingRequest, dedupeError } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
-import { withLocalTracing } from "@t3tools/shared/relayTracing";
-import { routineSpan } from "@t3tools/shared/observability";
+import { withLocalTracing } from "@t2code/shared/relayTracing";
+import { routineSpan } from "@t2code/shared/observability";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 

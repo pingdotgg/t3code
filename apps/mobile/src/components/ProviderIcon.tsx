@@ -1,24 +1,14 @@
 import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
 import { View } from "react-native";
-import {
-  normalizeProviderAccentColor,
-  providerAccentForegroundColor,
-  providerInstanceInitials,
-  providerInstanceTabMetrics,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+import { normalizeProviderAccentColor, providerAccentForegroundColor, providerInstanceInitials, providerInstanceTabMetrics } from "@t2code/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
 
-export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+export { providerInstanceNameLabel } from "@t2code/client-runtime/state/thread-provider-instance";
+import { resolveOfficialAcpRegistryIconUrl } from "@t2code/contracts/acpRegistry";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
-import {
-  elevenLabsIcon,
-  getProviderClient,
-  openRouterIcon,
-  xaiIcon,
-} from "@t3tools/client-runtime/provider-clients";
+import { elevenLabsIcon, getProviderClient, openRouterIcon, xaiIcon } from "@t2code/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;

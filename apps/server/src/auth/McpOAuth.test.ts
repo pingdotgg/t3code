@@ -1,12 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AuthStandardClientScopes,
-  MCP_PEER_LINK_SOFTWARE_ID,
-  type AuthCreatePairingCredentialInput,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { AuthStandardClientScopes, MCP_PEER_LINK_SOFTWARE_ID, type AuthCreatePairingCredentialInput } from "@t2code/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

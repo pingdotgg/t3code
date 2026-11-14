@@ -1,22 +1,14 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
-import {
-  buildProjectGroups,
-  derivePhysicalProjectKey,
-  isRepositoryRootProject,
-  isSubfolderOfRepositoryGroup,
-  resolveGroupDefaultProject,
-  resolveScratchProjectScopeKey,
-  type ProjectGroupingSettings,
-} from "./projectGrouping.ts";
+import { buildProjectGroups, derivePhysicalProjectKey, isRepositoryRootProject, isSubfolderOfRepositoryGroup, resolveGroupDefaultProject, resolveScratchProjectScopeKey, type ProjectGroupingSettings } from "./projectGrouping.ts";
 
 const environmentId = EnvironmentId.make("environment");
 

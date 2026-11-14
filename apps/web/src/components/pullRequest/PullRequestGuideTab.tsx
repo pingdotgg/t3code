@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestReviewGuide";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
@@ -15,12 +15,7 @@ import type { ExcerptCommenting } from "./guide/GuideExcerpt";
 import { GuideProseContext } from "./guide/GuideProse";
 import { GuideTour } from "./guide/GuideTour";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
-import {
-  nextPendingReviewCommentId,
-  pullRequestReviewKey,
-  usePendingReviewComments,
-  usePullRequestReviewStore,
-} from "./pullRequestReviewStore";
+import { nextPendingReviewCommentId, pullRequestReviewKey, usePendingReviewComments, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 
 export function PullRequestGuideTab({

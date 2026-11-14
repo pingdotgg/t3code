@@ -1,12 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RuntimeRequestId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RuntimeRequestId, MessageId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { toolOutputImages } from "@t2code/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -204,7 +204,7 @@ const layerGit = GitVcsDriver.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-/** A real git worktree on `branch`, as T3 creates for a thread before renaming its branch. */
+/** A real git worktree on `branch`, as T2 creates for a thread before renaming its branch. */
 const makeWorktree = Effect.fn("ProviderEventIngestorRegressions.makeWorktree")(function* (
   branch: string,
 ) {
@@ -287,7 +287,7 @@ describe("Regressions: Provider Event Ingestion", () => {
             id: "screenshot",
             type: "dynamic_tool",
             status: "completed",
-            toolName: "mcp__t3-code__device_screenshot",
+            toolName: "mcp__t2-code__device_screenshot",
             input: {},
             output: {
               content: [
@@ -493,9 +493,9 @@ describe("Regressions: Provider Event Ingestion", () => {
     Effect.gen(function* () {
       const parent = Thread.ref(`worktree-parent-${renamed ? "renamed" : "kept"}`);
       const child = Thread.ref(`worktree-child-${renamed ? "renamed" : "kept"}`);
-      const branch = renamed ? "t3/abcd1234" : "child-feature";
+      const branch = renamed ? "t2/abcd1234" : "child-feature";
       const worktree = yield* makeWorktree(branch);
-      // T3 renamed the temporary branch before this child's creation committed.
+      // T2 renamed the temporary branch before this child's creation committed.
       if (renamed) yield* worktree.renameBranch("generated-branch");
       return yield* story(
         Story.when(Thread.create(parent, { branch, worktreePath: worktree.worktreePath })),

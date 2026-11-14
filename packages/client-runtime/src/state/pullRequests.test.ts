@@ -1,15 +1,7 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 
-import {
-  advanceScopedPullRequestRefreshState,
-  appendPullRequestRefreshLog,
-  EMPTY_PULL_REQUEST_REFRESH_LOG,
-  pullRequestRefreshMatchesList,
-  pullRequestRefreshMatchesListStats,
-  pullRequestRefreshMatchesRef,
-  pullRequestRefreshMatchesStack,
-} from "./pullRequests.ts";
+import { advanceScopedPullRequestRefreshState, appendPullRequestRefreshLog, EMPTY_PULL_REQUEST_REFRESH_LOG, pullRequestRefreshMatchesList, pullRequestRefreshMatchesListStats, pullRequestRefreshMatchesRef, pullRequestRefreshMatchesStack } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
   const p1 = ProjectId.make("project-1");

@@ -1,38 +1,16 @@
-import {
-  parsePullRequestAnchor,
-  pullRequestAnchorMatchesUrl,
-  resolvePullRequestReviewAnchor,
-} from "@t3tools/shared/pullRequestAnchor";
+import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  PullRequestActor,
-  PullRequestComment,
-  PullRequestDetailView,
-  PullRequestRef,
-} from "@t3tools/contracts/pullRequest";
-import {
-  ChevronDownIcon,
-  CircleCheckIcon,
-  ExternalLinkIcon,
-  FileCode2Icon,
-  GitCommitHorizontalIcon,
-  MessageSquareIcon,
-  MessageSquarePlusIcon,
-} from "lucide-react";
+import type { PullRequestActor, PullRequestComment, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { EnvironmentId, PullRequestActor, PullRequestComment, PullRequestDetailView, PullRequestRef, ScopedThreadRef } from "@t2code/contracts";
+import { ChevronDownIcon, CircleCheckIcon, ExternalLinkIcon, FileCode2Icon, GitCommitHorizontalIcon, MessageSquareIcon, MessageSquarePlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -45,42 +23,18 @@ import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { toastManager } from "../ui/toast";
-import {
-  buildPullRequestTimeline,
-  groupPullRequestTimelineConversations,
-  pullRequestTimelineEventMatches,
-  type PullRequestTimelineRow,
-  pullRequestReviewOutcome,
-  type PullRequestChatSubject,
-  type PullRequestReviewOutcome,
-  type PullRequestTimelineEvent,
-  type PullRequestTimelineThread,
-} from "./pullRequestDetail.logic";
-import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import { buildPullRequestTimeline, groupPullRequestTimelineConversations, pullRequestTimelineEventMatches, type PullRequestTimelineRow, pullRequestReviewOutcome, type PullRequestChatSubject, type PullRequestReviewOutcome, type PullRequestTimelineEvent, type PullRequestTimelineThread } from "./pullRequestDetail.logic";
+import { canEditPullRequestComment } from "@t2code/client-runtime/pull-request-editing";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import {
-  newestPullRequestCommitTime,
-  pullRequestReviewFreshness,
-} from "@t3tools/client-runtime/pull-request-reviewers";
+import { newestPullRequestCommitTime, pullRequestReviewFreshness } from "@t3tools/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
-import {
-  PullRequestActorAvatar,
-  PullRequestDiffStat,
-  PullRequestMetaLine,
-  PullRequestReviewOutcomeIcon,
-  pullRequestReviewOutcomeLabel,
-  pullRequestReviewOutcomeStaleLabel,
-  pullRequestReviewOutcomeToneClassName,
-} from "./pullRequestPresentation";
+import { PullRequestActorAvatar, PullRequestDiffStat, PullRequestMetaLine, PullRequestReviewOutcomeIcon, pullRequestReviewOutcomeLabel, pullRequestReviewOutcomeStaleLabel, pullRequestReviewOutcomeToneClassName } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import {
-  type PullRequestCompletionScope,
-  pullRequestCompletionScope,
-} from "./PullRequestMarkdownTextarea";
+import { type PullRequestCompletionScope, pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
@@ -993,13 +947,13 @@ export function PullRequestTimelineTab({
       onRevealSettled?.(url);
     });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals a link destination after activity loading and virtual list mounting
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reveals a link destination after activity loading and virtual list mounting
   useEffect(() => {
     reveal();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs for each clicked link and again when activity resolves its row
   }, [revealUrl, targetIndex]);
   const restoringScroll = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
   useLayoutEffect(() => {
     const scroller = listRef.current?.getScrollableNode();
     const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
@@ -1010,7 +964,7 @@ export function PullRequestTimelineTab({
     });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
   const openOnHost: OpenOnHost = (url, event) => {

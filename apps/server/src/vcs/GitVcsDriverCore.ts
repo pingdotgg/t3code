@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock, review copies need ctime, and checkout defaults read host CPU parallelism
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -33,34 +33,21 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import {
-  GitCommandError,
-  type GitCommandFailureReason,
-  type VcsCreateWorktreeInput,
-  type VcsRef,
-} from "@t3tools/contracts/git";
-import type {
-  ReviewBranchCommitsInput,
-  ReviewDiffChangeType,
-  ReviewDiffFileContentsInput,
-  ReviewDiffFileInput,
-  ReviewDiffPreviewInput,
-  ReviewDiffFileStat,
-  ReviewDiffPreviewSource,
-} from "@t3tools/contracts/review";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
-import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
-import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { compactTraceAttributes } from "@t3tools/shared/observability";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
-import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { GitCommandError, type GitCommandFailureReason, type VcsCreateWorktreeInput, type VcsRef } from "@t2code/contracts/git";
+import type { ReviewBranchCommitsInput, ReviewDiffChangeType, ReviewDiffFileContentsInput, ReviewDiffFileInput, ReviewDiffPreviewInput, ReviewDiffFileStat, ReviewDiffPreviewSource } from "@t2code/contracts/review";
+import { T3_PROJECT_FILE_NAME } from "@t2code/contracts/t3ProjectFile";
+import { createLegacyTextEncodingDetector } from "@t2code/shared/filePreview";
+import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t2code/shared/git";
+import { unquoteGitPatchPath } from "@t2code/shared/gitPatchPath";
+import { RAISE_OOM_SCORE_LINE } from "@t2code/shared/AgentScope";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import { compactTraceAttributes } from "@t2code/shared/observability";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
+import { resolveSpawnCommand, runsGitWithoutConsole } from "@t2code/shared/shell";
+import { parseT3ProjectFile } from "@t2code/shared/t3ProjectFile";
+import { resolveProjectFileBackedSetting } from "@t2code/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 import { gitBool } from "./checkpointCaptureIndex.ts";
@@ -70,20 +57,11 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
-import {
-  gitConfigEnv,
-  serverGitConfigEnv,
-  unsetInheritedRepositoryEnv,
-  WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-} from "./VcsProcess.ts";
+import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv, WORKSPACE_GIT_HARDENED_CONFIG_ARGS } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
-import {
-  parseRemoteNames,
-  parseRemoteNamesInGitOrder,
-  parseRemoteRefWithRemoteNames,
-} from "../git/remoteRefs.ts";
+import { parseRemoteNames, parseRemoteNamesInGitOrder, parseRemoteRefWithRemoteNames } from "../git/remoteRefs.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -2591,7 +2569,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  // T3's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else packs what
+  // T2's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else packs what
   // background fetches add. A geometric repack merges loose objects and small packs and leaves
   // a large pack alone, unlike that maintenance's full rewrite. It corrupted repositories before
   // Git 2.37 and broke on alternates before 2.41; before 2.53 it fails in a partial clone.
@@ -6044,7 +6022,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const physicalCwd = yield* fileSystem.realPath(cwd);
           const indexPath = path.resolve(physicalCwd, indexValue);
           const directory = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3code-commit-index-",
+            prefix: "t2code-commit-index-",
           });
           const tempIndexPath = path.join(directory, "index");
           // Staging writes blobs; put them in the temp directory so a draft leaves nothing behind.
@@ -6171,7 +6149,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         directory: path.dirname(indexPath),
-        prefix: "t3code-commit-index-",
+        prefix: "t2code-commit-index-",
       });
       const backup = path.join(directory, "index");
       if (hasIndex) {
@@ -6292,7 +6270,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const lockPath = `${indexPath}.lock`;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           directory: path.dirname(indexPath),
-          prefix: "t3code-commit-index-",
+          prefix: "t2code-commit-index-",
         });
         const copy = path.join(directory, "index");
         // Git owns writes to the scratch index. Hold the real lock across the snapshot and install.

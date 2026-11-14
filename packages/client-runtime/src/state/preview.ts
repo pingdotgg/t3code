@@ -1,18 +1,13 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { HtmlPreviewColor } from "@t3tools/contracts/preview";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { HtmlPreviewColor } from "@t2code/contracts/preview";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { HtmlRenderTheme } from "@t2code/shared/htmlRender";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import {
-  createAtomCommandScheduler,
-  createEnvironmentRpcCommand,
-  createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "./runtime.ts";
+import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily, createEnvironmentRpcSubscriptionAtomFamily } from "./runtime.ts";
 
 const idleHtmlPreviewTheme = Atom.make(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);

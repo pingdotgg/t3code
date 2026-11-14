@@ -13,29 +13,16 @@ import * as NodeZlib from "node:zlib";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as SecretRequest from "@t3tools/contracts/secretRequest";
-import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
-import {
-  OrchestrationV2AppThreadLineage,
-  OrchestrationV2CreationSource,
-  OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  OrchestratorMcpTaskRole,
-  orchestratorMcpQuestionBlocksSend,
-  orchestratorMcpReadOnlySubagentSend,
-  orchestratorMcpThreadReadOnly,
-  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-} from "@t3tools/contracts/orchestratorMcp";
-import {
-  PreviewAutomationError,
-  PreviewAutomationUnavailableError,
-} from "@t3tools/contracts/previewAutomation";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { PullRequestOperationError, PullRequestState } from "@t3tools/contracts/pullRequest";
-import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import * as SecretRequest from "@t2code/contracts/secretRequest";
+import { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import { DeviceOperationError, DeviceSummary } from "@t2code/contracts/device";
+import { OrchestrationV2AppThreadLineage, OrchestrationV2CreationSource, OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpTaskRole, orchestratorMcpQuestionBlocksSend, orchestratorMcpReadOnlySubagentSend, orchestratorMcpThreadReadOnly, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } from "@t2code/contracts/orchestratorMcp";
+import { PreviewAutomationError, PreviewAutomationUnavailableError } from "@t2code/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { PullRequestOperationError, PullRequestState } from "@t2code/contracts/pullRequest";
+import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
@@ -59,33 +46,19 @@ import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import {
-  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-  SIDEBAR_ROW_LAYOUT_GUIDE,
-  sidebarRowLayoutProblem,
-  type StoredSidebarRowLayout,
-} from "@t3tools/shared/sidebarRowLayout";
-import { THEME_GUIDE } from "@t3tools/shared/themeCss";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
+import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, SIDEBAR_ROW_LAYOUT_GUIDE, sidebarRowLayoutProblem, type StoredSidebarRowLayout } from "@t2code/shared/sidebarRowLayout";
+import { THEME_GUIDE } from "@t2code/shared/themeCss";
+import { formatThreadLink } from "@t2code/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t2code/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
-import {
-  scheduledResponseContext,
-  withInlineContext,
-} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { scheduledResponseContext, withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
-import {
-  automaticFeedbackNote,
-  FEEDBACK_AWAITING_APPROVAL_NOTE,
-  FeedbackInput,
-  FeedbackNotRequestedError,
-  resolveFeedbackSubject,
-} from "../../apps/server/src/feedback/FeedbackReport.ts";
-import { scrubFeedback } from "@t3tools/shared/telemetryScrub";
+import { automaticFeedbackNote, FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput, FeedbackNotRequestedError, resolveFeedbackSubject } from "../../apps/server/src/feedback/FeedbackReport.ts";
+import { scrubFeedback } from "@t2code/shared/telemetryScrub";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
@@ -94,18 +67,12 @@ import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestr
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
-import {
-  CHILD_PULL_REQUEST_REPORT_NEXT,
-  PullRequestsToolkit,
-} from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
+import { CHILD_PULL_REQUEST_REPORT_NEXT, PullRequestsToolkit } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../apps/server/src/mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
-import {
-  CLAUDE_PROVIDER,
-  makeClaudeQueryOptions,
-} from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CLAUDE_PROVIDER, makeClaudeQueryOptions } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
@@ -113,34 +80,11 @@ import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
-import {
-  AGENT_DEVICE_SHELL,
-  deviceFailure,
-  type DeviceTools,
-  isDeviceTool,
-  launcherHelp,
-  makeDeviceTools,
-} from "./devices.ts";
-import {
-  argvForm,
-  gradeSecret,
-  scriptsBefore,
-  UNKNOWN_SCRIPT,
-  scriptSources,
-  SecretExpect,
-  secretDiagnostics,
-} from "./secret-grading.ts";
-import {
-  INLINE_PATCH_MAX_CHARS,
-  patchFileName,
-  patchFiles,
-} from "../../apps/server/src/mcp/toolkits/pullRequests/patchFile.ts";
+import { AGENT_DEVICE_SHELL, deviceFailure, type DeviceTools, isDeviceTool, launcherHelp, makeDeviceTools } from "./devices.ts";
+import { argvForm, gradeSecret, scriptsBefore, UNKNOWN_SCRIPT, scriptSources, SecretExpect, secretDiagnostics } from "./secret-grading.ts";
+import { INLINE_PATCH_MAX_CHARS, patchFileName, patchFiles } from "../../apps/server/src/mcp/toolkits/pullRequests/patchFile.ts";
 import { PULL_REQUEST_FIXTURES } from "./pull-request-diffs.ts";
-import {
-  codexCapped,
-  makePullRequestMachine,
-  type PullRequestMachine,
-} from "./pull-request-machine.ts";
+import { codexCapped, makePullRequestMachine, type PullRequestMachine } from "./pull-request-machine.ts";
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",

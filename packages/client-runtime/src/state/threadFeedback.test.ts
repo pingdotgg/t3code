@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId } from "@t3tools/contracts/baseSchemas";
+import { MessageId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import {
-  codexFeedbackNotice,
-  submitCodexFeedback,
-  type CodexFeedbackSubmission,
-} from "./threadFeedback.ts";
+import { codexFeedbackNotice, submitCodexFeedback, type CodexFeedbackSubmission } from "./threadFeedback.ts";
 
 describe("submitCodexFeedback", () => {
   const submission = {

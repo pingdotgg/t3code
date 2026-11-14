@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { SourceControlProviderAuth } from "@t2code/contracts/sourceControl";
+import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { BookMarkedIcon, EyeIcon, EyeOffIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT, Var } from "gt-react";
@@ -16,25 +16,9 @@ import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import {
-  accountOverrides,
-  accountRuleCandidates,
-  effectiveHostAccount,
-  groupHostAccounts,
-  nextAccountRules,
-  emptyHostAccountGroup,
-  newOverrideAccount,
-  nextHostAccountChoices,
-  projectRepositoryOn,
-  withSavedRuleHosts,
-} from "./SourceControlAccountSettings.logic";
+import { accountOverrides, accountRuleCandidates, effectiveHostAccount, groupHostAccounts, nextAccountRules, emptyHostAccountGroup, newOverrideAccount, nextHostAccountChoices, projectRepositoryOn, withSavedRuleHosts } from "./SourceControlAccountSettings.logic";
 import { SettingsInertControl, SettingsRow } from "./settingsLayout";
-import {
-  readHostCredentialSettings,
-  sourceControlClients,
-  type SourceControlDefinition,
-  type SourceControlHostCredentials,
-} from "@t3tools/client-runtime/source-control-clients";
+import { readHostCredentialSettings, sourceControlClients, type SourceControlDefinition, type SourceControlHostCredentials } from "@t2code/client-runtime/source-control-clients";
 import { redactedPlaceholder } from "./RedactedSensitiveText";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */

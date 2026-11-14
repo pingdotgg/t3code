@@ -1,38 +1,14 @@
-import {
-  makeThreadRequestsResolvedAnnouncer,
-  userInputDraftKey,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  ApprovalRequestId,
-  EnvironmentId,
-  ProjectId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { makeThreadRequestsResolvedAnnouncer, userInputDraftKey } from "@t2code/client-runtime/state/thread-requests";
+import { scopedThreadKey, scopeProjectRef } from "@t2code/client-runtime/environment";
+import { ApprovalRequestId, EnvironmentId, ProjectId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
-import {
-  addPreparingComposerImages,
-  cancelPreparingComposerImages,
-  countPreparingComposerImages,
-} from "./components/chat/preparingComposerImages";
+import { addPreparingComposerImages, cancelPreparingComposerImages, countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "./lib/composerContextRecords";
-import {
-  createPendingUserInputVoicePersistentDraft,
-  questionAttachmentDraftId,
-  changeQuestionAttachmentPreparation,
-  clearQuestionAttachmentDraft,
-  holdQuestionAttachmentPreparation,
-  setQuestionAttachmentsAside,
-  trackPendingUserInputRequest,
-  usePendingUserInputAnswers,
-  usePendingUserInputQuestionIndex,
-  useQuestionAttachmentPreparation,
-} from "./questionAttachments";
+import { createPendingUserInputVoicePersistentDraft, questionAttachmentDraftId, changeQuestionAttachmentPreparation, clearQuestionAttachmentDraft, holdQuestionAttachmentPreparation, setQuestionAttachmentsAside, trackPendingUserInputRequest, usePendingUserInputAnswers, usePendingUserInputQuestionIndex, useQuestionAttachmentPreparation } from "./questionAttachments";
 
 const release = vi.hoisted(() => vi.fn());
 vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));

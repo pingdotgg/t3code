@@ -1,9 +1,4 @@
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  ChatImageAttachment,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t3tools/contracts/chatAttachment";
+import { ChatAttachmentId, ChatFileAttachment, ChatImageAttachment, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

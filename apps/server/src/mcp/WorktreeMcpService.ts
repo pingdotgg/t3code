@@ -1,15 +1,8 @@
-import { CommandId, MessageId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
-import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
-import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
-import {
-  WorktreeMcpFailure,
-  type WorktreeMcpContinuationStatus,
-  type WorktreeMcpHandoffInput,
-  type WorktreeMcpHandoffResult,
-  type WorktreeMcpSetupScriptStatus,
-  type WorktreeMcpStatusResult,
-} from "@t3tools/contracts/worktreeMcp";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { CommandId, MessageId, type ProjectId, type RunId } from "@t2code/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t2code/contracts/git";
+import type { TaskFolderError } from "@t2code/contracts/workspaceFolders";
+import { WorktreeMcpFailure, type WorktreeMcpContinuationStatus, type WorktreeMcpHandoffInput, type WorktreeMcpHandoffResult, type WorktreeMcpSetupScriptStatus, type WorktreeMcpStatusResult } from "@t2code/contracts/worktreeMcp";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

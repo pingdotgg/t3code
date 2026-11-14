@@ -1,12 +1,7 @@
-import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
-import {
-  type LinkedPrompt,
-  promptLinkAppPath,
-  promptLinkDeepLink,
-  promptLinkRepositoryName,
-} from "@t3tools/shared/promptLinks";
-import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
-import { useRouter } from "@tanstack/react-router";
+import { parseNewThreadLink } from "@t2code/client-runtime/prompt-links";
+import { type LinkedPrompt, promptLinkAppPath, promptLinkDeepLink, promptLinkRepositoryName } from "@t2code/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@t2code/shared/promptLinksCopy";
+import { useRouter, useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";

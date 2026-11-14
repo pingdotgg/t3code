@@ -1,30 +1,13 @@
-import type {
-  PreviewAnnotationContextRecord,
-  ReviewCommentContextRecord,
-  TerminalContextRecord,
-  ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
+import type { PreviewAnnotationContextRecord, ReviewCommentContextRecord, TerminalContextRecord, ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
-import {
-  projectComposerContextForProvider,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import {
-  buildPendingUserInputAnswers,
-  normalizeSelectedOptionValues,
-  resolvePendingUserInputAnswer,
-  type PendingUserInputAnswer,
-  type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
+import type { PreviewAnnotationContextRecord, PreviewAnnotationPayload, ReviewCommentContextRecord, ThreadContextRecord, UserInputQuestion } from "@t2code/contracts";
+import { projectComposerContextForProvider, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import { formatThreadLink } from "@t2code/shared/threadLinks";
+import { buildPendingUserInputAnswers, normalizeSelectedOptionValues, resolvePendingUserInputAnswer, type PendingUserInputAnswer, type PendingUserInputDraftAnswer } from "@t2code/client-runtime/state/pending-user-input";
 
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import {
-  previewAnnotationContextRecord,
-  reviewCommentContextRecord,
-  terminalContextRecord,
-} from "./lib/composerContextRecords";
+import { previewAnnotationContextRecord, reviewCommentContextRecord, terminalContextRecord } from "./lib/composerContextRecords";
 import type { TerminalContextDraft } from "./lib/terminalContext";
 import type { ReviewCommentContext } from "./reviewCommentContext";
 

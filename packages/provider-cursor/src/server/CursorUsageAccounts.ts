@@ -1,7 +1,7 @@
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { ProviderUsageScan } from "@t3tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import type { ProviderUsageScan } from "@t2code/provider-core/server/usage";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -15,18 +15,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import {
-  CURSOR_ACCOUNT_CACHE_FILE_NAME,
-  CURSOR_ACCOUNT_TTL_MS,
-  CURSOR_MIN_FETCH_SPAN_MS,
-  cursorFetchRange,
-  decodeCursorAccountCaches,
-  encodeCursorAccountCaches,
-  isCursorCacheFresh,
-  mergeCursorFetch,
-  type CursorAccountCache,
-  type CursorCredentialSource,
-} from "./accountCache.ts";
+import { CURSOR_ACCOUNT_CACHE_FILE_NAME, CURSOR_ACCOUNT_TTL_MS, CURSOR_MIN_FETCH_SPAN_MS, cursorFetchRange, decodeCursorAccountCaches, encodeCursorAccountCaches, isCursorCacheFresh, mergeCursorFetch, type CursorAccountCache, type CursorCredentialSource } from "./accountCache.ts";
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
 
@@ -50,7 +39,7 @@ export class CursorUsageAccounts extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>>;
     readonly awaitPersisted: Effect.Effect<void>;
   }
->()("@t3tools/provider-cursor/server/CursorUsageAccounts") {}
+>()("@t2code/provider-cursor/server/CursorUsageAccounts") {}
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;

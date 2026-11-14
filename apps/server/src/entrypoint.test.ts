@@ -11,7 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { renderBootServiceUnit } from "./cloud/bootService.ts";
 import { isEntrypoint } from "./entrypoint.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 
 const binPath = NodeURL.fileURLToPath(new URL("./bin.ts", import.meta.url));
 const isLinux = HostProcess.Platform.defaultValue() === "linux";

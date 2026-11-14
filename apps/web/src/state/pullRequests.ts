@@ -1,49 +1,18 @@
-import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
-import {
-  mergePullRequestLists,
-  type MergedPullRequestList,
-} from "@t3tools/client-runtime/pull-request-list-merge";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { findProjectOnChangeRequestHost } from "@t2code/client-runtime/change-request-links";
+import { mergePullRequestLists, type MergedPullRequestList } from "@t2code/client-runtime/pull-request-list-merge";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  applyPullRequestSummaryEdits,
-  acceptsObservedMergeability,
-  comparePullRequestSummaries,
-  createLinkedPullRequestSummaryAtomFamily,
-  newestPullRequestSummary,
-  createPullRequestEnvironmentAtoms,
-  createPullRequestStackAtomFamily,
-  pullRequestPendingEditsFor,
-  pullRequestHostAnswer,
-  type PullRequestPendingEdit,
-} from "@t3tools/client-runtime/state/pull-requests";
-import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { applyPullRequestSummaryEdits, acceptsObservedMergeability, comparePullRequestSummaries, createLinkedPullRequestSummaryAtomFamily, newestPullRequestSummary, createPullRequestEnvironmentAtoms, createPullRequestStackAtomFamily, pullRequestPendingEditsFor, pullRequestHostAnswer, type PullRequestPendingEdit } from "@t2code/client-runtime/state/pull-requests";
+import { isAwaitingAnswer } from "@t2code/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import {
-  PullRequestListResult,
-  PullRequestOperationError,
-  PullRequestUnavailableError,
-  type PullRequestChecksState,
-  type PullRequestFilesViewedResult,
-  type PullRequestListInput,
-  type PullRequestFilterOptionsInput,
-  type PullRequestListStatsInput,
-  type PullRequestDetail,
-  type PullRequestListEntry,
-  type PullRequestRef,
-  type PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  resolveThreadPullRequestBadge,
-  threadPullRequestKeyOf,
-  visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { PullRequestListResult, PullRequestOperationError, PullRequestUnavailableError, type PullRequestChecksState, type PullRequestFilesViewedResult, type PullRequestListInput, type PullRequestFilterOptionsInput, type PullRequestListStatsInput, type PullRequestDetail, type PullRequestListEntry, type PullRequestRef, type PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { resolveThreadPullRequestBadge, threadPullRequestKeyOf, visibleThreadPullRequests } from "@t2code/client-runtime/thread-pull-requests";
 import { useMessages } from "gt-react";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -56,14 +25,8 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  UNDATED_PULL_REQUEST_UPDATED_AT,
-  type EnvironmentPullRequestStat,
-} from "../components/pullRequest/pullRequestList.logic";
-import {
-  readPullRequestDetailSnapshot,
-  writePullRequestDetailSnapshot,
-} from "../components/pullRequest/pullRequestDetail.logic";
+import { UNDATED_PULL_REQUEST_UPDATED_AT, type EnvironmentPullRequestStat } from "../components/pullRequest/pullRequestList.logic";
+import { readPullRequestDetailSnapshot, writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetail.logic";
 import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";

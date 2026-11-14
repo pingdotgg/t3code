@@ -1,23 +1,10 @@
-import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
-import {
-  ContextMenuItemSchema,
-  ContextMenuSource,
-  DesktopAppBrandingSchema,
-  DesktopEnvironmentBootstrapSchema,
-  DesktopMediaReadSchema,
-  DesktopThemeSchema,
-  PickedThemeFileSchema,
-  PickFolderOptionsSchema,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  SystemSettingsPaneSchema,
-  type DesktopEnvironmentBootstrap,
-  type PickedThemeFile,
-} from "@t3tools/contracts/ipc";
-import { DatabaseMigrationProgress } from "@t3tools/contracts/server";
-import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
-import { resolveEditorCommand } from "@t3tools/shared/editor";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t2code/contracts/editor";
+import { ContextMenuItemSchema, ContextMenuSource, DesktopAppBrandingSchema, DesktopEnvironmentBootstrapSchema, DesktopMediaReadSchema, DesktopThemeSchema, PickedThemeFileSchema, PickFolderOptionsSchema, PRIMARY_LOCAL_ENVIRONMENT_ID, SystemSettingsPaneSchema, type DesktopEnvironmentBootstrap, type PickedThemeFile } from "@t2code/contracts/ipc";
+import { DatabaseMigrationProgress } from "@t2code/contracts/server";
+import { PROJECT_FAVICON_EXTENSIONS } from "@t2code/shared/projectFavicon";
+import { resolveEditorCommand } from "@t2code/shared/editor";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { isRelayTracingEnabled } from "@t2code/shared/otelEnvironment";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -56,11 +43,7 @@ import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
-import {
-  extractDistroFromUncPath,
-  resolveWslPickFolderDefaultPath,
-  wslUncPathToLinuxPath,
-} from "../../wsl/wslPathParsing.ts";
+import { extractDistroFromUncPath, resolveWslPickFolderDefaultPath, wslUncPathToLinuxPath } from "../../wsl/wslPathParsing.ts";
 
 const ContextMenuPosition = Schema.Struct({
   x: Schema.Number,

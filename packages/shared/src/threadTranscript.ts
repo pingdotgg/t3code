@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadTranscript } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 export function threadTranscriptHeader(

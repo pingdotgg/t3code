@@ -4,54 +4,19 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ResourceMonitorProcessTableEntry } from "@t3tools/contracts/resourceTelemetry";
-import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
-import {
-  DEFAULT_TERMINAL_ID,
-  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  retainTerminalSnapshotHistory,
-  TERMINAL_SEQUENCE_GROUND,
-  TERMINAL_BRACKETED_PASTE_END,
-  TERMINAL_BRACKETED_PASTE_START,
-  terminalSequenceEnd,
-  terminalSequenceStateAfter,
-  TerminalCwdError,
-  TerminalCwdNotDirectoryError,
-  TerminalCwdNotFoundError,
-  TerminalCwdStatError,
-  TerminalError,
-  TerminalHistoryError,
-  TerminalNotRunningError,
-  TerminalProcessChangedError,
-  TerminalProviderInstanceNotFoundError,
-  TerminalProviderEnvironmentError,
-  TerminalResizeError,
-  TerminalSessionLookupError,
-  TerminalWriteError,
-  type TerminalAttachInput,
-  type TerminalAttachStreamEvent,
-  type TerminalClearInput,
-  type TerminalCloseInput,
-  type TerminalEvent,
-  type TerminalMetadataStreamEvent,
-  type TerminalOpenInput,
-  type TerminalObserveInput,
-  type TerminalResizeInput,
-  type TerminalSessionSnapshot,
-  type TerminalSessionStatus,
-  type TerminalSummary,
-  type TerminalWriteInput,
-} from "@t3tools/contracts/terminal";
-import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ResourceMonitorProcessTableEntry } from "@t2code/contracts/resourceTelemetry";
+import { ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
+import { DEFAULT_TERMINAL_ID, DEFAULT_MAX_TERMINAL_BUFFER_BYTES, retainTerminalSnapshotHistory, TERMINAL_SEQUENCE_GROUND, TERMINAL_BRACKETED_PASTE_END, TERMINAL_BRACKETED_PASTE_START, terminalSequenceEnd, terminalSequenceStateAfter, TerminalCwdError, TerminalCwdNotDirectoryError, TerminalCwdNotFoundError, TerminalCwdStatError, TerminalError, TerminalHistoryError, TerminalNotRunningError, TerminalProcessChangedError, TerminalProviderInstanceNotFoundError, TerminalProviderEnvironmentError, TerminalResizeError, TerminalSessionLookupError, TerminalWriteError, type TerminalAttachInput, type TerminalAttachStreamEvent, type TerminalClearInput, type TerminalCloseInput, type TerminalEvent, type TerminalMetadataStreamEvent, type TerminalOpenInput, type TerminalObserveInput, type TerminalResizeInput, type TerminalSessionSnapshot, type TerminalSessionStatus, type TerminalSummary, type TerminalWriteInput } from "@t2code/contracts/terminal";
+import { makeKeyedCoalescingWorker } from "@t2code/shared/KeyedCoalescingWorker";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import { AgentScope } from "@t2code/shared/AgentScope";
+import { stripAppImageRuntimeEnv } from "@t2code/shared/appImageRuntimeEnv";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { SpawnExecutableResolution, mergePathEntries } from "@t2code/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
+import { acpRegistryManagedBinaryDirectories } from "@t2code/provider-acp-registry/server/AcpRegistrySupport";
+import { getTerminalLabel } from "@t2code/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -79,25 +44,19 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
-import {
-  mergeProviderInstanceEnvironment,
-  withVendorCliInstallPath,
-} from "@t3tools/provider-core/server/instanceEnvironment";
-import {
-  resolveCodexHomeLayout,
-  withCodexSqliteHome,
-} from "../provider/Drivers/CodexHomeLayout.ts";
+import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
+import { resolveCodexHomeLayout, withCodexSqliteHome } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
-import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
+import { expandHomeVariable } from "@t2code/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
 import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import * as PtyAdapter from "@t2code/shared/PtyAdapter";
 
 export {
   TerminalCwdError,

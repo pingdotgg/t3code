@@ -1,19 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { AgentSessionSource } from "@t3tools/contracts/agentSessions";
-import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import { EventId, ProjectId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderThread,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerSettingsError } from "@t3tools/contracts/settings";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { AgentSessionSource } from "@t2code/contracts/agentSessions";
+import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
+import { EventId, ProjectId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2AppThread, OrchestrationV2DomainEvent, OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerSettingsError } from "@t2code/contracts/settings";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

@@ -1,13 +1,6 @@
-import { type ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
-import {
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  isOrchestrationV2WorkActive,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { type ThreadId, RunId } from "@t2code/contracts/baseSchemas";
+import { type OrchestrationV2PendingBackgroundTask, type OrchestrationV2ProviderThread, type OrchestrationV2Run, type OrchestrationV2ThreadShell, type OrchestrationV2TurnItem, isOrchestrationV2WorkActive } from "@t2code/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";

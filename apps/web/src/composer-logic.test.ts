@@ -1,22 +1,10 @@
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import {
-  DEFAULT_RESOLVED_KEYBINDINGS,
-  compileResolvedKeybindingsConfig,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
+import { DEFAULT_RESOLVED_KEYBINDINGS, compileResolvedKeybindingsConfig, mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  clampCollapsedComposerCursor,
-  collapseExpandedComposerCursor,
-  composerSubmissionIntentForKey,
-  sendAndNextChordMeanings,
-  composerStateAtPromptEnd,
-  detectComposerTrigger,
-  expandCollapsedComposerCursor,
-} from "./composer-logic";
+import { clampCollapsedComposerCursor, collapseExpandedComposerCursor, composerSubmissionIntentForKey, sendAndNextChordMeanings, composerStateAtPromptEnd, detectComposerTrigger, expandCollapsedComposerCursor } from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 

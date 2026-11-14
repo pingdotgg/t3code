@@ -6,19 +6,11 @@ import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  deriveProjectGroupLabel,
-  type ProjectGroup,
-} from "@t3tools/client-runtime/state/project-grouping";
-import {
-  type EnvironmentProject,
-  shellSnapshotSequence,
-} from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts";
+import { planProjectRemoval } from "@t2code/client-runtime/state/projects";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { deriveProjectGroupLabel, type ProjectGroup } from "@t2code/client-runtime/state/project-grouping";
+import { type EnvironmentProject, shellSnapshotSequence } from "@t2code/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -28,17 +20,8 @@ import { projectEnvironment } from "../../state/projects";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
-import {
-  clearComposerDraft,
-  composerDraftsAtom,
-  findNewTaskDraftKeys,
-  waitForComposerDraftsLoaded,
-} from "../../state/use-composer-drafts";
-import {
-  readEnvironmentScope,
-  useEnvironmentScope,
-  useEnvironmentsWithScope,
-} from "../../state/session";
+import { clearComposerDraft, composerDraftsAtom, findNewTaskDraftKeys, waitForComposerDraftsLoaded } from "../../state/use-composer-drafts";
+import { readEnvironmentScope, useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";

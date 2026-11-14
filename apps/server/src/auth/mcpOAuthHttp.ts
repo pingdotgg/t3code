@@ -1,15 +1,6 @@
-import {
-  AuthMcpApprovalError,
-  AuthMcpAuthorizationRequest,
-  AuthMcpClientAccess,
-  AuthMcpClientRegistration,
-  AuthMcpRegistrationError,
-  mcpClientScopes,
-} from "@t3tools/contracts/auth";
-import {
-  type EnvironmentCloudLinkStateResult,
-  EnvironmentHttpApi,
-} from "@t3tools/contracts/environmentHttp";
+import { AuthMcpApprovalError, AuthMcpAuthorizationRequest, AuthMcpClientAccess, AuthMcpClientRegistration, AuthMcpRegistrationError, mcpClientScopes } from "@t3tools/contracts/auth";
+import { type EnvironmentCloudLinkStateResult, EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { AuthMcpApprovalError, AuthMcpAuthorizationRequest, AuthMcpClientAccess, AuthMcpClientRegistration, AuthMcpRegistrationError, type EnvironmentCloudLinkStateResult, EnvironmentHttpApi, mcpClientScopes } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

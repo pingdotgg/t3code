@@ -2,56 +2,29 @@ import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
-import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
+import { delegatedChildIsWorking } from "@t2code/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentProject,
-  EnvironmentThread,
-  EnvironmentThreadShell,
-  EnvironmentThreadOutline,
-  EnvironmentThreadStructure,
-  ThreadStructure,
-  ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  EMPTY_THREAD_HISTORY_META,
-  type EnvironmentThreadStatus,
-  type ThreadHistoryMeta,
-  type ThreadSyncError,
-} from "@t3tools/client-runtime/state/threads";
-import {
-  arrayElementsEqual,
-  parseThreadKey,
-  threadKey,
-} from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadIssueLink } from "@t3tools/contracts/issue";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2RemoteTaskChild,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import type { EnvironmentProject, EnvironmentThread, EnvironmentThreadShell, EnvironmentThreadOutline, EnvironmentThreadStructure, ThreadStructure, ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/shell";
+import { EMPTY_THREAD_HISTORY_META, type EnvironmentThreadStatus, type ThreadHistoryMeta, type ThreadSyncError } from "@t2code/client-runtime/state/threads";
+import { arrayElementsEqual, parseThreadKey, threadKey } from "@t2code/client-runtime/state/entities";
+import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadIssueLink } from "@t2code/contracts/issue";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2RemoteTaskChild, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ThreadCheckpointSummary } from "@t2code/client-runtime/state/thread-checkpoints";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { environmentPresentations } from "./presentation";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
-import {
-  allEnvironmentProjectSnapshotsReadyAtom,
-  allEnvironmentShellsBootstrappedAtom,
-} from "./shell";
+import { allEnvironmentProjectSnapshotsReadyAtom, allEnvironmentShellsBootstrappedAtom } from "./shell";
 import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
-import { translatableError } from "@t3tools/client-runtime/errors";
-import {
-  hasAnyThreadSubagents,
-  hasSettledDelegatedChild,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import { quietThreadShellList, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { translatableError } from "@t2code/client-runtime/errors";
+import { hasAnyThreadSubagents, hasSettledDelegatedChild } from "@t2code/client-runtime/state/thread-subagents";
+import { quietThreadShellList, threadFamilyRead } from "@t2code/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);

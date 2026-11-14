@@ -1,13 +1,8 @@
-import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ChatMessage } from "../../types";
-import {
-  applyOptimisticUserMessagesAction,
-  dropOptimisticHandoff,
-  emptyOptimisticUserMessages,
-  reconcileOptimisticUserMessages,
-} from "./optimisticUserMessages";
+import { applyOptimisticUserMessagesAction, dropOptimisticHandoff, emptyOptimisticUserMessages, reconcileOptimisticUserMessages } from "./optimisticUserMessages";
 
 const threadA = ThreadId.make("thread-a");
 const threadB = ThreadId.make("thread-b");

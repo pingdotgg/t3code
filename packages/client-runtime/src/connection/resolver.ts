@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import { withRelayClientTracing } from "@t2code/shared/relayTracing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,44 +9,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 
-import {
-  appendClientAnalyticsParams,
-  currentClientAnalyticsParams,
-  rpcSocketUrl,
-} from "../authorization/remote.ts";
+import { appendClientAnalyticsParams, currentClientAnalyticsParams, rpcSocketUrl } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  type ConnectionCatalogEntry,
-  SshConnectionProfile,
-} from "./catalog.ts";
+import { BearerConnectionCredential, BearerConnectionProfile, type ConnectionCatalogEntry, SshConnectionProfile } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import {
-  credentialMissingError,
-  environmentMismatchError,
-  mapRemoteEnvironmentError,
-  profileMissingError,
-} from "./errors.ts";
-import {
-  PullRequestRoutingPermissions,
-  pullRequestRoutingConnectionKey,
-} from "./pullRequestRoutingPermissions.ts";
-import type {
-  BearerConnectionTarget,
-  ConnectionTarget,
-  PreparedConnection,
-  PrimaryConnectionTarget,
-  RelayConnectionTarget,
-  SshConnectionTarget,
-} from "./model.ts";
+import { credentialMissingError, environmentMismatchError, mapRemoteEnvironmentError, profileMissingError } from "./errors.ts";
+import { PullRequestRoutingPermissions, pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
+import type { BearerConnectionTarget, ConnectionTarget, PreparedConnection, PrimaryConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
-import {
-  appendOrchestrationProtocol,
-  orchestrationProtocolCompatibilityError,
-} from "./compatibility.ts";
+import { appendOrchestrationProtocol, orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
@@ -68,7 +41,7 @@ export class ConnectionResolver extends Context.Service<
       ConnectionAttemptError
     >;
   }
->()("@t3tools/client-runtime/connection/resolver/ConnectionResolver") {}
+>()("@t2code/client-runtime/connection/resolver/ConnectionResolver") {}
 
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 const isSshProfile = Schema.is(SshConnectionProfile);

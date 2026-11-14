@@ -1,13 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  REVIEW_FILE_GROUP_LIMIT,
-  type ReviewDiffFileStat,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type ReviewDiffPreviewSource,
-} from "@t3tools/contracts/review";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { REVIEW_FILE_GROUP_LIMIT, type ReviewDiffFileStat, type ReviewDiffPreviewInput, type ReviewDiffPreviewResult, type ReviewDiffPreviewSource } from "@t2code/contracts/review";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { VcsUnsupportedOperationError } from "@t2code/contracts/vcs";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,13 +17,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { projectFileWriteRevision } from "./projectCommands.ts";
-import {
-  createAtomCommandScheduler,
-  createEnvironmentRpcCommand,
-  createEnvironmentQueryAtomFamily,
-  createEnvironmentRpcQueryAtomFamily,
-  type QueryAnswerHandler,
-} from "./runtime.ts";
+import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentQueryAtomFamily, createEnvironmentRpcQueryAtomFamily, type QueryAnswerHandler } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 
 type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;

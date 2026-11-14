@@ -1,38 +1,20 @@
 import { mSource, getMessages, msg, type Msg } from "gt-react";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-  type ChatAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import {
-  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
-  attachmentUploadError,
-  createAttachmentUploadRegistry,
-} from "@t3tools/client-runtime/state/attachment-uploads";
-import {
-  deletePendingAttachmentUpload,
-  runAttachmentUploadCycle,
-  verifyPersistedAttachmentUpload,
-  type PersistedAttachmentVerification,
-} from "@t3tools/client-runtime/state/attachments";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES, type ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { parseScopedThreadKey } from "@t2code/client-runtime/environment";
+import { translatableError, errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
+import { ATTACHMENT_UPLOADS_PER_ENVIRONMENT, attachmentUploadError, createAttachmentUploadRegistry } from "@t2code/client-runtime/state/attachment-uploads";
+import { deletePendingAttachmentUpload, runAttachmentUploadCycle, verifyPersistedAttachmentUpload, type PersistedAttachmentVerification } from "@t2code/client-runtime/state/attachments";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { create } from "zustand";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import {
-  DraftId,
-  useComposerDraftStore,
-  type ComposerFileAttachment,
-  type ComposerImageAttachment,
-  type ComposerThreadTarget,
-} from "../composerDraftStore";
+import { DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import { assetEnvironment } from "../state/assets";

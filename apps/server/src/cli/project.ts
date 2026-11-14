@@ -1,17 +1,10 @@
-import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
-import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  EnvironmentHttpCommonError,
-  EnvironmentRequestInvalidError,
-} from "@t3tools/contracts/environmentHttp";
-import {
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type ProjectMutation,
-  type ProjectSnapshot,
-} from "@t3tools/contracts/project";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeFileMetadataPath } from "@t3tools/shared/path";
+import { AuthStandardClientScopes } from "@t2code/contracts/auth";
+import { CommandId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { EnvironmentHttpCommonError, EnvironmentRequestInvalidError } from "@t2code/contracts/environmentHttp";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectMutation, type ProjectSnapshot } from "@t2code/contracts/project";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { normalizeFileMetadataPath } from "@t2code/shared/path";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -32,7 +25,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
 import * as ServerConfig from "../config.ts";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";

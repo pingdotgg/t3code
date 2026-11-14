@@ -1,12 +1,13 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import type { PullRequestDetail, PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { PullRequestDetail, PullRequestMergeMethod } from "@t2code/contracts";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
@@ -17,23 +18,9 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  allowedPullRequestMergeMethods,
-  canPerformPullRequestAction,
-} from "@t3tools/client-runtime/pull-request-actions";
-import {
-  mergeUnavailableReason,
-  MERGE_METHODS,
-  mergeMethodKind,
-  PR_ACTION_ICONS,
-  pullRequestActionLabel,
-  resolveMergeMethod,
-} from "./pullRequestActions";
-import {
-  pullRequestStackMerge,
-  pullRequestStackMergeLabel,
-  singlePullRequestMergeAllowed,
-} from "./pullRequestStack";
+import { allowedPullRequestMergeMethods, canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { mergeUnavailableReason, MERGE_METHODS, mergeMethodKind, PR_ACTION_ICONS, pullRequestActionLabel, resolveMergeMethod } from "./pullRequestActions";
+import { pullRequestStackMerge, pullRequestStackMergeLabel, singlePullRequestMergeAllowed } from "./pullRequestStack";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestAction } from "./usePullRequestAction";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";

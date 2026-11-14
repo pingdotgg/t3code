@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { EnvironmentId, NodeId, ScheduledTaskId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { projectThreadAwarenessV2 } from "@t2code/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
 
 import { threadShellFromProjection } from "../src/orchestration-v2/ProjectionStore.ts";

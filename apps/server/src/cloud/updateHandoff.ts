@@ -1,4 +1,4 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t2code/contracts/desktopBootstrap";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -7,11 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import {
-  SERVICE_STATE_FILE,
-  SERVICE_STOP_MARKER_FILE,
-  serviceStateHasPendingUpdate,
-} from "./serviceProtocol.ts";
+import { SERVICE_STATE_FILE, SERVICE_STOP_MARKER_FILE, serviceStateHasPendingUpdate } from "./serviceProtocol.ts";
 
 const DESKTOP_UPDATE_RESTART_MARKER_TTL = Duration.minutes(1);
 

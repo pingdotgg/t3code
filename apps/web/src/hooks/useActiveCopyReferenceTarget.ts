@@ -1,9 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { IssueTrackerKind } from "@t3tools/contracts/issue";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { IssueTrackerKind } from "@t2code/contracts/issue";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, mSource, useMessages } from "gt-react";
@@ -12,31 +12,16 @@ import { useContext } from "react";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
 import type { MessageResolver } from "../i18n/messages";
-import {
-  resolveActiveReferenceCopyTarget,
-  type ActiveReferenceCopyTarget,
-} from "../lib/copyThreadReference";
-import {
-  previewNavStatus,
-  readThreadPreviewState,
-  useThreadPreviewState,
-} from "../previewStateStore";
-import {
-  ISSUES_PANEL_REF,
-  PULL_REQUESTS_PANEL_REF,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
+import { resolveActiveReferenceCopyTarget, type ActiveReferenceCopyTarget } from "../lib/copyThreadReference";
+import { previewNavStatus, readThreadPreviewState, useThreadPreviewState } from "../previewStateStore";
+import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShell, useServerConfigs } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { useEnvironmentQuery } from "../state/query";
 import { environmentServerConfigsAtom } from "../state/server";
 import { environmentThreadShells } from "../state/threads";
-import {
-  readOpenPanelPullRequestUrl,
-  useOpenPanelPullRequestUrl,
-} from "./useOpenPanelPullRequestUrl";
+import { readOpenPanelPullRequestUrl, useOpenPanelPullRequestUrl } from "./useOpenPanelPullRequestUrl";
 
 export interface UseActiveCopyReferenceTargetInput {
   /** Thread or page sentinel ref owning the right panel, or null when no right panel is rendered. */

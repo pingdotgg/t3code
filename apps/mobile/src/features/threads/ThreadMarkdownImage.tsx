@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { assetImageCacheKey } from "@t2code/client-runtime/state/asset-image-cache-key";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -25,17 +25,8 @@ import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
-import {
-  decodeDataUriComponent,
-  INLINE_SVG_DATA_URL,
-  SVG_BASE64_MARKER,
-} from "../../lib/svgDataUrl";
-import {
-  MARKDOWN_IMAGE_MAX_WIDTH,
-  type MarkdownImageDisplaySize,
-  resolveMarkdownImageDisplaySize,
-  resolveSvgImageSize,
-} from "./markdownImageSize";
+import { decodeDataUriComponent, INLINE_SVG_DATA_URL, SVG_BASE64_MARKER } from "../../lib/svgDataUrl";
+import { MARKDOWN_IMAGE_MAX_WIDTH, type MarkdownImageDisplaySize, resolveMarkdownImageDisplaySize, resolveSvgImageSize } from "./markdownImageSize";
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
 export const MarkdownImageAvailableWidthContext = createContext(0);

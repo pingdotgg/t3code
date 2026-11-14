@@ -1,29 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  ContextTransferId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderSessionId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  type OrchestrationV2Run,
-  type ThreadGroup,
-  withMessageSenderNote,
-} from "@t3tools/contracts/orchestrationV2";
-import type { OrchestratorMcpThreadListResult } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
+import { CommandId, ContextTransferId, EnvironmentId, EventId, MessageId, NodeId, ProjectId, ProviderSessionId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { type OrchestrationV2Run, type ThreadGroup, withMessageSenderNote } from "@t2code/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadListResult } from "@t2code/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import { makeSubagentChildThread } from "@t2code/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -511,7 +494,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const groupOf = (threadId: ThreadId) =>
         projections.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
       const listed = (scope: McpInvocationContext.McpInvocationScope) =>
-        call(scope, "t3_thread_list", { allProjects: true }).pipe(
+        call(scope, "t2_thread_list", { allProjects: true }).pipe(
           Effect.map((result) =>
             (
               result.structuredContent as {
@@ -538,7 +521,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
       const whileOff = yield* offered(agent(false));
-      assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
+      assert.isTrue(whileOff.some((tool) => tool.name === "t2_thread_organize"));
       assert.deepEqual(
         whileOff
           .filter((tool) =>
@@ -547,7 +530,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           .map((tool) => tool.name),
         [],
       );
-      const direct = yield* call(agent(false), "t3_thread_group", {
+      const direct = yield* call(agent(false), "t2_thread_group", {
         action: "group",
         group: { id: "sneaky", name: "Sneaky" },
       }).pipe(Effect.flip);
@@ -569,7 +552,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         });
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
-      assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
+      assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t2_thread_group"));
       const retry = { clientRequestId: "first-worker" };
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);

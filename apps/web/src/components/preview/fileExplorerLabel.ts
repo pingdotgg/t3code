@@ -1,5 +1,5 @@
-import type { FileManagerRevealKind } from "@t3tools/contracts/editor";
-import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
+import type { FileManagerRevealKind } from "@t2code/contracts/editor";
+import type { ExecutionEnvironmentPlatformOs } from "@t2code/contracts/environment";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

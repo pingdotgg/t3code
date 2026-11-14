@@ -1,13 +1,7 @@
-import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
-import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
-import {
-  ServerSelfUpdateError,
-  type ServerSelfUpdateInput,
-  type ServerSelfUpdateProgressEvent,
-  type ServerSelfUpdateProgressStage,
-  type ServerSelfUpdateResult,
-} from "@t3tools/contracts/server";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t2code/contracts/desktopBootstrap";
+import type { ServerSelfUpdateCapability } from "@t2code/contracts/environment";
+import { ServerSelfUpdateError, type ServerSelfUpdateInput, type ServerSelfUpdateProgressEvent, type ServerSelfUpdateProgressStage, type ServerSelfUpdateResult } from "@t2code/contracts/server";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,11 +16,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 
-import {
-  CLI_RELEASE_BASE_URL_ENV,
-  cliReleaseChannelOf,
-  crossesReleaseTrack,
-} from "@t3tools/shared/cliRelease";
+import { CLI_RELEASE_BASE_URL_ENV, cliReleaseChannelOf, crossesReleaseTrack } from "@t2code/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -39,22 +29,12 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
-import {
-  ensurePinnedRuntimeInstalled,
-  isUnpublishedRelease,
-  pinnedRuntimePaths,
-  PinnedRuntimePreflightBlockedError,
-  prunePinnedRuntimes,
-} from "./pinnedRuntime.ts";
+import { ensurePinnedRuntimeInstalled, isUnpublishedRelease, pinnedRuntimePaths, PinnedRuntimePreflightBlockedError, prunePinnedRuntimes } from "./pinnedRuntime.ts";
 import { readAlwaysOn } from "./alwaysOn.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import {
-  compareExactServiceVersions,
-  decodeServiceUnit,
-  isExactServiceVersion,
-} from "./serviceProtocol.ts";
+import { compareExactServiceVersions, decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
 
 const isPreflightBlocked = Schema.is(PinnedRuntimePreflightBlockedError);
 

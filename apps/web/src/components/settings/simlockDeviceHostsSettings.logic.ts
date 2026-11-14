@@ -1,9 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  SimlockDeviceHostConfig,
-  type SimlockDeviceHostConfig as SimlockDeviceHostConfigType,
-} from "@t3tools/contracts/device";
-import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { SimlockDeviceHostConfig, type SimlockDeviceHostConfig as SimlockDeviceHostConfigType } from "@t2code/contracts/device";
+import type { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, plural, part } from "gt-react";

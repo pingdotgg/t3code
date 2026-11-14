@@ -1,17 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ProjectScript } from "@t3tools/contracts/project";
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import type { ProjectScript } from "@t2code/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@t2code/contracts/terminal";
 
-import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
+import { getTerminalLabel } from "@t2code/shared/terminalLabels";
 
 import { menuActionsFromAppBarItems } from "../../components/ui/menuActionItems";
-import {
-  buildThreadTerminalMenu,
-  nextOpenTerminalId,
-  previousLiveTerminalId,
-  type TerminalMenuSession,
-} from "./terminalMenu";
+import { buildThreadTerminalMenu, nextOpenTerminalId, previousLiveTerminalId, type TerminalMenuSession } from "./terminalMenu";
 
 function makeMenuSession(input: {
   readonly terminalId: string;

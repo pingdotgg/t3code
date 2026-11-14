@@ -1,21 +1,13 @@
-import { isUsageSourceUrl, usageSourceId } from "@t3tools/client-runtime/usage-sources";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import { isUsageSourceUrl, usageSourceId } from "@t2code/client-runtime/usage-sources";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SecretReference } from "@t2code/contracts/secretReference";
+import type { UnifiedSettings } from "@t2code/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Label } from "../ui/label";

@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { buildNewThreadLink, type LinkedPrompt } from "@t3tools/shared/promptLinks";
+import { buildNewThreadLink, type LinkedPrompt } from "@t2code/shared/promptLinks";
 import { getMessages, msg, type M } from "gt-react-native";
 
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";

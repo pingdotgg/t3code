@@ -1,21 +1,9 @@
 import { assert } from "@effect/vitest";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadProjection,
-  ProviderReplayTranscript,
-} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertBaseProjection,
-  assertNoExtraAppRunsForProviderChildren,
-  assertRunProviderTurnCardinality,
-  assertSemanticProjectionIntegrity,
-  assertTurnItemTypes,
-  assertUserMessagesInclude,
-  projectionFor,
-  SUBAGENT_V2_NESTED_PROMPT,
-} from "../shared.ts";
+import { assertBaseProjection, assertNoExtraAppRunsForProviderChildren, assertRunProviderTurnCardinality, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, projectionFor, SUBAGENT_V2_NESTED_PROMPT } from "../shared.ts";
 
 function projectionById(
   result: OrchestratorV2ScenarioResult,

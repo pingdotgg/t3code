@@ -1,19 +1,7 @@
-import { RunId } from "@t3tools/contracts/baseSchemas";
+import { RunId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  activeSortKeys,
-  activeThreadSortKey,
-  generateSpreadPinOrderKeys,
-  pinOrderKeyBetween,
-  planPinnedReorder,
-  resolveSettledThreadTimestamp,
-  sortActiveThreadsByOrderKey,
-  sortSettledThreads,
-  sortThreads,
-  type SettledThreadTimestampInput,
-  type ThreadSortInput,
-} from "./threadSort.ts";
+import { activeSortKeys, activeThreadSortKey, generateSpreadPinOrderKeys, pinOrderKeyBetween, planPinnedReorder, resolveSettledThreadTimestamp, sortActiveThreadsByOrderKey, sortSettledThreads, sortThreads, type SettledThreadTimestampInput, type ThreadSortInput } from "./threadSort.ts";
 
 type TestThread = { readonly id: string } & ThreadSortInput;
 

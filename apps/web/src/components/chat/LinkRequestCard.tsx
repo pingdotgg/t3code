@@ -1,50 +1,24 @@
 import * as Function from "effect/Function";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ANOTHER_ADDRESS,
-  type LinkableMachine,
-  linkRequestAnswerInput,
-  linkRequestDefaultAccess,
-  linkRequestDisplay,
-  linkRequestFailureMessage,
-  linkRequestInitialMachine,
-  type LinkRequestItem,
-  type LinkPairingInput,
-  linkPairing,
-  staleLinkChoices,
-  linkRequestTarget,
-  linkRequestTargetName,
-  rankMachinesByHint,
-} from "@t3tools/client-runtime/link-request";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ANOTHER_ADDRESS, type LinkableMachine, linkRequestAnswerInput, linkRequestDefaultAccess, linkRequestDisplay, linkRequestFailureMessage, linkRequestInitialMachine, type LinkRequestItem, type LinkPairingInput, linkPairing, staleLinkChoices, linkRequestTarget, linkRequestTargetName, rankMachinesByHint } from "@t2code/client-runtime/link-request";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, LinkIcon, MinusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import {
-  useEnvironmentScope,
-  useEnvironmentScopeDenied,
-  usePreparedConnection,
-} from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied, usePreparedConnection } from "../../state/session";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
-import {
-  LinkAddressWarning,
-  LinkMachineBadge,
-  LinkPairingWait,
-} from "../settings/LinkMachineSelect";
+import { LinkAddressWarning, LinkMachineBadge, LinkPairingWait } from "../settings/LinkMachineSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";

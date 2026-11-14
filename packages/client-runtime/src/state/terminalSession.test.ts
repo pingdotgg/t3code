@@ -1,22 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  retainTerminalSnapshotHistory,
-  terminalSequenceStateAfter,
-  TerminalSessionSnapshot,
-} from "@t3tools/contracts/terminal";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { retainTerminalSnapshotHistory, terminalSequenceStateAfter, TerminalSessionSnapshot } from "@t2code/contracts/terminal";
 
-import {
-  applyTerminalAttachStreamEvent,
-  applyTerminalMetadataStreamEvent,
-  combineTerminalSessionState,
-  EMPTY_TERMINAL_BUFFER_STATE,
-  INITIAL_TERMINAL_OUTPUT_CURSOR,
-  nextTerminalAttachSeedState,
-  readTerminalOutputUpdate,
-  terminalOutputText,
-} from "./terminalSession.ts";
+import { applyTerminalAttachStreamEvent, applyTerminalMetadataStreamEvent, combineTerminalSessionState, EMPTY_TERMINAL_BUFFER_STATE, INITIAL_TERMINAL_OUTPUT_CURSOR, nextTerminalAttachSeedState, readTerminalOutputUpdate, terminalOutputText } from "./terminalSession.ts";
 
 const TARGET = {
   environmentId: EnvironmentId.make("env-local"),

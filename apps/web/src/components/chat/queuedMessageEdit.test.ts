@@ -1,17 +1,9 @@
-import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  environmentContextRecord,
-  threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { environmentContextRecord, threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import {
-  DraftId,
-  useComposerDraftStore,
-  type ComposerFileAttachment,
-  type ComposerImageAttachment,
-} from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";

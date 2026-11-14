@@ -1,4 +1,4 @@
-import { SourceControlProviderKind, type ChangeRequest } from "@t3tools/contracts/sourceControl";
+import { SourceControlProviderKind, type ChangeRequest } from "@t2code/contracts/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 

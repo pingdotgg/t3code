@@ -1,29 +1,14 @@
 import { expect, it } from "@effect/vitest";
-import {
-  CommandId,
-  EnvironmentId,
-  GitRefName,
-  MessageId,
-  NodeId,
-  ProjectId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { CommandId, EnvironmentId, GitRefName, MessageId, NodeId, ProjectId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ChatImageAttachment } from "@t2code/contracts/chatAttachment";
+import type { OrchestrationV2DomainEvent, OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpThreadReadResult } from "@t2code/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import { formatAssistantCitationHref } from "@t2code/shared/assistantCitations";
+import { htmlRenderFromToolItem } from "@t2code/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -35,24 +20,13 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
-import {
-  makeRun,
-  makeTurnItem,
-  runEvent,
-  threadCreatedEvent,
-} from "../../../testkit/PersistenceFixtures.ts";
+import { makeRun, makeTurnItem, runEvent, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
-import {
-  OrchestratorCommandRejectedError,
-  OrchestratorDispatchError,
-  OrchestratorProjectionError,
-  OrchestratorProviderSelectionBusyError,
-  OrchestratorThreadMovedError,
-} from "../../orchestration-v2/Orchestrator.ts";
+import { OrchestratorCommandRejectedError, OrchestratorDispatchError, OrchestratorProjectionError, OrchestratorProviderSelectionBusyError, OrchestratorThreadMovedError } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";

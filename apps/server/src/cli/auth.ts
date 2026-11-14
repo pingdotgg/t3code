@@ -1,9 +1,5 @@
-import {
-  AuthAccessWriteScope,
-  AuthRevokePairingLinkInput,
-  AuthStandardClientScopes,
-} from "@t3tools/contracts/auth";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { AuthAccessWriteScope, AuthRevokePairingLinkInput, AuthStandardClientScopes } from "@t2code/contracts/auth";
+import { AuthSessionId } from "@t2code/contracts/baseSchemas";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,21 +13,10 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
-import {
-  formatConnectDeviceList,
-  formatIssuedPairingCredential,
-  formatIssuedSession,
-  formatPairingCredentialList,
-  formatSessionList,
-} from "../cliAuthFormat.ts";
+import { formatConnectDeviceList, formatIssuedPairingCredential, formatIssuedSession, formatPairingCredentialList, formatSessionList } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
 import { authScopesFlag } from "./authScopes.ts";
-import {
-  authLocationFlags,
-  type CliAuthLocationFlags,
-  DurationFromString,
-  resolveCliAuthConfig,
-} from "./config.ts";
+import { authLocationFlags, type CliAuthLocationFlags, DurationFromString, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 
 const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function* <A, E, R>(

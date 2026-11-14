@@ -1,16 +1,5 @@
-import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts/pullRequest";
-import {
-  CalendarArrowDownIcon,
-  CalendarArrowUpIcon,
-  ClockIcon,
-  EyeIcon,
-  LayersIcon,
-  ListChecksIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-  PenLineIcon,
-  UserLockIcon,
-} from "lucide-react";
+import type { PullRequestInvolvement, PullRequestListState } from "@t2code/contracts/pullRequest";
+import { CalendarArrowDownIcon, CalendarArrowUpIcon, ClockIcon, EyeIcon, LayersIcon, ListChecksIcon, Maximize2Icon, Minimize2Icon, PenLineIcon, UserLockIcon } from "lucide-react";
 import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver, Unresolved } from "~/i18n/messages";

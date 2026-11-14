@@ -1,20 +1,9 @@
-import type {
-  MessageId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts/providerPolicy";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { MessageId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderApprovalDecision, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 
 interface CallViewBase {
   readonly instanceId: ProviderInstanceId;

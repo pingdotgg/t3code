@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t3tools/contracts/managedPolicy";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import type { ManagedPolicyLimits } from "@t2code/contracts/managedPolicy";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { ManagedPolicyFileError } from "@t2code/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -33,15 +33,7 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
-import {
-  getLocalEnvironmentBootstraps,
-  installRelayTelemetryEnabled,
-  pickFolder,
-  probeRemoteEditors,
-  readMedia,
-  syncHtmlFullscreen,
-  toLocalBackendPath,
-} from "./window.ts";
+import { getLocalEnvironmentBootstraps, installRelayTelemetryEnabled, pickFolder, probeRemoteEditors, readMedia, syncHtmlFullscreen, toLocalBackendPath } from "./window.ts";
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   executablePath: "wsl.exe",

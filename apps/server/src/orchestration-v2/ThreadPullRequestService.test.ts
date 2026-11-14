@@ -1,24 +1,8 @@
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2CheckpointScope,
-  OrchestrationV2Run,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ServerCommand,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, EventId, MessageId, NodeId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import type { OrchestrationV2AppThread, OrchestrationV2CheckpointScope, OrchestrationV2Run, OrchestrationV2DomainEvent, OrchestrationV2ServerCommand } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -46,12 +30,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import {
-  backgroundPolicyTestLayer,
-  gitManagerTestLayer,
-  pullRequestServiceTestLayer,
-  repositoryIdentityResolverTestLayer,
-} from "../../testkit/PullRequestFixtures.ts";
+import { backgroundPolicyTestLayer, gitManagerTestLayer, pullRequestServiceTestLayer, repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
 
 describe("ThreadPullRequestServiceV2 reads", () => {
   const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");

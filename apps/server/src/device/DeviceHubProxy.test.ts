@@ -1,12 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import { DeviceHostId, DeviceId, LOCAL_DEVICE_HOST_ID } from "@t3tools/contracts/device";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { DeviceHostId, DeviceId, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts/device";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

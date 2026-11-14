@@ -1,10 +1,6 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
-import {
-  holdWorktreeSetupSnapshot,
-  worktreeSetupSettledTurn,
-  type HeldWorktreeSetup,
-} from "@t3tools/client-runtime/worktree-setup";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
+import { holdWorktreeSetupSnapshot, worktreeSetupSettledTurn, type HeldWorktreeSetup } from "@t2code/client-runtime/worktree-setup";
 import type { ThreadFeedRow } from "./pending-thread-feed";
 
 /** A subscription can close or replay an older value during the setup handoff. */

@@ -1,14 +1,11 @@
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pullRequest";
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
+import { MessageId, type PullRequestCheck, PullRequestComment, ThreadId, ThreadPullRequestWatch } from "@t2code/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
-import {
-  PULL_REQUEST_WATCH_WAKE_LIMIT,
-  evaluatePullRequestWatch as evaluate,
-  pullRequestWatchMessage,
-} from "./pullRequestWatch.ts";
+import { PULL_REQUEST_WATCH_WAKE_LIMIT, evaluatePullRequestWatch as evaluate, pullRequestWatchMessage } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (

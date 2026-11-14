@@ -1,27 +1,13 @@
-import {
-  gitCommandErrorDetail,
-  markedTextEnglish,
-  type MarkedText,
-  thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
-import {
-  parseScopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-  scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-  EnvironmentAuthorizationError,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
+import { gitCommandErrorDetail, markedTextEnglish, type MarkedText, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, sessionGrantsScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { parseScopedThreadKey, scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { canSnooze, threadWokeAt } from "@t2code/client-runtime/state/thread-settled";
+import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, EnvironmentId, type ScopedThreadRef, ThreadId, sessionGrantsScope } from "@t2code/contracts";
+import { resolveWorktreeCleanup } from "@t2code/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -33,34 +19,18 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject } from "@t2code/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import {
-  readArchivedProject,
-  readArchivedProjects,
-  readArchivedThreadShell,
-  readArchivedThreadShells,
-  refreshArchivedThreadsForEnvironment,
-} from "../lib/archivedThreadsState";
+import { readArchivedProject, readArchivedProjects, readArchivedThreadShell, readArchivedThreadShells, refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { readLocalApi } from "../localApi";
-import {
-  readDelegatedUnderParent,
-  readEnvironmentServerConfigLoaded,
-  readEnvironmentSupportsAutoSettleOptOut,
-  readEnvironmentThreadRefs,
-  readProject,
-  readProjects,
-  readThreadShell,
-  readThreadShells,
-  waitForThreadShell,
-} from "../state/entities";
+import { readDelegatedUnderParent, readEnvironmentServerConfigLoaded, readEnvironmentSupportsAutoSettleOptOut, readEnvironmentThreadRefs, readProject, readProjects, readThreadShell, readThreadShells, waitForThreadShell } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
@@ -72,7 +42,7 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
-import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@t2code/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";

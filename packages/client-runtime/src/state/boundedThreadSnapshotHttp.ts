@@ -1,5 +1,5 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import { boundedSnapshotProjection } from "@t2code/shared/orchestrationV2BoundedSnapshot";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,10 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import {
-  executeAuthenticatedEnvironmentHttpRequest,
-  withOrchestrationProtocolHeader,
-} from "./environmentHttpAuth.ts";
+import { executeAuthenticatedEnvironmentHttpRequest, withOrchestrationProtocolHeader } from "./environmentHttpAuth.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
 const DEFAULT_BOUNDED_THREAD_SNAPSHOT_TIMEOUT_MS = 6_000;

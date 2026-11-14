@@ -1,18 +1,10 @@
-import type {
-  ToolActivityIcon,
-  ToolActivityNativeAppReference,
-  ToolActivitySource,
-} from "@t3tools/contracts/providerRuntime";
+import type { ToolActivityIcon, ToolActivityNativeAppReference, ToolActivitySource } from "@t2code/contracts/providerRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
-import {
-  mcpToolPresentation as integrationToolPresentation,
-  normalizeMcpHttpUrl as normalizedHttpUrl,
-  normalizeMcpText as normalizedDisplayName,
-} from "@t3tools/provider-core/server/mcpToolPresentation";
+import { mcpToolPresentation as integrationToolPresentation, normalizeMcpHttpUrl as normalizedHttpUrl, normalizeMcpText as normalizedDisplayName } from "@t2code/provider-core/server/mcpToolPresentation";
 
 type CodexLifecycleItem = EffectCodexSchema.V2ItemCompletedNotification["item"];
 

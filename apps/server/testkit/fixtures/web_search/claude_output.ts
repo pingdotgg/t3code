@@ -1,20 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertAssistantTextIncludes,
-  assertBaseProjection,
-  assertConversationMessageRoles,
-  assertExecutionNodeKinds,
-  assertRuntimeRequestCounts,
-  assertSemanticProjectionIntegrity,
-  assertTurnItemTypes,
-  assertUserMessagesInclude,
-  assertVisibleTurnItemsMirrorLocalTurnItems,
-  projectionFor,
-  WEB_SEARCH_PROMPT,
-} from "../shared.ts";
+import { assertAssistantTextIncludes, assertBaseProjection, assertConversationMessageRoles, assertExecutionNodeKinds, assertRuntimeRequestCounts, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, WEB_SEARCH_PROMPT } from "../shared.ts";
 
 const CLAUDE_WEB_SEARCH_QUERY = "FIFA World Cup 2026 ticket pricing";
 

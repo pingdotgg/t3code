@@ -1,32 +1,14 @@
-import {
-  threadPullRequestKeysEqual,
-  threadPullRequestsOf,
-} from "../../sourceControl/threadPullRequests.ts";
-import {
-  EventId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-  OrchestrationV2AppThreadJson,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  ThreadLinkedPullRequest,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { threadPullRequestKeysEqual, threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
+import { EventId, MessageId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { DEFAULT_MODEL } from "@t2code/contracts/model";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2AppThread, type OrchestrationV2ConversationMessage, type OrchestrationV2DomainEvent, type OrchestrationV2TurnItem, OrchestrationV2AppThreadJson } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -37,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../EventSink.ts";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@t2code/provider-core/server/randomUuid";
 
 const IMPORT_EVENT_PREFIX = "migration:v1";
 const TRANSCRIPT_MESSAGE_BATCH_SIZE = 50;

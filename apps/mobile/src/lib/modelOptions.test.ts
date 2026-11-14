@@ -1,21 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerConfig } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 
-import {
-  buildModelOptions,
-  describeUnavailableModelSelection,
-  groupByProvider,
-  isModelSelectionUnavailable,
-  resolveDefaultableModelSelection,
-  resolveNewTaskModelSelection,
-  resolveSelectableModelSelection,
-  type ModelOption,
-} from "./modelOptions";
+import { buildModelOptions, describeUnavailableModelSelection, groupByProvider, isModelSelectionUnavailable, resolveDefaultableModelSelection, resolveNewTaskModelSelection, resolveSelectableModelSelection, type ModelOption } from "./modelOptions";
 
 describe("mobile model options", () => {
   it("reuses options for the same config and rebuilds them for a pushed one", () => {

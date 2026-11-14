@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ContextMenuItem } from "@t2code/contracts/ipc";
 
-import {
-  buildSidebarThreadMenuItems,
-  buildThreadActionMenuItems,
-  type ThreadActionMenuState,
-} from "./threadActionMenu.logic";
+import { buildSidebarThreadMenuItems, buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,

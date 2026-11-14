@@ -1,25 +1,11 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  collectHttpQuotaSources,
-  collectLimitAccounts,
-  collectLimitPools,
-  displayLimitWindows,
-  paceRemainingPercent,
-  remainingPercent,
-  usageLimitDisplayPercent,
-  type LimitAccount,
-  type LimitPoolWindow,
-} from "@t3tools/shared/usageLimits";
-import {
-  collectExternalUsageLinks,
-  collectLimitNotices,
-  cursorUsageWindowDetails,
-} from "@t3tools/shared/usageLimitsCopy";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { providerClients } from "@t2code/client-runtime/provider-clients";
+import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
+import { collectHttpQuotaSources, collectLimitAccounts, collectLimitPools, displayLimitWindows, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type LimitAccount, type LimitPoolWindow } from "@t2code/shared/usageLimits";
+import { collectExternalUsageLinks, collectLimitNotices, cursorUsageWindowDetails } from "@t2code/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";

@@ -1,19 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { NodeId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Subagent, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import {
-  deriveThreadSubagentsOverview,
-  deriveThreadTurnSubagents,
-  hasAnyThreadSubagents,
-  resolveSubagentPillSegment,
-  resolveSubagentStopTarget,
-} from "./threadSubagents.ts";
+import { deriveThreadSubagentsOverview, deriveThreadTurnSubagents, hasAnyThreadSubagents, resolveSubagentPillSegment, resolveSubagentStopTarget } from "./threadSubagents.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 

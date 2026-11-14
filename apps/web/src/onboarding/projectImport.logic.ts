@@ -1,9 +1,6 @@
-import {
-  findProjectByPath,
-  normalizeProjectPathForComparison,
-} from "@t3tools/client-runtime/state/projects";
-import type { AgentSessionProjectCandidate } from "@t3tools/contracts/agentSessions";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { findProjectByPath, normalizeProjectPathForComparison } from "@t2code/client-runtime/state/projects";
+import type { AgentSessionProjectCandidate } from "@t2code/contracts/agentSessions";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 
 const RECENT_PROJECT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_SELECTION_MIN_THREADS = 3;

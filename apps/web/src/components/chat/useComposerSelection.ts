@@ -1,38 +1,25 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { UnifiedSettings } from "@t2code/contracts/settings";
+import { createModelSelection, normalizeSelectionOptions } from "@t2code/shared/model";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
-import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
+import type { deriveThreadStructureRuntime } from "@t2code/client-runtime/state/thread-execution";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toastManager } from "../ui/toast";
 import { resolveAppModelSelectionForInstance } from "../../modelSelection";
-import {
-  draftModelSelectionApplies,
-  resolveNewDraftStartFromOrigin,
-  threadHasStarted,
-} from "../../lib/chatThreadActions";
-import {
-  composerTargetKey,
-  type DraftThreadEnvMode,
-  isSameModel,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
+import { draftModelSelectionApplies, resolveNewDraftStartFromOrigin, threadHasStarted } from "../../lib/chatThreadActions";
+import { composerTargetKey, type DraftThreadEnvMode, isSameModel, useComposerDraftStore } from "../../composerDraftStore";
 import { cancelHeldComposerSend } from "./preparingComposerImages";
-import {
-  getStartedThreadModelChangeBlockReason,
-  deriveLockedProvider,
-  makeModelDisabledReason,
-} from "../ChatView.logic";
+import { getStartedThreadModelChangeBlockReason, deriveLockedProvider, makeModelDisabledReason } from "../ChatView.logic";
 interface ComposerSelectionInput {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ComposerThreadTarget;

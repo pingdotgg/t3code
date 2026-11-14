@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 
-import { ExternalLauncherBrowserSpawnError } from "@t3tools/contracts/editor";
+import { ExternalLauncherBrowserSpawnError } from "@t2code/contracts/editor";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,12 +21,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ServerLogger from "./serverLogger.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import {
-  announceStartupPairingUrl,
-  logBrowserAutoOpenUnavailable,
-  maybeOpenBrowser,
-  openStartupBrowser,
-} from "./serverRuntimeStartup.ts";
+import { announceStartupPairingUrl, logBrowserAutoOpenUnavailable, maybeOpenBrowser, openStartupBrowser } from "./serverRuntimeStartup.ts";
 
 const layerCollector = (bodies: Array<string>) =>
   Layer.succeed(

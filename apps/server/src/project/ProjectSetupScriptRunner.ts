@@ -1,14 +1,8 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectScript } from "@t3tools/contracts/project";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import {
-  projectScriptRuntimeEnv,
-  projectScriptTerminalInput,
-  resolveProjectScripts,
-  settleProjectScript,
-  setupProjectScript,
-} from "@t3tools/shared/projectScripts";
+import { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { linkOriginIsFenced } from "@t2code/contracts/orchestrationV2";
+import type { ProjectScript } from "@t2code/contracts/project";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import { projectScriptRuntimeEnv, projectScriptTerminalInput, resolveProjectScripts, settleProjectScript, setupProjectScript } from "@t2code/shared/projectScripts";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -25,7 +19,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 
 export interface ProjectSetupScriptRunnerResultNoScript {
   readonly status: "no-script";

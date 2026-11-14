@@ -1,14 +1,9 @@
-import type { DesktopSnapShotState } from "@t3tools/contracts/ipc";
-import type { ClientSettingsPatch, SnapShotSound } from "@t3tools/contracts/settings";
+import type { DesktopSnapShotState } from "@t2code/contracts/ipc";
+import type { ClientSettingsPatch, SnapShotSound } from "@t2code/contracts/settings";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  captureSetupBackend,
-  captureSetupDesktopName,
-  captureSetupAccessReady,
-  captureSetupMacPermissionsReady,
-} from "./SnapShotSetupDialog.logic";
+import { captureSetupBackend, captureSetupDesktopName, captureSetupAccessReady, captureSetupMacPermissionsReady } from "./SnapShotSetupDialog.logic";
 
 export function snapShotStatus(
   state: DesktopSnapShotState | null,

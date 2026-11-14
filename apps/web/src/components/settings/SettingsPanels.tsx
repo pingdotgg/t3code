@@ -1,74 +1,37 @@
-import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopedIdleCompaction } from "@t2code/client-runtime/provider-advanced";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import {
-  DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
-  useResizeImageAttachments,
-} from "../../hooks/useResizeImageAttachments";
+import { DEFAULT_RESIZE_IMAGE_ATTACHMENTS, useResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  AgentFeedbackMode,
-  IDLE_COMPACTION_MODES,
-  globalIdleCompaction,
-  DEFAULT_UNIFIED_SETTINGS,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  SidebarProjectSortOrder,
-  ScreenReaderAnnouncements,
-  ToolCallVisibility,
-  type IdleCompactionMode,
-  type SidebarProjectGroupingMode,
-  type DiffLayout,
-  type ResponseStreamingMode,
-  type QuitConfirmationMode,
-} from "@t3tools/contracts/settings";
-import {
-  managedUpdatesDenial,
-  managedUpdatesMessage,
-} from "@t3tools/client-runtime/contract-labels";
-import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import type { DesktopUpdateChannel } from "@t2code/contracts/ipc";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { AgentFeedbackMode, IDLE_COMPACTION_MODES, globalIdleCompaction, DEFAULT_UNIFIED_SETTINGS, MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, SidebarProjectSortOrder, ScreenReaderAnnouncements, ToolCallVisibility, type IdleCompactionMode, type SidebarProjectGroupingMode, type DiffLayout, type ResponseStreamingMode, type QuitConfirmationMode } from "@t2code/contracts/settings";
+import { managedUpdatesDenial, managedUpdatesMessage } from "@t2code/client-runtime/contract-labels";
+import { desktopDownloadPage, desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
+import { createModelSelection, pickModelSelection } from "@t2code/shared/model";
+import { resolvePastedPath } from "@t2code/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
-import {
-  canCheckForUpdate,
-  getDesktopUpdateButtonTooltip,
-  getDesktopUpdateDisabledReason,
-  isDesktopUpdateButtonDisabled,
-  manualUpdateGuidance,
-  resolveDesktopUpdateButtonAction,
-} from "../../components/desktopUpdate.logic";
+import { canCheckForUpdate, getDesktopUpdateButtonTooltip, getDesktopUpdateDisabledReason, isDesktopUpdateButtonDisabled, manualUpdateGuidance, resolveDesktopUpdateButtonAction } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
-import {
-  readAppearanceModePreference,
-  readThemeHalves,
-  readThemePreference,
-  useTheme,
-} from "../../hooks/useTheme";
-import {
-  useScopedSettings,
-  useScopedSettingsMixed,
-  useUpdateScopedSettings,
-} from "./useScopedSettings";
+import { readAppearanceModePreference, readThemeHalves, readThemePreference, useTheme } from "../../hooks/useTheme";
+import { useScopedSettings, useScopedSettingsMixed, useUpdateScopedSettings } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
@@ -77,27 +40,13 @@ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettin
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
-import {
-  getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelectionState,
-  selectsPlanAgent,
-} from "../../modelSelection";
+import { getTextGenerationModelOptionsByInstance, resolveAppModelSelectionState, selectsPlanAgent } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
-import {
-  isDefaultThreadDetailsOrder,
-  isDefaultThreadDetailsVisibility,
-  resolveThreadDetailsOrder,
-  resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
-} from "../chat/threadDetailsItems";
+import { isDefaultThreadDetailsOrder, isDefaultThreadDetailsVisibility, resolveThreadDetailsOrder, resolveThreadDetailsVisibility, RESET_THREAD_DETAILS_ITEMS } from "../chat/threadDetailsItems";
 import { isMacPlatform } from "../../lib/utils";
-import {
-  useEnvironmentProvidersIgnoringCheckedAt,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt, useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -107,30 +56,10 @@ import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import {
-  autoSettleDaysField,
-  cancelAutoSettleDaysField,
-  commitAutoSettleDaysField,
-  editAutoSettleDaysField,
-  failAutoSettleDaysField,
-  getChangedBrowserSettingLabels,
-  getChangedTypographySettingLabels,
-  hasChangedBackgroundActivitySettings,
-  isProjectGroupingEnabled,
-  projectGroupingModeFromToggle,
-  readLastEnabledProjectGroupingMode,
-  rememberEnabledProjectGroupingMode,
-  syncAutoSettleDaysField,
-} from "./SettingsPanels.logic";
-import {
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
-  SettingResetButton,
-  SettingsPageContainer,
-  SettingsRow,
-  SettingsSection,
-} from "./settingsLayout";
+import { autoSettleDaysField, cancelAutoSettleDaysField, commitAutoSettleDaysField, editAutoSettleDaysField, failAutoSettleDaysField, getChangedBrowserSettingLabels, getChangedTypographySettingLabels, hasChangedBackgroundActivitySettings, isProjectGroupingEnabled, projectGroupingModeFromToggle, readLastEnabledProjectGroupingMode, rememberEnabledProjectGroupingMode, syncAutoSettleDaysField } from "./SettingsPanels.logic";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
+import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t2code/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";

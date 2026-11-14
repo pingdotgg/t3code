@@ -1,5 +1,5 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -395,7 +395,7 @@ export class ThreadViewing extends Context.Service<
     /** The current value, then each change. */
     readonly changes: Stream.Stream<boolean>;
   }
->()("@t3tools/client-runtime/state/threadVisits/ThreadViewing") {}
+>()("@t2code/client-runtime/state/threadVisits/ThreadViewing") {}
 
 /** The visit tracker as a service, for clients that read client-runtime without atoms. */
 export class ThreadVisits extends Context.Service<
@@ -408,7 +408,7 @@ export class ThreadVisits extends Context.Service<
      */
     readonly track: (ref: ScopedThreadRef) => Effect.Effect<never>;
   }
->()("@t3tools/client-runtime/state/threadVisits") {}
+>()("@t2code/client-runtime/state/threadVisits") {}
 
 const sameValue = <A>(left: A, right: A) => left === right;
 

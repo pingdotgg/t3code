@@ -1,4 +1,4 @@
-import type { UsageProviderKind, UsageSummary } from "@t3tools/contracts/usage";
+import type { UsageProviderKind, UsageSummary } from "@t2code/contracts/usage";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

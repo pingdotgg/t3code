@@ -1,16 +1,8 @@
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { Quiescence } from "@t3tools/shared/Quiescence";
-import {
-  MessageId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  ThreadId,
-  type NodeId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
+import { projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
+import { Quiescence } from "@t2code/shared/Quiescence";
+import { MessageId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, ThreadId, type NodeId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { withMessageSenderNote } from "@t2code/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";

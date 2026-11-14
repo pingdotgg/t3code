@@ -1,18 +1,8 @@
-import {
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import type {
-  PullRequestDiffFileContentsInput,
-  PullRequestDiffFileContentsResult,
-} from "@t3tools/contracts/pullRequest";
+import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import type { PullRequestDiffFileContentsInput, PullRequestDiffFileContentsResult } from "@t2code/contracts/pullRequest";
 
 import { createNativeReviewDiffSourceLoader } from "../diffs/nativeReviewDiffSource";
-import {
-  diffHighlightTraceHash,
-  diffHighlightTraceId,
-  traceDiffHighlight,
-} from "../diffs/nativeReviewDiffTrace";
+import { diffHighlightTraceHash, diffHighlightTraceId, traceDiffHighlight } from "../diffs/nativeReviewDiffTrace";
 import type { NativeReviewDiffFile, NativeReviewDiffSource } from "../diffs/nativeReviewDiffTypes";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
 import type { pullRequestTarget } from "./usePullRequestDiff";

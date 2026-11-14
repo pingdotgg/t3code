@@ -1,5 +1,5 @@
-import { EnvironmentThemeFile } from "@t3tools/contracts/server";
-import { ServerSettingsError } from "@t3tools/contracts/settings";
+import { EnvironmentThemeFile } from "@t2code/contracts/server";
+import { ServerSettingsError } from "@t2code/contracts/settings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

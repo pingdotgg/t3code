@@ -1,13 +1,5 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
@@ -15,17 +7,15 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import {
-  v2Now,
-  v2Projection,
-} from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import { AuthOrchestrationOperateScope, DEFAULT_SERVER_SETTINGS, EnvironmentId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, RunId, RuntimeRequestId, ThreadId, TurnItemId, type ModelSelection, type OrchestrationMessageContext, type OrchestrationV2ThreadProjection, type RuntimeMode, type ServerConfig } from "@t2code/contracts";
+import { v2Now, v2Projection } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
-import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
+import type { PendingThreadRequests } from "@t2code/client-runtime/state/thread-requests";
+import { sendApprovalFeedback } from "@t2code/client-runtime/state/thread-requests";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -104,8 +94,8 @@ vi.mock("gt-react-native", async (importOriginal) => {
     useMessages: () => gt.mSource,
   };
 });
-vi.mock("@t3tools/client-runtime/state/context-window", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/context-window")>()),
+vi.mock("@t2code/client-runtime/state/context-window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t2code/client-runtime/state/context-window")>()),
   compactBeforeSendTokens: (input: { readonly selection: ModelSelection; readonly now: string }) =>
     input.selection.model === state.compactModel && input.now >= state.compactDueAt
       ? 248_000
@@ -266,10 +256,7 @@ import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  questionAttachmentDraftKey,
-  questionAttachmentPreparationAtom,
-} from "./question-attachments";
+import { questionAttachmentDraftKey, questionAttachmentPreparationAtom } from "./question-attachments";
 import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 

@@ -1,47 +1,12 @@
-import {
-  ConnectionCatalogDocument,
-  type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
-  EMPTY_CONNECTION_CATALOG_DOCUMENT,
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
-  decodeOrDiscardOrchestrationCache,
-  lastConnectedRoutesFromCatalog,
-  putRemoteDpopTokenInCatalog,
-  registerConnectionInCatalog,
-  removeCatalogValue,
-  forgetRemovedConnectionsInCatalog,
-  removeConnectionFromCatalog,
-  setConnectionEnabledInCatalog,
-  setConnectionPinnedInCatalog,
-  setLastConnectedRouteInCatalog,
-  setRoutesInCatalog,
-  replaceCatalogValue,
-  Persistence,
-  ThreadTriageOutboxStore,
-  decodeStoredShellRows,
-  makeServerConfigReuse,
-  makeStoredShellSnapshotEncoder,
-  decodeStoredThreadSnapshot,
-  makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
-  storedThreadIsOlderThan,
-} from "@t3tools/client-runtime/platform";
-import { TokenStore } from "@t3tools/client-runtime/authorization";
+import { ConnectionCatalogDocument, type ConnectionCatalogDocument as ConnectionCatalogDocumentType, EMPTY_CONNECTION_CATALOG_DOCUMENT, ORCHESTRATION_CACHE_SCHEMA_VERSION, decodeOrDiscardOrchestrationCache, lastConnectedRoutesFromCatalog, putRemoteDpopTokenInCatalog, registerConnectionInCatalog, removeCatalogValue, forgetRemovedConnectionsInCatalog, removeConnectionFromCatalog, setConnectionEnabledInCatalog, setConnectionPinnedInCatalog, setLastConnectedRouteInCatalog, setRoutesInCatalog, replaceCatalogValue, Persistence, ThreadTriageOutboxStore, decodeStoredShellRows, makeServerConfigReuse, makeStoredShellSnapshotEncoder, decodeStoredThreadSnapshot, makeStoredThreadSnapshotEncoder, makeThreadCacheWriteOrder, storedThreadIsOlderThan } from "@t2code/client-runtime/platform";
+import { TokenStore } from "@t2code/client-runtime/authorization";
 import { getMessages, msg } from "gt-react";
-import { translatableDetail, translatableMessage } from "@t3tools/client-runtime/errors";
-import {
-  ConnectionTransientError,
-  ConnectionBlockedError,
-  CredentialStore,
-  ProfileStore,
-  PullRequestRoutingPermissions,
-  StoredPullRequestRoutingPermission,
-  pullRequestRoutingConnectionKey,
-  pullRequestRoutingPermissionFor,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { VcsListRefsResult } from "@t3tools/contracts/git";
-import { ServerConfig } from "@t3tools/contracts/server";
+import { translatableDetail, translatableMessage } from "@t2code/client-runtime/errors";
+import { ConnectionTransientError, ConnectionBlockedError, CredentialStore, ProfileStore, PullRequestRoutingPermissions, StoredPullRequestRoutingPermission, pullRequestRoutingConnectionKey, pullRequestRoutingPermissionFor } from "@t2code/client-runtime/connection";
+import { EnvironmentQueryStore } from "@t2code/client-runtime/state/query-persistence";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { VcsListRefsResult } from "@t2code/contracts/git";
+import { ServerConfig } from "@t2code/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -2,12 +2,8 @@ import * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  CommandAvailability,
-  PosixProbeTimeoutError,
-  WindowsShellEnvironment,
-} from "@t3tools/shared/shell";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { CommandAvailability, PosixProbeTimeoutError, WindowsShellEnvironment } from "@t2code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

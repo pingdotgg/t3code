@@ -1,9 +1,6 @@
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type {
-  SourceControlDriver,
-  SourceControlDriverInstance,
-} from "@t3tools/source-control-core/server/driver";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import type { SourceControlDriver, SourceControlDriverInstance } from "@t2code/source-control-core/server/driver";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -46,16 +43,16 @@ type DriverImport = () => Promise<{ readonly driver: Pick<SourceControlDriver, "
 
 // Each driver is a large module graph, and most servers only ever talk to one host.
 const DRIVERS: Readonly<Record<string, DriverImport>> = {
-  github: () => import("@t3tools/source-control-github/server/driver"),
-  "cursor-origin": () => import("@t3tools/source-control-cursor-origin/server/driver"),
-  gitlab: () => import("@t3tools/source-control-gitlab/server/driver"),
-  gitcafe: () => import("@t3tools/source-control-gitcafe/server/driver"),
-  "tanstack-source": () => import("@t3tools/source-control-tanstack-source/server/driver"),
-  forgejo: () => import("@t3tools/source-control-forgejo/server/driver"),
-  bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
+  github: () => import("@t2code/source-control-github/server/driver"),
+  "cursor-origin": () => import("@t2code/source-control-cursor-origin/server/driver"),
+  gitlab: () => import("@t2code/source-control-gitlab/server/driver"),
+  gitcafe: () => import("@t2code/source-control-gitcafe/server/driver"),
+  "tanstack-source": () => import("@t2code/source-control-tanstack-source/server/driver"),
+  forgejo: () => import("@t2code/source-control-forgejo/server/driver"),
+  bitbucket: () => import("@t2code/source-control-bitbucket/server/driver"),
   "bitbucket-data-center": () =>
-    import("@t3tools/source-control-bitbucket-data-center/server/driver"),
-  "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
+    import("@t2code/source-control-bitbucket-data-center/server/driver"),
+  "azure-devops": () => import("@t2code/source-control-azure-devops/server/driver"),
 };
 
 /** @public */

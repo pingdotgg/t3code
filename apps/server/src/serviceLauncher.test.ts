@@ -6,39 +6,16 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t2code/contracts/desktopBootstrap";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 
-import {
-  renderBootServicePlist,
-  renderBootServiceTask,
-  renderBootServiceUnit,
-} from "./cloud/bootService.ts";
-import {
-  countExtents,
-  databaseBackupBlocker,
-  Launcher,
-  main,
-  readServiceEnvironment,
-  readServiceState,
-  registerServiceTask,
-  serviceLauncherIsRunning,
-  serviceLauncherIsServing,
-  serviceLauncherLockPath,
-  writeServiceState,
-} from "./serviceLauncher.ts";
-import {
-  compareExactServiceVersions,
-  decodeServiceUnit,
-  disabledServiceTask,
-  SERVICE_ENV_FILE,
-  SERVICE_LAUNCHER_PROTOCOL,
-  SERVICE_STOP_MARKER_FILE,
-} from "./cloud/serviceProtocol.ts";
+import { renderBootServicePlist, renderBootServiceTask, renderBootServiceUnit } from "./cloud/bootService.ts";
+import { countExtents, databaseBackupBlocker, Launcher, main, readServiceEnvironment, readServiceState, registerServiceTask, serviceLauncherIsRunning, serviceLauncherIsServing, serviceLauncherLockPath, writeServiceState } from "./serviceLauncher.ts";
+import { compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL, SERVICE_STOP_MARKER_FILE } from "./cloud/serviceProtocol.ts";
 
 const writeSparseFile = (filePath: string, size: number) =>
   Effect.gen(function* () {

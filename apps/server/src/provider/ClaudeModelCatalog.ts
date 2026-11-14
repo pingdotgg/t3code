@@ -1,27 +1,14 @@
-import type { CustomModelSetting, ModelCapabilities } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type {
-  ServerProviderModel,
-  ServerProviderUpdateRequiredModel,
-} from "@t3tools/contracts/server";
+import type { CustomModelSetting, ModelCapabilities } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProviderModel, ServerProviderUpdateRequiredModel } from "@t2code/contracts/server";
 import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import * as Option from "effect/Option";
-import {
-  getModelSelectionStringOptionValue,
-  getProviderOptionCurrentValue,
-  getProviderOptionDescriptors,
-  readCustomModelEntries,
-} from "@t3tools/shared/model";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { getModelSelectionStringOptionValue, getProviderOptionCurrentValue, getProviderOptionDescriptors, readCustomModelEntries } from "@t2code/shared/model";
+import { compareSemverVersions } from "@t2code/shared/semver";
 
-import {
-  type ClaudeCodeCompatibility,
-  type ClaudeCodeProfile,
-  decodeClaudeModelAdapter,
-  decodeClaudeProfileAdapter,
-} from "./ClaudeModelManifest.ts";
-import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+import { type ClaudeCodeCompatibility, type ClaudeCodeProfile, decodeClaudeModelAdapter, decodeClaudeProfileAdapter } from "./ClaudeModelManifest.ts";
+import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";
 import { BUNDLED_MODEL_MANIFEST, resolveProviderCatalog } from "./ModelManifest.ts";
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");

@@ -1,7 +1,4 @@
-import {
-  EasDeviceHostConfig,
-  type EasDeviceHostConfig as EasDeviceHostConfigType,
-} from "@t3tools/contracts/device";
+import { EasDeviceHostConfig, type EasDeviceHostConfig as EasDeviceHostConfigType } from "@t2code/contracts/device";
 import * as Schema from "effect/Schema";
 import { mSource, msg, plural, part } from "gt-react";
 

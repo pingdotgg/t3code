@@ -1,15 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 
-import {
-  answerContextRecords,
-  carryDisplacedCustomAnswerIntoPrompt,
-  derivePendingUserInputProgress,
-  projectPendingUserInputAnswer,
-  withdrawDisplacedCustomAnswerFromPrompt,
-} from "./pendingUserInput";
+import { answerContextRecords, carryDisplacedCustomAnswerIntoPrompt, derivePendingUserInputProgress, projectPendingUserInputAnswer, withdrawDisplacedCustomAnswerFromPrompt } from "./pendingUserInput";
 
 describe("projectPendingUserInputAnswer", () => {
   const record = threadContextRecord(

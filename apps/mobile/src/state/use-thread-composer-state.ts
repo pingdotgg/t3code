@@ -1,150 +1,63 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  CommandId,
-  MessageId,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { DEFAULT_PROVIDER_INTERACTION_MODE, type RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
-import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import {
-  runStopRequested,
-  threadSteersDuringCompaction,
-} from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
-import {
-  announcedRun,
-  isDetailBehindShell,
-  offeredPromptSuggestion,
-} from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { compactBeforeSendTokens } from "@t2code/client-runtime/state/context-window";
+import { threadRuntimeIsActive } from "@t2code/client-runtime/state/shell";
+import { runStopRequested, threadSteersDuringCompaction } from "@t2code/client-runtime/state/thread-workflows";
+import { resolvePendingHandoff } from "@t2code/client-runtime/handoff";
+import { announcedRun, isDetailBehindShell, offeredPromptSuggestion } from "@t2code/client-runtime/state/thread-activity-announcement";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
-import {
-  canResumeThread,
-  deriveProviderSubagentStatus,
-  deriveProviderExtensionStatuses,
-  deriveResumableRunId,
-  deriveLatestThreadRun,
-  deriveRunlessWorkStartedAt,
-  deriveThreadActivityRun,
-  deriveThreadStructureRuntime,
-  threadRuntimeHasInterruptibleRun,
-} from "@t3tools/client-runtime/state/thread-execution";
+import { canResumeThread, deriveProviderSubagentStatus, deriveProviderExtensionStatuses, deriveResumableRunId, deriveLatestThreadRun, deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadStructureRuntime, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  parseCodexFeedbackCommand,
-  submitCodexFeedback,
-  type CodexFeedbackSubmission,
-} from "@t3tools/client-runtime/state/threads";
-import {
-  resolveThreadWorkingStartedAt,
-  type ThreadStructure,
-  type ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/models";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
-import {
-  composerContextSendBlockReason,
-  reidentifyComposerContext,
-  serializeComposerMessageForServer,
-  uploadedComposerContext,
-} from "../lib/composerContext";
+import { parseCodexFeedbackCommand, submitCodexFeedback, type CodexFeedbackSubmission } from "@t2code/client-runtime/state/threads";
+import { resolveThreadWorkingStartedAt, type ThreadStructure, type ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/models";
+import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
+import type { UpgradedLegacyContext } from "@t2code/shared/composerContextLegacy";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import { trimMessageText } from "@t2code/shared/model";
+import { composerContextSendBlockReason, reidentifyComposerContext, serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
 import { uuidv4 } from "../lib/uuid";
 import { useNowMinuteMs } from "../lib/clock";
 
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
-import {
-  describeUnavailableModelSelection,
-  isModelSelectionUnavailable,
-  resolveThreadModelSelection,
-} from "../lib/modelOptions";
+import { describeUnavailableModelSelection, isModelSelectionUnavailable, resolveThreadModelSelection } from "../lib/modelOptions";
 
-import {
-  type DraftComposerImageAttachment,
-  isFileBackedComposerAttachment,
-} from "../lib/composerImages";
+import { type DraftComposerImageAttachment, isFileBackedComposerAttachment } from "../lib/composerImages";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import {
-  acknowledgedThreadMessagesAtom,
-  pruneCaughtUpAcknowledgedThreadMessages,
-} from "./acknowledged-thread-messages";
+import { acknowledgedThreadMessagesAtom, pruneCaughtUpAcknowledgedThreadMessages } from "./acknowledged-thread-messages";
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
-import {
-  composerAttachmentUploadBlockReason,
-  composerAttachmentUploadsAtom,
-  uploadComposerAttachmentShared,
-} from "./composer-attachment-uploads";
-import {
-  appendComposerDraftAttachments,
-  insertComposerDraftContext,
-  clearComposerDraft,
-  clearComposerDraftContent,
-  composerContextImportsAtom,
-  getComposerDraftSnapshot,
-  isFreshSessionPending,
-  mergeComposerDraftContent,
-  removeComposerDraftAttachment,
-  scheduleUnusedComposerAttachmentCleanup,
-  setComposerDraftText,
-  setFreshSessionPending,
-  useComposerDraft,
-  useComposerDraftSettings,
-} from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
-import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
-import {
-  compactionBlocksSteering,
-  resolveComposerDispatchMode,
-  type ActiveTurnComposerAction,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import { composerAttachmentUploadBlockReason, composerAttachmentUploadsAtom, uploadComposerAttachmentShared } from "./composer-attachment-uploads";
+import { appendComposerDraftAttachments, insertComposerDraftContext, clearComposerDraft, clearComposerDraftContent, composerContextImportsAtom, getComposerDraftSnapshot, isFreshSessionPending, mergeComposerDraftContent, removeComposerDraftAttachment, scheduleUnusedComposerAttachmentCleanup, setComposerDraftText, setFreshSessionPending, useComposerDraft, useComposerDraftSettings } from "./use-composer-drafts";
+import { isClearComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
+import { orchestrationV2WorktreePending } from "@t2code/shared/orchestrationV2ThreadError";
+import { compactionBlocksSteering, resolveComposerDispatchMode, type ActiveTurnComposerAction } from "@t2code/client-runtime/state/composer-dispatch";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
 import { environmentThreadDetails } from "./threads";
-import {
-  endQueuedRunEdit,
-  getQueuedRunEdit,
-  isQueuedRunEditSaving,
-  keptQueuedEditAttachments,
-  queuedEditDraftKey,
-  removeQueuedRunEditAttachment,
-  resolveQueuedEditPayload,
-  startQueuedRunEditSave,
-  useQueuedRunEdit,
-} from "./queued-run-edit";
+import { endQueuedRunEdit, getQueuedRunEdit, isQueuedRunEditSaving, keptQueuedEditAttachments, queuedEditDraftKey, removeQueuedRunEditAttachment, resolveQueuedEditPayload, startQueuedRunEditSave, useQueuedRunEdit } from "./queued-run-edit";
 import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
-import {
-  useQuietThreadStructure,
-  useQuietVisibleTurnItems,
-  useQuietVisibleTurnItemsValue,
-  useSelectedThreadOutline,
-  useThreadStructureValue,
-} from "./use-thread-detail";
+import { useQuietThreadStructure, useQuietVisibleTurnItems, useQuietVisibleTurnItemsValue, useSelectedThreadOutline, useThreadStructureValue } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";

@@ -1,13 +1,9 @@
 import * as NodeNet from "node:net";
 
-import {
-  connectReachabilityHelpUrl,
-  formatConnectReachable,
-  type EnvironmentConnectReachability,
-} from "@t3tools/contracts/environmentHttp";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { readTailscaleExitNode, type TailscaleExitNode } from "@t3tools/tailscale";
+import { connectReachabilityHelpUrl, formatConnectReachable, type EnvironmentConnectReachability } from "@t2code/contracts/environmentHttp";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
+import { readTailscaleExitNode, type TailscaleExitNode } from "@t2code/tailscale";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

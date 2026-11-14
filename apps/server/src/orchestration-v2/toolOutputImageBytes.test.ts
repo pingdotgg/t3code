@@ -1,6 +1,6 @@
-import { NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { NodeId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { toolOutputImages } from "@t2code/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

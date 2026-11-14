@@ -1,19 +1,7 @@
-import {
-  AVAILABLE_CONNECTION_STATE,
-  connectionProjectionPhase,
-} from "@t3tools/client-runtime/connection";
-import {
-  createEnvironmentShellAtoms,
-  createEnvironmentSnapshotAtom,
-  createShellEnvironmentAtoms,
-  type EnvironmentShellState,
-  type EnvironmentShellStatus,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  type EnvironmentCatalogState,
-  enabledEnvironmentIds,
-} from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AVAILABLE_CONNECTION_STATE, connectionProjectionPhase } from "@t2code/client-runtime/connection";
+import { createEnvironmentShellAtoms, createEnvironmentSnapshotAtom, createShellEnvironmentAtoms, type EnvironmentShellState, type EnvironmentShellStatus } from "@t2code/client-runtime/state/shell";
+import { type EnvironmentCatalogState, enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

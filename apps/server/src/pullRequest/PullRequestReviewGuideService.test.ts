@@ -9,17 +9,14 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import type {
-  ProviderChangeRequestDetail,
-  ProviderChangeRequestStack,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { TextGenerationError } from "@t2code/contracts/git";
+import type { PullRequestActivity, PullRequestRef } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
+import type { ProviderChangeRequestDetail, ProviderChangeRequestStack } from "@t2code/source-control-core/server/PullRequestProvider";
+import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";

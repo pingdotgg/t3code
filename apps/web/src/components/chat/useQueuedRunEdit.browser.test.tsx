@@ -1,25 +1,18 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { EnvironmentId, ChatAttachmentId, ComposerContextId, MessageId, ProviderInstanceId, RunId, ThreadId, type ScopedThreadRef } from "@t2code/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
-import {
-  queuedRunEditDraftId,
-  useComposerDraftStore,
-  useComposerThreadDraft,
-  type ComposerThreadTarget,
-} from "../../composerDraftStore";
+import { queuedRunEditDraftId, useComposerDraftStore, useComposerThreadDraft, type ComposerThreadTarget } from "../../composerDraftStore";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";

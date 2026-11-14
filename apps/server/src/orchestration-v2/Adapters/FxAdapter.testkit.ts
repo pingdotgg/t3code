@@ -1,32 +1,22 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { FxSettings } from "@t3tools/provider-fx/settings";
-import {
-  FX_ACP_CANCEL_BEHAVIOR,
-  FX_DRIVER_KIND,
-  makeFxAdapter,
-} from "@t3tools/provider-fx/testing";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { FxSettings } from "@t2code/provider-fx/settings";
+import { FX_ACP_CANCEL_BEHAVIOR, FX_DRIVER_KIND, makeFxAdapter } from "@t2code/provider-fx/testing";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
 
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
+import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
-import {
-  type AcpReplayTranscript,
-  AcpReplayTranscriptDecodeError,
-  decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
-} from "./AcpAdapter.testkit.ts";
+import { type AcpReplayTranscript, AcpReplayTranscriptDecodeError, decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
 
 const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
 const FX_INSTANCE_ID = ProviderInstanceId.make("fx");

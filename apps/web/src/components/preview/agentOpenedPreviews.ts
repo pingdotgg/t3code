@@ -1,38 +1,17 @@
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DeviceServiceState } from "@t3tools/contracts/device";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t2code/contracts/device";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "../../hooks/useSettings";
-import {
-  browserMiniPlayerSource,
-  type PreviewMiniPlayerSource,
-  previewMiniPlayerSourceKey,
-  previewMiniPlayerSourceThreadRef,
-  usePreviewMiniPlayerStore,
-} from "../../previewMiniPlayerStore";
-import {
-  previewNavStatus,
-  previewStateAtom,
-  previewThreadRefsAtom,
-  setActivePreviewTab,
-  type ThreadPreviewState,
-} from "../../previewStateStore";
-import {
-  rightPanelHostRef,
-  type RightPanelSurface,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../../rightPanelStore";
+import { browserMiniPlayerSource, type PreviewMiniPlayerSource, previewMiniPlayerSourceKey, previewMiniPlayerSourceThreadRef, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
+import { previewNavStatus, previewStateAtom, previewThreadRefsAtom, setActivePreviewTab, type ThreadPreviewState } from "../../previewStateStore";
+import { rightPanelHostRef, type RightPanelSurface, selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";

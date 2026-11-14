@@ -1,40 +1,17 @@
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
-import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import { parsePullRequestAnchor } from "@t2code/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { workflowRunsAboutPullRequest } from "@t2code/client-runtime/workflows";
 import { useAtomCommand } from "~/state/use-atom-command";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  type PullRequestComment,
-  type PullRequestDetailView,
-  type PullRequestRef,
-  type PullRequestConversationThread,
-  pullRequestConversationThreads,
-} from "@t3tools/contracts/pullRequest";
-import {
-  ArrowDownUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  HammerIcon,
-  ListFilterIcon,
-  MessageSquarePlusIcon,
-  TagIcon,
-  UsersIcon,
-} from "lucide-react";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { type PullRequestComment, type PullRequestDetailView, type PullRequestRef, type PullRequestConversationThread, pullRequestConversationThreads } from "@t2code/contracts/pullRequest";
+import { ArrowDownUpIcon, ChevronDownIcon, ChevronRightIcon, HammerIcon, ListFilterIcon, MessageSquarePlusIcon, TagIcon, UsersIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part, select, type Msg } from "gt-react";
-import {
-  memo,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { type MessageResolver } from "~/i18n/messages";
 
@@ -51,67 +28,24 @@ import { formatFullTimestamp } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuPopup,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  PullRequestActorLabel,
-  PullRequestCheckStatusIcon,
-  pullRequestCheckStatusLabel,
-  PullRequestLabelChip,
-  PullRequestReviewDecisionGlyph,
-  PullRequestReviewOutcomeBadge,
-  pullRequestReviewOutcomeLabel,
-  PullRequestReviewOutcomeAvatarBadge,
-  pullRequestReviewOutcomeRingClassName,
-  pullRequestReviewOutcomeStaleLabel,
-} from "./pullRequestPresentation";
+import { PullRequestActorLabel, PullRequestCheckStatusIcon, pullRequestCheckStatusLabel, PullRequestLabelChip, PullRequestReviewDecisionGlyph, PullRequestReviewOutcomeBadge, pullRequestReviewOutcomeLabel, PullRequestReviewOutcomeAvatarBadge, pullRequestReviewOutcomeRingClassName, pullRequestReviewOutcomeStaleLabel } from "./pullRequestPresentation";
 import { PullRequestLabelPicker } from "./PullRequestLabelPicker";
 import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
-import {
-  filterPullRequestConversationItems,
-  latestPullRequestReviewOutcomes,
-  orderPullRequestComments,
-  pagePullRequestConversationItems,
-  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
-  PullRequestCommentOrderSchema,
-  pullRequestConversationItemComments,
-  pullRequestConversationItems,
-  pullRequestFindingKey,
-  pullRequestReviewOutcome,
-  visibleBody,
-  type PullRequestChatSubject,
-  type PullRequestConversationItem,
-  type PullRequestFinding,
-} from "./pullRequestDetail.logic";
-import {
-  canEditPullRequestChangeRequest,
-  canEditPullRequestComment,
-  descriptionDraftInForce,
-  settleDescriptionSave,
-  startDescriptionSave,
-  type DescriptionDraft,
-} from "@t3tools/client-runtime/pull-request-editing";
-import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { filterPullRequestConversationItems, latestPullRequestReviewOutcomes, orderPullRequestComments, pagePullRequestConversationItems, PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY, PullRequestCommentOrderSchema, pullRequestConversationItemComments, pullRequestConversationItems, pullRequestFindingKey, pullRequestReviewOutcome, visibleBody, type PullRequestChatSubject, type PullRequestConversationItem, type PullRequestFinding } from "./pullRequestDetail.logic";
+import { canEditPullRequestChangeRequest, canEditPullRequestComment, descriptionDraftInForce, settleDescriptionSave, startDescriptionSave, type DescriptionDraft } from "@t2code/client-runtime/pull-request-editing";
+import { setMarkdownTaskChecked } from "@t2code/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
-import {
-  type PullRequestCompletionScope,
-  pullRequestCompletionScope,
-} from "./PullRequestMarkdownTextarea";
+import { type PullRequestCompletionScope, pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
-import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { isGitLabApprovalWithdrawal } from "@t2code/client-runtime/pull-request-activity-filter";
+import { canReactPullRequestComment } from "@t2code/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";

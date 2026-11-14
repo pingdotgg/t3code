@@ -1,44 +1,13 @@
-import {
-  ThreadId,
-  CheckpointRef,
-  NodeId,
-  ProviderTurnId,
-  RunAttemptId,
-  TurnItemId,
-  RuntimeRequestId,
-  MessageId,
-  RunId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import { ThreadId, CheckpointRef, NodeId, ProviderTurnId, RunAttemptId, TurnItemId, RuntimeRequestId, MessageId, RunId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
-import {
-  deriveTimelineEntriesFromVisibleTurnItems,
-  deriveTimelineEntriesFromVisibleTurnItemsWithState,
-  workEntryDisplayIndicatesToolFailure,
-  type TimelineEntry,
-  type WorkLogEntry,
-} from "../../session-logic";
-import {
-  makeStreamingTimelineFixture,
-  makeStreamingWorkTimelineFixture,
-  withStreamedText,
-} from "../../test-fixtures";
+import { deriveTimelineEntriesFromVisibleTurnItems, deriveTimelineEntriesFromVisibleTurnItemsWithState, workEntryDisplayIndicatesToolFailure, type TimelineEntry, type WorkLogEntry } from "../../session-logic";
+import { makeStreamingTimelineFixture, makeStreamingWorkTimelineFixture, withStreamedText } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRows,
-  liveAnswerPreview,
-  deriveMessagesTimelineRowsWithState,
-  type MessagesTimelineRow,
-  workEntryDisplayLabel,
-  workEntryIsVisibleInGroup,
-} from "./MessagesTimeline.logic";
+import { computeStableMessagesTimelineRows, deriveMessagesTimelineRows, liveAnswerPreview, deriveMessagesTimelineRowsWithState, type MessagesTimelineRow, workEntryDisplayLabel, workEntryIsVisibleInGroup } from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -1565,7 +1534,7 @@ describe("v2 run and attempt history", () => {
         message("user-1", "user", "Ship the PR", 0),
         tool("work-edit", 2),
         message("assistant-summary", "assistant", summary, 5),
-        tool("work-watch", 6, "mcp__t3-code__watch_pull_request"),
+        tool("work-watch", 6, "mcp__t2-code__watch_pull_request"),
         message("assistant-final", "assistant", "Watching #25632.", 8),
       ];
       expect(rowIds(entries)).toEqual([

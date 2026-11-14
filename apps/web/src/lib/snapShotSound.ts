@@ -1,4 +1,4 @@
-import type { SnapShotSound } from "@t3tools/contracts/settings";
+import type { SnapShotSound } from "@t2code/contracts/settings";
 
 import snapShotClickUrl from "../assets/snap-shot-click.mp3?url";
 import snapShotWhooshUrl from "../assets/snap-shot-whoosh.mp3?url";

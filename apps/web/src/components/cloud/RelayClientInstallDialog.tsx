@@ -1,25 +1,11 @@
 import { DownloadIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useSyncExternalStore } from "react";
-import type { RelayClientInstallProgressStage } from "@t3tools/contracts/relayClient";
+import type { RelayClientInstallProgressStage } from "@t2code/contracts/relayClient";
 
-import {
-  completeRelayClientInstallDialogClose,
-  readRelayClientInstallDialogState,
-  respondToRelayClientInstallConfirmation,
-  subscribeRelayClientInstallDialog,
-} from "../../cloud/relayClientInstallDialog";
+import { completeRelayClientInstallDialogClose, readRelayClientInstallDialogState, respondToRelayClientInstallConfirmation, subscribeRelayClientInstallDialog } from "../../cloud/relayClientInstallDialog";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogAction,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogAction, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 const installSteps: ReadonlyArray<{
   readonly stage: RelayClientInstallProgressStage;
   readonly label: string;

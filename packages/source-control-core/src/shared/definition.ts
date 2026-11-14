@@ -1,22 +1,11 @@
-import { TrimmedNonEmptyString, TrimmedString } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type {
-  PullRequestAction,
-  PullRequestActor,
-  PullRequestReviewVerdict,
-} from "@t3tools/contracts/pullRequest";
-import { secretSetting } from "@t3tools/contracts/settings";
-import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import {
-  SourceControlProviderKind,
-  type SourceControlProviderInfo,
-} from "@t3tools/contracts/sourceControl";
-import {
-  canonicalRepositoryPath,
-  normalizeGitRemoteUrl,
-  parseGitRemoteRepository,
-} from "@t3tools/shared/git";
-import { userlessScpRemoteHost } from "@t3tools/shared/sourceControl";
+import { TrimmedNonEmptyString, TrimmedString } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import type { PullRequestAction, PullRequestActor, PullRequestReviewVerdict } from "@t2code/contracts/pullRequest";
+import { secretSetting } from "@t2code/contracts/settings";
+import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
+import { SourceControlProviderKind, type SourceControlProviderInfo } from "@t2code/contracts/sourceControl";
+import { canonicalRepositoryPath, normalizeGitRemoteUrl, parseGitRemoteRepository } from "@t2code/shared/git";
+import { userlessScpRemoteHost } from "@t2code/shared/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";

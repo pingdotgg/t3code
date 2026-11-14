@@ -1,8 +1,8 @@
 import {
   splitPullRequestBody,
   type PullRequestBodySegment,
-} from "@t3tools/client-runtime/pull-request-markdown";
-import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
+} from "@t2code/client-runtime/pull-request-markdown";
+import { markdownTaskMarkerOffset } from "@t2code/shared/markdownTaskList";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useProject } from "../../state/entities";
@@ -12,18 +12,18 @@ import {
   PullRequestMediaContext,
   usePullRequestMediaUrl,
 } from "./PullRequestMedia";
-import { videoMimeType } from "@t3tools/shared/video";
+import { videoMimeType } from "@t2code/shared/video";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
   withHttpsScheme,
-} from "@t3tools/client-runtime/pull-request-references";
+} from "@t2code/client-runtime/pull-request-references";
 import {
   sourceControlClients,
   type ReferenceAutolink,
-} from "@t3tools/client-runtime/source-control-clients";
+} from "@t2code/client-runtime/source-control-clients";
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";

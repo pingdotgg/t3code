@@ -1,18 +1,8 @@
-import {
-  createAdvertisedEndpoint,
-  type CreateAdvertisedEndpointInput,
-} from "@t3tools/shared/advertisedEndpoint";
-import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
-import {
-  DesktopServerExposureModeSchema,
-  type DesktopServerExposureMode,
-  type DesktopServerExposureState,
-} from "@t3tools/contracts/ipc";
-import type {
-  AdvertisedEndpoint,
-  AdvertisedEndpointProvider,
-} from "@t3tools/contracts/remoteAccess";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
+import { createAdvertisedEndpoint, type CreateAdvertisedEndpointInput } from "@t2code/shared/advertisedEndpoint";
+import { isBenchmarkingAddressHost } from "@t2code/shared/hostClassification";
+import { DesktopServerExposureModeSchema, type DesktopServerExposureMode, type DesktopServerExposureState } from "@t2code/contracts/ipc";
+import type { AdvertisedEndpoint, AdvertisedEndpointProvider } from "@t2code/contracts/remoteAccess";
+import { isTailscaleIpv4Address, readTailscaleStatus } from "@t2code/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -294,7 +284,7 @@ export class DesktopServerExposure extends Context.Service<
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
->()("@t3tools/desktop/backend/DesktopServerExposure") {}
+>()("@t2code/desktop/backend/DesktopServerExposure") {}
 
 interface RuntimeState {
   readonly requestedMode: DesktopServerExposureMode;

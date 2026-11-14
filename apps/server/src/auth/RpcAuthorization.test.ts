@@ -1,32 +1,11 @@
-import {
-  AuthEnvironmentMaintainScope,
-  AuthDiagnosticsReadScope,
-  AuthFilesystemReadScope,
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  AuthAccessWriteScope,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
-  AuthTerminalReadScope,
-  AuthTerminalOperateScope,
-  mcpClientScopes,
-} from "@t3tools/contracts/auth";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-  CommandId,
-  MessageId,
-  RunId,
-} from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope, AuthFilesystemReadScope, AuthProvidersManageScope, AuthSettingsWriteScope, AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthSourceControlWriteScope, AuthTerminalReadScope, AuthTerminalOperateScope, mcpClientScopes } from "@t2code/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId, TurnItemId, CommandId, MessageId, RunId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t2code/contracts/issue";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
+import { SecretProviderId } from "@t2code/contracts/secretReference";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,11 +13,7 @@ import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 
 import { projectCommandsForScopes } from "../ws.ts";
-import {
-  RPC_REQUIRED_SCOPES,
-  requiredScopeForRpcMethod,
-  requiredScopeForDeviceList,
-} from "./RpcAuthorization.ts";
+import { RPC_REQUIRED_SCOPES, requiredScopeForRpcMethod, requiredScopeForDeviceList } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {

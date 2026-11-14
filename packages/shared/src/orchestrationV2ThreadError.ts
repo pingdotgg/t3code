@@ -1,9 +1,4 @@
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2LimitRecovery, OrchestrationV2ProviderFailure, OrchestrationV2Run, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;

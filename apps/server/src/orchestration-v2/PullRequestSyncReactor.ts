@@ -1,28 +1,12 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type {
-  ThreadPullRequestKey,
-  ThreadPullRequestLink,
-  ThreadPullRequestSnapshot,
-  ThreadPullRequestStack,
-} from "@t3tools/contracts/threadPullRequest";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import {
-  threadPullRequestKeyOf,
-  normalizeThreadPullRequestKey,
-  threadPullRequestKeysEqual,
-  visibleThreadPullRequests,
-} from "../sourceControl/threadPullRequests.ts";
-import {
-  isChangeRequestCloseCommand,
-  sourceControlDefinitions,
-} from "../sourceControl/sourceControlDefinitions.ts";
+import { CommandId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestKey, ThreadPullRequestLink, ThreadPullRequestSnapshot, ThreadPullRequestStack } from "@t2code/contracts/threadPullRequest";
+import { canonicalizeGitCafePullRequestUrl } from "@t2code/source-control-definitions/registry";
+import { makeDrainableWorker } from "@t2code/shared/DrainableWorker";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
+import { threadPullRequestKeyOf, normalizeThreadPullRequestKey, threadPullRequestKeysEqual, visibleThreadPullRequests } from "../sourceControl/threadPullRequests.ts";
+import { isChangeRequestCloseCommand, sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -37,7 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { PullRequestProviderError } from "@t2code/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";

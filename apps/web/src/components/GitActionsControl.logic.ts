@@ -1,30 +1,15 @@
-import type {
-  GitRunStackedActionResult,
-  GitStackedAction,
-  VcsStatusResult,
-} from "@t3tools/contracts/git";
-import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
-import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
-import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
-import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
+import type { GitRunStackedActionResult, GitStackedAction, VcsStatusResult } from "@t2code/contracts/git";
+import type { PullRequestChangeBreakdown } from "@t2code/contracts/pullRequest";
+import type { ReviewDiffPreviewSource } from "@t2code/contracts/review";
+import { summarizeChangedFiles } from "@t2code/shared/changedFileKind";
+import { isTemporaryWorktreeBranch } from "@t2code/shared/git";
 import { mSource, msg, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
-import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import {
-  changeRequestTerminologyFor,
-  type DefaultBranchActionDialogCopy,
-  type DefaultBranchConfirmableAction,
-  type GitActionIconName,
-  type GitDialogAction,
-  vcsActionLabelText,
-} from "@t3tools/client-runtime/state/vcs";
+import type { ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
+import { changeRequestTerminologyFor, type DefaultBranchActionDialogCopy, type DefaultBranchConfirmableAction, type GitActionIconName, type GitDialogAction, vcsActionLabelText } from "@t2code/client-runtime/state/vcs";
 
-export {
-  requiresDefaultBranchConfirmation,
-  type DefaultBranchConfirmableAction,
-  type GitActionIconName,
-} from "@t3tools/client-runtime/state/vcs";
+export { requiresDefaultBranchConfirmation, type DefaultBranchConfirmableAction, type GitActionIconName } from "@t2code/client-runtime/state/vcs";
 
 export interface GitActionMenuItem {
   id: "commit" | "push" | "pr";

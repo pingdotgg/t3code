@@ -1,27 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2ShellHttpSnapshot } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { OrchestrationV2ShellHttpSnapshot } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { v2Now, v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import {
-  decodeShellSnapshotDeferringPullRequests,
-  type DeferredShellSnapshot,
-} from "./shellPullRequests.ts";
-import {
-  applyShellStreamEvent,
-  applyShellStreamEvents,
-  applyShellStreamEventsWithStatus,
-  applyShellStreamThreadPatch,
-  getShellArrayReplacementIndex,
-  type ShellStreamEvent,
-  mergeShellSnapshotProjects,
-  reuseUnchangedThreadShells,
-} from "./shellReducer.ts";
+import { decodeShellSnapshotDeferringPullRequests, type DeferredShellSnapshot } from "./shellPullRequests.ts";
+import { applyShellStreamEvent, applyShellStreamEvents, applyShellStreamEventsWithStatus, applyShellStreamThreadPatch, getShellArrayReplacementIndex, type ShellStreamEvent, mergeShellSnapshotProjects, reuseUnchangedThreadShells } from "./shellReducer.ts";
 
 const repositoryIdentity = {
   canonicalKey: "github.com/example/repo",

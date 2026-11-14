@@ -1,23 +1,12 @@
-import {
-  normalizeThreadPullRequestKey,
-  threadPullRequestKeyOf,
-  threadPullRequestKeysEqual,
-  visibleThreadPullRequests,
-} from "../sourceControl/threadPullRequests.ts";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { threadIssueKeyOf } from "@t3tools/contracts/issue";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  PullRequestLinkedThreadsResult,
-  PullRequestOperationError,
-} from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
+import { normalizeThreadPullRequestKey, threadPullRequestKeyOf, threadPullRequestKeysEqual, visibleThreadPullRequests } from "../sourceControl/threadPullRequests.ts";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import { threadIssueKeyOf } from "@t2code/contracts/issue";
+import type { OrchestrationV2AppThread, OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import { PullRequestLinkedThreadsResult, PullRequestOperationError } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 

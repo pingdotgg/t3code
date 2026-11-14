@@ -1,14 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
-import {
-  applyServerProviderCheckStamps,
-  applyUsageLimitSourceCheckStamps,
-  serverProviderCheckStamps,
-  usageLimitSourceCheckStamps,
-  type ServerProvider,
-} from "@t3tools/contracts/server";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { UsageLimitSourceSnapshot } from "@t2code/contracts/providerUsageLimits";
+import { applyServerProviderCheckStamps, applyUsageLimitSourceCheckStamps, serverProviderCheckStamps, usageLimitSourceCheckStamps, type ServerProvider } from "@t2code/contracts/server";
+import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 

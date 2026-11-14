@@ -1,27 +1,10 @@
-import {
-  isLocalLoopbackHost,
-  isPrivateNetworkHost,
-  isSharedAddressSpaceHost,
-  isTailnetHost,
-  normalizeHostname,
-} from "@t3tools/shared/hostClassification";
-import { parseUrl } from "@t3tools/shared/url";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import { isLocalLoopbackHost, isPrivateNetworkHost, isSharedAddressSpaceHost, isTailnetHost, normalizeHostname } from "@t2code/shared/hostClassification";
+import { parseUrl } from "@t2code/shared/url";
+import type { DesktopSshEnvironmentTarget } from "@t2code/contracts/ipc";
 import * as Option from "effect/Option";
 
-import {
-  BearerConnectionProfile,
-  type ConnectionCatalogEntry,
-  type ConnectionRoute,
-} from "./catalog.ts";
-import {
-  BearerConnectionTarget,
-  type ConnectionTarget,
-  type PreparedConnection,
-  PrimaryConnectionTarget,
-  RelayConnectionTarget,
-  SshConnectionTarget,
-} from "./model.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry, type ConnectionRoute } from "./catalog.ts";
+import { BearerConnectionTarget, type ConnectionTarget, type PreparedConnection, PrimaryConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

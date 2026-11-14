@@ -1,6 +1,6 @@
-import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import type { PullRequestBodySegment } from "@t3tools/client-runtime/pull-request-markdown";
-import { videoMimeType } from "@t3tools/shared/video";
+import { mediaReferenceFileName } from "@t2code/client-runtime/media-reference";
+import type { PullRequestBodySegment } from "@t2code/client-runtime/pull-request-markdown";
+import { videoMimeType } from "@t2code/shared/video";
 import { mSource, msg } from "gt-react-native";
 import type { MarkdownNode } from "../../lib/markdownDocument";
 import type { MessageResolver } from "../../i18n/messages";

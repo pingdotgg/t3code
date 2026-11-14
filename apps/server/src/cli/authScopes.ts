@@ -1,4 +1,4 @@
-import { AuthGrantScope } from "@t3tools/contracts/auth";
+import { AuthGrantScope } from "@t2code/contracts/auth";
 import * as Flag from "effect/cli/Flag";
 
 export const authScopesFlag = (defaults: ReadonlyArray<AuthGrantScope>) =>

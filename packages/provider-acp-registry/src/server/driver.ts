@@ -1,15 +1,10 @@
-import {
-  officialAcpRegistryIconUrlForAgentId,
-  resolveOfficialAcpRegistryIconUrl,
-  AcpRegistryOperationError,
-  type AcpRegistryProbeModel,
-} from "@t3tools/contracts/acpRegistry";
-import type { CustomModelSetting } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { officialAcpRegistryIconUrlForAgentId, resolveOfficialAcpRegistryIconUrl, AcpRegistryOperationError, type AcpRegistryProbeModel } from "@t2code/contracts/acpRegistry";
+import type { CustomModelSetting } from "@t2code/contracts/model";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t2code/contracts/server";
 import { AcpRegistrySettings } from "../settings.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { createModelCapabilities } from "@t2code/shared/model";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,48 +20,23 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import {
-  makeLazyProviderAdapter,
-  makeLazyProviderTextGeneration,
-} from "@t3tools/provider-core/server/lazyAdapter";
-import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import type { AcpRegistryAdapterDriverEnv } from "./adapter.ts";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderDriver,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import {
-  providerModelsFromSettings,
-  providerProbeEnvironment,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import {
-  haveProviderSnapshotSettingsChanged,
-  makeProviderSnapshotSettingsSource,
-  type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
-import type {
-  AcpRegistryAvailableCommands,
-  AcpRegistryConfigurationProbe,
-  AcpRegistryConfigurationProbeResult,
-  AcpRegistryLiveConfiguration,
-  AcpRegistryModelDiscovery,
-} from "./probe.ts";
+import { ProviderDriverError } from "@t2code/provider-core/server/errors";
+import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
+import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
+import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import { providerModelsFromSettings, providerProbeEnvironment } from "@t2code/provider-core/server/snapshotProbe";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import type { AcpRegistryAvailableCommands, AcpRegistryConfigurationProbe, AcpRegistryConfigurationProbeResult, AcpRegistryLiveConfiguration, AcpRegistryModelDiscovery } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
-import {
-  acpRegistryCurrentModelOptions,
-  acpRegistryModelsToDiscover,
-  makeAcpRegistryLearnedModelOptionsStore,
-  withAcpRegistryLearnedModelOptions,
-} from "./learnedModelOptions.ts";
+import { acpRegistryCurrentModelOptions, acpRegistryModelsToDiscover, makeAcpRegistryLearnedModelOptionsStore, withAcpRegistryLearnedModelOptions } from "./learnedModelOptions.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);

@@ -1,11 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { AntigravityAuthMethod } from "@t2code/contracts/settings";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t2code/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -19,12 +19,9 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import {
-  antigravityUserSkillDirectories,
-  resolveAntigravityUserHome,
-} from "./Drivers/AntigravitySkills.ts";
+import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { antigravityUserSkillDirectories, resolveAntigravityUserHome } from "./Drivers/AntigravitySkills.ts";
 
 export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
   "Open the following link to authenticate the ACP server: ";

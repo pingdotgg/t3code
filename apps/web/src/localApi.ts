@@ -1,12 +1,7 @@
-import type {
-  ConfirmDialogOptions,
-  ContextMenuItem,
-  ContextMenuSource,
-  LocalApi,
-} from "@t3tools/contracts/ipc";
+import type { ConfirmDialogOptions, ContextMenuItem, ContextMenuSource, LocalApi } from "@t2code/contracts/ipc";
 import { getMessages, msg } from "gt-react";
 
-import { isWebUrl } from "@t3tools/shared/url";
+import { isWebUrl } from "@t2code/shared/url";
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";

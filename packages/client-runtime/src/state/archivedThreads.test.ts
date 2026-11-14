@@ -1,15 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2ArchivedShellSnapshot } from "@t2code/contracts/orchestrationV2";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createArchivedThreadSnapshotsAtomFamily,
-  makeArchivedThreadsEnvironmentKey,
-} from "./archivedThreads.ts";
+import { createArchivedThreadSnapshotsAtomFamily, makeArchivedThreadsEnvironmentKey } from "./archivedThreads.ts";
 import { v2Project, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 describe("archived delegated tasks follow their parent on another machine", () => {

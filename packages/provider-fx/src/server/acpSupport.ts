@@ -1,7 +1,7 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { FxSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@t2code/shared/model";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -10,24 +10,12 @@ import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
-import {
-  acpPermissionDisposition,
-  type AcpPermissionDisposition,
-} from "@t3tools/provider-acp/server/clientPolicy";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { collectSessionConfigOptionValues } from "@t2code/provider-acp/server/runtimeModel";
+import { acpPermissionDisposition, type AcpPermissionDisposition } from "@t2code/provider-acp/server/clientPolicy";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 
-import {
-  FX_DEFAULT_EFFORT,
-  FX_DEFAULT_MODEL_SLUG,
-  FX_DRIVER_KIND,
-  FX_EFFORT_CONFIG_ID,
-  FX_FULL_ACCESS_MODE_ID,
-  FX_MODE_CONFIG_ID,
-  FX_SUPPORTED_RUNTIME_MODES,
-  type FxModelChoice,
-} from "./constants.ts";
+import { FX_DEFAULT_EFFORT, FX_DEFAULT_MODEL_SLUG, FX_DRIVER_KIND, FX_EFFORT_CONFIG_ID, FX_FULL_ACCESS_MODE_ID, FX_MODE_CONFIG_ID, FX_SUPPORTED_RUNTIME_MODES, type FxModelChoice } from "./constants.ts";
 
 export {
   FX_DRIVER_KIND,

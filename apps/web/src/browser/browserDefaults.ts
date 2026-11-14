@@ -1,20 +1,8 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  resolveBrowserProfiles,
-  type BrowserProfile,
-} from "@t3tools/contracts/browserProfile";
-import type { DesktopPreviewTabDefaults } from "@t3tools/contracts/ipc";
-import type {
-  PreviewAppearancePreference,
-  PreviewViewportSetting,
-  PreviewZoomFactor,
-} from "@t3tools/contracts/preview";
+import { DEFAULT_BROWSER_PROFILE_ID, resolveBrowserProfiles, type BrowserProfile } from "@t2code/contracts/browserProfile";
+import type { DesktopPreviewTabDefaults } from "@t2code/contracts/ipc";
+import type { PreviewAppearancePreference, PreviewViewportSetting, PreviewZoomFactor } from "@t2code/contracts/preview";
 
-import {
-  ensureClientSettingsHydrated,
-  getClientSettings,
-  useClientSettings,
-} from "~/hooks/useSettings";
+import { ensureClientSettingsHydrated, getClientSettings, useClientSettings } from "~/hooks/useSettings";
 
 import { resolveResponsiveBrowserViewportSize } from "./browserViewportLayout";
 

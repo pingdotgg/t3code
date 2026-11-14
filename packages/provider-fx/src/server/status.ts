@@ -1,11 +1,7 @@
-import type {
-  ServerProviderAuth,
-  ServerProviderModel,
-  ServerProviderSubProvider,
-} from "@t3tools/contracts/server";
+import type { ServerProviderAuth, ServerProviderModel, ServerProviderSubProvider } from "@t2code/contracts/server";
 import type { FxSettings } from "../settings.ts";
-import { createModelCapabilities } from "@t3tools/shared/model";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { createModelCapabilities } from "@t2code/shared/model";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,30 +12,8 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  FX_DEFAULT_EFFORT_LEVELS,
-  FX_DEFAULT_MODEL_SLUG,
-  FX_DRIVER_KIND,
-  FX_FULL_ACCESS_MODE_ID,
-  FX_SUPPORTED_RUNTIME_MODES,
-  type FxModelChoice,
-  fxEffortOptionDescriptor,
-  fxModelSlug,
-} from "./constants.ts";
-import {
-  AUTH_PROBE_TIMEOUT_MS,
-  buildServerProvider,
-  type CommandResult,
-  isCommandMissingCause,
-  nonEmptyTrimmed,
-  parseCliVersionResult,
-  type ProviderProbeResult,
-  providerModelsFromSettings,
-  type ServerProviderDraft,
-  providerProbeEnvironment,
-  resolveProviderProbeTimeoutMs,
-  spawnAndCollect,
-} from "@t3tools/provider-core/server/snapshotProbe";
+import { FX_DEFAULT_EFFORT_LEVELS, FX_DEFAULT_MODEL_SLUG, FX_DRIVER_KIND, FX_FULL_ACCESS_MODE_ID, FX_SUPPORTED_RUNTIME_MODES, type FxModelChoice, fxEffortOptionDescriptor, fxModelSlug } from "./constants.ts";
+import { AUTH_PROBE_TIMEOUT_MS, buildServerProvider, type CommandResult, isCommandMissingCause, nonEmptyTrimmed, parseCliVersionResult, type ProviderProbeResult, providerModelsFromSettings, type ServerProviderDraft, providerProbeEnvironment, resolveProviderProbeTimeoutMs, spawnAndCollect } from "@t2code/provider-core/server/snapshotProbe";
 
 const fxPresentation = (fullAccess: boolean) => ({
   displayName: "fx",

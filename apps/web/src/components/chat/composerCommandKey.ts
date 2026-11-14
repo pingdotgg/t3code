@@ -1,34 +1,14 @@
 import type { ChatComposerProps } from "./ChatComposer";
 import { type ComposerCommandItem } from "./ComposerCommandMenu";
-import {
-  type ComposerDispatchMode,
-  resolveComposerDispatchMode,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import { type ComposerDispatchMode, resolveComposerDispatchMode } from "@t2code/client-runtime/state/composer-dispatch";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
-import {
-  type ComposerPromptHistory,
-  type ComposerPromptHistoryMentions,
-  type ComposerPromptHistoryPosition,
-  stepComposerPromptHistory,
-} from "./composerPromptHistory";
-import {
-  type ComposerSubmissionIntent,
-  type ComposerTrigger,
-  collapseExpandedComposerCursor,
-  composerSubmissionIntentForKey,
-} from "../../composer-logic";
+import { type ComposerPromptHistory, type ComposerPromptHistoryMentions, type ComposerPromptHistoryPosition, stepComposerPromptHistory } from "./composerPromptHistory";
+import { type ComposerSubmissionIntent, type ComposerTrigger, collapseExpandedComposerCursor, composerSubmissionIntentForKey } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
-import type {
-  EnvironmentContextRecord,
-  ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
+import type { EnvironmentContextRecord, ThreadContextRecord } from "@t3tools/contracts/composerContext";
+import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t2code/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
-import {
-  type ComposerListEdit,
-  listContinuationForEnter,
-  listIndentForTab,
-  listOutdentForTab,
-} from "@t3tools/client-runtime/composer-editor/list-continuation";
+import { type ComposerListEdit, listContinuationForEnter, listIndentForTab, listOutdentForTab } from "@t3tools/client-runtime/composer-editor/list-continuation";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 const continueListForEnter = (value: string, start: number, end: number) =>

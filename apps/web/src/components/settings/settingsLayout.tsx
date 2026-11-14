@@ -1,26 +1,17 @@
 import { SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import type { ServerSettings } from "@t2code/contracts/settings";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import {
-  createContext,
-  type ComponentPropsWithoutRef,
-  type ReactNode,
-  useContext,
-  useId,
-} from "react";
+import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext, useId } from "react";
 
-import {
-  PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
-  usePrimarySettingsAvailable,
-} from "../../hooks/useSettings";
+import { PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE, usePrimarySettingsAvailable } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
@@ -29,23 +20,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
-import {
-  isProjectScopedSettingKey,
-  listProjectOverrides,
-  overrideChangesField,
-  type ProjectOverrideEntry,
-  type ScopedSettingsTarget,
-  scopedSettingsAreMixed,
-  scopedSettingsSource,
-  type SettingField,
-} from "./scopedSettings";
+import { isProjectScopedSettingKey, listProjectOverrides, overrideChangesField, type ProjectOverrideEntry, type ScopedSettingsTarget, scopedSettingsAreMixed, scopedSettingsSource, type SettingField } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
-import {
-  isEnvironmentSettingCustomized,
-  SettingInheritance,
-  type SettingInheritanceState,
-  type SettingOverridingProject,
-} from "./SettingInheritance";
+import { isEnvironmentSettingCustomized, SettingInheritance, type SettingInheritanceState, type SettingOverridingProject } from "./SettingInheritance";
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
 const EMPTY_MANAGED_PATHS: readonly string[] = [];

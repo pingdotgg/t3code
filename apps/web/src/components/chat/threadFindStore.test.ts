@@ -1,22 +1,10 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { messageMatcher } from "@t3tools/shared/paletteSearch";
-import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { messageMatcher } from "@t2code/shared/paletteSearch";
+import { countThreadSearchOccurrences } from "@t2code/shared/threadSearch";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  attachThreadFindTimeline,
-  closeThreadFind,
-  closeThreadFindIn,
-  findForMessageMatch,
-  openThreadFind,
-  openThreadFindOnQuery,
-  retainThreadFindForRoute,
-  setThreadFindQuery,
-  setThreadFindSelection,
-  threadFindStoreOf,
-  useThreadFindStore,
-} from "./threadFindStore";
+import { attachThreadFindTimeline, closeThreadFind, closeThreadFindIn, findForMessageMatch, openThreadFind, openThreadFindOnQuery, retainThreadFindForRoute, setThreadFindQuery, setThreadFindSelection, threadFindStoreOf, useThreadFindStore } from "./threadFindStore";
 import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));

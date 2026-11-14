@@ -1,11 +1,5 @@
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  ProviderSetupError,
-  type ProviderAuthInteraction,
-  type ProviderAuthMethod,
-  type ProviderAuthResponse,
-  type ProviderAuthState,
-} from "@t3tools/contracts/providerSetup";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthInteraction, type ProviderAuthMethod, type ProviderAuthResponse, type ProviderAuthState } from "@t2code/contracts/providerSetup";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

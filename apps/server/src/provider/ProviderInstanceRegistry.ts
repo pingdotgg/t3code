@@ -1,20 +1,9 @@
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import {
-  ProviderInstanceId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
-  type ProviderInstanceEnvironment,
-  type ProviderDriverKind,
-  type ResolvedProviderInstanceEnvironment,
-} from "@t3tools/contracts/providerInstance";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { providerInstanceConfigEnabledFlag } from "@t3tools/contracts/settings";
-import {
-  secretReferencesInSettings,
-  withSettingsSecrets,
-  type SettingsSecretSlot,
-} from "@t3tools/contracts/settingsSecretValue";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import { ProviderInstanceId, type ProviderInstanceConfig, type ProviderInstanceConfigMap, type ProviderInstanceEnvironment, type ProviderDriverKind, type ResolvedProviderInstanceEnvironment } from "@t2code/contracts/providerInstance";
+import type { SecretReference } from "@t2code/contracts/secretReference";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { providerInstanceConfigEnabledFlag } from "@t2code/contracts/settings";
+import { secretReferencesInSettings, withSettingsSecrets, type SettingsSecretSlot } from "@t2code/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,12 +18,12 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
-import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { AnyProviderDriver, ProviderInstance } from "@t2code/provider-core/server/driver";
+import { ProviderAdapterOpenSessionError } from "@t2code/provider-core/server/ProviderAdapter";
 
 export class ProviderInstanceRegistry extends Context.Service<
   ProviderInstanceRegistry,

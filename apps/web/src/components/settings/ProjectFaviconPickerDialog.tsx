@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { isWindowsAbsolutePath } from "@t2code/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -14,10 +14,7 @@ import { CommandPaletteContent } from "../CommandPaletteContent";
 import type { CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
-import {
-  getProjectFilePickerMatches,
-  PROJECT_FILE_PICKER_RESULT_LIMIT,
-} from "../files/ProjectFilePicker.logic";
+import { getProjectFilePickerMatches, PROJECT_FILE_PICKER_RESULT_LIMIT } from "../files/ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "../files/projectFilesQueryState";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "../ui/command";
 import { toastManager } from "../ui/toast";

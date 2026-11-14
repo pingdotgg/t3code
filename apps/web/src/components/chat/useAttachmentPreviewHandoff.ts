@@ -1,15 +1,10 @@
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { type Dispatch, type SetStateAction, useEffect } from "react";
 import { selectHandoffImageResources } from "../../session-logic";
 import type { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { useAssetUrls } from "../../assets/assetUrls";
-import {
-  dropOptimisticHandoff,
-  loadedHandoffMessageIdsAtom,
-  type OptimisticBlobPreviews,
-  type OptimisticUserMessages,
-} from "./optimisticUserMessages";
+import { dropOptimisticHandoff, loadedHandoffMessageIdsAtom, type OptimisticBlobPreviews, type OptimisticUserMessages } from "./optimisticUserMessages";
 
 interface AttachmentPreviewHandoffInput {
   readonly environmentId: EnvironmentId;

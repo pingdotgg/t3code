@@ -1,19 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
-import {
-  formatHostedThreadLink,
-  guessThreadLinkRef,
-  threadLinkCandidates,
-  type ThreadLink,
-} from "@t3tools/shared/threadLinks";
-import { unknownThreadLinkLabel } from "@t3tools/shared/threadLinksCopy";
-import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+import { formatHostedThreadLink, guessThreadLinkRef, threadLinkCandidates, type ThreadLink } from "@t2code/shared/threadLinks";
+import { unknownThreadLinkLabel } from "@t2code/shared/threadLinksCopy";
+import { resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
 
 import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";

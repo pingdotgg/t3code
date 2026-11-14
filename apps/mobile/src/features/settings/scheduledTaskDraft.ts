@@ -1,26 +1,9 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  isWebhookDedupeTemplate,
-  scheduledTaskThreadMode,
-  type ScheduledTask,
-  type ScheduledTaskThreadMode,
-  type ScheduledTaskSendMode,
-  type ScheduledTaskUpsertSchedule,
-  type ScheduledTaskWebhookSignature,
-} from "@t3tools/contracts/scheduledTask";
+import type { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { isWebhookDedupeTemplate, scheduledTaskThreadMode, type ScheduledTask, type ScheduledTaskThreadMode, type ScheduledTaskSendMode, type ScheduledTaskUpsertSchedule, type ScheduledTaskWebhookSignature } from "@t2code/contracts/scheduledTask";
 
-import {
-  parseMaxDeliveryAge,
-  parseWebhookFilterDrafts,
-  webhookDedupeDraft,
-  webhookDedupeDraftChanged,
-  webhookFilterDrafts,
-  webhookFilterDraftsChanged,
-  type WebhookDedupeDraft,
-  type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
+import { parseMaxDeliveryAge, parseWebhookFilterDrafts, webhookDedupeDraft, webhookDedupeDraftChanged, webhookFilterDrafts, webhookFilterDraftsChanged, type WebhookDedupeDraft, type WebhookFilterDraft } from "@t2code/client-runtime/scheduled-task-webhook";
 
 export type ScheduleDraft = WebhookDedupeDraft & {
   readonly mode: "fixed_time" | "once" | "interval" | "webhook";

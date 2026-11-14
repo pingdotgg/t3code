@@ -1,31 +1,13 @@
-import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProjectScript } from "@t3tools/contracts/project";
-import {
-  type ProviderInstanceConfig,
-  type ProviderInstanceMutation,
-  defaultInstanceIdForDriver,
-  isProviderDriverKind,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  keepUnknownOverrideKeys,
-  ProjectSettingsOverrides,
-  resolveProviderInstanceEnabled,
-  ResponseStreamingMode,
-  ServerSettings,
-  ServerSettingsError,
-  globalIdleCompaction,
-  withIdleCompaction,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
-import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import type { McpServerName, McpServerProjectOverride } from "@t2code/contracts/agentTools";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProjectScript } from "@t2code/contracts/project";
+import { type ProviderInstanceConfig, type ProviderInstanceMutation, defaultInstanceIdForDriver, isProviderDriverKind, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { SecretReference } from "@t2code/contracts/secretReference";
+import { DEFAULT_SERVER_SETTINGS, keepUnknownOverrideKeys, ProjectSettingsOverrides, resolveProviderInstanceEnabled, ResponseStreamingMode, ServerSettings, ServerSettingsError, globalIdleCompaction, withIdleCompaction, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -33,7 +15,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -48,49 +30,24 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
+import { redactConfiguredUrl } from "@t2code/shared/httpObservability";
+import { resolveSymlinkTarget } from "@t2code/shared/symlink";
+import { isAgentMcpServerOff } from "@t2code/shared/agentTools";
 import * as ServerConfig from "./config.ts";
-import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
-import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
-import {
-  applyServerSettingsPatch,
-  setProjectMcpServer,
-  deriveLegacyProjectOverrides,
-  fallbackTextGenerationModelSelection,
-  isModelSelectionProviderEnabled,
-} from "@t3tools/shared/serverSettings";
+import { type DeepPartial, deepMerge } from "@t2code/shared/Struct";
+import { fromJsonStringPretty, fromLenientJson } from "@t2code/shared/schemaJson";
+import { applyServerSettingsPatch, setProjectMcpServer, deriveLegacyProjectOverrides, fallbackTextGenerationModelSelection, isModelSelectionProviderEnabled } from "@t2code/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
-import {
-  readSecretFieldValues,
-  sourceControlHostSecretName,
-} from "./sourceControl/sourceControlHostSecrets.ts";
-import {
-  forgetMissingMcpServerSecrets,
-  materializeMcpServerSecrets,
-  mcpServerSecretNames,
-  planMcpServerSecrets,
-  redactMcpServerSecrets,
-} from "./mcpServerSecrets.ts";
+import { readSecretFieldValues, sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
+import { forgetMissingMcpServerSecrets, materializeMcpServerSecrets, mcpServerSecretNames, planMcpServerSecrets, redactMcpServerSecrets } from "./mcpServerSecrets.ts";
 
-import {
-  mapSettingsSecrets,
-  mapSettingsSecretValues,
-  withoutRemovedSecretProviderReferences,
-  withoutRedirectedSecrets,
-  SECRET_REDACTED,
-  type SettingsSecret,
-} from "./settingsSecrets.ts";
+import { mapSettingsSecrets, mapSettingsSecretValues, withoutRemovedSecretProviderReferences, withoutRedirectedSecrets, SECRET_REDACTED, type SettingsSecret } from "./settingsSecrets.ts";
 
-export {
-  resolveReviewGuideModelSelection,
-  resolveSourceControlWriterModelSelection,
-} from "@t3tools/shared/serverSettings";
+export { resolveReviewGuideModelSelection, resolveSourceControlWriterModelSelection } from "@t2code/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeSparseServerSettings = Schema.encodeUnknownEffect(ServerSettings);
@@ -629,9 +586,11 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Headers (often a login)
+ * `{command, args, env}` or `{url, headers, oauth}`, read as T2's shape. Headers (often a login)
  * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
  * redacted entry moves the value to the secret store.
+ * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
+ * the entry.
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;

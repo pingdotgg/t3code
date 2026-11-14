@@ -2,12 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import type { VcsInitInput } from "@t3tools/contracts/git";
-import {
-  type VcsDriverKind,
-  type VcsError,
-  VcsUnsupportedOperationError,
-} from "@t3tools/contracts/vcs";
+import type { VcsInitInput } from "@t2code/contracts/git";
+import { type VcsDriverKind, type VcsError, VcsUnsupportedOperationError } from "@t2code/contracts/vcs";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 
 export class VcsProvisioningService extends Context.Service<

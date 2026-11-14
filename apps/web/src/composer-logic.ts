@@ -1,32 +1,18 @@
 import "./composer-markdown-math";
-import type { ClientSettings } from "@t3tools/contracts/settings";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
-import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
-import {
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
-import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
-import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
-import {
-  splitPromptIntoComposerSegments,
-  type ComposerPromptSegment,
-} from "@t3tools/client-runtime/composer-editor/mentions";
+import type { ClientSettings } from "@t2code/contracts/settings";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { composerRequiresModifier } from "@t2code/client-runtime/composer-shortcut-context";
+import type { ComposerPathSearchTarget } from "@t2code/client-runtime/state/threads";
+import { serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import type { ComposerContextReferenceOccurrence } from "@t2code/shared/composerContextReferences";
+import { detectComposerTrigger, type ComposerTrigger } from "@t2code/shared/composerTrigger";
+import { splitPromptIntoComposerSegments, type ComposerPromptSegment } from "@t2code/client-runtime/composer-editor/mentions";
 
-import {
-  resolveShortcutCommand,
-  type ShortcutEventLike,
-  type ShortcutMatchContext,
-} from "./keybindings";
+import { resolveShortcutCommand, type ShortcutEventLike, type ShortcutMatchContext } from "./keybindings";
 
-export {
-  detectComposerTrigger,
-  type ComposerTrigger,
-  type ComposerTriggerKind,
-} from "@t3tools/shared/composerTrigger";
+export { detectComposerTrigger, type ComposerTrigger, type ComposerTriggerKind } from "@t2code/shared/composerTrigger";
 export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
@@ -290,4 +276,4 @@ export function extendReplacementRangeForTrailingSpace(
   return text[rangeEnd] === " " ? rangeEnd + 1 : rangeEnd;
 }
 
-export { replaceTextRange } from "@t3tools/shared/composerTrigger";
+export { replaceTextRange } from "@t2code/shared/composerTrigger";

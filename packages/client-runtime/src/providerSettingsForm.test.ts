@@ -3,17 +3,12 @@ import { TrimmedString } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { makeProviderSettingsSchema, ProviderDriverKind, SettingsSecretValue, TrimmedString } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 import { providerClients } from "./providerClients.ts";
-import {
-  deriveProviderSettingsFields,
-  nextProviderConfigWithFieldValue,
-  reconcileRowsDraft,
-  seedRowsDraft,
-  toCommandArgumentRows,
-} from "./providerSettingsForm.ts";
+import { deriveProviderSettingsFields, nextProviderConfigWithFieldValue, reconcileRowsDraft, seedRowsDraft, toCommandArgumentRows } from "./providerSettingsForm.ts";
 
 describe("ProviderSettingsForm helpers", () => {
   it("links the Bitbucket API token description to token creation with the required scopes", () => {

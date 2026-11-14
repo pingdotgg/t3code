@@ -1,25 +1,10 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  UsageLimitsReport,
-  ProviderConsumeResetCreditInput,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
-  UsageLimitSourceAccount,
-  UsageLimitSourceSnapshot,
-  UsageLimitSourceSnapshots,
-} from "@t3tools/contracts/providerUsageLimits";
-import {
-  type ServerProviderSlashCommand,
-  type ServerProvider,
-  isProviderAvailable,
-} from "@t3tools/contracts/server";
-import {
-  type ServerSettings,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts/settings";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { UsageLimitsReport, ProviderConsumeResetCreditInput, ServerProviderUsageLimits, ServerProviderUsageWindow, UsageLimitSourceAccount, UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "@t2code/contracts/providerUsageLimits";
+import { type ServerProviderSlashCommand, type ServerProvider, isProviderAvailable } from "@t2code/contracts/server";
+import { type ServerSettings, resolveProjectProviderInstanceEnabled } from "@t2code/contracts/settings";
 
 import * as DateTime from "effect/DateTime";
 

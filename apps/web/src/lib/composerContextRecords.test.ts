@@ -1,23 +1,10 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  OrchestrationMessageContext,
-  type PreviewAnnotationContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { OrchestrationMessageContext, type PreviewAnnotationContextRecord } from "@t2code/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  buildMessageContext,
-  previewAnnotationContextRecord,
-  previewAnnotationFromRecord,
-  previewAnnotationTargetText,
-  resolveUserMessageContext,
-  selectedMessageContextFragment,
-  reviewCommentContextRecord,
-  terminalContextRecord,
-  uploadedAttachmentContextRecord,
-} from "./composerContextRecords";
+import { buildMessageContext, previewAnnotationContextRecord, previewAnnotationFromRecord, previewAnnotationTargetText, resolveUserMessageContext, selectedMessageContextFragment, reviewCommentContextRecord, terminalContextRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
 import { mSource } from "gt-react";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);

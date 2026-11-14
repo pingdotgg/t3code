@@ -1,15 +1,12 @@
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import { UsageReadError } from "@t3tools/contracts/usage";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type {
-  ProviderUsageInstance,
-  ProviderUsageReader,
-  ProviderUsageScan,
-} from "@t3tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { type AntigravitySettings, ProviderInstanceId, UsageReadError } from "@t2code/contracts";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import type { ProviderUsageInstance, ProviderUsageReader, ProviderUsageScan } from "@t2code/provider-core/server/usage";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -24,15 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
-import {
-  ANTIGRAVITY_CACHE_FILE_NAME,
-  antigravityRateModel,
-  decodeAntigravityUsageCache,
-  encodeAntigravityUsageCache,
-  makeAntigravityUsageCache,
-  readAntigravityUsage,
-  readAntigravityUsageFromCache,
-} from "./antigravityUsageReader.ts";
+import { ANTIGRAVITY_CACHE_FILE_NAME, antigravityRateModel, decodeAntigravityUsageCache, encodeAntigravityUsageCache, makeAntigravityUsageCache, readAntigravityUsage, readAntigravityUsageFromCache } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
 const decodeCacheFile = Schema.decodeUnknownEffect(
@@ -183,7 +172,7 @@ const make = Effect.gen(function* () {
       readonly files: readonly {
         readonly root: string;
         readonly path: string;
-        readonly records: readonly import("@t3tools/provider-core/server/usage").UsageRecord[];
+        readonly records: readonly import("@t2code/provider-core/server/usage").UsageRecord[];
       }[];
       readonly errors: readonly string[];
       readonly existingDirs: ReadonlySet<string>;

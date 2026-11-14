@@ -179,7 +179,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+          install-args: --filter=@t2code/desktop... --filter=t3... --filter=@t2code/scripts...
           # On the Macs a save takes about 34s and a later hit wins back about 8s.
           save-pnpm-store: ${{ inputs.platform != 'mac' }}
         env:

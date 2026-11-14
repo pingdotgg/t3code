@@ -1,4 +1,4 @@
-import { trimOptionalString } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { trimOptionalString } from "@t2code/source-control-core/server/pullRequestUtils";
 import type * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 

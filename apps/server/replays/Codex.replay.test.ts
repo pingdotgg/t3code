@@ -5,16 +5,12 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Predicate from "effect/Predicate";
 
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
-import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import { materializeReplayTranscriptWorkspace } from "@t2code/provider-testing/replayTranscript";
 import soundWire from "../src/provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import { projectionFor } from "../testkit/fixtures/shared.ts";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
-import {
-  findReplayFixture,
-  itRunsReplayFixtures,
-  runReplayFixture,
-} from "../testkit/ProviderReplayFixtures.ts";
+import { findReplayFixture, itRunsReplayFixtures, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
 
 /** A transcript borrowed from another scenario names the thread after that scenario's title. */
 const renameRecordedThread =

@@ -1,15 +1,7 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
-  getDefaultProviderInstanceModel,
-  isProviderInstancePickerReady,
-  resolveDefaultProviderModelSelection,
-  resolveProviderInstanceInitials,
-  resolveSelectableProviderInstance,
-} from "./providerInstances";
+import { applyProviderInstanceSettings, deriveProviderInstanceEntries, getDefaultProviderInstanceModel, isProviderInstancePickerReady, resolveDefaultProviderModelSelection, resolveProviderInstanceInitials, resolveSelectableProviderInstance } from "./providerInstances";
 
 function provider(input: {
   provider: ProviderDriverKind;

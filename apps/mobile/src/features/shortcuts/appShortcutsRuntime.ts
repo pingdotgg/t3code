@@ -2,25 +2,16 @@ import { getMessages } from "gt-react-native";
 import * as QuickActions from "expo-quick-actions";
 import { Platform } from "react-native";
 import type { NavigationState } from "@react-navigation/native";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 
 import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
-import {
-  loadRecentThreadShortcuts,
-  saveRecentThreadShortcuts,
-  type RecentThreadShortcut,
-} from "../../persistence/imperative";
+import { loadRecentThreadShortcuts, saveRecentThreadShortcuts, type RecentThreadShortcut } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells } from "../../state/threads";
-import {
-  activeThreadRef,
-  buildShortcutActions,
-  shortcutHref,
-  withRecentThreadShortcut,
-} from "./appShortcuts";
+import { activeThreadRef, buildShortcutActions, shortcutHref, withRecentThreadShortcut } from "./appShortcuts";
 
 export interface RecentThreadShortcutsDependencies {
   readonly load: () => Promise<ReadonlyArray<RecentThreadShortcut>>;

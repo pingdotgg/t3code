@@ -1,141 +1,41 @@
-import {
-  AcpRegistryOperationError,
-  type AcpRegistryDisableProviderInput,
-  type AcpRegistryListProvidersInput,
-  type AcpRegistrySetProviderInput,
-} from "@t3tools/contracts/acpRegistry";
-import { AgentToolsListError } from "@t3tools/contracts/agentTools";
-import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import {
-  AssetWorkspaceContextNotFoundError,
-  AssetWorkspaceContextResolutionError,
-  SOURCE_CONTROL_MEDIA_ASSET,
-} from "@t3tools/contracts/assets";
-import {
-  authScopeResponse,
-  AuthAccessStreamError,
-  AuthOrchestrationOperateScope,
-  AuthTerminalOperateScope,
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  EnvironmentAuthorizationError,
-  type AuthAccessStreamEvent,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import {
-  CommandId,
-  AuthSessionId,
-  ClientConnectionMethod,
-  ClientDeviceType,
-  ClientOs,
-  ClientSurface,
-  ClientWebDeployment,
-  RpcClientId,
-  ThreadId,
-  type MessageId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-  ChatAttachmentId,
-  PersistChatAttachmentsError,
-} from "@t3tools/contracts/chatAttachment";
-import {
-  OrchestrationGetFullThreadDiffError,
-  OrchestrationGetTurnDiffError,
-} from "@t3tools/contracts/checkpointDiff";
-import type { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
-import {
-  type ExecutionEnvironmentCapabilities,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  CLIENT_CAPABILITIES_QUERY_PARAM,
-  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  SETTINGS_SECRET_REFERENCES_CAPABILITY,
-  ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts/environment";
-import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t3tools/contracts/filesystem";
-import {
-  GitCommandError,
-  type GitActionProgressEvent,
-  type GitManagerServiceError,
-  type GitRunStackedActionInput,
-  type GitRunStackedActionResult,
-} from "@t3tools/contracts/git";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import {
-  type OrchestrationV2Command,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2GetArchivedShellSnapshotInput,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadStreamItem,
-  OrchestrationV2SearchThreadError,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2DispatchCommandError,
-  OrchestrationV2GetShellSnapshotError,
-  OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2ThreadLaunchError,
-} from "@t3tools/contracts/orchestrationV2";
-import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
-import {
-  type ProjectEntriesFailure,
-  type ProjectFileFailure,
-  type ProjectFileOperation,
-  type ProjectMutation,
-  ProjectListEntriesError,
-  ProjectReadFileError,
-  ProjectSearchContentsError,
-  ProjectSearchEntriesError,
-  ProjectWriteFileError,
-  ProjectMutationError,
-} from "@t3tools/contracts/project";
-import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import {
-  RelayClientInstallFailedError,
-  type RelayClientInstallProgressEvent,
-} from "@t3tools/contracts/relayClient";
-import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
-import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
-import {
-  type CompactServerConfig,
-  type ServerConfig as ClientServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerDirectEndpoint,
-  type ServerTelemetryStatus,
-  type ServerLifecycleStreamEvent,
-  type ServerProvider,
-  compactProviderModelCapabilities,
-  serverConfigSnapshotDigest,
-  serverConfigSnapshotUnchangedEvent,
-  serverProviderCheckStamps,
-  serverProviderDeltas,
-  usageLimitSourceCheckStamps,
-} from "@t3tools/contracts/server";
-import {
-  CLIENT_LABS_SETTING_KEYS,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
-  type ServerSettings as ContractServerSettings,
-} from "@t3tools/contracts/settings";
-import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
-import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
-import { WorkflowRequestError } from "@t3tools/contracts/workflow";
+import { AcpRegistryOperationError, type AcpRegistryDisableProviderInput, type AcpRegistryListProvidersInput, type AcpRegistrySetProviderInput } from "@t2code/contracts/acpRegistry";
+import { AgentToolsListError } from "@t2code/contracts/agentTools";
+import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
+import { AssetWorkspaceContextNotFoundError, AssetWorkspaceContextResolutionError, SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
+import { authScopeResponse, AuthAccessStreamError, AuthOrchestrationOperateScope, AuthTerminalOperateScope, AuthProvidersManageScope, AuthSettingsWriteScope, EnvironmentAuthorizationError, type AuthAccessStreamEvent, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { CommandId, AuthSessionId, ClientConnectionMethod, ClientDeviceType, ClientOs, ClientSurface, ClientWebDeployment, RpcClientId, ThreadId, type MessageId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, ChatAttachmentId, PersistChatAttachmentsError } from "@t2code/contracts/chatAttachment";
+import { OrchestrationGetFullThreadDiffError, OrchestrationGetTurnDiffError } from "@t2code/contracts/checkpointDiff";
+import type { EditorId, FileManagerRevealKind } from "@t2code/contracts/editor";
+import { type ExecutionEnvironmentCapabilities, ORCHESTRATION_PROTOCOL_QUERY_PARAM, CLIENT_CAPABILITIES_QUERY_PARAM, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY, SETTINGS_SECRET_REFERENCES_CAPABILITY, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t2code/contracts/filesystem";
+import { GitCommandError, type GitActionProgressEvent, type GitManagerServiceError, type GitRunStackedActionInput, type GitRunStackedActionResult } from "@t2code/contracts/git";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { OrchestrationDispatchCommandError } from "@t2code/contracts/orchestrationDispatch";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import { type OrchestrationV2Command, type OrchestrationV2SearchThreadInput, type OrchestrationV2ThreadProjection, type OrchestrationV2GetArchivedShellSnapshotInput, type OrchestrationV2ShellSnapshot, type OrchestrationV2ShellStreamItem, type OrchestrationV2ThreadStreamItem, OrchestrationV2SearchThreadError, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2DispatchCommandError, OrchestrationV2GetShellSnapshotError, OrchestrationV2GetThreadProjectionError, OrchestrationV2ThreadLaunchError } from "@t2code/contracts/orchestrationV2";
+import type { DiscoveredLocalServerList } from "@t2code/contracts/preview";
+import { type ProjectEntriesFailure, type ProjectFileFailure, type ProjectFileOperation, type ProjectMutation, ProjectListEntriesError, ProjectReadFileError, ProjectSearchContentsError, ProjectSearchEntriesError, ProjectWriteFileError, ProjectMutationError } from "@t2code/contracts/project";
+import { ProviderUploadFeedbackError } from "@t2code/contracts/provider";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { ProviderSetupError } from "@t2code/contracts/providerSetup";
+import type { UsageLimitSourceSnapshot } from "@t2code/contracts/providerUsageLimits";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import { RelayClientInstallFailedError, type RelayClientInstallProgressEvent } from "@t2code/contracts/relayClient";
+import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
+import type { ScheduledTaskListResult } from "@t2code/contracts/scheduledTask";
+import { type CompactServerConfig, type ServerConfig as ClientServerConfig, type ServerConfigStreamEvent, type ServerDirectEndpoint, type ServerTelemetryStatus, type ServerLifecycleStreamEvent, type ServerProvider, compactProviderModelCapabilities, serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, serverProviderCheckStamps, serverProviderDeltas, usageLimitSourceCheckStamps } from "@t2code/contracts/server";
+import { CLIENT_LABS_SETTING_KEYS, SERVER_SETTINGS_DEFAULTS_DIGEST, diffServerSettingsWire, encodeSparseServerSettings, type ServerSettings as ContractServerSettings } from "@t2code/contracts/settings";
+import type { TerminalMetadataStreamEvent } from "@t2code/contracts/terminal";
+import { OrchestrationSearchThreadsError } from "@t2code/contracts/threadSearch";
+import { WorkflowRequestError } from "@t2code/contracts/workflow";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as HttpObservability from "@t3tools/shared/httpObservability";
-import {
-  KEYBINDINGS_DEFAULTS_DIGEST,
-  extractKeybindingOverrides,
-} from "@t3tools/shared/keybindings";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as HttpObservability from "@t2code/shared/httpObservability";
+import { KEYBINDINGS_DEFAULTS_DIGEST, extractKeybindingOverrides } from "@t2code/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -197,72 +97,24 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
-import {
-  SHELL_EVENT_BATCH_SIZE,
-  applyShellStreamWireOptions,
-  bufferShellLiveStream,
-  coalesceShellApplicationEvents,
-  composeShellStreamWithEnrichment,
-  dedupeShellEnrichment,
-  loadOlderSettledThreadsPage,
-  loadShellSnapshotParts,
-  guardShellChains,
-  shellStreamItemFromEnrichmentRefresh,
-  shellStreamItemFromThreadShell,
-  shellStreamItemsFromInitialSnapshot,
-  loadSubscriberShellSnapshot,
-  planShellResume,
-  resumeIdentityRoots,
-  shellStreamItemsFromResumeSnapshot,
-  shouldPublishShellApplicationEvent,
-  skipUnchangedThreadShells,
-  toShellApplicationEvent,
-  type ShellApplicationEvent,
-} from "./orchestration-v2/ShellStream.ts";
+import { SHELL_EVENT_BATCH_SIZE, applyShellStreamWireOptions, bufferShellLiveStream, coalesceShellApplicationEvents, composeShellStreamWithEnrichment, dedupeShellEnrichment, loadOlderSettledThreadsPage, loadShellSnapshotParts, guardShellChains, shellStreamItemFromEnrichmentRefresh, shellStreamItemFromThreadShell, shellStreamItemsFromInitialSnapshot, loadSubscriberShellSnapshot, planShellResume, resumeIdentityRoots, shellStreamItemsFromResumeSnapshot, shouldPublishShellApplicationEvent, skipUnchangedThreadShells, toShellApplicationEvent, type ShellApplicationEvent } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
-import {
-  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
-  ProjectionStoreThreadNotFoundError,
-} from "./orchestration-v2/ProjectionStore.ts";
-import {
-  coalesceLiveUpdatedEvents,
-  coalesceThreadLiveStream,
-} from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
-import {
-  buildBoundedThreadStreamSnapshot,
-  decideThreadResume,
-  isThreadReplayRawPayloadSafe,
-  threadReplayEncodedBytes,
-  THREAD_RESUME_MAX_REPLAY_EVENTS,
-  withLiveTextDeltas,
-} from "./orchestration-v2/ThreadStream.ts";
-import {
-  buildBoundedThreadProjection,
-  THREAD_HISTORY_PAGE_POLICY,
-  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-} from "./orchestration-v2/threadHistoryPaging.ts";
-import {
-  compactThreadStreamItemForWire,
-  makeLiveBodyDeduper,
-  omitProjectionCheckpointFilesForWire,
-  projectDomainEventForWire,
-  projectThreadProjectionForWire,
-  threadStreamEventItem,
-} from "./orchestration-v2/WireProjection.ts";
-import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION, ProjectionStoreThreadNotFoundError } from "./orchestration-v2/ProjectionStore.ts";
+import { coalesceLiveUpdatedEvents, coalesceThreadLiveStream } from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
+import { buildBoundedThreadStreamSnapshot, decideThreadResume, isThreadReplayRawPayloadSafe, threadReplayEncodedBytes, THREAD_RESUME_MAX_REPLAY_EVENTS, withLiveTextDeltas } from "./orchestration-v2/ThreadStream.ts";
+import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "./orchestration-v2/threadHistoryPaging.ts";
+import { compactThreadStreamItemForWire, makeLiveBodyDeduper, omitProjectionCheckpointFilesForWire, projectDomainEventForWire, projectThreadProjectionForWire, threadStreamEventItem } from "./orchestration-v2/WireProjection.ts";
+import { dedupeSnapshotBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import {
-  dispatchErrorCode,
-  userFacingDispatchErrorMessage,
-} from "./orchestration-v2/UserFacingErrors.ts";
+import { dispatchErrorCode, userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@t2code/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -271,8 +123,8 @@ import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -287,11 +139,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
-import {
-  attachmentRelativePath,
-  chatAttachmentStableKey,
-  createDeterministicAttachmentId,
-} from "./attachmentStore.ts";
+import { attachmentRelativePath, chatAttachmentStableKey, createDeterministicAttachmentId } from "./attachmentStore.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -362,20 +210,12 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath } from "@t3tools/shared/path";
-import * as RelayClient from "@t3tools/shared/relayClient";
-import {
-  parseSocketAckWindow,
-  SOCKET_ACK_WINDOW_QUERY_PARAM,
-  SOCKET_FRAME_PARTS_QUERY_PARAM,
-  splitLargeSocketFrames,
-} from "@t3tools/shared/socketFrameParts";
-import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
-import {
-  sameUsageLimitCommandCoverage,
-  withUsageLimitsCommands,
-} from "@t3tools/shared/usageLimits";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import { isNetworkPath } from "@t2code/shared/path";
+import * as RelayClient from "@t2code/shared/relayClient";
+import { parseSocketAckWindow, SOCKET_ACK_WINDOW_QUERY_PARAM, SOCKET_FRAME_PARTS_QUERY_PARAM, splitLargeSocketFrames } from "@t2code/shared/socketFrameParts";
+import { isTelemetryIdHash } from "@t2code/shared/telemetryId";
+import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@t2code/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";

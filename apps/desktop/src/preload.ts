@@ -1,13 +1,4 @@
-import type {
-  DesktopBridge,
-  DesktopPreviewAnnotationVoiceEvent,
-  DesktopPreviewFindResultEvent,
-  DesktopPreviewOpenLinkEvent,
-  DesktopPreviewPointerEvent,
-  DesktopPreviewRecordingInputEvent,
-  DesktopPreviewTabState,
-  DesktopSnapShotEvent,
-} from "@t3tools/contracts/ipc";
+import type { DesktopBridge, DesktopPreviewAnnotationVoiceEvent, DesktopPreviewFindResultEvent, DesktopPreviewOpenLinkEvent, DesktopPreviewPointerEvent, DesktopPreviewRecordingInputEvent, DesktopPreviewTabState, DesktopSnapShotEvent } from "@t2code/contracts/ipc";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 

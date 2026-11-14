@@ -1,29 +1,14 @@
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type {
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItemStatus,
-  OrchestrationV2Subagent,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import {
-  resolveSubagentMetadata,
-  subagentCardPreview,
-} from "@t3tools/client-runtime/state/subagent-display";
-import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell, OrchestrationV2TurnItemStatus, OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { resolveSubagentMetadata, subagentCardPreview } from "@t2code/client-runtime/state/subagent-display";
+import { formatSelectedEffort } from "@t2code/client-runtime/state/thread-execution";
+import { resolveSelectableModel } from "@t2code/shared/model";
 import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
 import { useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
-import {
-  BotIcon,
-  CheckIcon,
-  CircleDashedIcon,
-  CircleXIcon,
-  FolderIcon,
-  GitBranchIcon,
-  TerminalIcon,
-} from "lucide-react";
+import { BotIcon, CheckIcon, CircleDashedIcon, CircleXIcon, FolderIcon, GitBranchIcon, TerminalIcon } from "lucide-react";
 import { ThreadHoverCard } from "../ThreadHoverCard";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";

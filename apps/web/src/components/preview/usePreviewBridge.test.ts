@@ -1,5 +1,5 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopPreviewTabState } from "@t3tools/contracts/ipc";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DesktopPreviewTabState } from "@t2code/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildReportInput } from "./usePreviewBridge";

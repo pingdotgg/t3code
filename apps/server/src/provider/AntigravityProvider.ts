@@ -1,17 +1,13 @@
 import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
-import type {
-  ServerProvider,
-  ServerProviderModel,
-  ServerProviderSlashCommand,
-} from "@t3tools/contracts/server";
-import type { AntigravitySettings } from "@t3tools/contracts/settings";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ProviderSetupError } from "@t2code/contracts/providerSetup";
+import type { ServerProviderUsageLimits } from "@t2code/contracts/providerUsageLimits";
+import type { ServerProvider, ServerProviderModel, ServerProviderSlashCommand } from "@t2code/contracts/server";
+import type { AntigravitySettings } from "@t2code/contracts/settings";
+import { createModelCapabilities } from "@t2code/shared/model";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,29 +24,13 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import {
-  acpProviderOptionDescriptors,
-  parseSessionModeState,
-} from "@t3tools/provider-acp/server/sessionConfig";
-import {
-  DeferringFailedCheck,
-  makeManagedServerProvider,
-} from "@t3tools/provider-core/server/managedProvider";
-import {
-  makeManualOnlyProviderMaintenanceCapabilities,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import {
-  buildServerProvider,
-  isCommandMissingCause,
-  type ServerProviderDraft,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
-import {
-  resolveUsageLimitsAfterProbe,
-  withUsageAccess,
-} from "@t3tools/provider-core/server/usageLimits";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { acpProviderOptionDescriptors, parseSessionModeState } from "@t2code/provider-acp/server/sessionConfig";
+import { DeferringFailedCheck, makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
+import { makeManualOnlyProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import { buildServerProvider, isCommandMissingCause, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
+import type { ManagedServerProvider } from "@t2code/provider-core/server/snapshot";
+import { resolveUsageLimitsAfterProbe, withUsageAccess } from "@t2code/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
 

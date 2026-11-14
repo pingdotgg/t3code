@@ -1,14 +1,8 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertBaseProjection,
-  assertSemanticProjectionIntegrity,
-  assertUserMessagesInclude,
-  assistantTexts,
-  projectionFor,
-} from "../shared.ts";
+import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assistantTexts, projectionFor } from "../shared.ts";
 import { CLAUDE_IDLE_RESUME_PROMPT_1, CLAUDE_IDLE_RESUME_PROMPT_2 } from "./input.ts";
 
 export function assertClaudeIdleResumeOutput(

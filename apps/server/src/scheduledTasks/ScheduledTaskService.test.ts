@@ -1,22 +1,9 @@
 import * as NodeUtil from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ScheduledTaskId,
-  SecretRef,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  ScheduledTaskError,
-  type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts/scheduledTask";
+import { CommandId, EventId, MessageId, ProjectId, RunId, ScheduledTaskId, SecretRef, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ScheduledTaskError, type ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -31,15 +18,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
-import {
-  type CapturedTurn,
-  makeCapturingCodexAdapter,
-} from "../../testkit/CapturingCodexAdapter.ts";
+import { type CapturedTurn, makeCapturingCodexAdapter } from "../../testkit/CapturingCodexAdapter.ts";
 import { makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
-import {
-  makeScheduledTaskServiceLayer,
-  makeStubLaunchResult,
-} from "../../testkit/ScheduledTaskHarness.ts";
+import { makeScheduledTaskServiceLayer, makeStubLaunchResult } from "../../testkit/ScheduledTaskHarness.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";

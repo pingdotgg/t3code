@@ -1,11 +1,7 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  pendingWorktreeSetupStage,
-  WORKTREE_SETUP_STAGE_ORDER,
-  type WorktreeSetupSnapshot,
-} from "@t3tools/contracts/worktreeSetup";
+import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { pendingWorktreeSetupStage, WORKTREE_SETUP_STAGE_ORDER, type WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadStructureValue } from "../../state/entities";
@@ -17,13 +13,8 @@ import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
 import { selectRetryableWorkspacePreparationRunIds } from "./threadSelections";
-import {
-  holdWorktreeSetupSnapshot,
-  resolveVisibleWorktreeSetup,
-  resolveWorktreeSetupProgress,
-  type HeldWorktreeSetup,
-} from "../ChatView.logic";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { holdWorktreeSetupSnapshot, resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress, type HeldWorktreeSetup } from "../ChatView.logic";
+import { worktreeSetupAgentStarted } from "@t2code/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
 const retryingWorkspacePreparationRunIds = new Set<RunId>();

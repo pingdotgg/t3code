@@ -1,70 +1,27 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
-import { encodeSpeechWav } from "@t3tools/shared/speech";
-import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
-import type {
-  MessageId,
-  ProviderThreadId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2PlanStep,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderRetry,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderThreadNativeMetadata,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2UserInputQuestion,
-  type OrchestrationV2WebSearchResult,
-  parseGoalCommand,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import {
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-  type ProviderInteractionMode,
-  type ProviderRequestKind,
-  type ProviderUserInputAnswers,
-  type RuntimeMode,
-  isRuntimeModeAbove,
-} from "@t3tools/contracts/providerPolicy";
-import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
-import { parseGrepOutput } from "@t3tools/shared/grepOutput";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import {
-  modelSelectionsEqual,
-  SLASH_COMMAND_PATTERN,
-  trimMessageText,
-} from "@t3tools/shared/model";
-import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
-import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
-import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import {
-  compactDynamicToolOutput,
-  compactT3McpToolOutput,
-  htmlRenderFromToolItem,
-  mcpToolResultOutput,
-  omitToolOutputImageData,
-  toolOutputImages,
-} from "@t3tools/shared/toolOutput";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { makeVoiceDecoder, hasM4aHeader } from "@t2code/shared/m4a";
+import { encodeSpeechWav } from "@t2code/shared/speech";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t2code/contracts/agentTools";
+import type { MessageId, ProviderThreadId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2PendingBackgroundTask, type OrchestrationV2PlanArtifact, type OrchestrationV2PlanStep, type OrchestrationV2ProviderCapabilities, type OrchestrationV2ProviderFailure, type OrchestrationV2ProviderRetry, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderThreadNativeMetadata, type OrchestrationV2ProviderTurn, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, type OrchestrationV2TurnItem, type OrchestrationV2UserInputQuestion, type OrchestrationV2WebSearchResult, parseGoalCommand } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { type ProviderApprovalDecision, type ProviderApprovalOption, type ProviderInteractionMode, type ProviderRequestKind, type ProviderUserInputAnswers, type RuntimeMode, isRuntimeModeAbove } from "@t2code/contracts/providerPolicy";
+import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t2code/contracts/providerRuntime";
+import { imageMimeTypeFromBytes } from "@t2code/shared/image";
+import { AgentScope, AgentScopeThreadId } from "@t2code/shared/AgentScope";
+import { parseGrepOutput } from "@t2code/shared/grepOutput";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
+import { modelSelectionsEqual, SLASH_COMMAND_PATTERN, trimMessageText } from "@t2code/shared/model";
+import { looksLikeInterimNarration } from "@t2code/shared/orchestrationV2Timeline";
+import { isSubstantiveReply } from "@t2code/shared/turnFoldReplies";
+import { type SelfInvocation, selfInvocationArgs } from "@t2code/shared/nodeRuntime";
+import { resolveT3McpToolId } from "@t2code/shared/t3McpToolPresentation";
+import { compactDynamicToolOutput, compactT3McpToolOutput, htmlRenderFromToolItem, mcpToolResultOutput, omitToolOutputImageData, toolOutputImages } from "@t2code/shared/toolOutput";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -91,106 +48,30 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import {
-  commandDescription,
-  formatReadToolLabel,
-  formatSearchToolLabel,
-  searchToolLabelParts,
-} from "@t3tools/shared/toolActivity";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import {
-  canSuggestPrompt,
-  offerablePromptSuggestion,
-} from "@t3tools/provider-core/server/promptSuggestion";
+import { commandDescription, formatReadToolLabel, formatSearchToolLabel, searchToolLabelParts } from "@t2code/shared/toolActivity";
+import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import { canSuggestPrompt, offerablePromptSuggestion } from "@t2code/provider-core/server/promptSuggestion";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import {
-  applyAcpAgentTerminalUpdate,
-  MAX_AGENT_TERMINAL_OUTPUT_CHARS,
-  acpContentBlockDisplayText,
-  boundedContentText,
-  embeddedTerminalIdsFromSessionUpdate,
-  extractMcpToolCallIdentity,
-  findModelConfigOption,
-  makeAcpUnreadToolCalls,
-  mergeToolCallState,
-  parsePermissionRequest,
-  parseSessionUpdateEvent,
-  sessionUpdateIsReplay,
-  toolCallVisibleOutputChanged,
-  unreadToolCallUpdate,
-  withTrackedChangedPaths,
-  withUnknownChangedPaths,
-  withTrackedPermissionToolCall,
-  type AcpPermissionRequest,
-  type AcpPlanUpdate,
-  type AcpAgentTerminalState,
-  type AcpSessionModeState,
-  type AcpToolCallState,
-} from "./runtimeModel.ts";
-import {
-  acpClientExecuteDisposition,
-  acpMcpToolApprovalElicitationDisposition,
-  acpChangedPathsOfToolCall,
-  acpPermissionDisposition,
-  mergeAcpChangedPaths,
-  type AcpPermissionDisposition,
-  makeAcpClientPolicyGrants,
-  unknownRecord,
-} from "./clientPolicy.ts";
-import {
-  parseElicitationForm,
-  withOptionalChoices,
-  type ElicitationQuestionForm,
-} from "./elicitationForm.ts";
-import {
-  makeAcpClientTerminals,
-  resolveEmbeddedTerminalContent,
-  type AcpClientTerminals,
-} from "./clientTerminals.ts";
-import {
-  ACP_EMPTY_OPTION_VALUE,
-  ACP_LITERAL_EMPTY_OPTION_VALUE,
-  acpChoiceId,
-  ACP_SESSION_MODE_OPTION_ID,
-  flattenSelectChoices,
-} from "./sessionConfig.ts";
+import { mcpToolPresentation } from "@t2code/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
+import { applyAcpAgentTerminalUpdate, MAX_AGENT_TERMINAL_OUTPUT_CHARS, acpContentBlockDisplayText, boundedContentText, embeddedTerminalIdsFromSessionUpdate, extractMcpToolCallIdentity, findModelConfigOption, makeAcpUnreadToolCalls, mergeToolCallState, parsePermissionRequest, parseSessionUpdateEvent, sessionUpdateIsReplay, toolCallVisibleOutputChanged, unreadToolCallUpdate, withTrackedChangedPaths, withUnknownChangedPaths, withTrackedPermissionToolCall, type AcpPermissionRequest, type AcpPlanUpdate, type AcpAgentTerminalState, type AcpSessionModeState, type AcpToolCallState } from "./runtimeModel.ts";
+import { acpClientExecuteDisposition, acpMcpToolApprovalElicitationDisposition, acpChangedPathsOfToolCall, acpPermissionDisposition, mergeAcpChangedPaths, type AcpPermissionDisposition, makeAcpClientPolicyGrants, unknownRecord } from "./clientPolicy.ts";
+import { parseElicitationForm, withOptionalChoices, type ElicitationQuestionForm } from "./elicitationForm.ts";
+import { makeAcpClientTerminals, resolveEmbeddedTerminalContent, type AcpClientTerminals } from "./clientTerminals.ts";
+import { ACP_EMPTY_OPTION_VALUE, ACP_LITERAL_EMPTY_OPTION_VALUE, acpChoiceId, ACP_SESSION_MODE_OPTION_ID, flattenSelectChoices } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
-import {
-  mayContainT3PromptInstructions,
-  startsWithT3PromptInstructions,
-  stripT3PromptInstructions,
-  t3RuntimeSuffixStart,
-  t3AcpInstructions,
-  t3AcpPromptWithInstructions,
-  type T3AcpInstructionState,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import {
-  type BackgroundWorkReport,
-  backgroundWorkNotification,
-} from "@t3tools/provider-core/server/notification";
-import {
-  makeProviderFailure,
-  makeProviderRetryTurnItem,
-} from "@t3tools/provider-core/server/failure";
-import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import {
-  hasWavHeader,
-  isProviderNativeImageAttachment,
-  providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
-import {
-  makeSubagentChildThread,
-  makeSubagentConversationArtifacts,
-  subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { mayContainT3PromptInstructions, startsWithT3PromptInstructions, stripT3PromptInstructions, t3RuntimeSuffixStart, t3AcpInstructions, t3AcpPromptWithInstructions, type T3AcpInstructionState } from "@t2code/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import { type BackgroundWorkReport, backgroundWorkNotification } from "@t2code/provider-core/server/notification";
+import { makeProviderFailure, makeProviderRetryTurnItem } from "@t2code/provider-core/server/failure";
+import { acpSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
+import { hasWavHeader, isProviderNativeImageAttachment, providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
+import { makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 

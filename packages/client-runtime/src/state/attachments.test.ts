@@ -1,10 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type {
-  AttachmentCreateUploadUrlInput,
-  AttachmentCreateUploadUrlResult,
-  AttachmentDeleteInput,
-} from "@t3tools/contracts/assets";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AttachmentCreateUploadUrlInput, AttachmentCreateUploadUrlResult, AttachmentDeleteInput } from "@t2code/contracts/assets";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

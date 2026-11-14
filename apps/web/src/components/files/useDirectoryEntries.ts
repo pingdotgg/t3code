@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProjectEntry } from "@t2code/contracts/project";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { useMessages, msg } from "gt-react";

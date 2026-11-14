@@ -1,11 +1,5 @@
-import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Checkpoint,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+import type { CheckpointId, MessageId, NodeId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Checkpoint, OrchestrationV2Subagent, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 
 /**
  * For clients that opt in, the server blanks a turn item's body that its record already carries

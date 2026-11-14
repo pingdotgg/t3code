@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { cursorSdkParameterPriority, cursorSdkProviderOptionId } from "./sdkModel.ts";
-import { buildBooleanOptionDescriptor, buildSelectOptionDescriptor, buildServerProvider, COMPACT_SLASH_COMMAND, providerModelsFromSettings, type ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { buildBooleanOptionDescriptor, buildSelectOptionDescriptor, buildServerProvider, COMPACT_SLASH_COMMAND, providerModelsFromSettings, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import packageJson from "../../package.json" with { type: "json" };
 

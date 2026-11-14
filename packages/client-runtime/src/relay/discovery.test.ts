@@ -1,9 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import type {
-  RelayClientEnvironmentRecord,
-  RelayEnvironmentStatusResponse,
-} from "@t3tools/contracts/relay";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import type { RelayClientEnvironmentRecord, RelayEnvironmentStatusResponse } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -4,40 +4,16 @@ import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-s
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ProviderInstanceMutation,
-  ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  requiredScopesForServerSettingsPatch,
-  ServerSettings,
-  DEFAULT_CLIENT_SETTINGS,
-  type ServerSettingsPatch,
-  type ClientSettingsPatch,
-  type ClientSettings,
-  type EnvironmentIdentificationMode,
-  type UnifiedSettings,
-} from "@t3tools/contracts/settings";
-import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import type { ProviderInstanceMutation, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, requiredScopesForServerSettingsPatch, ServerSettings, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, AuthSettingsWriteScope, requiredScopesForServerSettingsPatch, type EnvironmentId, type ProviderInstanceMutation, type ProviderInstanceId, ServerSettings, type ServerSettingsPatch } from "@t2code/contracts";
+import { type ClientSettingsPatch, type ClientSettings, DEFAULT_CLIENT_SETTINGS, type EnvironmentIdentificationMode, type UnifiedSettings } from "@t2code/contracts/settings";
+import { safeErrorLogAttributes } from "@t2code/client-runtime/errors";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
-import {
-  getThemeDefinition,
-  getThemePreviewSidebarArtwork,
-  resolveThemeHalf,
-  subscribeToThemePreview,
-  themeAllowsSidebarArtwork,
-} from "~/themePalette";
-import {
-  modelPreferencesMigrationPatch,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
+import { getThemeDefinition, getThemePreviewSidebarArtwork, resolveThemeHalf, subscribeToThemePreview, themeAllowsSidebarArtwork } from "~/themePalette";
+import { modelPreferencesMigrationPatch, resolveModelPreferences } from "@t2code/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";

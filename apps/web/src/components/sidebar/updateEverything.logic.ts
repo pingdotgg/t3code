@@ -1,29 +1,19 @@
-import {
-  managedNightlyDeniedMessage,
-  managedUpdatesDenial,
-} from "@t3tools/client-runtime/contract-labels";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { managedNightlyDeniedMessage, managedUpdatesDenial } from "@t2code/client-runtime/contract-labels";
+import type { ServerUpdateState } from "@t2code/client-runtime/state/server";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@t2code/contracts/environment";
+import type { DesktopUpdateChannel } from "@t2code/contracts/ipc";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerConfig } from "@t2code/contracts/server";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
+import { compareSemverVersions } from "@t2code/shared/semver";
+import { formatConjunctionList } from "@t2code/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import {
-  resolveServerSelfUpdateCapability,
-  resolveVersionMismatch,
-  supportsDesktopAppUpdate,
-} from "~/versionSkew";
-import {
-  countUpdatedProviders,
-  type ProviderUpdateRunOutcome,
-} from "@t3tools/client-runtime/provider-update-all";
+import { resolveServerSelfUpdateCapability, resolveVersionMismatch, supportsDesktopAppUpdate } from "~/versionSkew";
+import { countUpdatedProviders, type ProviderUpdateRunOutcome } from "@t2code/client-runtime/provider-update-all";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
 export interface UpdateEverythingMachine {

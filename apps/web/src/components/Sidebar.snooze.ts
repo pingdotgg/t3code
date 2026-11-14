@@ -1,12 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { TimestampFormat } from "@t2code/contracts/settings";
 import { mSource, msg } from "gt-react";
-import {
-  pickSnoozePreset as pickSharedSnoozePreset,
-  resolveSnoozePresets as resolveSharedSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { pickSnoozePreset as pickSharedSnoozePreset, resolveSnoozePresets as resolveSharedSnoozePresets, snoozeWakeLabel, type SnoozePreset } from "@t2code/client-runtime/state/thread-settled";
 
 import type { MessageResolver } from "../i18n/messages";
 import { getFormattingLocale } from "../i18n/runtime";

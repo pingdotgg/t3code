@@ -1,15 +1,9 @@
-import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  resolveToolCallDiffTarget,
-  selectThreadDiffPanelSelection,
-  selectThreadGitRepositoryPath,
-  useDiffPanelSessionStore,
-  useDiffPanelStore,
-} from "./diffPanelStore";
+import { resolveToolCallDiffTarget, selectThreadDiffPanelSelection, selectThreadGitRepositoryPath, useDiffPanelSessionStore, useDiffPanelStore } from "./diffPanelStore";
 
 describe("diffPanelStore", () => {
   const previousTurnId = RunId.make("previous");

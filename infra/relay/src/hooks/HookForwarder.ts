@@ -11,8 +11,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { RelayApi } from "@t3tools/contracts/relay";
-import { RELAY_HOOK_DELIVERY_HEADER } from "@t3tools/shared/relayJwt";
+import { RelayApi } from "@t2code/contracts/relay";
+import { RELAY_HOOK_DELIVERY_HEADER } from "@t2code/shared/relayJwt";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";

@@ -1,18 +1,6 @@
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import type {
-  PullRequestReviewGuideAttention,
-  PullRequestReviewGuideStop,
-} from "@t3tools/contracts/pullRequestReviewGuide";
-import {
-  ArrowRightIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ChevronUpIcon,
-  EyeIcon,
-  FileIcon,
-  MessageCircleQuestionIcon,
-  MessageSquareIcon,
-} from "lucide-react";
+import type { PullRequestReviewGuideAttention, PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestReviewGuide";
+import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, EyeIcon, FileIcon, MessageCircleQuestionIcon, MessageSquareIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -31,7 +19,7 @@ import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";
 import { GuideFileDiff } from "./GuideFileDiff";
 import { GuideNotes } from "./GuideNotes";
 import { GuideProse } from "./GuideProse";
-import { letterStopNotes } from "@t3tools/client-runtime/review-guide-tour";
+import { letterStopNotes } from "@t2code/client-runtime/review-guide-tour";
 
 const ATTENTION_LABELS = {
   tradeoff: msg("A tradeoff to weigh"),

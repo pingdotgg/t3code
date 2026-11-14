@@ -1,13 +1,9 @@
-import { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { RunId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  resolveModelSwitchChange,
-  resolvePendingHandoff,
-  type HandoffTimelineRun,
-} from "./handoff.ts";
+import { resolveModelSwitchChange, resolvePendingHandoff, type HandoffTimelineRun } from "./handoff.ts";
 
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");

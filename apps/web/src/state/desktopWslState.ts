@@ -1,6 +1,7 @@
-import { revalidateOnMount } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopBridge, DesktopWslState } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
+import { revalidateOnMount } from "@t2code/client-runtime/state/runtime";
+import type { DesktopBridge, DesktopWslState } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

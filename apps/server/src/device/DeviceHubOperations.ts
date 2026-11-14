@@ -1,9 +1,4 @@
-import {
-  DeviceBootError,
-  DeviceOperationError,
-  type DeviceHostId,
-  type DevicePlatform,
-} from "@t3tools/contracts/device";
+import { DeviceBootError, DeviceOperationError, type DeviceHostId, type DevicePlatform } from "@t2code/contracts/device";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

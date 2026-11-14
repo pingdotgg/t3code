@@ -1,44 +1,24 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
-import {
-  getQuestionAnswerHistory,
-  getQuestionTextPreview,
-  userInputRequestQuestions,
-} from "@t3tools/client-runtime/work-log/user-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type OrchestrationV2ThreadReference,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE, type OrchestrationV2ThreadReference, type OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
+import { getQuestionAnswerHistory, getQuestionTextPreview, userInputRequestQuestions } from "@t2code/client-runtime/work-log/user-input";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE, type EnvironmentId, type ThreadId } from "@t2code/contracts";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
-import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  resolveViewedImageAsset,
-  resolveWorkEntryToolPresentation,
-  toolGroupAction,
-  workEntryViewedImageDimensions,
-  workEntryViewedImagePath,
-} from "@t3tools/client-runtime/work-log/presentation";
-import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
-import {
-  threadActionReference,
-  threadReadTarget,
-  turnItemDetailRevision,
-  turnItemNeedsDetailFetch,
-} from "@t3tools/client-runtime/work-log/item-detail";
-import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { workEntryViewedImageDimensions } from "@t3tools/client-runtime/work-log/presentation";
+import { threadActionReference } from "@t3tools/client-runtime/work-log/item-detail";
+import { notificationChildThreadId } from "@t2code/client-runtime/state/thread-execution";
+import { resolveViewedImageAsset, resolveWorkEntryToolPresentation, toolGroupAction, workEntryViewedImagePath } from "@t2code/client-runtime/work-log/presentation";
+import { t2ToolResultIndicatesFailure } from "@t2code/client-runtime/t2ToolSummary";
+import { threadReadTarget, turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t2code/client-runtime/work-log/item-detail";
+import { claudeSkillInvocation, commandNotificationLabel } from "@t2code/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import {
-  workEntryDisplayIndicatesToolFailure,
-  workEntrySignalsSevereFailure,
-  workLogEntryIsToolLike,
-} from "../../session-logic";
+import { workEntryDisplayIndicatesToolFailure, workEntrySignalsSevereFailure, workLogEntryIsToolLike } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -48,13 +28,7 @@ import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
-import {
-  ChevronRightIcon,
-  CircleAlertIcon,
-  ExternalLinkIcon,
-  XIcon,
-  RotateCcwIcon,
-} from "lucide-react";
+import { ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -74,27 +48,10 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { ThreadNameLink } from "./ThreadNameLink";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
-import {
-  TimelineRowCtx,
-  TimelineRowActivityCtx,
-  WorkGroupViewCtx,
-  type TimelineRow,
-  type TimelineWorkEntry,
-} from "./timelineRowContext";
+import { TimelineRowCtx, TimelineRowActivityCtx, WorkGroupViewCtx, type TimelineRow, type TimelineWorkEntry } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
-import {
-  failedToolIconClassName,
-  toolIconAcceptsTint,
-  ToolActivityIconView,
-} from "./TimelineToolActivityIcon";
-import {
-  workToneIconClassName,
-  workEntryRawCommand,
-  buildToolCallExpandedBody,
-  sliceThoughtPreviewSource,
-  thoughtPreviewDirection,
-  thoughtPreviewMarkdown,
-} from "./TimelineWorkEntryRow.logic";
+import { failedToolIconClassName, toolIconAcceptsTint, ToolActivityIconView } from "./TimelineToolActivityIcon";
+import { workToneIconClassName, workEntryRawCommand, buildToolCallExpandedBody, sliceThoughtPreviewSource, thoughtPreviewDirection, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET = Atom.make(null);
@@ -140,7 +97,7 @@ function threadReadStatus(
 ): ThreadReadStatus | null {
   const payload = entry.structuredPayload;
   if (payload?.type !== "dynamic_tool") return null;
-  if (t3ToolResultIndicatesFailure(payload.output)) return "failed";
+  if (t2ToolResultIndicatesFailure(payload.output)) return "failed";
   for (const resolver of [resolve, undefined]) {
     for (const status of THREAD_READ_STATUSES) {
       const presentation = resolveWorkEntryToolPresentation(

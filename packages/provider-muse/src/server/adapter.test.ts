@@ -1,27 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
 import { MspError } from "@muse-code/sdk";
-import {
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { MUSE_DEFAULT_MODEL } from "@t2code/contracts/model";
+import type { OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import type { ProviderUsageLimitsReport } from "@t2code/provider-core/server/snapshot";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { AgentScope } from "@t2code/shared/AgentScope";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,15 +22,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
-import {
-  ENABLED_MUSE_SETTINGS,
-  MUSE_DRIVER,
-  MUSE_TEST_LAYER,
-  makeFakeMuse,
-  openMuseHarness,
-  pendingPromise,
-  type FakeMuse,
-} from "./fakeMuseHost.ts";
+import { ENABLED_MUSE_SETTINGS, MUSE_DRIVER, MUSE_TEST_LAYER, makeFakeMuse, openMuseHarness, pendingPromise, type FakeMuse } from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import { museWorkspaceRoot } from "./sdk.ts";
 

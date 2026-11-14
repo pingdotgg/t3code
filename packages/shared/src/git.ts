@@ -1,12 +1,6 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import type {
-  VcsRef,
-  VcsStatusLocalResult,
-  VcsStatusRemoteResult,
-  VcsStatusResult,
-  VcsStatusStreamEvent,
-} from "@t3tools/contracts/git";
-import type { BranchNamingOptions } from "@t3tools/contracts/settings";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import type { VcsRef, VcsStatusLocalResult, VcsStatusRemoteResult, VcsStatusResult, VcsStatusStreamEvent } from "@t2code/contracts/git";
+import type { BranchNamingOptions } from "@t2code/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 

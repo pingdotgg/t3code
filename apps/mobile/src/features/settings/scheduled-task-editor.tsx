@@ -1,8 +1,8 @@
 import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { scheduledTaskDefaultModel } from "@t2code/client-runtime/scheduled-task-model";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useMemo, useCallback, type Dispatch, type SetStateAction } from "react";
 
 import { useProjects, useQuietThreadShell, useServerConfigs } from "../../state/entities";
@@ -12,15 +12,7 @@ import { createDraft } from "./scheduledTaskDraft";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
 
-import {
-  scheduledTaskEditorHasChanges,
-  scheduledTaskEditorSessionAtom,
-  setScheduledTaskEditorSaving,
-  startScheduledTaskEditor,
-  updateScheduledTaskEditor,
-  readScheduledTaskEditor,
-  type ScheduledTaskEditor,
-} from "./scheduled-task-editor-state";
+import { scheduledTaskEditorHasChanges, scheduledTaskEditorSessionAtom, setScheduledTaskEditorSaving, startScheduledTaskEditor, updateScheduledTaskEditor, readScheduledTaskEditor, type ScheduledTaskEditor } from "./scheduled-task-editor-state";
 
 export function useScheduledTaskThread(
   environmentId: EnvironmentId | null,

@@ -1,18 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
+import { EnvironmentId, EventId, MessageId, ProjectId, RunId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t2code/contracts/issue";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { ThreadLinkedPullRequest } from "@t2code/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

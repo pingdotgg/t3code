@@ -1,20 +1,9 @@
-import {
-  MessageId,
-  NodeId,
-  ProjectId,
-  RunAttemptId,
-  RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2ProviderThread,
-  type ProviderReplayTranscript,
-  ProviderReplayEntry,
-} from "@t3tools/contracts/orchestrationV2";
-import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { MessageId, NodeId, ProjectId, RunAttemptId, RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { type OrchestrationV2ProviderThread, type ProviderReplayTranscript, ProviderReplayEntry } from "@t2code/contracts/orchestrationV2";
+import { type ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type * as DateTime from "effect/DateTime";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,9 +13,9 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
-import { ACP_PROTOCOL, type AcpAdapterRuntimeInput } from "@t3tools/provider-acp/server/adapter";
+import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
+import { ACP_PROTOCOL, type AcpAdapterRuntimeInput } from "@t2code/provider-acp/server/adapter";
 
 export const AcpReplayTranscript = Schema.Struct({
   provider: ProviderDriverKind,

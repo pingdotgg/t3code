@@ -1,6 +1,6 @@
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import { effectiveSnoozed } from "@t2code/client-runtime/state/thread-settled";
+import { isListedThreadLineage } from "@t2code/contracts/orchestrationV2";
 import type { AnyRouter } from "@tanstack/react-router";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -10,13 +10,7 @@ import { createLiveRegion } from "../hooks/useLiveRegion";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "../threadRoutes";
-import {
-  type BackgroundThreadMemory,
-  type BackgroundThreadSnapshot,
-  nextBackgroundThreadAnnouncement,
-  resolveBackgroundThreadRequest,
-  resolveBackgroundThreadRunStatus,
-} from "./backgroundThreadAnnouncement";
+import { type BackgroundThreadMemory, type BackgroundThreadSnapshot, nextBackgroundThreadAnnouncement, resolveBackgroundThreadRequest, resolveBackgroundThreadRunStatus } from "./backgroundThreadAnnouncement";
 
 const backgroundThreadLiveRegion = createLiveRegion();
 const attachBackgroundThreadRegion = backgroundThreadLiveRegion.attach;

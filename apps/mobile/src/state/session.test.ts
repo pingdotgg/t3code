@@ -1,5 +1,5 @@
-import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -18,7 +18,7 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("@t3tools/client-runtime/state/session", () => ({
+vi.mock("@t2code/client-runtime/state/session", () => ({
   createEnvironmentSessionAtoms: () => ({
     sessionStateAtom: Atom.family((_id: EnvironmentId) =>
       Atom.make(AsyncResult.initial<AuthSessionState, Error>()).pipe(Atom.keepAlive),
@@ -27,12 +27,7 @@ vi.mock("@t3tools/client-runtime/state/session", () => ({
 }));
 
 import { appAtomRegistry } from "./atom-registry";
-import {
-  environmentSession,
-  readEnvironmentScope,
-  useEnvironmentScope,
-  useEnvironmentsWithScope,
-} from "./session";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope, useEnvironmentsWithScope } from "./session";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");

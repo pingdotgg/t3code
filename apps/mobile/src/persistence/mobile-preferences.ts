@@ -14,15 +14,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
-import {
-  PullRequestListControls,
-  PullRequestSavedView,
-} from "@t3tools/client-runtime/pull-request-list";
+import { PullRequestListControls, PullRequestSavedView } from "@t3tools/client-runtime/pull-request-list";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
-import {
-  HostPressureDismissal,
-  type HostPressureDismissals,
-} from "@t3tools/client-runtime/host-pressure-dismissals";
+import { HostPressureDismissal, type HostPressureDismissals } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { EnvironmentId, IssueInvolvement, IssueListSort, IssueListState, ProjectId, type ProviderInstanceId, PullRequestMergeMethod, type SidebarProjectGroupingMode } from "@t2code/contracts";
+import { ToolCallVisibility } from "@t2code/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -256,7 +252,7 @@ export class MobilePreferencesStore extends Context.Service<
       transform: (current: Preferences) => Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
   }
->()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
+>()("@t2code/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);

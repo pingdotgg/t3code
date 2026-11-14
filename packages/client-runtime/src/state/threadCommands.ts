@@ -1,12 +1,7 @@
-import {
-  CommandId,
-  type RunId,
-  type ThreadId,
-  type EnvironmentId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { CommandId, type RunId, type ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,63 +14,9 @@ import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/cli
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
-import {
-  type AtomCommand,
-  createAtomCommandScheduler,
-  createEnvironmentCommand,
-  createEnvironmentRpcCommand,
-  environmentConnectionAtom,
-  provideAtomRuntime,
-} from "./runtime.ts";
+import { type AtomCommand, createAtomCommandScheduler, createEnvironmentCommand, createEnvironmentRpcCommand, environmentConnectionAtom, provideAtomRuntime } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
-import {
-  type InterruptThreadTurnInput,
-  type UpdateThreadMetadataInput,
-  archiveThread,
-  closeGuestShare,
-  resolveGuestMessage,
-  cancelQueuedRun,
-  confirmSideChatTurn,
-  deleteThread,
-  editQueuedRun,
-  interruptThreadTurn,
-  forkSideChat,
-  forkThreadFromRun,
-  markThreadUnread,
-  mergeThreadBack,
-  promoteQueuedRun,
-  reorderQueuedRun,
-  resumeThreadQueue,
-  retryWorkspacePreparation,
-  linkThreadPullRequest,
-  linkThreadIssue,
-  respondToThreadApproval,
-  respondToThreadUserInput,
-  dismissThreadUserInput,
-  revertThreadCheckpoint,
-  setThreadInteractionMode,
-  setThreadRuntimeMode,
-  setThreadGroup,
-  setThreadToolOverrides,
-  pinThread,
-  reorderPinnedThread,
-  reorderActiveThread,
-  setThreadAutoSettle,
-  settleThread,
-  snoozeThread,
-  startThreadTurn,
-  stopThreadSession,
-  unarchiveThread,
-  unlinkThreadPullRequest,
-  unlinkThreadIssue,
-  unpinThread,
-  unsettleThread,
-  unsnoozeThread,
-  updateThreadMetadata,
-  visitThread,
-  withCommandDispatch,
-  watchThreadPullRequest,
-} from "../operations/commands.ts";
+import { type InterruptThreadTurnInput, type UpdateThreadMetadataInput, archiveThread, closeGuestShare, resolveGuestMessage, cancelQueuedRun, confirmSideChatTurn, deleteThread, editQueuedRun, interruptThreadTurn, forkSideChat, forkThreadFromRun, markThreadUnread, mergeThreadBack, promoteQueuedRun, reorderQueuedRun, resumeThreadQueue, retryWorkspacePreparation, linkThreadPullRequest, linkThreadIssue, respondToThreadApproval, respondToThreadUserInput, dismissThreadUserInput, revertThreadCheckpoint, setThreadInteractionMode, setThreadRuntimeMode, setThreadGroup, setThreadToolOverrides, pinThread, reorderPinnedThread, reorderActiveThread, setThreadAutoSettle, settleThread, snoozeThread, startThreadTurn, stopThreadSession, unarchiveThread, unlinkThreadPullRequest, unlinkThreadIssue, unpinThread, unsettleThread, unsnoozeThread, updateThreadMetadata, visitThread, withCommandDispatch, watchThreadPullRequest } from "../operations/commands.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentNotRegisteredError, EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";

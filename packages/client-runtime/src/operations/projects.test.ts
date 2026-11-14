@@ -1,16 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 
-import {
-  findExistingAddProject,
-  getCloneDestinationForPickedFolder,
-  getCloneDestinationPath,
-  getCloneDirectoryLeafName,
-  getCloneDirectoryName,
-  getCloneDirectoryPath,
-  normalizePastedCloneUrl,
-  resolveAddProjectEnvironment,
-} from "./projects.ts";
+import { findExistingAddProject, getCloneDestinationForPickedFolder, getCloneDestinationPath, getCloneDirectoryLeafName, getCloneDirectoryName, getCloneDirectoryPath, normalizePastedCloneUrl, resolveAddProjectEnvironment } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
 describe("add project shared logic", () => {

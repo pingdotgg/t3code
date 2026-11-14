@@ -1,21 +1,11 @@
-import { TrimmedString } from "@t3tools/contracts/baseSchemas";
-import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
-import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { TrimmedString } from "@t2code/contracts/baseSchemas";
+import { makeProviderSettingsSchema } from "@t2code/contracts/settings";
+import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import {
-  buildCommitUrl,
-  changeRequestUrlBelow,
-  defineSourceControl,
-  isChangeRequestInProjectRepository,
-  isChangeRequestOnProjectHost,
-  parseChangeRequestPath,
-  parseCommitPath,
-  repositoryUrlFromPagePath,
-  projectChangeRequestHost,
-} from "@t3tools/source-control-core/shared/definition";
-import { parseUrl } from "@t3tools/shared/url";
+import { buildCommitUrl, changeRequestUrlBelow, defineSourceControl, isChangeRequestInProjectRepository, isChangeRequestOnProjectHost, parseChangeRequestPath, parseCommitPath, repositoryUrlFromPagePath, projectChangeRequestHost } from "@t2code/source-control-core/shared/definition";
+import { parseUrl } from "@t2code/shared/url";
 import { icon } from "./icon.ts";
 
 const safeShellArgument = /^[A-Za-z0-9._/@+=,-]+$/;

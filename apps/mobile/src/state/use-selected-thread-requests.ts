@@ -2,57 +2,22 @@ import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
 import { useEnvironmentServerConfig } from "./entities";
-import {
-  questionAttachmentDraftKey,
-  questionAttachmentDraftPrefix,
-  questionAttachmentPreparationAtom,
-} from "./question-attachments";
-import {
-  appendUnsentQuestionAttachments,
-  moveQuestionAttachmentsToThread,
-  resolveQuestionImagePreparations,
-} from "./question-attachment-preparation";
+import { questionAttachmentDraftKey, questionAttachmentDraftPrefix, questionAttachmentPreparationAtom } from "./question-attachments";
+import { appendUnsentQuestionAttachments, moveQuestionAttachmentsToThread, resolveQuestionImagePreparations } from "./question-attachment-preparation";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import {
-  clearComposerDraft,
-  composerDraftsAtom,
-  getComposerDraftSnapshot,
-  questionAttachmentDraftsAtom,
-  setComposerDraftText,
-} from "./use-composer-drafts";
-import {
-  composerAttachmentUploadsAtom,
-  composerAttachmentUploadBlockReason,
-  composerAttachmentsStillUploading,
-} from "./composer-attachment-uploads";
+import { clearComposerDraft, composerDraftsAtom, getComposerDraftSnapshot, questionAttachmentDraftsAtom, setComposerDraftText } from "./use-composer-drafts";
+import { composerAttachmentUploadsAtom, composerAttachmentUploadBlockReason, composerAttachmentsStillUploading } from "./composer-attachment-uploads";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
-import {
-  type PendingThreadRequests,
-  type ThreadUserInputQuestion,
-  appendUnsentAnswers,
-  displacedCustomAnswer,
-  onThreadRequestsResolved,
-  pruneResolvedUserInputDrafts,
-  questionAnswerModel,
-  resolvedQuestionDraftKeys,
-  seedUserInputDraftAnswers,
-  unsentCustomAnswers,
-  userInputDraftKey,
-} from "@t3tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
+import { type PendingThreadRequests, type ThreadUserInputQuestion, appendUnsentAnswers, displacedCustomAnswer, onThreadRequestsResolved, pruneResolvedUserInputDrafts, questionAnswerModel, resolvedQuestionDraftKeys, seedUserInputDraftAnswers, unsentCustomAnswers, userInputDraftKey } from "@t2code/client-runtime/state/thread-requests";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
-import {
-  buildPendingUserInputAnswers,
-  setPendingUserInputCustomAnswer,
-  togglePendingUserInputOptionSelection,
-  type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
+import { buildPendingUserInputAnswers, setPendingUserInputCustomAnswer, togglePendingUserInputOptionSelection, type PendingUserInputDraftAnswer } from "@t2code/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
@@ -425,7 +390,7 @@ export function useSelectedThreadRequests() {
     if (userInputResponsesInFlight.current.has(responseKey)) return;
     const attachmentsByQuestionId = new Map<
       string,
-      import("@t3tools/contracts/providerPolicy").UserInputAttachments[string]
+      import("@t2code/contracts/providerPolicy").UserInputAttachments[string]
     >();
     for (const question of activePendingUserInput.questions) {
       const key = questionAttachmentDraftKey(

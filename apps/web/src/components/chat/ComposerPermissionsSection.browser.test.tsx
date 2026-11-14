@@ -1,4 +1,4 @@
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,11 +9,7 @@ import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PortalContainerContext } from "../ui/portal-container";
-import {
-  focusRequestedPermission,
-  markOpenToPermissions,
-  useComposerMenuProps,
-} from "./composerEventScope";
+import { focusRequestedPermission, markOpenToPermissions, useComposerMenuProps } from "./composerEventScope";
 import { ComposerPermissionsSection } from "./ComposerFooterControls";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 

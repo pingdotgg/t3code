@@ -1,17 +1,11 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
 import { composerFileNeedsReattach } from "~/composerDraftStore";
-import {
-  attachmentContextRecord,
-  isSameComposerContextPayload,
-} from "~/lib/composerContextRecords";
-import {
-  composerContextRecordsFromDraft,
-  uploadedContextRecordFromDraft,
-} from "./composerContextPresentation";
+import { attachmentContextRecord, isSameComposerContextPayload } from "~/lib/composerContextRecords";
+import { composerContextRecordsFromDraft, uploadedContextRecordFromDraft } from "./composerContextPresentation";
 
 describe("composerContextRecordsFromDraft", () => {
   it("resolves existing queued attachments under their original wire context ids", () => {

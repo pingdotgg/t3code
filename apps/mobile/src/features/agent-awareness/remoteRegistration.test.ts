@@ -11,39 +11,18 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { ManagedRelay } from "@t2code/client-runtime/relay";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { verifyDpopProof } from "@t3tools/shared/dpop";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { RelayAgentActivityAggregateState } from "@t2code/contracts/relay";
+import { verifyDpopProof } from "@t2code/shared/dpop";
 import * as Dpop from "../cloud/dpop";
 import * as ManagedRelayLayer from "../cloud/managedRelayLayer";
-import {
-  clearAgentAwarenessRegistrationRecord,
-  loadAgentAwarenessDeviceId,
-  loadAgentAwarenessRegistrationRecord,
-  loadOrCreateAgentAwarenessDeviceId,
-  loadPreferences,
-  saveAgentAwarenessRegistrationRecord,
-} from "../../persistence/imperative";
-import {
-  MobilePreferencesLoadError,
-  MobilePreferencesStore,
-  type Preferences,
-} from "../../persistence/mobile-preferences";
+import { clearAgentAwarenessRegistrationRecord, loadAgentAwarenessDeviceId, loadAgentAwarenessRegistrationRecord, loadOrCreateAgentAwarenessDeviceId, loadPreferences, saveAgentAwarenessRegistrationRecord } from "../../persistence/imperative";
+import { MobilePreferencesLoadError, MobilePreferencesStore, type Preferences } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
-import {
-  __resetAgentAwarenessRemoteRegistrationForTest,
-  agentAwarenessNotificationsReady,
-  getAgentAwarenessRegistrationStatus,
-  refreshActiveLiveActivityRemoteRegistration,
-  refreshAgentAwarenessRegistration,
-  registerLiveActivityPushToken,
-  setAgentAwarenessRelayTokenProvider,
-  type AgentAwarenessRegistrationError,
-  type AgentAwarenessRegistrationServices,
-} from "./remoteRegistration";
+import { __resetAgentAwarenessRemoteRegistrationForTest, agentAwarenessNotificationsReady, getAgentAwarenessRegistrationStatus, refreshActiveLiveActivityRemoteRegistration, refreshAgentAwarenessRegistration, registerLiveActivityPushToken, setAgentAwarenessRelayTokenProvider, type AgentAwarenessRegistrationError, type AgentAwarenessRegistrationServices } from "./remoteRegistration";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 

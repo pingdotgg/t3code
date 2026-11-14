@@ -1,6 +1,7 @@
 // Scan skills without opening an ACP session and starting its MCP servers.
 
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { ServerProviderSkill } from "@t2code/contracts";
 import * as ByteSize from "effect/ByteSize";
 import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
@@ -9,13 +10,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  SKILL_MENTION_PATTERN,
-  SKILL_TRAILING_BOUNDARY,
-} from "@t3tools/shared/composerInlineTokens";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
-import { routineSpan } from "@t3tools/shared/routineSpan";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { SKILL_MENTION_PATTERN, SKILL_TRAILING_BOUNDARY } from "@t2code/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t2code/shared/markdownLinks";
+import { routineSpan } from "@t2code/shared/routineSpan";
 
 import { CURSOR_PUBLIC_MARKETPLACE, type CursorEnabledPlugin } from "./enabledPlugins.ts";
 

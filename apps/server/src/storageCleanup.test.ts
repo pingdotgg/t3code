@@ -18,28 +18,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
-import {
-  CheckpointScopeId,
-  EventId,
-  ProjectId,
-  ProviderSessionId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ServerCommand,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type WorktreeKeepWhen,
-  type StorageCleanupSettings,
-} from "@t3tools/contracts/settings";
-import type { TerminalSummary } from "@t3tools/contracts/terminal";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CheckpointScopeId, EventId, ProjectId, ProviderSessionId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent, OrchestrationV2ServerCommand, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type WorktreeKeepWhen, type StorageCleanupSettings } from "@t2code/contracts/settings";
+import type { TerminalSummary } from "@t2code/contracts/terminal";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -374,7 +358,7 @@ const cleanupFixture = (
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = `${config.worktreesDir}/feature`;
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
-    let settings: import("@t3tools/contracts/settings").ServerSettings = {
+    let settings: import("@t2code/contracts/settings").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       storageCleanup,
     };

@@ -1,28 +1,9 @@
-import type {
-  DisabledSkills,
-  DisabledSkillsProjectOverride,
-  McpServerConfig,
-  McpServerProjectOverrides,
-  McpServers,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadEnvMode } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  resolveProjectProviderInstanceEnabled,
-  resolveTextGenerationSelectionEnabled,
-  type ProjectScopedServerSettingKey,
-  type ProjectSettingsOverrides,
-  type ServerSettings,
-  type WorktreeCleanupRules,
-} from "@t3tools/contracts/settings";
-import {
-  PROJECT_FILE_BACKED_SETTINGS,
-  type ProjectFileBackedSettingKey,
-  type ResolvedServerSettings,
-  type T3ProjectFile,
-} from "@t3tools/contracts/t3ProjectFile";
+import type { DisabledSkills, DisabledSkillsProjectOverride, McpServerConfig, McpServerProjectOverrides, McpServers } from "@t2code/contracts/agentTools";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ThreadEnvMode } from "@t2code/contracts/environment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { PROJECT_SCOPED_SERVER_SETTING_KEYS, resolveProjectProviderInstanceEnabled, resolveTextGenerationSelectionEnabled, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, type ServerSettings, type WorktreeCleanupRules } from "@t2code/contracts/settings";
+import { PROJECT_FILE_BACKED_SETTINGS, type ProjectFileBackedSettingKey, type ResolvedServerSettings, type T3ProjectFile } from "@t2code/contracts/t3ProjectFile";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";

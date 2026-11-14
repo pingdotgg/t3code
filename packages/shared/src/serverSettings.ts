@@ -1,48 +1,17 @@
-import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  DEFAULT_MODEL_BY_PROVIDER,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-} from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import {
-  isProviderAvailable,
-  isProviderCheckoutInvestigationCapable,
-  isProviderTextGenerationCapable,
-  type ServerProvider,
-} from "@t3tools/contracts/server";
-import {
-  type ModelPreferences,
-  type IdleCompactionMode,
-  type ProjectScopedServerSettingKey,
-  type ServerSettingsPatch,
-  codexMcpToolApprovalKey,
-  globalIdleCompaction,
-  resolveProjectProviderInstanceEnabled,
-  resolveTextGenerationSelectionEnabled,
-  textGeneratorForSelection,
-  ProjectSettingsOverrides,
-  ServerSettings,
-  withIdleCompaction,
-} from "@t3tools/contracts/settings";
+import type { McpServerName, McpServerProjectOverride } from "@t2code/contracts/agentTools";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER, DEFAULT_TEXT_GENERATION_MODEL, DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { defaultInstanceIdForDriver, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { isProviderAvailable, isProviderCheckoutInvestigationCapable, isProviderTextGenerationCapable, type ServerProvider } from "@t2code/contracts/server";
+import { type ModelPreferences, type IdleCompactionMode, type ProjectScopedServerSettingKey, type ServerSettingsPatch, codexMcpToolApprovalKey, globalIdleCompaction, resolveProjectProviderInstanceEnabled, resolveTextGenerationSelectionEnabled, textGeneratorForSelection, ProjectSettingsOverrides, ServerSettings, withIdleCompaction } from "@t2code/contracts/settings";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
-import {
-  getBackgroundActivityBaseProfile,
-  normalizeBackgroundActivitySettings,
-  normalizeServerBackgroundActivitySettings,
-  resolveBackgroundActivitySettings,
-} from "./backgroundActivitySettings.ts";
+import { getBackgroundActivityBaseProfile, normalizeBackgroundActivitySettings, normalizeServerBackgroundActivitySettings, resolveBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 
 // Only observability: a value the server migrates on load elsewhere in the file must not drop it.
 const ServerObservabilitySettingsJson = fromLenientJson(

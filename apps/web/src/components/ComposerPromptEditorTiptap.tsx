@@ -1,145 +1,39 @@
 import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolvePathLinkTarget } from "@t2code/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import {
-  isProviderSkillUserInvocable,
-  providerSkillHasFile,
-} from "@t3tools/client-runtime/providerSkills";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import {
-  Extension,
-  findChildren,
-  InputRule,
-  Node,
-  wrappingInputRule,
-  type JSONContent,
-  type TiptapEditorHTMLElement,
-} from "@tiptap/core";
+import { isProviderSkillUserInvocable, providerSkillHasFile } from "@t2code/client-runtime/providerSkills";
+import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
+import { Extension, findChildren, InputRule, Node, wrappingInputRule, type JSONContent, type TiptapEditorHTMLElement } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
-import {
-  AllSelection,
-  EditorState,
-  NodeSelection,
-  Plugin,
-  PluginKey,
-  Selection,
-  TextSelection,
-  type Transaction,
-} from "@tiptap/pm/state";
+import { AllSelection, EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import {
-  Fragment,
-  Slice,
-  type Node as ProseMirrorNode,
-  type NodeType,
-  type ResolvedPos,
-} from "@tiptap/pm/model";
-import {
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  type AssistantCitation,
-} from "@t3tools/contracts/assistantCitations";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import {
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  encodeComposerContextClipboardHtml,
-} from "@t3tools/shared/composerContextClipboard";
-import {
-  createContext,
-  use,
-  useEffect,
-  useEffectEvent,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { Fragment, Slice, type Node as ProseMirrorNode, type NodeType, type ResolvedPos } from "@tiptap/pm/model";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t2code/contracts/assistantCitations";
+import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
+import type { ServerProviderSkill } from "@t2code/contracts/server";
+import { serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextClipboardHtml } from "@t2code/shared/composerContextClipboard";
+import { createContext, use, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 
-import {
-  clampCollapsedComposerCursor,
-  collapseExpandedComposerCursor,
-  expandCollapsedComposerCursor,
-  pastedPathQueryLength,
-} from "~/composer-logic";
+import { clampCollapsedComposerCursor, collapseExpandedComposerCursor, expandCollapsedComposerCursor, pastedPathQueryLength } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
-import {
-  caretLineDirection,
-  ComposerTextDirectionExtension,
-} from "@t3tools/client-runtime/composer-editor/text-direction";
-import {
-  collapseShownMarkdownSource,
-  ComposerMarkdownSourceExtension,
-} from "@t3tools/client-runtime/composer-editor/markdown-source";
-import {
-  inlineMarkdownUnitMarks,
-  MARKDOWN_SOURCE_MARK,
-} from "@t3tools/client-runtime/composer-editor/rich-text";
-import {
-  collectComposerPromptInlineTokens,
-  selectionTouchesMentionBoundary,
-} from "@t3tools/client-runtime/composer-editor/mentions";
-import {
-  buildDocJson,
-  ComposerBlockExtensions,
-  ComposerCodeBlockExtension,
-  ComposerListExtensions,
-  buildTiptapContent,
-  convertBulletItemToTask,
-  ComposerCodeExtension,
-  ComposerBoldExtension,
-  ComposerItalicExtension,
-  ComposerStrikeExtension,
-  ComposerTaskItemExtension,
-  ComposerTaskListExtension,
-  flatToMarkdown,
-  flatToPm,
-  markdownToFlat,
-  pmToFlat,
-  renumberFollowingItems,
-  serializeEditorDoc,
-  serializedMarkdownOffset,
-  serializeSelection,
-  skillChipReplacements,
-  splitOrLiftListItem,
-  surroundSelectionWithMark,
-  stepCaretAcrossStyledEdge,
-  type IsKnownModel,
-  type RichDocMap,
-  type RichRun,
-  type SkillMeta,
-} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
-import {
-  convertCodeFenceOnEnter,
-  exitCodeBlockOnClosingFence,
-  exitCodeBlockOnTrailingBlankLines,
-  indentCodeBlock,
-  indentedNewlineInCodeBlock,
-  selectionInOneCodeBlock,
-} from "@t3tools/client-runtime/composer-editor/code-block";
-import {
-  COMPOSER_UNDO_GROUP_DELAY,
-  type ComposerChangeKind,
-  groupUndoByChangeKind,
-  markAsClipboardEdit,
-  markAsCompositionReplace,
-} from "@t3tools/client-runtime/composer-editor/undo-grouping";
-import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { caretLineDirection, ComposerTextDirectionExtension } from "@t2code/client-runtime/composer-editor/text-direction";
+import { collapseShownMarkdownSource, ComposerMarkdownSourceExtension } from "@t2code/client-runtime/composer-editor/markdown-source";
+import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "@t2code/client-runtime/composer-editor/rich-text";
+import { collectComposerPromptInlineTokens, selectionTouchesMentionBoundary } from "@t2code/client-runtime/composer-editor/mentions";
+import { buildDocJson, ComposerBlockExtensions, ComposerCodeBlockExtension, ComposerListExtensions, buildTiptapContent, convertBulletItemToTask, ComposerCodeExtension, ComposerBoldExtension, ComposerItalicExtension, ComposerStrikeExtension, ComposerTaskItemExtension, ComposerTaskListExtension, flatToMarkdown, flatToPm, markdownToFlat, pmToFlat, renumberFollowingItems, serializeEditorDoc, serializedMarkdownOffset, serializeSelection, skillChipReplacements, splitOrLiftListItem, surroundSelectionWithMark, stepCaretAcrossStyledEdge, type IsKnownModel, type RichDocMap, type RichRun, type SkillMeta } from "@t2code/client-runtime/composer-editor/rich-text-doc";
+import { convertCodeFenceOnEnter, exitCodeBlockOnClosingFence, exitCodeBlockOnTrailingBlankLines, indentCodeBlock, indentedNewlineInCodeBlock, selectionInOneCodeBlock } from "@t2code/client-runtime/composer-editor/code-block";
+import { COMPOSER_UNDO_GROUP_DELAY, type ComposerChangeKind, groupUndoByChangeKind, markAsClipboardEdit, markAsCompositionReplace } from "@t2code/client-runtime/composer-editor/undo-grouping";
+import { collectInlineContextIds } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -148,7 +42,7 @@ import { isThreadNavigationShortcut } from "~/keybindings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
-import { fileDisplayName } from "@t3tools/shared/path";
+import { fileDisplayName } from "@t2code/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
@@ -156,44 +50,19 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
-import {
-  restoreComposerDraftEditorState,
-  saveComposerDraftEditorState,
-} from "@t3tools/client-runtime/composer-editor/draft-history";
-import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import { restoreComposerDraftEditorState, saveComposerDraftEditorState } from "@t2code/client-runtime/composer-editor/draft-history";
+import type { ComposerEditorMode } from "@t2code/client-runtime/composer-editor/draft-history-cache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
-import {
-  getTimelinePageScrollKey,
-  isTimelineScrollKey,
-  type TimelineScrollKey,
-} from "./chat/pageScrollController";
+import { getTimelinePageScrollKey, isTimelineScrollKey, type TimelineScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
-import {
-  ComposerContextActionsContext,
-  ComposerContextReferenceChip,
-  ComposerContextRecordsContext,
-} from "./composerContextPresentation";
+import { ComposerContextActionsContext, ComposerContextReferenceChip, ComposerContextRecordsContext } from "./composerContextPresentation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
-import {
-  findAssistantCitationOccurrence,
-  readStoredAssistantCitationComment,
-  resolveAssistantCitationCommentDismissal,
-  writeStoredAssistantCitationComment,
-  type AssistantCitationOccurrence,
-} from "./chat/assistantCitationCommentDismissal";
+import { findAssistantCitationOccurrence, readStoredAssistantCitationComment, resolveAssistantCitationCommentDismissal, writeStoredAssistantCitationComment, type AssistantCitationOccurrence } from "./chat/assistantCitationCommentDismissal";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
-import {
-  importPastedComposerText,
-  type PastedComposerClipboard,
-  readPastedPlainText,
-  readPastedComposerClipboard,
-} from "./composerInlineTokenPaste";
-import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
-import {
-  captureComposerAttachmentInsertion,
-  type ComposerAttachmentInsertion,
-} from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { importPastedComposerText, type PastedComposerClipboard, readPastedPlainText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
+import { didComposerSelectionChangeVisibly } from "@t2code/client-runtime/composer-editor/selection";
+import { captureComposerAttachmentInsertion, type ComposerAttachmentInsertion } from "@t2code/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 

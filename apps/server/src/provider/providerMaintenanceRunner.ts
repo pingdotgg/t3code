@@ -1,17 +1,8 @@
-import {
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
-  type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import {
-  ServerProviderUpdateError,
-  type ServerProvider,
-  type ServerProviderUpdatedPayload,
-  type ServerProviderUpdateState,
-} from "@t3tools/contracts/server";
-import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { defaultInstanceIdForDriver, ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ServerProviderUpdateError, type ServerProvider, type ServerProviderUpdatedPayload, type ServerProviderUpdateState } from "@t2code/contracts/server";
+import { stripAppImageRuntimeEnv } from "@t2code/shared/appImageRuntimeEnv";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -33,18 +24,10 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  HOMEBREW_UPDATE_LOCK_KEY,
-  invalidateLatestProviderVersion,
-  makeTargetedProviderUpdateAction,
-  resolveLatestProviderUpdateAction,
-  resolveLatestProviderVersion,
-  type ProviderMaintenanceCommandAction,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { enrichProviderSnapshotWithVersionAdvisory, HOMEBREW_UPDATE_LOCK_KEY, invalidateLatestProviderVersion, makeTargetedProviderUpdateAction, resolveLatestProviderUpdateAction, resolveLatestProviderVersion, type ProviderMaintenanceCommandAction } from "@t2code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
+import type { ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 
 const UPDATE_OUTPUT_MAX_BYTES = 10_000;

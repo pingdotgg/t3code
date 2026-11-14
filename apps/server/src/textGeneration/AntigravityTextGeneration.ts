@@ -1,5 +1,5 @@
-import { TextGenerationError } from "@t3tools/contracts/git";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { TextGenerationError } from "@t2code/contracts/git";
+import { ProviderSetupError } from "@t2code/contracts/providerSetup";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,18 +12,12 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
-import {
-  antigravityThinkingConfig,
-  applyAntigravityAcpModelSelection,
-} from "../provider/acp/AntigravityAcpSupport.ts";
+import { antigravityThinkingConfig, applyAntigravityAcpModelSelection } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
-import {
-  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
-  isAntigravitySignInRequiredError,
-} from "../provider/antigravityAuthSupport.ts";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE, isAntigravitySignInRequiredError } from "../provider/antigravityAuthSupport.ts";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { collectSessionConfigOptionValues } from "@t2code/provider-acp/server/runtimeModel";
+import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
 
 import { isAntigravityTextGenerationAvailable } from "../provider/acp/AntigravityConfig.ts";
 export { isAntigravityTextGenerationAvailable };

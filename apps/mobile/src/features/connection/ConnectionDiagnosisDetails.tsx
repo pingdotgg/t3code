@@ -1,15 +1,7 @@
 import { T, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  type ConnectionDiagnosis,
-  connectionDiagnosisText,
-  connectionRoutes,
-  hasRelayRoute,
-  presentConnectionDiagnosis,
-  type EnvironmentPresentation,
-} from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AVAILABLE_CONNECTION_STATE, type ConnectionDiagnosis, connectionDiagnosisText, connectionRoutes, hasRelayRoute, presentConnectionDiagnosis, type EnvironmentPresentation } from "@t2code/client-runtime/connection";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import Constants from "expo-constants";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";

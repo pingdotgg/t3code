@@ -1,8 +1,8 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { readRefExists } from "@t3tools/client-runtime/state/vcs";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { readRefExists } from "@t2code/client-runtime/state/vcs";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -20,17 +20,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  ConnectionDiagnosisDetails,
-  reconnectEnvironment,
-  setEnvironmentPinned,
-} from "../settings/EnvironmentRows.tsx";
-import {
-  connectionDiagnosis,
-  connectionState,
-  environmentStatusText,
-  phaseColor,
-} from "../settings/environmentStatus.ts";
+import { ConnectionDiagnosisDetails, reconnectEnvironment, setEnvironmentPinned } from "../settings/EnvironmentRows.tsx";
+import { connectionDiagnosis, connectionState, environmentStatusText, phaseColor } from "../settings/environmentStatus.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 
 function EnvironmentRow(props: {

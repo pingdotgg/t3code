@@ -1,18 +1,14 @@
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
-import {
-  PersistenceDecodeError,
-  PersistenceSqlError,
-  type PullRequestFilesViewedRepositoryError,
-} from "./Errors.ts";
+import { PersistenceDecodeError, PersistenceSqlError, type PullRequestFilesViewedRepositoryError } from "./Errors.ts";
 
 export const PullRequestFilesViewedScope = Schema.Struct({
   provider: SourceControlProviderKind,
@@ -52,7 +48,7 @@ export class PullRequestFilesViewedRepository extends Context.Service<
       input: SetPullRequestFilesViewedInput,
     ) => Effect.Effect<void, PullRequestFilesViewedRepositoryError>;
   }
->()("t3/persistence/PullRequestFilesViewed/PullRequestFilesViewedRepository") {}
+>()("@t2code/cli/persistence/PullRequestFilesViewed/PullRequestFilesViewedRepository") {}
 
 function toSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
   return (cause: unknown): PullRequestFilesViewedRepositoryError =>

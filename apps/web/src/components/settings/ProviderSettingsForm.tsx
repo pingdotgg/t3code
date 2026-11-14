@@ -1,20 +1,8 @@
 import { useState } from "react";
-import { type ArgumentRow, commandArgumentsEqual } from "@t3tools/client-runtime/argument-rows";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import {
-  configuredCommandArgs,
-  deriveProviderSettingsFields,
-  nextProviderConfigWithFieldValue,
-  type ProviderSettingsFieldModel,
-  readProviderConfigBoolean,
-  readProviderConfigString,
-  readSelectValue,
-  reconcileRowsDraft,
-  seedRowsDraft,
-  type SettingsFormDefinition,
-  toCommandArgumentRows,
-} from "@t3tools/client-runtime/provider-settings-form";
+import { type ArgumentRow, commandArgumentsEqual } from "@t2code/client-runtime/argument-rows";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
+import { configuredCommandArgs, deriveProviderSettingsFields, nextProviderConfigWithFieldValue, type ProviderSettingsFieldModel, readProviderConfigBoolean, readProviderConfigString, readSelectValue, reconcileRowsDraft, seedRowsDraft, type SettingsFormDefinition, toCommandArgumentRows } from "@t2code/client-runtime/provider-settings-form";
 import { T, useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 

@@ -1,18 +1,12 @@
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { type ReactNode } from "react";
 import { View } from "react-native";
 
 import { LocalPreviewScreen } from "../browser/LocalPreviewRouteScreen";
 import { DevicePreviewScreen } from "../devices/DevicePreviewRouteScreen";
-import {
-  WorkspaceContentWidthContext,
-  WorkspaceSettledContentWidthContext,
-} from "../layout/workspace-content-width";
-import {
-  ThreadInspectorNavigationContext,
-  type ThreadInspectorTarget,
-} from "./thread-inspector-navigation";
+import { WorkspaceContentWidthContext, WorkspaceSettledContentWidthContext } from "../layout/workspace-content-width";
+import { ThreadInspectorNavigationContext, type ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { linkedThreadRouteParams } from "./linkedThreadRoute";
 import { LinkedThreadView } from "./LinkedThreadSheet";
 import type { ThreadInspectorPresentation } from "./thread-inspector-header";

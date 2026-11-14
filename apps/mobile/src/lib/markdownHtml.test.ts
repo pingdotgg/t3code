@@ -1,19 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import {
-  markdownForNativeParsing,
-  markdownForNativeRendering,
-  markdownHtmlContent,
-  markdownWithHtml,
-  markdownWithFileEmbeds,
-  parseMarkdownDocument,
-  type MarkdownNode,
-} from "./markdownDocument";
+import { markdownForNativeParsing, markdownForNativeRendering, markdownHtmlContent, markdownWithHtml, markdownWithFileEmbeds, parseMarkdownDocument, type MarkdownNode } from "./markdownDocument";
 import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t2code/contracts";
 import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {

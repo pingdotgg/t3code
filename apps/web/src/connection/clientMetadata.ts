@@ -1,9 +1,6 @@
-import type {
-  AuthClientMetadataDeviceType,
-  AuthClientPresentationMetadata,
-} from "@t3tools/contracts/auth";
-import type { ClientOs } from "@t3tools/contracts/baseSchemas";
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { AuthClientMetadataDeviceType, AuthClientPresentationMetadata } from "@t2code/contracts/auth";
+import type { ClientOs } from "@t2code/contracts/baseSchemas";
+import type { DesktopBridge } from "@t2code/contracts/ipc";
 
 export interface BrowserIdentity {
   readonly userAgent: string;

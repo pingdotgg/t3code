@@ -1,4 +1,4 @@
-import { secondTick } from "@t3tools/client-runtime/clock";
+import { secondTick } from "@t2code/client-runtime/clock";
 import { useSyncExternalStore } from "react";
 
 import { useOwnerWindow } from "../lib/ownerWindow";

@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { createModelSelection } from "@t3tools/shared/model";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { createModelSelection } from "@t2code/shared/model";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

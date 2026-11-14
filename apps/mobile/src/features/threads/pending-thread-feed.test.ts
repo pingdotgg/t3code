@@ -1,21 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import {
-  appendAcceptedThreadMessages,
-  appendPendingThreadMessages,
-  createThreadFeedGrouping,
-  selectPendingAcknowledgedMessages,
-} from "./pending-thread-feed";
+import { appendAcceptedThreadMessages, appendPendingThreadMessages, createThreadFeedGrouping, selectPendingAcknowledgedMessages } from "./pending-thread-feed";
 
 const pending = (id: string): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("env"),

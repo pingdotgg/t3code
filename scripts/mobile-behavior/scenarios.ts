@@ -2,19 +2,12 @@
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.
  */
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  APP_ID,
-  SCHEME,
-  type AxNode,
-  type Device,
-  type FeedSample,
-  type ProbeState,
-} from "./device.ts";
+import { APP_ID, SCHEME, type AxNode, type Device, type FeedSample, type ProbeState } from "./device.ts";
 import { uuid, type EvalEnvironment } from "./environment.ts";
 import { feedMotion, frameStats, type Metrics } from "./grade.ts";
 

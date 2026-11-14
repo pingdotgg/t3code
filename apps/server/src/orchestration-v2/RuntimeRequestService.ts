@@ -1,8 +1,5 @@
-import { ProviderSessionId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts/providerPolicy";
+import { ProviderSessionId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderApprovalDecision, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

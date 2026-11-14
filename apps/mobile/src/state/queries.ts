@@ -1,40 +1,21 @@
-import {
-  legacyThreadPullRequestKey,
-  threadPullRequestKeyOf,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
-import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
+import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "@t2code/shared/composerPullRequestMatches";
+import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
+import { resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  createThreadSearchResultsAtomFamily,
-  makeThreadSearchKey,
-  THREAD_SEARCH_SETTLE_MS,
-  visibleThreadSearch,
-  type EnvironmentThreadSearchMatch,
-  type SettledThreadSearch,
-  type ThreadSearchResultsState,
-  type ThreadSearchScope,
-} from "@t3tools/client-runtime/state/thread-search";
-import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+import { mergeBranchRefPages, type VcsRefTarget } from "@t2code/client-runtime/state/vcs";
+import { type EnvironmentId, type ProjectId, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t2code/contracts/git";
+import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { createThreadSearchResultsAtomFamily, makeThreadSearchKey, THREAD_SEARCH_SETTLE_MS, visibleThreadSearch, type EnvironmentThreadSearchMatch, type SettledThreadSearch, type ThreadSearchResultsState, type ThreadSearchScope } from "@t2code/client-runtime/state/thread-search";
+import { messageSearchTokens } from "@t2code/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@t2code/shared/String";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@t2code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
+import { turnItemDetailRevision } from "@t2code/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -48,10 +29,7 @@ import { useEnvironmentQuery } from "./query";
 import { msg, useMessages } from "gt-react-native";
 import { vcsEnvironment } from "./vcs";
 import { composerPullRequests } from "./pull-requests";
-import {
-  buildCheckpointDiffTargets,
-  type CheckpointDiffTarget,
-} from "@t3tools/client-runtime/state/threads";
+import { buildCheckpointDiffTargets, type CheckpointDiffTarget } from "@t2code/client-runtime/state/threads";
 import { normalizeComposerPathSearchQuery } from "./queryTargets";
 
 const COMPOSER_PATH_SEARCH_DEBOUNCE_MS = 200;

@@ -1,19 +1,9 @@
-import type {
-  AgentMessage,
-  AgentOptions,
-  InteractionUpdate,
-  Run,
-  RunRecord,
-  RunResult,
-  SDKUserMessage,
-  SendOptions,
-  SteerAckOutcome,
-} from "@cursor/sdk";
+import type { AgentMessage, AgentOptions, InteractionUpdate, Run, RunRecord, RunResult, SDKUserMessage, SendOptions, SteerAckOutcome } from "@cursor/sdk";
 import * as NodeAsyncHooks from "node:async_hooks";
-import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import { NonNegativeInt, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ProviderAdapterTurnInput } from "@t2code/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
 export const CURSOR_PROVIDER = ProviderDriverKind.make("cursor");
@@ -234,7 +224,7 @@ export class CursorAgentSdkRunner extends Context.Service<
       input: CursorAgentSdkTextGenerateInput,
     ) => Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
   }
->()("@t3tools/provider-cursor/server/CursorAgentSdk/CursorAgentSdkRunner") {}
+>()("@t2code/provider-cursor/server/CursorAgentSdk/CursorAgentSdkRunner") {}
 
 export interface CursorAgentSdkLoggedAgentOptions {
   readonly model?: AgentOptions["model"];

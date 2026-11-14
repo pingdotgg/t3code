@@ -1,28 +1,20 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { serverUpdateFailureText, splitMoreInfoLink } from "@t2code/client-runtime/state/server";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import {
-  describeOutdatedServer,
-  serverEnvironment,
-  updateOutdatedServer,
-} from "../../state/server";
+import { describeOutdatedServer, serverEnvironment, updateOutdatedServer } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  environmentReleaseCheckAtom,
-  releaseCheckError,
-  releaseCheckValue,
-} from "./environmentUpdateCheck";
+import { environmentReleaseCheckAtom, releaseCheckError, releaseCheckValue } from "./environmentUpdateCheck";
 
 export function OutdatedServerUpdateSection({
   environmentId,

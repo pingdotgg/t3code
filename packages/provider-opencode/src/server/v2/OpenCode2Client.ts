@@ -1,5 +1,5 @@
 import * as Path from "effect/Path";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
 import { Event, OpenCode } from "@opencode/client/effect";
 import { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Effect from "effect/Effect";
@@ -15,20 +15,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import {
-  EXECUTION_ENDS,
-  imagePreviewMime,
-  NativeImageJob,
-  OpenCode2Client,
-  OpenCode2ImageError,
-  OpenCode2SilentStreamError,
-  ScriptJobs,
-  ShellJobs,
-  type OpenCode2Api,
-  type OpenCode2StreamEvent,
-  type OpenCode2UnreadableStart,
-  type OpenCode2UnreadableTerminal,
-} from "./OpenCode2ClientService.ts";
+import { EXECUTION_ENDS, imagePreviewMime, NativeImageJob, OpenCode2Client, OpenCode2ImageError, OpenCode2SilentStreamError, ScriptJobs, ShellJobs, type OpenCode2Api, type OpenCode2StreamEvent, type OpenCode2UnreadableStart, type OpenCode2UnreadableTerminal } from "./OpenCode2ClientService.ts";
 export {
   imagePreviewMime,
   OpenCode2Client,

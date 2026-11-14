@@ -1,17 +1,11 @@
-import {
-  parsePullRequestAnchor,
-  pullRequestAnchorMatchesUrl,
-} from "@t3tools/shared/pullRequestAnchor";
+import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl } from "@t3tools/shared/pullRequestAnchor";
 import { PullRequestEntryRow } from "./PullRequestEntryRow";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
-import {
-  pullRequestConversationThreads,
-  type PullRequestActivity,
-  type PullRequestComment,
-} from "@t3tools/contracts/pullRequest";
+import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestComment } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestComment } from "@t2code/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";

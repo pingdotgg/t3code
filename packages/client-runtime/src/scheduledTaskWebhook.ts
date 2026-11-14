@@ -1,11 +1,4 @@
-import {
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  MAX_WEBHOOK_FILTERS,
-  ScheduledTaskUpsertWebhookFilter,
-  type ScheduledTaskWebhookFilter,
-  type ScheduledTaskWebhookFilterOp,
-  type ScheduledTaskSchedule,
-} from "@t3tools/contracts/scheduledTask";
+import { MAX_WEBHOOK_DELIVERY_AGE_MINUTES, MAX_WEBHOOK_FILTERS, ScheduledTaskUpsertWebhookFilter, type ScheduledTaskWebhookFilter, type ScheduledTaskWebhookFilterOp, type ScheduledTaskSchedule } from "@t2code/contracts/scheduledTask";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";

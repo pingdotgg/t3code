@@ -1,44 +1,20 @@
-import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/assets";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  isToolLifecycleItemType,
-  type RuntimeItemStatus,
-  type ToolActivitySource,
-  type ToolActivitySurface,
-  type ToolActivityIcon,
-} from "@t3tools/contracts/providerRuntime";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
-import {
-  resolveT3McpSummaryAction,
-  resolveT3McpToolDefinition,
-  type T3McpToolDefinition,
-  type T3McpToolSummaryAction,
-} from "@t3tools/shared/t3McpToolPresentation";
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
-import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { formatTokens } from "@t3tools/shared/usageFormat";
-import {
-  classifyToolActivity,
-  collectToolFilePaths,
-  fileChangeOperation,
-  formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
-import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
+import type { AssetImageDimensions, AssetResource } from "@t2code/contracts/assets";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { isToolLifecycleItemType, type RuntimeItemStatus, type ToolActivitySource, type ToolActivitySurface, type ToolActivityIcon } from "@t2code/contracts/providerRuntime";
+import type { ToolCallVisibility } from "@t2code/contracts/settings";
+import { resolveT3McpSummaryAction, resolveT3McpToolDefinition, type T3McpToolDefinition, type T3McpToolSummaryAction } from "@t2code/shared/t3McpToolPresentation";
+import { classifyMarkdownImageSource } from "@t2code/client-runtime/markdown-images";
+import { formatConjunctionList } from "@t2code/client-runtime/list-format";
+import { resolveMediaSource } from "@t2code/client-runtime/media-source";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { viewedImageMarkdownSource } from "@t2code/shared/markdownLinks";
+import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
+import { formatTokens } from "@t2code/shared/usageFormat";
+import { classifyToolActivity, collectToolFilePaths, fileChangeOperation, formatSearchToolLabel } from "@t2code/shared/toolActivity";
+import { toolOutputIndicatesFailure } from "@t2code/shared/toolOutput";
 
-import {
-  summarizeT3ToolCalls,
-  t3ToolOutcomeLabel,
-  t3ToolResultIndicatesFailure,
-  type T3ToolSummaryCall,
-} from "@t3tools/client-runtime/t3ToolSummary";
+import { summarizeT3ToolCalls, t3ToolOutcomeLabel, t3ToolResultIndicatesFailure, type T3ToolSummaryCall } from "@t2code/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
@@ -171,7 +147,7 @@ export function providerErrorPresentation(
 }
 
 export interface WorkLogPresentationEntry {
-  readonly questionAnswer?: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@t2code/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly label: string;

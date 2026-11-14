@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  assistantCitationsToPlainText,
-  collectAssistantCitations,
-  expandAssistantCitationsForProvider,
-  formatAssistantCitationHref,
-  parseAssistantCitationHref,
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "./assistantCitations.ts";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { assistantCitationsToPlainText, collectAssistantCitations, expandAssistantCitationsForProvider, formatAssistantCitationHref, parseAssistantCitationHref, serializeAssistantCitation, withAssistantCitationComment } from "./assistantCitations.ts";
 
 const citation: AssistantCitation = {
   version: 1,

@@ -1,26 +1,8 @@
-import type {
-  DesktopHostTelemetrySnapshot,
-  ResourceMonitorSnapshotEvent,
-  ResourceTelemetryHealth,
-  ResourceTelemetryHistory,
-  ResourceTelemetryHistoryBucket,
-  ResourceTelemetryProcess,
-  ResourceTelemetryProcessSummary,
-} from "@t3tools/contracts/resourceTelemetry";
+import type { DesktopHostTelemetrySnapshot, ResourceMonitorSnapshotEvent, ResourceTelemetryHealth, ResourceTelemetryHistory, ResourceTelemetryHistoryBucket, ResourceTelemetryProcess, ResourceTelemetryProcessSummary } from "@t2code/contracts/resourceTelemetry";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import {
-  categoryGroup,
-  emptyTelemetryCounters,
-  isFixedCommandLabel,
-  MAX_DELTA_INTERVAL_MS,
-  mergeProcesses,
-  processIdentityKey,
-  sampleProcessDelta,
-  type ProcessDelta,
-  type ProcessState,
-} from "./Model.ts";
+import { categoryGroup, emptyTelemetryCounters, isFixedCommandLabel, MAX_DELTA_INTERVAL_MS, mergeProcesses, processIdentityKey, sampleProcessDelta, type ProcessDelta, type ProcessState } from "./Model.ts";
 
 const MAX_HISTORY_WINDOW_MS = 60 * 60_000;
 

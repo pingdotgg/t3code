@@ -1,5 +1,5 @@
-import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
-import { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentHttpCommonError } from "@t2code/contracts/environmentHttp";
+import { OrchestrationV2ShellResumable } from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,14 +14,8 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import {
-  executeAuthenticatedEnvironmentHttpRequest,
-  withOrchestrationProtocolHeader,
-} from "./environmentHttpAuth.ts";
-import {
-  decodeShellSnapshotDeferringPullRequests,
-  type DeferredShellSnapshot,
-} from "./shellPullRequests.ts";
+import { executeAuthenticatedEnvironmentHttpRequest, withOrchestrationProtocolHeader } from "./environmentHttpAuth.ts";
+import { decodeShellSnapshotDeferringPullRequests, type DeferredShellSnapshot } from "./shellPullRequests.ts";
 
 export interface ShellSnapshotOptions {
   readonly omitIdleSubagents?: boolean;
@@ -133,7 +127,7 @@ export class ShellSnapshotLoader extends Context.Service<
       options?: ShellSnapshotOptions,
     ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
   }
->()("@t3tools/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
+>()("@t2code/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
 export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClient> = Layer.effect(
   ShellSnapshotLoader,

@@ -2,10 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
-import type {
-  RelayClientInstallProgressEvent,
-  RelayClientInstallProgressStage,
-} from "@t3tools/contracts/relayClient";
+import type { RelayClientInstallProgressEvent, RelayClientInstallProgressStage } from "@t2code/contracts/relayClient";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -186,7 +183,7 @@ export function isPinnedManagedRelayClient(client: AvailableRelayClient): boolea
 }
 
 export class RelayClient extends Context.Service<RelayClient, RelayClientShape>()(
-  "@t3tools/shared/relayClient",
+  "@t2code/shared/relayClient",
 ) {}
 
 function executableFileName(platform: NodeJS.Platform): string {

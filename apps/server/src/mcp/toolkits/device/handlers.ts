@@ -1,18 +1,8 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  type DeviceError,
-  type DeviceHostId,
-  type DeviceHostSummary,
-  type DeviceId,
-  type DevicePlatform,
-  type DeviceServiceState,
-  type DeviceSummary,
-  DeviceToolUnavailableError,
-  LOCAL_DEVICE_HOST_ID,
-} from "@t3tools/contracts/device";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import { type DeviceError, type DeviceHostId, type DeviceHostSummary, type DeviceId, type DevicePlatform, type DeviceServiceState, type DeviceSummary, DeviceToolUnavailableError, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts/device";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";

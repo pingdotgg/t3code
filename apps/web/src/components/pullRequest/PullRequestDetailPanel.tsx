@@ -1,57 +1,20 @@
-import {
-  parsePullRequestAnchor,
-  pullRequestLinkCommit,
-  resolvePullRequestReviewAnchor,
-  type PullRequestAnchor,
-} from "@t3tools/shared/pullRequestAnchor";
-import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
-import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
+import { parsePullRequestAnchor, pullRequestLinkCommit, resolvePullRequestReviewAnchor, type PullRequestAnchor } from "@t2code/shared/pullRequestAnchor";
+import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t2code/client-runtime/state/pull-requests";
+import { normalizeThreadPullRequestKey } from "@t2code/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
-import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  executeAtomQuery,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  PullRequestAction,
-  PullRequestDetail,
-  PullRequestMergeMethod,
-  PullRequestListEntry,
-  PullRequestUpdateMethod,
-  PullRequestRef,
-  PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestDetail, PullRequestMergeMethod, PullRequestListEntry, PullRequestUpdateMethod, PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import {
-  ArrowDownUpIcon,
-  ArrowLeftIcon,
-  CircleDotIcon,
-  FileDiffIcon,
-  GitCommitHorizontalIcon,
-  MessageSquareIcon,
-  PanelRightIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
-import {
-  lazy,
-  Suspense,
-  use,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { pullRequestReferenceHostTarget } from "@t2code/client-runtime/change-request-links";
+import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { executeAtomQuery, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, type EnvironmentId, type PullRequestAction, type PullRequestDetail, type PullRequestMergeMethod, type PullRequestListEntry, type PullRequestUpdateMethod, type PullRequestRef, type PullRequestReviewGuideStop, type PullRequestSummary, resolveEnvironmentMachineKind, type ScopedThreadRef } from "@t2code/contracts";
+import { ArrowDownUpIcon, ArrowLeftIcon, CircleDotIcon, FileDiffIcon, GitCommitHorizontalIcon, MessageSquareIcon, PanelRightIcon, TriangleAlertIcon } from "lucide-react";
+import { lazy, Suspense, use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 
@@ -66,11 +29,7 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import {
-  prepareDraftCheckout,
-  usePullRequestDefaultMergeMethodResolver,
-  writeHandoffToComposer,
-} from "./usePullRequestActions";
+import { prepareDraftCheckout, usePullRequestDefaultMergeMethodResolver, writeHandoffToComposer } from "./usePullRequestActions";
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
@@ -88,10 +47,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
-import {
-  pullRequestAuthenticationSettingsProvider,
-  sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
+import { pullRequestAuthenticationSettingsProvider, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -102,30 +58,15 @@ import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import {
-  PullRequestChecksStatusLine,
-  PullRequestDetailHeaderBody,
-  PullRequestPrivateBadge,
-  PullRequestDetailTabBar,
-} from "./PullRequestDetailLayout";
+import { PullRequestChecksStatusLine, PullRequestDetailHeaderBody, PullRequestPrivateBadge, PullRequestDetailTabBar } from "./PullRequestDetailLayout";
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  internPullRequestReference,
-  pullRequestRefKey,
-  usePullRequestDetail,
-} from "./usePullRequestDetail";
+import { internPullRequestReference, pullRequestRefKey, usePullRequestDetail } from "./usePullRequestDetail";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
-import {
-  PullRequestApproveWorkflowsButton,
-  PullRequestCheckoutMenu,
-  PullRequestApproveAction,
-  PullRequestPrimaryAction,
-  PullRequestResolveConflictsButton,
-} from "./PullRequestDetailActions";
+import { PullRequestApproveWorkflowsButton, PullRequestCheckoutMenu, PullRequestApproveAction, PullRequestPrimaryAction, PullRequestResolveConflictsButton } from "./PullRequestDetailActions";
 import { PullRequestBaseBranch } from "./PullRequestBaseBranch";
 import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
@@ -140,63 +81,11 @@ import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
-import {
-  buildAddSelectionToAgentHandoff,
-  buildAskAboutGuideStopHandoff,
-  buildAskAboutPullRequestHandoff,
-  buildExplainPullRequestHandoff,
-  buildFixFindingHandoff,
-  buildFixFindingsHandoff,
-  buildPullRequestCommentContext,
-  buildPullRequestContext,
-  buildResolveConflictsPrompt,
-  latestPullRequestReviewOutcomes,
-  loadingPullRequestCheckoutCommand,
-  isPullRequestNotFound,
-  isStackedPullRequestBase,
-  pullRequestActionNeedsHostRefresh,
-  pullRequestCheckoutCommand,
-  pullRequestTimelineEventMatches,
-  buildPullRequestTimeline,
-  pullRequestFindingKey,
-  pullRequestHandoffLabels,
-  PULL_REQUEST_MERGE_METHOD_LABELS,
-  checkoutFailureDescription,
-  mergeHeadPin,
-  seenPullRequestHead,
-  readableFailure,
-  resolvePullRequestReferenceHost,
-  resolvePullRequestPrimaryControl,
-  resolvePullRequestViewerReview,
-  allowsSinglePullRequestMerge,
-  resolveBaseFreshness,
-  resolvePullRequestMergeMethod,
-  pullRequestTabUsesActivity,
-  type PullRequestChatSubject,
-  type PullRequestFinding,
-  shouldLoadPullRequestActivity,
-  shouldRefreshPullRequestActivity,
-  shouldRefreshPullRequestActivityRead,
-  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
-  PullRequestCommentOrderSchema,
-} from "./pullRequestDetail.logic";
-import {
-  allowedPullRequestMergeMethods,
-  canPerformPullRequestAction,
-} from "@t3tools/client-runtime/pull-request-actions";
+import { buildAddSelectionToAgentHandoff, buildAskAboutGuideStopHandoff, buildAskAboutPullRequestHandoff, buildExplainPullRequestHandoff, buildFixFindingHandoff, buildFixFindingsHandoff, buildPullRequestCommentContext, buildPullRequestContext, buildResolveConflictsPrompt, latestPullRequestReviewOutcomes, loadingPullRequestCheckoutCommand, isPullRequestNotFound, isStackedPullRequestBase, pullRequestActionNeedsHostRefresh, pullRequestCheckoutCommand, pullRequestTimelineEventMatches, buildPullRequestTimeline, pullRequestFindingKey, pullRequestHandoffLabels, PULL_REQUEST_MERGE_METHOD_LABELS, checkoutFailureDescription, mergeHeadPin, seenPullRequestHead, readableFailure, resolvePullRequestReferenceHost, resolvePullRequestPrimaryControl, resolvePullRequestViewerReview, allowsSinglePullRequestMerge, resolveBaseFreshness, resolvePullRequestMergeMethod, pullRequestTabUsesActivity, type PullRequestChatSubject, type PullRequestFinding, shouldLoadPullRequestActivity, shouldRefreshPullRequestActivity, shouldRefreshPullRequestActivityRead, PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY, PullRequestCommentOrderSchema } from "./pullRequestDetail.logic";
+import { allowedPullRequestMergeMethods, canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
-import {
-  PullRequestActorLabel,
-  PullRequestMetaLine,
-  PullRequestReviewDecisionGlyph,
-  PullRequestReviewOutcomeIcon,
-  pullRequestChecksState,
-  pullRequestChecksStatePresentation,
-  pullRequestReviewOutcomeToneClassName,
-  resolvePullRequestState,
-  summarizePullRequestChecks,
-} from "./pullRequestPresentation";
+import { PullRequestActorLabel, PullRequestMetaLine, PullRequestReviewDecisionGlyph, PullRequestReviewOutcomeIcon, pullRequestChecksState, pullRequestChecksStatePresentation, pullRequestReviewOutcomeToneClassName, resolvePullRequestState, summarizePullRequestChecks } from "./pullRequestPresentation";
 import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 import { guideRunKey, useGuideRunStore } from "./guide/guideRunStore";
@@ -884,7 +773,8 @@ export function PullRequestDetailPanel({
   const revalidateActivity = useEffectEvent(() => {
     if (loadActivity) activityQuery.refresh();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
+  const revalidateActivity = useEffectEvent(() => activityQuery.refresh());
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
   }, [activityRevalidations]);
@@ -1524,7 +1414,7 @@ export function PullRequestDetailPanel({
   };
 
   const findingsFetchAbortRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts an in-flight on-demand activity fetch when switching pull requests or unmounting
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- aborts an in-flight on-demand activity fetch when switching pull requests or unmounting
   useEffect(() => {
     return () => {
       findingsFetchAbortRef.current?.abort();

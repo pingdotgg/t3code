@@ -1,13 +1,8 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
-import { RelayEnvironmentConnectNotAuthorizedError } from "@t3tools/contracts/relay";
+import { EnvironmentAuthInvalidError } from "@t2code/contracts/environmentHttp";
+import { RelayEnvironmentConnectNotAuthorizedError } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  isHostCredentialRefusal,
-  mapManagedRelayError,
-  mapRemoteDpopEnvironmentError,
-  mapRemoteEnvironmentError,
-} from "./errors.ts";
+import { isHostCredentialRefusal, mapManagedRelayError, mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 
 describe("mapManagedRelayError", () => {

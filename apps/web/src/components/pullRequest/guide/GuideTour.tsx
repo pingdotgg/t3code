@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import type { PullRequestReviewGuide } from "@t2code/contracts/pullRequestReviewGuide";
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -20,14 +20,8 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { GuideRail } from "./GuideRail";
 import { GuideStop } from "./GuideStop";
 import type { ExcerptCommenting } from "./GuideExcerpt";
-import {
-  guideProgressKey,
-  guideRunKey,
-  useGuideProgress,
-  useGuideRunStore,
-  type GuideProgress,
-} from "./guideRunStore";
-import { stepTourPosition, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
+import { guideProgressKey, guideRunKey, useGuideProgress, useGuideRunStore, type GuideProgress } from "./guideRunStore";
+import { stepTourPosition, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
 import { useGuideDiffFiles } from "./useGuideDiffFiles";
 
 export function GuideTour({

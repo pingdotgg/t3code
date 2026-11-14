@@ -1,10 +1,6 @@
-import type {
-  AuthBrowserSessionResult,
-  AuthCreatePairingCredentialInput,
-  AuthSessionState,
-} from "@t3tools/contracts/auth";
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { AuthBrowserSessionResult, AuthCreatePairingCredentialInput, AuthSessionState } from "@t2code/contracts/auth";
+import { EnvironmentAuthInvalidError } from "@t2code/contracts/environmentHttp";
+import type { DesktopBridge } from "@t2code/contracts/ipc";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

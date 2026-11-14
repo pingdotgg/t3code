@@ -1,15 +1,7 @@
-import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
-import {
-  applyServerProviderCheckStamps,
-  applyServerProviderDeltas,
-  applyUsageLimitSourceCheckStamps,
-  expandCompactServerConfig,
-  expandProviderModelCapabilities,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-} from "@t3tools/contracts/server";
-import { applyServerSettingsWirePatch } from "@t3tools/contracts/settings";
-import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
+import { worstHostPressureLevel } from "@t2code/contracts/resourceTelemetry";
+import { applyServerProviderCheckStamps, applyServerProviderDeltas, applyUsageLimitSourceCheckStamps, expandCompactServerConfig, expandProviderModelCapabilities, type ServerConfig, type ServerConfigStreamEvent } from "@t2code/contracts/server";
+import { applyServerSettingsWirePatch } from "@t2code/contracts/settings";
+import { mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 

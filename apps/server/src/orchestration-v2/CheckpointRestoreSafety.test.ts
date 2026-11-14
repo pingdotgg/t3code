@@ -1,25 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointScopeId,
-  EventId,
-  NodeId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Subagent,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CheckpointId, CheckpointScopeId, EventId, NodeId, ProjectId, ProviderSessionId, ProviderThreadId, RunId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent, OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -44,25 +29,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import {
-  makeProviderSession,
-  makeProviderThread,
-  makeRun,
-  makeThread,
-  providerThreadUpdatedEvent,
-  runEvent,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeProviderSession, makeProviderThread, makeRun, makeThread, providerThreadUpdatedEvent, runEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import {
-  checkpointCapturedEvent,
-  checkpointScopeCreatedEvent,
-  makeCheckpoint,
-  makeCheckpointScope,
-  makeRollbackAdapter,
-  workspaceFoldersTestLayer,
-} from "../../testkit/CheckpointFixtures.ts";
+import { checkpointCapturedEvent, checkpointScopeCreatedEvent, makeCheckpoint, makeCheckpointScope, makeRollbackAdapter, workspaceFoldersTestLayer } from "../../testkit/CheckpointFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
 const DRIVER = ProviderDriverKind.make("codex");

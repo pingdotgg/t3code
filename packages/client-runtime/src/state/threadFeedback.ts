@@ -1,12 +1,8 @@
 import { thrownErrorMessage } from "../errors/translatable.ts";
-import { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderUploadFeedbackResult } from "@t3tools/contracts/provider";
+import { MessageId } from "@t2code/contracts/baseSchemas";
+import type { ProviderUploadFeedbackResult } from "@t2code/contracts/provider";
 
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "./runtime.ts";
+import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "./runtime.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

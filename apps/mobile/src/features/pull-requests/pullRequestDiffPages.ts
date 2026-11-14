@@ -1,15 +1,11 @@
-import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
-import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
+import { orderDiffFilesForReview } from "@t2code/client-runtime/diff-file-order";
+import type { ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
 import { mSource, msg, select } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  buildReviewParsedDiff,
-  type ReviewParsedDiff,
-  type ReviewRenderableFile,
-} from "../review/reviewModel";
+import { buildReviewParsedDiff, type ReviewParsedDiff, type ReviewRenderableFile } from "../review/reviewModel";
 
 export interface PullRequestDiffPage {
   readonly cursor: string | null;

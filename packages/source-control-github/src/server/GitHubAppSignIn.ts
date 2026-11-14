@@ -1,12 +1,7 @@
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import {
-  SourceControlProviderKind,
-  SourceControlSignInError,
-  type SourceControlSignInFailure,
-  type SourceControlSignInPrompt,
-} from "@t3tools/contracts/sourceControl";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { SourceControlProviderKind, SourceControlSignInError, type SourceControlSignInFailure, type SourceControlSignInPrompt } from "@t2code/contracts/sourceControl";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import { readSourceControlHostSettings } from "@t2code/source-control-core/shared/definition";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -22,7 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 
 import * as GitHubClient from "../shared/definition.ts";
 
@@ -90,7 +85,7 @@ export class GitHubAppSignIn extends Context.Service<
     readonly wait: (host: string) => Effect.Effect<void, SourceControlSignInError>;
     readonly cancel: (host: string) => Effect.Effect<void>;
   }
->()("@t3tools/source-control-github/server/GitHubAppSignIn") {}
+>()("@t2code/source-control-github/server/GitHubAppSignIn") {}
 
 interface PendingSignIn {
   readonly deferred: Deferred.Deferred<void, SourceControlSignInError>;

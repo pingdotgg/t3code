@@ -1,5 +1,5 @@
-import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts/desktopBootstrap";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t2code/contracts/desktopBootstrap";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -15,12 +15,7 @@ import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
-import {
-  type CliServerFlags,
-  normalizeServerCwdArgument,
-  resolveServerConfig,
-  sharedServerCommandFlags,
-} from "./config.ts";
+import { type CliServerFlags, normalizeServerCwdArgument, resolveServerConfig, sharedServerCommandFlags } from "./config.ts";
 import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));

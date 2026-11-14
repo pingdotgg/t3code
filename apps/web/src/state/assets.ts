@@ -1,9 +1,6 @@
-import type { ProjectFaviconTarget } from "@t3tools/client-runtime/project-favicon-cache";
-import {
-  createAssetEnvironmentAtoms,
-  createProjectFaviconUrlAtomFamily,
-} from "@t3tools/client-runtime/state/assets";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ProjectFaviconTarget } from "@t2code/client-runtime/project-favicon-cache";
+import { createAssetEnvironmentAtoms, createProjectFaviconUrlAtomFamily } from "@t2code/client-runtime/state/assets";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";

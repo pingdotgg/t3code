@@ -1,7 +1,7 @@
 import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
-} from "@t3tools/client-runtime/work-log/command-label";
+} from "@t2code/client-runtime/work-log/command-label";
 import { msg, useGT, useMessages } from "gt-react";
 import { Suspense, use, useId, useState, type ReactNode } from "react";
 
@@ -15,10 +15,10 @@ import { HighlightedTokens } from "./HighlightedTokens";
 const WORD_CLASS_NAME = "[overflow-wrap:anywhere]";
 
 let embeddedScriptsModule:
-  | Promise<typeof import("@t3tools/client-runtime/work-log/embedded-scripts")>
+  | Promise<typeof import("@t2code/client-runtime/work-log/embedded-scripts")>
   | undefined;
 function loadEmbeddedScripts() {
-  embeddedScriptsModule ??= import("@t3tools/client-runtime/work-log/embedded-scripts");
+  embeddedScriptsModule ??= import("@t2code/client-runtime/work-log/embedded-scripts");
   return embeddedScriptsModule;
 }
 

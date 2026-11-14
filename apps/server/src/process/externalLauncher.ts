@@ -1,25 +1,11 @@
 import * as NodeModule from "node:module";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
-import {
-  EDITORS,
-  ExternalLauncherError,
-  ExternalLauncherBrowserSpawnError,
-  ExternalLauncherCommandNotFoundError,
-  ExternalLauncherEditorSpawnError,
-  ExternalLauncherNoDesktopSessionError,
-  ExternalLauncherRevealTargetMissingError,
-  ExternalLauncherUnknownEditorError,
-  ExternalLauncherUnsupportedEditorError,
-  ExternalLauncherUnsupportedTargetError,
-  type EditorId,
-  type FileManagerRevealKind,
-  type LaunchEditorInput,
-} from "@t3tools/contracts/editor";
-import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
-import { resolveEditorCommand } from "@t3tools/shared/editor";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { EDITORS, ExternalLauncherError, ExternalLauncherBrowserSpawnError, ExternalLauncherCommandNotFoundError, ExternalLauncherEditorSpawnError, ExternalLauncherNoDesktopSessionError, ExternalLauncherRevealTargetMissingError, ExternalLauncherUnknownEditorError, ExternalLauncherUnsupportedEditorError, ExternalLauncherUnsupportedTargetError, type EditorId, type FileManagerRevealKind, type LaunchEditorInput } from "@t2code/contracts/editor";
+import { stripAppImageRuntimeEnv } from "@t2code/shared/appImageRuntimeEnv";
+import { resolveEditorCommand } from "@t2code/shared/editor";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { isCommandAvailable, resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -39,17 +25,7 @@ import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
-export {
-  ExternalLauncherError,
-  ExternalLauncherBrowserSpawnError,
-  ExternalLauncherCommandNotFoundError,
-  ExternalLauncherEditorSpawnError,
-  ExternalLauncherNoDesktopSessionError,
-  ExternalLauncherRevealTargetMissingError,
-  ExternalLauncherUnknownEditorError,
-  ExternalLauncherUnsupportedEditorError,
-  ExternalLauncherUnsupportedTargetError,
-} from "@t3tools/contracts/editor";
+export { ExternalLauncherError, ExternalLauncherBrowserSpawnError, ExternalLauncherCommandNotFoundError, ExternalLauncherEditorSpawnError, ExternalLauncherNoDesktopSessionError, ExternalLauncherRevealTargetMissingError, ExternalLauncherUnknownEditorError, ExternalLauncherUnsupportedEditorError, ExternalLauncherUnsupportedTargetError } from "@t2code/contracts/editor";
 export type { LaunchEditorInput };
 interface EditorLaunch {
   readonly editor: EditorId;

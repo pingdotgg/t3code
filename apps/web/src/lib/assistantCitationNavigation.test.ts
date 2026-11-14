@@ -1,29 +1,12 @@
-import {
-  ASSISTANT_CITATION_CONTEXT_LENGTH,
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  ASSISTANT_CITATION_MAX_ID_LENGTH,
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  type AssistantCitation,
-} from "@t3tools/contracts/assistantCitations";
+import { ASSISTANT_CITATION_CONTEXT_LENGTH, ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_ID_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
+import { ASSISTANT_CITATION_CONTEXT_LENGTH, ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_ID_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t2code/contracts";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
-import {
-  assistantCitationFromLocation,
-  assistantCitationNavigation,
-  revealSideChatCitation,
-  selectAssistantCitationHref,
-  selectAssistantCitationKey,
-  sideChatParentId,
-} from "./assistantCitationNavigation";
+import { assistantCitationFromLocation, assistantCitationNavigation, revealSideChatCitation, selectAssistantCitationHref, selectAssistantCitationKey, sideChatParentId } from "./assistantCitationNavigation";
 
 const citation: AssistantCitation = {
   version: 1,

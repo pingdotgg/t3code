@@ -4,35 +4,19 @@ import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
 import { memo, useLayoutEffect, useMemo, useState } from "react";
 import { View } from "react-native";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectIconOverride } from "@t3tools/contracts/project";
-import {
-  getProjectFaviconCacheKey,
-  getProjectFaviconResourceKey,
-  isProjectFaviconFallbackUrl,
-} from "@t3tools/shared/projectFavicon";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/models";
+import type { EnvironmentId, ProjectIconOverride } from "@t2code/contracts";
+import { getProjectFaviconCacheKey, getProjectFaviconResourceKey, isProjectFaviconFallbackUrl } from "@t2code/shared/projectFavicon";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { projectFaviconUrlAtom } from "../state/assets";
-import {
-  countGlyphs,
-  projectAutoMonogram,
-  projectIconColorClassNames,
-  resolveProjectIconGlyph,
-  resolveProjectIconSymbol,
-  type ProjectIconGlyph,
-} from "../lib/projectIcon";
+import { countGlyphs, projectAutoMonogram, projectIconColorClassNames, resolveProjectIconGlyph, resolveProjectIconSymbol, type ProjectIconGlyph } from "../lib/projectIcon";
 import { resolveProjectFaviconColorScheme } from "@t3tools/shared/projectFaviconColorScheme";
 
-import {
-  beginProjectFaviconRequest,
-  createProjectFaviconRequest,
-  hasLoadedProjectFavicon,
-  markProjectFaviconFailed,
-  markProjectFaviconLoaded,
-} from "../lib/projectFaviconRequests";
+import { beginProjectFaviconRequest, createProjectFaviconRequest, hasLoadedProjectFavicon, markProjectFaviconFailed, markProjectFaviconLoaded } from "../lib/projectFaviconRequests";
 
 const EMPTY_FAVICON_URL = Atom.make<string | null>(null);
 

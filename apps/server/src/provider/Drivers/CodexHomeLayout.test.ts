@@ -6,16 +6,10 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { CodexSettings } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  CodexShadowHomeEntryConflictError,
-  CodexShadowHomePathConflictError,
-  materializeCodexShadowHome,
-  resolveCodexHomeLayout,
-  withCodexSqliteHome,
-} from "./CodexHomeLayout.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { CodexSettings } from "@t2code/contracts/settings";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { CodexShadowHomeEntryConflictError, CodexShadowHomePathConflictError, materializeCodexShadowHome, resolveCodexHomeLayout, withCodexSqliteHome } from "./CodexHomeLayout.ts";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 

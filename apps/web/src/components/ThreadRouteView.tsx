@@ -1,12 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  threadErrorText,
-  type ThreadSyncError,
-  visibilityParentKey,
-} from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t2code/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@t2code/client-runtime/state/entities";
+import { threadErrorText, type ThreadSyncError, visibilityParentKey } from "@t2code/client-runtime/state/threads";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
@@ -28,13 +24,7 @@ import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
-import {
-  buildThreadRouteParams,
-  isThreadRouteSnapshotAuthoritative,
-  resolveThreadRouteRenderState,
-  type ThreadRouteRenderState,
-  type ThreadRouteTarget,
-} from "../threadRoutes";
+import { buildThreadRouteParams, isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState, type ThreadRouteRenderState, type ThreadRouteTarget } from "../threadRoutes";
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell

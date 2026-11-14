@@ -1,6 +1,6 @@
-import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@t3tools/contracts/ipc";
+import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@t2code/contracts/ipc";
 
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
 
 interface ElectronReleaseNoteInfo {
   readonly version: string;

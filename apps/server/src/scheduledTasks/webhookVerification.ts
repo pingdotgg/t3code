@@ -1,4 +1,4 @@
-import type { ScheduledTaskWebhookSignature } from "@t3tools/contracts/scheduledTask";
+import type { ScheduledTaskWebhookSignature } from "@t2code/contracts/scheduledTask";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";

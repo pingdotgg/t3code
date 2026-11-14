@@ -13,7 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { sendingTelemetryTier } from "@t3tools/contracts/server";
@@ -465,7 +465,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       const ci = yield* sentBy(record, { env: { CI: "true" } });
       assert.deepEqual(ci, []);
       assert.lengthOf(
-        yield* sentBy(record, { env: { CI: "true", T3CODE_TELEMETRY_TIER: "full" } }),
+        yield* sentBy(record, { env: { CI: "true", T2CODE_TELEMETRY_TIER: "full" } }),
         1,
       );
     }),

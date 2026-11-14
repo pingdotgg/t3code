@@ -1,15 +1,11 @@
-import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+import { graphemePrefixByCodePoints } from "@t2code/shared/graphemes";
 
-import type {
-  McpServerConfig,
-  McpServerProjectOverride,
-  McpServerVariable,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectId, SecretRef } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
+import type { McpServerConfig, McpServerProjectOverride, McpServerVariable } from "@t2code/contracts/agentTools";
+import type { ProjectId, SecretRef } from "@t2code/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { mcpServerStartsEagerly } from "@t2code/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";

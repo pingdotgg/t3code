@@ -2,25 +2,15 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { TextGenerationError } from "@t2code/contracts/git";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t2code/shared/git";
+import { extractJsonObject } from "@t2code/shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
-import {
-  buildBranchNamePrompt,
-  buildCommitMessagePrompt,
-  buildPrContentPrompt,
-  buildReviewGuidePrompt,
-  buildThreadTitlePrompt,
-} from "./textGenerationPrompts.ts";
-import {
-  sanitizeCommitSubject,
-  sanitizePrTitle,
-  sanitizeThreadTitle,
-} from "./textGenerationUtils.ts";
+import { buildBranchNamePrompt, buildCommitMessagePrompt, buildPrContentPrompt, buildReviewGuidePrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
+import { sanitizeCommitSubject, sanitizePrTitle, sanitizeThreadTitle } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 

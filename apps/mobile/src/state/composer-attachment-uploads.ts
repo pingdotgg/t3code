@@ -1,57 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
-  attachmentUploadError,
-  createAttachmentUploadRegistry,
-} from "@t3tools/client-runtime/state/attachment-uploads";
-import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
+import { ATTACHMENT_UPLOADS_PER_ENVIRONMENT, attachmentUploadError, createAttachmentUploadRegistry } from "@t2code/client-runtime/state/attachment-uploads";
+import { verifyPersistedAttachmentUpload } from "@t2code/client-runtime/state/attachments";
 import * as Atom from "effect/reactivity/Atom";
 
 import { uploadComposerAttachment } from "../lib/attachmentUpload";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
-import {
-  isFileBackedComposerAttachment,
-  type DraftComposerAttachment,
-} from "../lib/composerImages";
-import {
-  composerAttachmentUploadKey,
-  composerDraftEnvironmentId,
-  canUploadComposerAttachment,
-  type ComposerAttachmentUploadState,
-} from "../lib/composerAttachmentUploadQueue";
+import { isFileBackedComposerAttachment, type DraftComposerAttachment } from "../lib/composerImages";
+import { composerAttachmentUploadKey, composerDraftEnvironmentId, canUploadComposerAttachment, type ComposerAttachmentUploadState } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
 import { environmentServerConfigsAtom } from "./server";
-import {
-  flattenQueuedThreadMessages,
-  threadOutboxManager,
-  modifyThreadOutboxMessage,
-  type QueuedThreadMessage,
-} from "./thread-outbox";
+import { flattenQueuedThreadMessages, threadOutboxManager, modifyThreadOutboxMessage, type QueuedThreadMessage } from "./thread-outbox";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-import {
-  ComposerDraftPersistenceError,
-  type ComposerDraft,
-  composerDraftsAtom,
-  composerDraftUploadSourcesAtom,
-  ensureComposerDraftsLoaded,
-  flushComposerDrafts,
-  setComposerDraftAttachmentUpload,
-} from "./use-composer-drafts";
+import { ComposerDraftPersistenceError, type ComposerDraft, composerDraftsAtom, composerDraftUploadSourcesAtom, ensureComposerDraftsLoaded, flushComposerDrafts, setComposerDraftAttachmentUpload } from "./use-composer-drafts";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 import { workspaceConnections } from "./workspace";
 
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
-export {
-  composerAttachmentUploadBlockReason,
-  composerAttachmentsStillUploading,
-} from "../lib/composerAttachmentUploadQueue";
+export { composerAttachmentUploadBlockReason, composerAttachmentsStillUploading } from "../lib/composerAttachmentUploadQueue";
 
 export const composerAttachmentUploadsAtom = Atom.make<
   Readonly<Record<string, ComposerAttachmentUploadState>>

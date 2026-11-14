@@ -8,8 +8,8 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -20,11 +20,11 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { AgentScope } from "@t2code/shared/AgentScope";
+import { ProviderEventLoggers } from "@t2code/provider-core/server/ProviderEventLoggers";
+import { makeProviderFailure } from "@t2code/provider-core/server/failure";
+import { signalProcessGroup } from "@t2code/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Gateway from "../../mcp/McpGateway.ts";
@@ -32,16 +32,7 @@ import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import {
-  ClaudeAgentSdkQueryRunner,
-  type ClaudeAgentSdkBindings,
-  type ClaudeAgentSdkQueryOpenInput,
-  layerQueryRunner,
-  makeClaudeDescendantPoll,
-  makeLayerQueryRunner,
-  selectMarkedMacOsDescendants,
-  spawnClaudeProcessGroup,
-} from "./ClaudeAdapter.ts";
+import { ClaudeAgentSdkQueryRunner, type ClaudeAgentSdkBindings, type ClaudeAgentSdkQueryOpenInput, layerQueryRunner, makeClaudeDescendantPoll, makeLayerQueryRunner, selectMarkedMacOsDescendants, spawnClaudeProcessGroup } from "./ClaudeAdapter.ts";
 
 const FORK_SESSION_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -506,7 +497,7 @@ it.effect("times out a CLI that never boots", () =>
               setMcpServers: async () => {
                 waiting.resolve();
                 await booted.promise;
-                return { added: ["t3-code"], removed: [], errors: {} };
+                return { added: ["t2-code"], removed: [], errors: {} };
               },
               close: () => {},
               [Symbol.asyncDispose]: async () => {},

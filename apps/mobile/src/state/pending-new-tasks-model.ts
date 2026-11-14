@@ -1,15 +1,10 @@
-import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentShellStatus } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId, MessageId, ProjectId } from "@t2code/contracts/baseSchemas";
 
 import { mSource } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
 import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
-import {
-  isQueuedThreadCreationSendable,
-  resolveThreadOutboxDeliveryAction,
-  type QueuedThreadCreation,
-  type QueuedThreadMessage,
-} from "./thread-outbox-model";
+import { isQueuedThreadCreationSendable, resolveThreadOutboxDeliveryAction, type QueuedThreadCreation, type QueuedThreadMessage } from "./thread-outbox-model";
 import { isNewTaskDraftKey } from "./new-task-draft-key";
 import type { ComposerDraft } from "./use-composer-drafts";
 import { resolveNewTaskDraftWorkspace } from "../features/threads/new-task-context-presentation";

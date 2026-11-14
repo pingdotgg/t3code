@@ -1,8 +1,8 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopPreviewBridge } from "@t3tools/contracts/ipc";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DesktopPreviewBridge } from "@t2code/contracts/ipc";
+import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t2code/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";
@@ -48,10 +48,7 @@ vi.mock(import("~/components/preview/usePreviewBridge"), async (original) => ({
   usePreviewBridge: () => undefined,
 }));
 
-import {
-  __resetClientSettingsPersistenceForTests,
-  ensureClientSettingsHydrated,
-} from "~/hooks/useSettings";
+import { __resetClientSettingsPersistenceForTests, ensureClientSettingsHydrated } from "~/hooks/useSettings";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";

@@ -1,12 +1,7 @@
-import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import type { TimelineEntry } from "../../session-logic";
-import {
-  type CitedThreadSnapshot,
-  citedThreadSnapshot,
-  loadCitedHistory,
-  resolveCitationPhase,
-} from "./citationProcedure";
+import { type CitedThreadSnapshot, citedThreadSnapshot, loadCitedHistory, resolveCitationPhase } from "./citationProcedure";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 function scriptedHistory(snapshots: ReadonlyArray<CitedThreadSnapshot | null>) {

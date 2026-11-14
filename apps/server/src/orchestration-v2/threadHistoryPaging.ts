@@ -1,17 +1,6 @@
-import { NonNegativeInt, type ThreadId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
-import {
-  isProviderNativeSubagentThread,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  findTerminalTurnFoldAssistantIndex,
-  selectRetainedTurnFoldAssistantIds,
-  selectTurnFoldSteerAnswerIds,
-  turnItemFoldReplyEntry,
-  type TurnFoldReplyEntry,
-} from "@t3tools/shared/turnFoldReplies";
+import { NonNegativeInt, type ThreadId, type TurnItemId } from "@t2code/contracts/baseSchemas";
+import { isProviderNativeSubagentThread, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { findTerminalTurnFoldAssistantIndex, selectRetainedTurnFoldAssistantIds, selectTurnFoldSteerAnswerIds, turnItemFoldReplyEntry, type TurnFoldReplyEntry } from "@t2code/shared/turnFoldReplies";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

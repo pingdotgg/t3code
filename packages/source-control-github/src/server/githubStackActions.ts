@@ -1,8 +1,4 @@
-import type {
-  PullRequestAction,
-  PullRequestMergeMethod,
-  PullRequestStackHead,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestMergeMethod, PullRequestStackHead } from "@t2code/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";

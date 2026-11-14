@@ -1,18 +1,8 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef, PullRequestReviewerCandidate } from "@t3tools/contracts/pullRequest";
-import {
-  hostReviewerQuery,
-  reviewerCandidateView,
-  type ReviewerTruncation,
-} from "@t3tools/client-runtime/pull-request-reviewers";
-import {
-  emptySelection,
-  isSelected,
-  changeBatches,
-  selectionChanges,
-  toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestReviewerCandidate } from "@t2code/contracts/pullRequest";
+import { hostReviewerQuery, reviewerCandidateView, type ReviewerTruncation } from "@t2code/client-runtime/pull-request-reviewers";
+import { emptySelection, isSelected, changeBatches, selectionChanges, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
 import { CheckIcon, UserPlusIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -22,7 +12,7 @@ import { type MessageResolver } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";

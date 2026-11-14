@@ -1,19 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  RunId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2Command,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, EnvironmentId, MessageId, RunId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2Command, type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadFamily } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -31,24 +19,13 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  BearerConnectionTarget,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import {
-  makeThreadTriageOutboxStore,
-  ThreadTriageOutboxStore,
-} from "../platform/threadTriageOutboxStore.ts";
+import { makeThreadTriageOutboxStore, ThreadTriageOutboxStore } from "../platform/threadTriageOutboxStore.ts";
 import { isBranchPullRequestLinkedElsewhere } from "../threadPullRequests.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
-import {
-  applyShellStreamEvent,
-  getShellArrayReplacementIndex,
-  type ShellStreamEvent,
-} from "./shellReducer.ts";
+import { applyShellStreamEvent, getShellArrayReplacementIndex, type ShellStreamEvent } from "./shellReducer.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";

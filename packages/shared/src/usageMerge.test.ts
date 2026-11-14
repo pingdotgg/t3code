@@ -1,12 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  USAGE_CONTRACT_VERSION,
-  USAGE_MERGE_COMPATIBLE_SINCE,
-  UsageSummary,
-  type UsageBucket,
-  type UsageDay,
-  type UsageProviderKind,
-} from "@t3tools/contracts/usage";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { USAGE_CONTRACT_VERSION, USAGE_MERGE_COMPATIBLE_SINCE, UsageSummary, type UsageBucket, type UsageDay, type UsageProviderKind } from "@t2code/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 

@@ -1,14 +1,8 @@
-import {
-  type DeviceHostSummary,
-  type SshDeviceHostConfig,
-  DevicePlatformAvailability,
-  DeviceToolVersions,
-  deviceToolInstallMessage,
-} from "@t3tools/contracts/device";
-import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
-import { SshCommandError } from "@t3tools/ssh/errors";
-import * as NetService from "@t3tools/shared/Net";
-import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
+import { type DeviceHostSummary, type SshDeviceHostConfig, DevicePlatformAvailability, DeviceToolVersions, deviceToolInstallMessage } from "@t2code/contracts/device";
+import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t2code/ssh/command";
+import { SshCommandError } from "@t2code/ssh/errors";
+import * as NetService from "@t2code/shared/Net";
+import { waitForHttpReady } from "@t2code/shared/httpReadiness";
 import * as Digest from "effect/crypto/Digest";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";

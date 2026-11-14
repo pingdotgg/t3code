@@ -7,16 +7,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import {
-  SourceControlProviderKind as SourceControlProviderKindSchema,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
+import { SourceControlProviderKind as SourceControlProviderKindSchema, type SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
 const FALLBACK_COOLDOWN = Duration.seconds(30);
 const MAX_FALLBACK_COOLDOWN = Duration.minutes(15);
 
 export const CredentialScope = Context.Reference<string>(
-  "@t3tools/source-control-core/server/SourceControlRateLimit/CredentialScope",
+  "@t2code/source-control-core/server/SourceControlRateLimit/CredentialScope",
   {
     defaultValue: () => "",
   },
@@ -24,7 +21,7 @@ export const CredentialScope = Context.Reference<string>(
 
 /** Interactive requests may use reserved quota and bypass pauses caused by background reads. */
 export const Interactive = Context.Reference<boolean>(
-  "@t3tools/source-control-core/server/SourceControlRateLimit/Interactive",
+  "@t2code/source-control-core/server/SourceControlRateLimit/Interactive",
   { defaultValue: () => false },
 );
 

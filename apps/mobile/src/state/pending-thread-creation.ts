@@ -1,8 +1,8 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type { LocalThreadMessage } from "@t2code/client-runtime/work-log/thread-feed";
+import { threadKey } from "@t2code/client-runtime/state/entities";
+import { asLaunchingThread } from "@t2code/client-runtime/state/thread-inbox";
+import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t2code/client-runtime/state/thread-outbox";
 import * as Atom from "effect/reactivity/Atom";
 
 import { mSource } from "gt-react-native";

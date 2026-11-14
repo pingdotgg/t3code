@@ -1,13 +1,13 @@
-import * as ClientState from "@t3tools/client-runtime/state/client-state";
-import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
-import { ClientCapabilities } from "@t3tools/client-runtime/platform";
-import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import * as ClientState from "@t2code/client-runtime/state/client-state";
+import { Connection, type ConnectionTarget } from "@t2code/client-runtime/connection";
+import { ClientCapabilities } from "@t2code/client-runtime/platform";
+import type { ServerConfigSubscriptionOptions } from "@t2code/client-runtime/state/server";
+import { ShellSnapshotLoader } from "@t2code/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
-} from "@t3tools/client-runtime/state/threads";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+} from "@t2code/client-runtime/state/threads";
+import { PullRequestDiffLoader } from "@t2code/client-runtime/state/pull-requests";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";

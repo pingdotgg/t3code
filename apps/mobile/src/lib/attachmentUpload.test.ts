@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { shouldRetryThreadOutboxDelivery } from "@t2code/client-runtime/state/thread-outbox";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "@effect/vitest";
 import { beforeEach, vi } from "vite-plus/test";
@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
     ),
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+vi.mock("@t2code/client-runtime/state/runtime", async () => {
   const Effect = await import("effect/Effect");
   return {
     createEnvironmentRpcCommand: () => Symbol("rpc-command"),
@@ -131,10 +131,7 @@ vi.mock("expo-file-system", () => ({
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import {
-  prepareTurnAttachments as prepareWithUploads,
-  uploadComposerAttachment,
-} from "./attachmentUpload";
+import { prepareTurnAttachments as prepareWithUploads, uploadComposerAttachment } from "./attachmentUpload";
 
 /** Uploads each attachment directly, as the shared registry does for one holder. */
 function prepare(

@@ -10,21 +10,12 @@ import * as NodeZlib from "node:zlib";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { mergeUsage } from "@t3tools/shared/usageMerge";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInstanceConfig,
-} from "@t3tools/contracts/providerInstance";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  UsageDay,
-  type UsageSource,
-  type UsageSummary,
-  type UsageSummaryInput,
-} from "@t3tools/contracts/usage";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { mergeUsage } from "@t2code/shared/usageMerge";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId, type ProviderInstanceConfig } from "@t2code/contracts/providerInstance";
+import { SecretProviderId } from "@t2code/contracts/secretReference";
+import { UsageDay, type UsageSource, type UsageSummary, type UsageSummaryInput } from "@t2code/contracts/usage";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -50,17 +41,17 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
-import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
-import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
+import * as CursorAccountReader from "@t2code/provider-cursor/server/CursorAccountReader";
+import * as CursorUsageAccounts from "@t2code/provider-cursor/server/CursorUsageAccounts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import { totalTokens, type UsageRecord } from "@t2code/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
-import { MuseUsageHome } from "@t3tools/provider-muse/server";
+import { MuseUsageHome } from "@t2code/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));

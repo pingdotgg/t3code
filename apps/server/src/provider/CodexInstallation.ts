@@ -1,12 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProviderCompatibilityAdvisory } from "@t3tools/contracts/server";
-import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
-import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProviderCompatibilityAdvisory } from "@t2code/contracts/server";
+import { stripAppImageRuntimeEnv } from "@t2code/shared/appImageRuntimeEnv";
+import { cliArchiveTarCommand, parseChecksums } from "@t2code/shared/cliRelease";
+import { compareSemverVersions } from "@t2code/shared/semver";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveCommandPath, resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -30,11 +30,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
-import {
-  isLauncherExecutable,
-  localBinaryFingerprint,
-  makeLocalBinaryProbeCache,
-} from "./localBinaryProbe.ts";
+import { isLauncherExecutable, localBinaryFingerprint, makeLocalBinaryProbeCache } from "./localBinaryProbe.ts";
 import { selectManagedRelease } from "./managedRelease.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 

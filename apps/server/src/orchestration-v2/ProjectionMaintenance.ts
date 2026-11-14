@@ -1,5 +1,5 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -9,10 +9,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import {
-  EVENT_LOG_PRUNE_MARK,
-  EVENT_LOG_PRUNED_THROUGH,
-} from "../persistence/OrchestrationEventStore.ts";
+import { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 

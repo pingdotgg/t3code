@@ -1,8 +1,8 @@
-import { trimOptionalString } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { trimOptionalString } from "@t2code/source-control-core/server/pullRequestUtils";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 
 export interface NormalizedBitbucketPullRequestRecord {
   readonly number: number;

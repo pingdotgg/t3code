@@ -3,16 +3,8 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  AuthPreviewOperateScope,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import {
-  PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
-  PreviewStreamHostSetup,
-} from "@t3tools/contracts/preview";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthPreviewOperateScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, PreviewStreamHostSetup } from "@t2code/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

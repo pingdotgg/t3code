@@ -1,14 +1,9 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  findPromptLinkProjects,
-  findPromptLinkPullRequestThread,
-  parseNewThreadLink,
-  resolvePromptLinkModelSelection,
-} from "./promptLinks.ts";
+import { findPromptLinkProjects, findPromptLinkPullRequestThread, parseNewThreadLink, resolvePromptLinkModelSelection } from "./promptLinks.ts";
 
 const github = (path: string) => ({
   host: "github.com",
@@ -225,7 +220,7 @@ describe("findPromptLinkProjects", () => {
     const ids = (path: string) =>
       findPromptLinkProjects(projects, github(path)).map((project) => project.id);
     expect(ids("pingdotgg/t3code")).toEqual(["recent", "older"]);
-    expect(ids("me/t3code")).toEqual(["fork"]);
+    expect(ids("me/t2code")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
 
     expect(
@@ -255,6 +250,9 @@ describe("findPromptLinkProjects", () => {
     expect(findPromptLinkProjects(projects, repository).map((project) => project.id)).toEqual([
       "ssh",
     ]);
+      findPromptLinkProjects(projects, { owner: "pingdotgg", name: "t3code" }).map(
+        (project) => project.id,
+    ).toEqual(["gitcafe", "staging"]);
   });
 });
 

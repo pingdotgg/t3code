@@ -1,25 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
-import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
-import type {
-  PreviewAutomationClickInput,
-  PreviewAutomationConsoleEntry,
-  PreviewAutomationDragInput,
-  PreviewAutomationEvaluateInput,
-  PreviewAutomationHoverInput,
-  PreviewAutomationNetworkEntry,
-  PreviewAutomationPressInput,
-  PreviewAutomationScrollInput,
-  PreviewAutomationSelectInput,
-  PreviewAutomationSelectResult,
-  PreviewAutomationSnapshot,
-  PreviewAutomationSnapshotMetadata,
-  PreviewAutomationSnapshotStage,
-  PreviewAutomationTypeInput,
-  PreviewAutomationUploadInput,
-  PreviewAutomationWaitForInput,
-} from "@t3tools/contracts/previewAutomation";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import type { BrowserRecordingFrameRate } from "@t2code/contracts/preview";
+import type { PreviewAutomationClickInput, PreviewAutomationConsoleEntry, PreviewAutomationDragInput, PreviewAutomationEvaluateInput, PreviewAutomationHoverInput, PreviewAutomationNetworkEntry, PreviewAutomationPressInput, PreviewAutomationScrollInput, PreviewAutomationSelectInput, PreviewAutomationSelectResult, PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata, PreviewAutomationSnapshotStage, PreviewAutomationTypeInput, PreviewAutomationUploadInput, PreviewAutomationWaitForInput } from "@t2code/contracts/previewAutomation";
 import * as Function from "effect/Function";
 import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";

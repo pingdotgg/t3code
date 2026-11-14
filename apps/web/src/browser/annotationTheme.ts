@@ -1,4 +1,4 @@
-import type { DesktopPreviewAnnotationTheme } from "@t3tools/contracts/ipc";
+import type { DesktopPreviewAnnotationTheme } from "@t2code/contracts/ipc";
 
 const readVariable = (styles: CSSStyleDeclaration, name: string, fallback: string): string =>
   styles.getPropertyValue(name).trim() || fallback;

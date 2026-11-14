@@ -1,25 +1,8 @@
 import { assert, it, describe } from "@effect/vitest";
-import {
-  EventId,
-  MessageId,
-  NodeId,
-  PlanId,
-  ProviderThreadId,
-  RunAttemptId,
-  RunId,
-  RuntimeRequestId,
-  TurnItemId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2TurnItem,
-  OrchestrationV2Run,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2DomainEvent,
-} from "@t3tools/contracts/orchestrationV2";
+import { EventId, MessageId, NodeId, PlanId, ProviderThreadId, RunAttemptId, RunId, RuntimeRequestId, TurnItemId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem, OrchestrationV2Run, OrchestrationV2RunAttempt, OrchestrationV2ThreadHistoryPage, OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EventId, MessageId, PlanId, RunId, RuntimeRequestId, TurnItemId, type OrchestrationV2TurnItem, type OrchestrationV2Run, type OrchestrationV2ThreadHistoryPage, ProjectId, ProviderDriverKind, ProviderInstanceId, ThreadId, type OrchestrationV2DomainEvent } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,12 +22,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as EventStore from "./EventStore.ts";
-import {
-  encodeThreadHistoryCursor,
-  OLDER_THREAD_HISTORY_PAGE_POLICY,
-  selectHistoryPageFromCursor,
-  THREAD_HISTORY_PAGE_POLICY,
-} from "./threadHistoryPaging.ts";
+import { encodeThreadHistoryCursor, OLDER_THREAD_HISTORY_PAGE_POLICY, selectHistoryPageFromCursor, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 
 const layerTest = Layer.mergeAll(

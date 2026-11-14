@@ -1,10 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  usagePriceTableChanges,
-  usagePriceTableErrors,
-  type UsagePriceDraft,
-} from "./usagePriceTable";
+import { usagePriceTableChanges, usagePriceTableErrors, type UsagePriceDraft } from "./usagePriceTable";
 import type { UsagePriceTarget } from "./usagePriceTargets";
 
 const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };

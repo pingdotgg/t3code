@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  type BrowserProfileId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-} from "@t3tools/contracts/browserProfile";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { type BrowserProfileId, INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
 
 const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
   readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
@@ -31,7 +28,7 @@ vi.mock("~/state/entities", () => ({
   useThreadWorkspace: () => null,
 }));
 vi.mock("./hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+  const { DEFAULT_CLIENT_SETTINGS } = await import("@t2code/contracts/settings");
   return {
     getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
     useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
@@ -45,14 +42,7 @@ vi.mock("~/state/environments", () => ({
 }));
 
 import { useComposerDraftStore } from "./composerDraftStore";
-import {
-  normalizeHistoryUrl,
-  recordVisitForThread,
-  resetBrowserHistoryForTests,
-  startPreviewTitleRecording,
-  upsertHistoryEntry,
-  useBrowserHistoryStore,
-} from "./browserHistoryStore";
+import { normalizeHistoryUrl, recordVisitForThread, resetBrowserHistoryForTests, startPreviewTitleRecording, upsertHistoryEntry, useBrowserHistoryStore } from "./browserHistoryStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
 
 beforeEach(() => {

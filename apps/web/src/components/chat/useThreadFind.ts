@@ -1,9 +1,9 @@
-import type { InlineSkill } from "@t3tools/shared/inlineSkills";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
+import type { InlineSkill } from "@t2code/shared/inlineSkills";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2SearchThreadResult } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { noneSelectedLabel } from "@t2code/client-runtime/work-log/user-input";
 import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -14,21 +14,8 @@ import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import type { ThemeAppearance } from "~/themePalette";
-import {
-  buildThreadFindInput,
-  type ThreadFindMatch,
-  type ThreadFindStart,
-  stepThreadFindIndex,
-} from "./threadFind";
-import {
-  CLOSED_THREAD_FIND,
-  closeThreadFindIn,
-  setThreadFindQuery,
-  threadFindStoreOf,
-  useThreadFindOpen,
-  type ThreadFindLocalSelection,
-  type ThreadFindState,
-} from "./threadFindStore";
+import { buildThreadFindInput, type ThreadFindMatch, type ThreadFindStart, stepThreadFindIndex } from "./threadFind";
+import { CLOSED_THREAD_FIND, closeThreadFindIn, setThreadFindQuery, threadFindStoreOf, useThreadFindOpen, type ThreadFindLocalSelection, type ThreadFindState } from "./threadFindStore";
 
 const EMPTY_SKILLS: readonly InlineSkill[] = [];
 
@@ -228,7 +215,7 @@ export function useThreadFind({
     refreshAfterSearchRef.current = false;
     if (!remote.error) refreshLiveResults();
   }, [remote.isPending, remote.error]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
     if (!trackLiveContent) {
       wasTrackingRef.current = false;
@@ -252,7 +239,7 @@ export function useThreadFind({
       refreshLiveResults();
     }, 300);
   }, [content, serverSkills, skillsKey, trackLiveContent]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
   useEffect(() => {
     if (!isOpen || threadKey === null || !state.query.trim()) return;
     return () => {

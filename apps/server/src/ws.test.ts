@@ -3,86 +3,27 @@ import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
+import { defaultProviderContinuationIdentity, type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { assert, it } from "@effect/vitest";
-import {
-  AuthAccessReadScope,
-  AuthEnvironmentScope,
-  AuthOrchestrationReadScope,
-  AuthSettingsWriteScope,
-  type AuthAccessStreamEvent,
-} from "@t3tools/contracts/auth";
-import {
-  AuthSessionId,
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  NodeId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-  ProviderSessionId,
-  RunId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-} from "@t3tools/contracts/environment";
+import { AuthAccessReadScope, AuthEnvironmentScope, AuthOrchestrationReadScope, AuthSettingsWriteScope, type AuthAccessStreamEvent } from "@t3tools/contracts/auth";
+import { AuthSessionId, CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, EnvironmentId, EventId, MessageId, ProjectId, ThreadId, TurnItemId, ProviderSessionId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_QUERY_PARAM } from "@t3tools/contracts/environment";
 import { GitManagerError } from "@t3tools/contracts/git";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ThreadFamily,
-  isListedThreadLineage,
-  OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ThreadFamily, isListedThreadLineage, OrchestrationV2ThreadStreamItem, type OrchestrationV2AppThread, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2DomainEvent, type OrchestrationV2ShellSnapshot, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
-import {
-  WS_METHODS,
-  WsRpcGroup,
-  WsServerRefreshProvidersRpc,
-  WsSubscribeServerConfigRpc,
-} from "@t3tools/contracts/rpc";
-import {
-  ServerConfigStreamEvent,
-  applyServerProviderDeltas,
-  expandCompactServerConfig,
-  expandProviderModelCapabilities,
-  serverConfigSnapshotDigest,
-  type ServerProvider,
-} from "@t3tools/contracts/server";
-import {
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  ServerSettingsUpdateResult,
-  applyServerSettingsWirePatch,
-} from "@t3tools/contracts/settings";
+import { WS_METHODS, WsRpcGroup, WsServerRefreshProvidersRpc, WsSubscribeServerConfigRpc } from "@t3tools/contracts/rpc";
+import { ServerConfigStreamEvent, applyServerProviderDeltas, expandCompactServerConfig, expandProviderModelCapabilities, serverConfigSnapshotDigest, type ServerProvider } from "@t3tools/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST, ServerSettingsUpdateResult, applyServerSettingsWirePatch } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import {
-  DEFAULT_RESOLVED_KEYBINDINGS,
-  KEYBINDINGS_DEFAULTS_DIGEST,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+import { AuthAccessReadScope, AuthEnvironmentScope, AuthOrchestrationReadScope, AuthSettingsWriteScope, AuthSessionId, CALM_HOST_PRESSURE, CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_QUERY_PARAM, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ThreadFamily, EnvironmentId, EventId, GitManagerError, MessageId, ProjectId, ThreadId, TurnItemId, ProviderDriverKind, ProviderInstanceId, ProviderSessionId, RunId, WS_METHODS, WsRpcGroup, WsServerRefreshProvidersRpc, WsSubscribeServerConfigRpc, isListedThreadLineage, OrchestrationV2ThreadStreamItem, SERVER_SETTINGS_DEFAULTS_DIGEST, ServerConfigStreamEvent, ServerSettingsUpdateResult, applyServerProviderDeltas, applyServerSettingsWirePatch, expandCompactServerConfig, expandProviderModelCapabilities, serverConfigSnapshotDigest, type AuthAccessStreamEvent, type OrchestrationV2AppThread, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2DomainEvent, type OrchestrationV2ProviderSession, type OrchestrationV2ShellSnapshot, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell, type OrchestrationProjectShell, type ProviderOptionDescriptor, type ServerProvider, UsageLimitSourceId, type UsageLimitSourceSnapshot } from "@t2code/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, KEYBINDINGS_DEFAULTS_DIGEST, mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -108,18 +49,12 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  applyShellStreamEvents,
-  mergeShellSnapshotProjects,
-} from "../../../packages/client-runtime/src/state/shellReducer.ts";
+import { applyShellStreamEvents, mergeShellSnapshotProjects } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 
 import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
-import {
-  applyThreadStreamItem,
-  initialThreadStreamState,
-} from "../../../packages/client-runtime/src/state/threadStream.ts";
+import { applyThreadStreamItem, initialThreadStreamState } from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -138,7 +73,7 @@ import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -153,21 +88,8 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
-import {
-  makeMessage,
-  makeProviderSession,
-  makeThread,
-  makeTurnItem,
-  messageUpdatedEvent,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../testkit/PersistenceFixtures.ts";
-import {
-  sameProvidersIgnoringCheckedAt,
-  subscribeOrchestrationV2Shell,
-  subscribeOrchestrationV2Thread,
-  WS_RPC_SERVER_OPTIONS,
-} from "./ws.ts";
+import { makeMessage, makeProviderSession, makeThread, makeTurnItem, messageUpdatedEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../testkit/PersistenceFixtures.ts";
+import { sameProvidersIgnoringCheckedAt, subscribeOrchestrationV2Shell, subscribeOrchestrationV2Thread, WS_RPC_SERVER_OPTIONS } from "./ws.ts";
 
 it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
   const base: ServerProvider = {

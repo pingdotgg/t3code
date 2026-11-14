@@ -1,6 +1,6 @@
 import { T, useGT, useLocale, Var, plural, part } from "gt-react";
-import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import { formatPercent, formatTokens, formatUsd } from "@t2code/shared/usageFormat";
+import { isModelCostUnknown, type ModelTotals } from "@t2code/shared/usageMerge";
 
 import {
   mergeAnsweredUsage,

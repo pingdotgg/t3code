@@ -1,9 +1,9 @@
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationSearchThreadsResult } from "@t3tools/contracts/threadSearch";
+import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationSearchThreadsResult } from "@t2code/contracts/threadSearch";
 import { RegistryContext } from "@effect/atom-react";
-import { nextShownOrder, type ShownOrder } from "@t3tools/client-runtime/state/thread-search";
-import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import { nextShownOrder, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
+import type { VcsRefTarget } from "@t2code/client-runtime/state/vcs";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -97,12 +97,7 @@ const pullRequestListData = {
   errors: [],
 };
 
-import {
-  useComposerPathSearch,
-  usePaginatedBranches,
-  useThreadSearch,
-  type ComposerPathSearchTarget,
-} from "./queries";
+import { useComposerPathSearch, usePaginatedBranches, useThreadSearch, type ComposerPathSearchTarget } from "./queries";
 
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

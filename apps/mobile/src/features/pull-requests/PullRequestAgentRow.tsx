@@ -1,4 +1,5 @@
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import type { PullRequestDetail } from "@t2code/contracts";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestCardRow } from "./PullRequestControls";
 import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";

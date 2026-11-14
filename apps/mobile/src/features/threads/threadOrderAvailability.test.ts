@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
-import {
-  computeThreadMoveAvailability,
-  createThreadMovePlanner,
-  type OrderRow,
-} from "./threadOrder";
+import { computeThreadMoveAvailability, createThreadMovePlanner, type OrderRow } from "./threadOrder";
 
 function makeRow(id: string, environmentId: string, key: string | null, pinned: boolean): OrderRow {
   return {

@@ -1,38 +1,15 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
-import {
-  type CheckpointDiffTarget,
-  type ComposerPathSearchTarget,
-} from "@t3tools/client-runtime/state/threads";
-import {
-  createThreadSearchResultsAtomFamily,
-  makeThreadSearchKey,
-  THREAD_SEARCH_SETTLE_MS,
-  visibleThreadSearch,
-  type EnvironmentThreadSearchMatch,
-  type SettledThreadSearch,
-  type ThreadSearchResultsState,
-  type ThreadSearchScope,
-} from "@t3tools/client-runtime/state/thread-search";
-import {
-  trimAsciiWhitespace,
-  type EnvironmentId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
-import type { OrchestrationV2GetTurnItemResult } from "@t3tools/contracts/orchestrationV2";
-import {
-  ProjectSearchContentsError,
-  PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  type ProjectContentMatch,
-  type ProjectEntry,
-  type ProjectEntryKind,
-} from "@t3tools/contracts/project";
-import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import { type CheckpointDiffTarget, type ComposerPathSearchTarget } from "@t2code/client-runtime/state/threads";
+import { createThreadSearchResultsAtomFamily, makeThreadSearchKey, THREAD_SEARCH_SETTLE_MS, visibleThreadSearch, type EnvironmentThreadSearchMatch, type SettledThreadSearch, type ThreadSearchResultsState, type ThreadSearchScope } from "@t2code/client-runtime/state/thread-search";
+import { trimAsciiWhitespace, type EnvironmentId, type ThreadId, type TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { VcsListRefsResult, VcsRef } from "@t2code/contracts/git";
+import type { OrchestrationV2GetTurnItemResult } from "@t2code/contracts/orchestrationV2";
+import { ProjectSearchContentsError, PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH, type ProjectContentMatch, type ProjectEntry, type ProjectEntryKind } from "@t2code/contracts/project";
+import { messageSearchTokens } from "@t2code/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@t2code/shared/String";
+import { mergeBranchRefPages, type VcsRefTarget } from "@t2code/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";

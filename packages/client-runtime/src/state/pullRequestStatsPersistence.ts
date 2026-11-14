@@ -1,9 +1,4 @@
-import {
-  PullRequestDiffStat,
-  PullRequestListStatsInput,
-  type PullRequestListStatsResult,
-  type PullRequestRef,
-} from "@t3tools/contracts/pullRequest";
+import { PullRequestDiffStat, PullRequestListStatsInput, type PullRequestListStatsResult, type PullRequestRef } from "@t2code/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

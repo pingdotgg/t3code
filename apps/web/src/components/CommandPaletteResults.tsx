@@ -1,7 +1,7 @@
 import { startPaletteThreadDrag } from "./CommandPalette.drag";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
 import { type ComponentProps, Fragment, memo, type RefObject, useState } from "react";
@@ -10,22 +10,8 @@ import { createStore, useStore } from "zustand";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "../keybindings";
-import {
-  type CommandPaletteActionItem,
-  type CommandPaletteGroup,
-  type CommandPaletteRow,
-  type CommandPaletteSubmenuItem,
-} from "./CommandPalette.logic";
-import {
-  CommandCollection,
-  CommandGroup,
-  CommandGroupLabel,
-  CommandItem,
-  CommandList,
-  CommandListHeading,
-  CommandListVirtualized,
-  CommandShortcut,
-} from "./ui/command";
+import { type CommandPaletteActionItem, type CommandPaletteGroup, type CommandPaletteRow, type CommandPaletteSubmenuItem } from "./CommandPalette.logic";
+import { CommandCollection, CommandGroup, CommandGroupLabel, CommandItem, CommandList, CommandListHeading, CommandListVirtualized, CommandShortcut } from "./ui/command";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { Spinner } from "./ui/spinner";

@@ -1,12 +1,9 @@
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  nodeProcessRuntimeAttributes,
-  processServiceInstanceId,
-} from "@t3tools/shared/observability";
-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import * as RelayTracing from "@t3tools/shared/relayTracing";
+import { nodeProcessRuntimeAttributes, processServiceInstanceId } from "@t2code/shared/observability";
+import { isRelayTracingEnabled } from "@t2code/shared/otelEnvironment";
+import * as RelayTracing from "@t2code/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -83,7 +80,7 @@ export const relayLayer = <E, R>(
 
 export const layerHeadlessRelayClient = relayLayer(
   {
-    serviceName: "t3code-server",
+    serviceName: "t2code-server",
     runtime: "node",
     attributes: nodeProcessRuntimeAttributes(),
     client: "headless-cli",
@@ -93,7 +90,7 @@ export const layerHeadlessRelayClient = relayLayer(
 
 export const layerServerRelayBroker = relayLayer(
   {
-    serviceName: "t3code-server",
+    serviceName: "t2code-server",
     runtime: "node",
     attributes: nodeProcessRuntimeAttributes(),
     client: "environment-server",

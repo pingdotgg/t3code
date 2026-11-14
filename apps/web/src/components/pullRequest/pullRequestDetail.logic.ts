@@ -1,9 +1,4 @@
-import {
-  parsePullRequestAnchor,
-  pullRequestAnchorMatchesUrl,
-  pullRequestLinkCommit,
-  resolvePullRequestReviewAnchor,
-} from "@t3tools/shared/pullRequestAnchor";
+import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestLinkCommit, resolvePullRequestReviewAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
@@ -14,62 +9,22 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
-import {
-  allowedPullRequestUpdateMethods,
-  canPerformPullRequestAction,
-  type PullRequestActionSubject,
-} from "@t3tools/client-runtime/pull-request-actions";
+import { allowedPullRequestUpdateMethods, canPerformPullRequestAction, type PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
 
-import {
-  isEscapedAlertQuote,
-  isMarkdownHardBreak,
-  markdownHtmlComments,
-  markdownTree,
-} from "~/markdown/wordsHast";
+import { isEscapedAlertQuote, isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
-import {
-  sourceControlClients,
-  type ChangeRequestTerminology,
-} from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients, type ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-  type PullRequestContextMetadata,
-} from "@t3tools/contracts/composerContext";
+import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, type PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { GitCommandError, type VcsRef } from "@t3tools/contracts/git";
-import {
-  PullRequestDetail,
-  PullRequestOperationError,
-  type PullRequestAction,
-  type PullRequestActor,
-  type PullRequestCheck,
-  type PullRequestChecksState as ContractPullRequestChecksState,
-  type PullRequestComment,
-  type PullRequestActivity,
-  type PullRequestCommit,
-  type PullRequestDetailView,
-  type PullRequestMergeability,
-  type PullRequestReaction,
-  type PullRequestMergeMethod,
-  type PullRequestRef,
-  type PullRequestConversationThread,
-  type PullRequestReviewThread,
-  type PullRequestState,
-  type PullRequestUpdateMethod,
-} from "@t3tools/contracts/pullRequest";
+import { PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type {
-  ThreadLinkedPullRequest,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
-import {
-  resolveThreadCurrentPullRequestLink,
-  threadPullRequestKeysEqual,
-  visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, GitCommandError, PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestContextMetadata, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type RepositoryIdentity, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod, SourceControlProviderKind, type ThreadLinkedPullRequest, type ThreadPullRequestLink, type VcsRef } from "@t2code/contracts";
+import { resolveThreadCurrentPullRequestLink, threadPullRequestKeysEqual, visibleThreadPullRequests } from "@t2code/client-runtime/thread-pull-requests";
 
 import { type M, mSource, msg, select } from "gt-react";
 

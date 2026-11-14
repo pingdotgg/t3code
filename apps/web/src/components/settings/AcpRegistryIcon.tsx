@@ -3,10 +3,7 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useId, useState } from "react";
-import {
-  resolveOfficialAcpRegistryIconUrl,
-  officialAcpRegistryIconUrlForAgentId,
-} from "@t3tools/contracts/acpRegistry";
+import { resolveOfficialAcpRegistryIconUrl, officialAcpRegistryIconUrlForAgentId } from "@t2code/contracts/acpRegistry";
 
 import { cn } from "../../lib/utils";
 import { ACPRegistryIcon } from "../Icons";

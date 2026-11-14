@@ -5,43 +5,23 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ProviderSessionId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapter, type AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
-import {
-  acpRequestError,
-  acpTransportError,
-  defaultAcpInitializeResult,
-  makeFakeAcpRuntime,
-  type FakeAcpRuntimeController,
-  type FakeAcpRuntimeOptions,
-} from "@t3tools/provider-acp/testing";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
-import {
-  compactDynamicToolOutput,
-  htmlRenderFromToolItem,
-  previewRecordingIdFromToolItem,
-  sentMessageFromToolItem,
-  toolOutputImages,
-} from "@t3tools/shared/toolOutput";
+import { EnvironmentId, MessageId, ProjectId, ProviderSessionId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ChatFileAttachment } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { makeAcpAdapter, type AcpAdapterFlavor } from "@t2code/provider-acp/server/adapter";
+import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
+import { compactDynamicToolOutput, htmlRenderFromToolItem, previewRecordingIdFromToolItem, sentMessageFromToolItem, toolOutputImages } from "@t2code/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -72,12 +52,7 @@ import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
-import {
-  type AntigravityAdapterOptions,
-  type AntigravityAdapterRuntimeInput,
-  makeAntigravityAcpAdapterFlavor,
-  makeAntigravityAdapter,
-} from "./AntigravityAdapter.ts";
+import { type AntigravityAdapterOptions, type AntigravityAdapterRuntimeInput, makeAntigravityAcpAdapterFlavor, makeAntigravityAdapter } from "./AntigravityAdapter.ts";
 
 const layerSession = AdapterHarness.testLayer();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -1291,7 +1266,7 @@ describe("AntigravityAdapter workspace changes", () => {
         folderWith("unrelated"),
       ]);
       const linkedFolder = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-ag-links-" }),
         "linked",
       );
       yield* fileSystem.symlink(linkTarget.folder, linkedFolder);

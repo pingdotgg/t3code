@@ -8,24 +8,15 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 
-import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
-import {
-  VcsProcessExitError,
-  type VcsError,
-  type VcsProcessExitFailureKind,
-} from "@t3tools/contracts/vcs";
+import { GitRefName, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import type { SourceControlRepositoryVisibility } from "@t2code/contracts/sourceControl";
+import { VcsProcessExitError, type VcsError, type VcsProcessExitFailureKind } from "@t2code/contracts/vcs";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import {
-  decodeGitLabMergeRequestJson,
-  decodeGitLabMergeRequestListJson,
-  type NormalizedGitLabMergeRequestRecord,
-  withSourceProjectPath,
-} from "./gitLabMergeRequests.ts";
-import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { parseGitRemoteHost } from "@t2code/source-control-core/shared/definition";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import { decodeGitLabMergeRequestJson, decodeGitLabMergeRequestListJson, type NormalizedGitLabMergeRequestRecord, withSourceProjectPath } from "./gitLabMergeRequests.ts";
+import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);

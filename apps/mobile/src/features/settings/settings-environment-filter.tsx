@@ -1,17 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { buildProjectGroups } from "@t2code/client-runtime/state/project-grouping";
+import { isSettingsScopeConfigPending } from "@t2code/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
-import {
-  createContext,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
+import { createContext, useContext, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";

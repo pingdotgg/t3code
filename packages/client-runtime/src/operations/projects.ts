@@ -1,41 +1,18 @@
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { CommandId, EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { FilesystemBrowseError } from "@t3tools/contracts/filesystem";
-import type { ProjectMutation, ProjectTrackedFolder } from "@t3tools/contracts/project";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import {
-  type SourceControlDiscoveryResult,
-  type SourceControlRepositoryInfo,
-  SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
-import {
-  cloneUrlProtocol,
-  cloneUrlRepositoryPath,
-  isScpLikeCloneUrl,
-  withoutScpQuery,
-} from "@t3tools/shared/cloneUrl";
-import {
-  isAbsolutePath,
-  isExplicitRelativePath,
-  isHostPath,
-  newProjectFolderName,
-} from "@t3tools/shared/path";
+import type { CommandId, EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { FilesystemBrowseError } from "@t2code/contracts/filesystem";
+import type { ProjectMutation, ProjectTrackedFolder } from "@t2code/contracts/project";
+import type { ServerConfig } from "@t2code/contracts/server";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { type SourceControlDiscoveryResult, type SourceControlRepositoryInfo, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { cloneUrlProtocol, cloneUrlRepositoryPath, isScpLikeCloneUrl, withoutScpQuery } from "@t2code/shared/cloneUrl";
+import { isAbsolutePath, isExplicitRelativePath, isHostPath, newProjectFolderName } from "@t2code/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
-import {
-  appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
-  findProjectByPath,
-  getBrowseParentPath,
-  inferProjectTitleFromPath,
-  isExplicitRelativeProjectPath,
-  isUnsupportedWindowsProjectPath,
-  resolveProjectPathForDispatch,
-} from "../state/projects.ts";
+import { appendBrowsePathSegment, ensureBrowseDirectoryPath, findProjectByPath, getBrowseParentPath, inferProjectTitleFromPath, isExplicitRelativeProjectPath, isUnsupportedWindowsProjectPath, resolveProjectPathForDispatch } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";

@@ -6,24 +6,14 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DeviceEasAccount, EasDeviceHostConfig } from "@t3tools/contracts/device";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
+import { isSecretReference, type SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { isSecretReference, type DeviceEasAccount, type EasDeviceHostConfig, type EnvironmentId, type SettingsSecretValue } from "@t2code/contracts";
 import { XIcon } from "lucide-react";
 
 import { deviceEasAccountCheck, deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";

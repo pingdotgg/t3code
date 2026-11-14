@@ -3,10 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SimlockDeviceHostConfig } from "@t3tools/contracts/device";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
+import { isSecretReference, type SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { isSecretReference, type EnvironmentId, type SettingsSecretValue, type SimlockDeviceHostConfig } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -18,24 +16,11 @@ import { deviceSimlockIdentityCheck } from "../../state/device";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
-import {
-  planSimlockDeviceHostSave,
-  simlockDeviceHostProblem,
-  type SimlockHostEnvironment,
-  type SimlockTokenEntry,
-} from "./simlockDeviceHostsSettings.logic";
+import { planSimlockDeviceHostSave, simlockDeviceHostProblem, type SimlockHostEnvironment, type SimlockTokenEntry } from "./simlockDeviceHostsSettings.logic";
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);

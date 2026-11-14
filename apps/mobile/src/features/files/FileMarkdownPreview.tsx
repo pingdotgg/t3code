@@ -1,50 +1,31 @@
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { settlePromise } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
-import { getBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { getBrowseDirectoryPath } from "@t2code/client-runtime/state/projects";
+import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
-import {
-  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  splitMarkdown,
-  withMarkdownDefinitions,
-} from "@t3tools/shared/markdownChunks";
+import { LARGE_MARKDOWN_CHUNK_MAX_CHARS, splitMarkdown, withMarkdownDefinitions } from "@t2code/shared/markdownChunks";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import {
-  ThreadMarkdownImage,
-  ThreadMarkdownImageView,
-  ThreadMarkdownImageUnavailable,
-} from "../threads/ThreadMarkdownImage";
+import { ThreadMarkdownImage, ThreadMarkdownImageView, ThreadMarkdownImageUnavailable } from "../threads/ThreadMarkdownImage";
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
-import {
-  normalizeNativeMarkdownUrl,
-  resolveMarkdownLinkPresentation,
-} from "../../lib/markdownLinks";
+import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { AppText as Text } from "../../components/ui/AppText";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import {
-  SelectableMarkdownText,
-  type MarkdownImageRenderer,
-  type NativeMarkdownTextStyle,
-} from "../../native/SelectableMarkdownText";
-import {
-  fileRoutePathSegments,
-  resolveMarkdownFileLinkPath,
-  resolveWorkspaceFilePath,
-} from "./filePath";
+import { SelectableMarkdownText, type MarkdownImageRenderer, type NativeMarkdownTextStyle } from "../../native/SelectableMarkdownText";
+import { fileRoutePathSegments, resolveMarkdownFileLinkPath, resolveWorkspaceFilePath } from "./filePath";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";

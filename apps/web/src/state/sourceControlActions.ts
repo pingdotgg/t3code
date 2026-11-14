@@ -1,27 +1,11 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  AtomCommandFailure,
-  AtomCommandResult,
-  AtomCommandSuccess,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  VcsActionUnavailableError,
-  type VcsActionOperation,
-  type RunVcsStackedActionInput,
-} from "@t3tools/client-runtime/state/vcs";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-  EnvironmentAuthorizationError,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { GitResolvePullRequestResult } from "@t3tools/contracts/git";
-import type {
-  SourceControlCloneProtocol,
-  SourceControlProviderKind,
-  SourceControlRepositoryVisibility,
-} from "@t3tools/contracts/sourceControl";
+import type { AtomCommandFailure, AtomCommandResult, AtomCommandSuccess } from "@t2code/client-runtime/state/runtime";
+import { VcsActionUnavailableError, type VcsActionOperation, type RunVcsStackedActionInput } from "@t2code/client-runtime/state/vcs";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { GitResolvePullRequestResult } from "@t2code/contracts/git";
+import type { SourceControlCloneProtocol, SourceControlProviderKind, SourceControlRepositoryVisibility } from "@t2code/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 

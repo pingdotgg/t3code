@@ -1,9 +1,5 @@
-import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
-import {
-  formatAppDisplayName,
-  resolveHostedAppChannelLabel,
-  resolveWebAppStageLabel,
-} from "./branding.logic";
+import type { DesktopAppBranding } from "@t2code/contracts/ipc";
+import { formatAppDisplayName, resolveHostedAppChannelLabel, resolveWebAppStageLabel } from "./branding.logic";
 
 function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
   if (typeof window === "undefined") {

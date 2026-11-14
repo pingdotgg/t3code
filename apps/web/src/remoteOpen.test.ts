@@ -1,11 +1,6 @@
-import {
-  PrimaryConnectionTarget,
-  RelayConnectionTarget,
-  SshConnectionProfile,
-  SshConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
+import { PrimaryConnectionTarget, RelayConnectionTarget, SshConnectionProfile, SshConnectionTarget } from "@t2code/client-runtime/connection";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { buildRemoteOpenUrl } from "@t2code/contracts/editor";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 

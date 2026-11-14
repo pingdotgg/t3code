@@ -1,24 +1,11 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type {
-  SidebarProjectGroupMember,
-  SidebarProjectSnapshot,
-} from "../../sidebarProjectGrouping";
+import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
-import {
-  changeDraftProject,
-  matchesScheduledTaskScope,
-  scheduleFromDraft,
-  taskToDraft,
-} from "./scheduledTasksSettings.logic";
+import { changeDraftProject, matchesScheduledTaskScope, scheduleFromDraft, taskToDraft } from "./scheduledTasksSettings.logic";
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
@@ -84,8 +71,10 @@ describe("scheduled task settings scope", () => {
   it.each<{ search: SettingsScopeSearch; expected: string[] }>([
     { search: {}, expected: ["task-0", "task-1", "task-2", "task-3", "task-4"] },
     { search: { machine: laptopId }, expected: ["task-0", "task-1"] },
-    { search: { project: "t3code" }, expected: ["task-0", "task-1", "task-2"] },
+    { search: { project: "t2code" }, expected: ["task-0", "task-1", "task-2"] },
     { search: { project: "missing" }, expected: [] },
+    { search: { machine: "removed" }, expected: [] },
+    { search: { project: "other", machine: laptopId }, expected: [] },
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);
     expect(

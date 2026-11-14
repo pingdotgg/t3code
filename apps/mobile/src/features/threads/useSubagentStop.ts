@@ -1,14 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  resolveOverviewSubagentStopTarget,
-  type OverviewSubagentStopTarget,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import { resolveOverviewSubagentStopTarget, type OverviewSubagentStopTarget } from "@t2code/client-runtime/state/thread-subagents";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Subagent, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 

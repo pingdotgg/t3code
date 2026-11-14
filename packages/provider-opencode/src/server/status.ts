@@ -18,7 +18,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { createModelCapabilities, DEFAULT_VARIANT_CHOICE_ID } from "@t2code/shared/model";
 import { brokenVersionDetail, noCompatibilityPolicy, type ProviderCompatibilityLookup } from "@t3tools/provider-core/server/compatibility";
-import { buildServerProvider, COMPACT_SLASH_COMMAND, nonEmptyTrimmed, providerModelsFromSettings, type ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { buildServerProvider, COMPACT_SLASH_COMMAND, nonEmptyTrimmed, providerModelsFromSettings, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import type { ProbedOpenCode } from "./versionProbe.ts";
 import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";

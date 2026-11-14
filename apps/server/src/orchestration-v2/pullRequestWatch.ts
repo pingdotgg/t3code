@@ -1,18 +1,8 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type {
-  OrchestrationV2Notification,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import type {
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetail,
-} from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
-import {
-  threadPullRequestKeysEqual,
-  threadPullRequestsOf,
-} from "../sourceControl/threadPullRequests.ts";
+import { graphemePrefix } from "@t2code/shared/graphemes";
+import type { OrchestrationV2Notification, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type { PullRequestCheck, PullRequestComment, PullRequestDetail } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestWatch } from "@t2code/contracts/threadPullRequest";
+import { threadPullRequestKeysEqual, threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps evaluatePullRequestWatch pure.
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";

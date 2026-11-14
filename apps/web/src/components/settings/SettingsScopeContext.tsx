@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { T2_PROJECT_FILE_NAME, type T2ProjectFile } from "@t2code/contracts/t2ProjectFile";
+import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -12,12 +12,7 @@ import { type EnvironmentPresentation, useEnvironments } from "../../state/envir
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
-import {
-  applyPendingScopedWrites,
-  pendingScopedWritesAtom,
-  resolveScopedSettingsTargets,
-  selectScopedSettingsEnvironments,
-} from "./scopedSettings";
+import { applyPendingScopedWrites, pendingScopedWritesAtom, resolveScopedSettingsTargets, selectScopedSettingsEnvironments } from "./scopedSettings";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
 

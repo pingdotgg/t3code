@@ -1,6 +1,6 @@
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { UsageSpeed } from "@t2code/provider-core/server/usage";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
