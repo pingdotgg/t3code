@@ -1,11 +1,11 @@
 ---
-description: Cursor Cloud environment setup and run notes for T3 Code (Cursor-specific; not for other editors/CI)
+description: Cursor Cloud environment setup and run notes for T2 Code (Cursor-specific; not for other editors/CI)
 alwaysApply: true
 ---
 
 # Cursor Cloud specific instructions
 
-These notes apply only to Cursor Cloud agents (kept out of the shared `AGENTS.md` since T3 Code is
+These notes apply only to Cursor Cloud agents (kept out of the shared `AGENTS.md` since T2 Code is
 developed in many places). They cover the pre-provisioned VM environment and non-obvious run caveats.
 
 ## Toolchain
@@ -28,7 +28,7 @@ Pre-installed and wired into login shells (`~/.bashrc`/`~/.profile`): Node 24 (v
   the next free pair, so read the actual ports from stdout. Avoid production `build`/`start` in dev.
 - Auth/pairing: the server is unauthenticated by default and prints a pairing URL to stdout on startup
   (e.g. `http://127.0.0.1:5733/pair#token=XXXX`). Open that URL in the browser to pair before the web
-  UI can talk to the server. Server state (SQLite, auth, projects) lives under `~/.t3`
+  UI can talk to the server. Server state (SQLite, auth, projects) lives under `~/.t2`
   (`T2CODE_HOME`); multiple `npm run dev` instances bind different ports but share that same DB.
 - Agent providers are external CLIs (`codex`, `claude`, `cursor-agent`, `opencode`) probed on `PATH`.
   Without one installed the UI loads but no agent can run. Claude Code

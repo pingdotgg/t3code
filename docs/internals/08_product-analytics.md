@@ -17,7 +17,7 @@ The server owns delivery and tier enforcement for usage events. The web and desk
   server-global "current client". Keep client and server dimensions separate, and leave missing
   client metadata unknown rather than backfilling from server properties.
 - Active-use reports count `client.turn.requested` (deduplicated by command ID), not connections
-  (T3 Connect sessions renew hourly).
+  (T2 Connect sessions renew hourly).
 
 ## Tiers, precedence, and fleet sync
 

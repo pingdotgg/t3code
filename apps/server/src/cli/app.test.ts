@@ -282,8 +282,21 @@ describe("t2code app", () => {
     ),
   );
 
+  it.effect("never searches a dev state directory for an explicit T2 home", () =>
+    withTempDirectory("t3-app-explicit-test-", (root) =>
+      Effect.gen(function* () {
+        const baseDir = NodePath.join(root, ".t2");
+        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
 
+        const flagError = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
+        const envError = yield* runCli(["app"], { T2CODE_HOME: baseDir }).pipe(Effect.flip);
 
+        expect(flagError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
+        expect(envError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
+        expect(development.received).toHaveLength(0);
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
+    ),
+  );
 
   it.effect.each(["failure", "invalid"] as const)(
     "never falls back after the default desktop sends a %s response",

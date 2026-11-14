@@ -33,6 +33,58 @@ const windowsTaskOptions = {
   conhostPath: "C:\\Windows\\System32\\conhost.exe",
 };
 
+
+it("runs the pinned runtime's own executable as the systemd launcher", () => {
+  const unit = BootService.renderBootServiceUnit(linuxPlan);
+
+  expect(unit).toContain(`ExecStart=${linuxRuntime} __service-launcher`);
+  expect(unit).toContain("KillMode=mixed");
+  expect(unit).not.toContain("node");
+});
+
+it("reads the served T2 home and log back out of a rendered unit, plist, or task", () => {
+  const plan = (baseDir: string) => ({
+    program: [`${baseDir}/runtime/versions/1.2.3/t2`, "__service-launcher"],
+    baseDir,
+    logPath: `${baseDir}/userdata/logs/boot-service.log`,
+    unitPath: "/home/theo/.config/systemd/user/t2code.service",
+  });
+
+  expect(
+    BootService.bootServiceBaseDirOf(BootService.renderBootServiceUnit(plan("/home/theo/.t2"))),
+  ).toBe("/home/theo/.t2");
+  expect(
+    BootService.bootServiceBaseDirOf(
+      BootService.renderBootServiceUnit(plan("/home/theo/T2 Data/100%")),
+    ),
+  ).toBe("/home/theo/T2 Data/100%");
+  expect(
+    serviceUnitLogPathOf(BootService.renderBootServiceUnit(plan("/home/theo/T2 Data/100%"))),
+  ).toBe("/home/theo/T2 Data/100%/userdata/logs/boot-service.log");
+  expect(
+    serviceUnitLogPathOf(
+      BootService.renderBootServicePlist(plan("/Users/theo/a&b"), {
+        homeDir: "/Users/theo",
+        environmentPath: "/usr/bin",
+      }),
+    ),
+  ).toBe("/Users/theo/a&b/userdata/logs/boot-service.log");
+  expect(
+    BootService.bootServiceBaseDirOf(
+      BootService.renderBootServicePlist(plan("/Users/theo/a&b"), {
+        homeDir: "/Users/theo",
+        environmentPath: "/usr/bin",
+      }),
+    ),
+  ).toBe("/Users/theo/a&b");
+  expect(
+    BootService.bootServiceBaseDirOf(
+      BootService.renderBootServiceTask(plan("C:\\Users\\theo\\T2 a&b\\"), windowsTaskOptions),
+    ),
+  ).toBe("C:\\Users\\theo\\T2 a&b\\");
+  expect(BootService.bootServiceBaseDirOf("[Service]\nExecStart=/x\n")).toBeUndefined();
+});
+
 it.each([
   ["a unit", "/home/theo/T2 Data/100%$x", BootService.renderBootServiceUnit],
   [
