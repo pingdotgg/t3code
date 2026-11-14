@@ -1,8 +1,8 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { T3McpToolSummaryAction } from "@t2code/shared/t3McpToolPresentation";
+import type { T2McpToolSummaryAction } from "@t2code/shared/t2McpToolPresentation";
 
-export interface T3ToolSummaryCall {
+export interface T2ToolSummaryCall {
   readonly input: unknown;
   readonly output: unknown;
   readonly outcome: "completed" | "failed" | "unfinished";
@@ -66,12 +66,12 @@ function readInput(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** MCP errors can be returned as data even when the provider completed the tool call. */
-export function t3ToolResultIndicatesFailure(output: unknown): boolean {
+export function t2ToolResultIndicatesFailure(output: unknown): boolean {
   return readResult(output).failed;
 }
 
 // A row's static past-tense verb ("Opened a pull request") is wrong when the call reports another outcome.
-export function t3ToolOutcomeLabel(
+export function t2ToolOutcomeLabel(
   action: T3McpToolSummaryAction,
   call: T3ToolSummaryCall,
   resolve: M = mSource,
@@ -98,7 +98,7 @@ export function t3ToolOutcomeLabel(
           : Array.isArray(output?.checks) &&
             (output.checks.length === 0 ||
               output.checks.some((check) => asRecord(check)?.rerun !== true));
-  return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
+  return contradicted ? summarizeT2ToolCalls(action, [call], resolve).label : undefined;
 }
 
 function countEntities(ids: ReadonlyArray<string | undefined>): number {
@@ -1167,8 +1167,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Wrote ${{ count }} T3 feedback report`,
-                other: part`Wrote ${{ count }} T3 feedback reports`,
+                one: part`Wrote ${{ count }} T2 feedback report`,
+                other: part`Wrote ${{ count }} T2 feedback reports`,
               },
             )}`,
           )
@@ -1176,8 +1176,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to write ${{ count }} T3 feedback report`,
-                other: part`Tried to write ${{ count }} T3 feedback reports`,
+                one: part`Tried to write ${{ count }} T2 feedback report`,
+                other: part`Tried to write ${{ count }} T2 feedback reports`,
               },
             )}`,
           );
@@ -1190,8 +1190,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Searched T3 tools ${{ count }} time`,
-                other: part`Searched T3 tools ${{ count }} times`,
+                one: part`Searched T2 tools ${{ count }} time`,
+                other: part`Searched T2 tools ${{ count }} times`,
               },
             )}`,
           )
@@ -1199,8 +1199,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to search T3 tools ${{ count }} time`,
-                other: part`Tried to search T3 tools ${{ count }} times`,
+                one: part`Tried to search T2 tools ${{ count }} time`,
+                other: part`Tried to search T2 tools ${{ count }} times`,
               },
             )}`,
           );

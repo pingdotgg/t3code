@@ -10,7 +10,7 @@ import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
-const CONTEXT_PROTOCOL = "t3-context:";
+const CONTEXT_PROTOCOL = "t2-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
 const LEGACY_CONTEXT_HREF_PREFIX = `${LEGACY_CONTEXT_PROTOCOL}//v1/`;
 const CONTEXT_HREF_PREFIX_PATTERN = `(?:${COMPOSER_CONTEXT_HREF_PREFIX}|${LEGACY_CONTEXT_HREF_PREFIX})`;

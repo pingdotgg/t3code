@@ -56,7 +56,7 @@ it.effect("hydrates PATH when the desktop handoff is absent", () =>
       Effect.provideService(PosixShellProbe, () => {
         calls += 1;
         return Effect.succeed(
-          "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+          "__T2CODE_ENV_PATH_START__\n/opt/tools/bin\n__T2CODE_ENV_PATH_END__\n",
         );
       }),
       Effect.provide(NodeServices.layer),
@@ -90,7 +90,7 @@ it.effect("falls back to existing CLI dirs when probes return no PATH", () =>
       {
         localBin: true,
         inherited: () => "/usr/bin",
-        probe: "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+        probe: "__T2CODE_ENV_PATH_START__\n/opt/tools/bin\n__T2CODE_ENV_PATH_END__\n",
         expected: () => "/opt/tools/bin:/usr/bin",
       },
     ];
@@ -128,7 +128,7 @@ it.effect("waits longer for a login shell that times out at startup", () =>
         // This profile takes 8 seconds while the machine is under load.
         Duration.toSeconds(timeout) < 8
           ? Effect.fail(new PosixProbeTimeoutError({ file }))
-          : Effect.succeed("__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n"),
+          : Effect.succeed("__T2CODE_ENV_PATH_START__\n/opt/tools/bin\n__T2CODE_ENV_PATH_END__\n"),
       ),
       Effect.provide(NodeServices.layer),
     );

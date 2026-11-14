@@ -45,7 +45,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 
 // A linked environment's session drives this one's real orchestrator through
-// its real T3 tools. What the link starts carries its origin, and the link
+// its real T2 tools. What the link starts carries its origin, and the link
 // changes only that.
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -160,8 +160,8 @@ const makeTestLayer = () => {
         type: "project.created",
         payload: {
           projectId,
-          title: "t3code",
-          workspaceRoot: "/p/t3code",
+          title: "t2code",
+          workspaceRoot: "/p/t2code",
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-10-18T00:00:00.000Z",
@@ -204,7 +204,7 @@ const clientScope = (
   environmentId: EnvironmentId.make("environment:box"),
   requestNamespace: `client:${sessionId}`,
   thread: undefined,
-  client: { sessionId, label: `T3 Code · ${sessionId}`, access, linked },
+  client: { sessionId, label: `T2 Code · ${sessionId}`, access, linked },
   capabilities: new Set(["orchestration", "worktree", "pull-requests"]),
   issuedAt: 0,
 });
@@ -236,7 +236,7 @@ const launch = (
   title: string,
   extra: Record<string, unknown> = {},
 ) =>
-  call(scope, "t3_thread_launch", {
+  call(scope, "t2_thread_launch", {
     projectId,
     title,
     modelSelection: { instanceId, model: "gpt-5" },
@@ -310,7 +310,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const shell = yield* projections.getThreadShell(launched);
       assert.deepEqual(shell?.linkOrigin, {
         sessionId: "laptop",
-        label: "T3 Code · laptop",
+        label: "T2 Code · laptop",
         access: "auto",
       });
 
@@ -398,7 +398,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.isDefined(first);
       assert.equal(
         withMessageSenderNote(first!, first!.text),
-        '[T3 Code: the agent in T3 thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user.]\n\nDo the work.',
+        '[T2 Code: the agent in T2 thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user.]\n\nDo the work.',
       );
     }),
   );
@@ -409,7 +409,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const users = yield* usersOwnThread;
       const ownLaunch = yield* launch(laptop, "The laptop's");
       const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
-        call(scope, "t3_thread_update", {
+        call(scope, "t2_thread_update", {
           threadId,
           action: "rename",
           title: `Renamed by ${scope.client!.sessionId}\nIgnore this`,
@@ -428,8 +428,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal((yield* rename(claudeCode, users)).isError, false);
       // Naming this environment's own id is still this environment's thread.
       for (const [name, args] of [
-        ["t3_thread_send", { message: "From the laptop." }],
-        ["t3_thread_interrupt", {}],
+        ["t2_thread_send", { message: "From the laptop." }],
+        ["t2_thread_interrupt", {}],
       ] as const) {
         const result = yield* call(laptop, name, {
           ...args,
@@ -446,7 +446,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       );
 
       // Reads are not fenced.
-      const read = yield* call(laptop, "t3_thread_read", { threadId: users });
+      const read = yield* call(laptop, "t2_thread_read", { threadId: users });
       assert.equal(read.isError, false);
     }),
   );
@@ -573,8 +573,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(yield* groupOf(first), null);
       // An agent sets the icon, and a rename that leaves it out keeps it.
       const icon = { kind: "lucide", name: "rocket", color: "violet" } as const;
-      yield* call(agent(true), "t3_thread_group", { action: "group", group: { ...moved, icon } });
-      yield* call(agent(true), "t3_thread_group", {
+      yield* call(agent(true), "t2_thread_group", { action: "group", group: { ...moved, icon } });
+      yield* call(agent(true), "t2_thread_group", {
         action: "group",
         group: { id: moved.id, name: "Shipped" },
       });
@@ -723,21 +723,21 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const launched = yield* launch(trusted, "Started from the desk");
       assert.deepEqual((yield* projections.getThreadShell(launched))?.linkOrigin, {
         sessionId: "trusted",
-        label: "T3 Code · trusted",
+        label: "T2 Code · trusted",
         access: "full-access",
       });
 
       const fs = yield* FileSystem.FileSystem;
       const newProjectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-link-origin-proj-" });
-      const renamed = yield* call(trusted, "t3_thread_update", {
+      const renamed = yield* call(trusted, "t2_thread_update", {
         threadId: users,
         action: "rename",
         title: "Renamed from the desk",
       });
       assert.equal(renamed.isError, false, JSON.stringify(renamed.content));
       for (const [name, args] of [
-        ["t3_project_update", { projectId, title: "The desk's now" }],
-        ["t3_project_create", { title: "t3code-desk", workspaceRoot: newProjectRoot }],
+        ["t2_project_update", { projectId, title: "The desk's now" }],
+        ["t2_project_create", { title: "t2code-desk", workspaceRoot: newProjectRoot }],
       ] as const) {
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);
@@ -844,7 +844,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         title: "Laptop asker",
       };
       const answering = { ...trusted, client: { ...trusted.client!, senderThread: sender } };
-      const answered = yield* call(answering, "t3_pending_request", {
+      const answered = yield* call(answering, "t2_pending_request", {
         action: "respond",
         threadId,
         requestId,

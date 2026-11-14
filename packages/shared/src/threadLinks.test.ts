@@ -313,7 +313,7 @@ describe("hosted thread links", () => {
     const link = hostedThreadLink(thread);
     expect(link).toBe("https://app.t2.codes/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
     expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
-    expect(hostedThreadLink(thread, "https://preview.t3.codes/")).toMatch(
+    expect(hostedThreadLink(thread, "https://preview.t2.codes/")).toMatch(
       /^https:\/\/preview\.t3\.codes\/threads\//,
     );
 

@@ -14,9 +14,9 @@ const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "w
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
 
-function t3Home() {
+function t2Home() {
   const raw = (process.env.T3CODE_HOME || "").trim();
-  if (raw === "") return path.join(os.homedir(), ".t3");
+  if (raw === "") return path.join(os.homedir(), ".t2");
   if (raw === "~") return os.homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
   return path.resolve(raw);
@@ -80,7 +80,7 @@ const executable = (dir) => path.join(dir, process.platform === "win32" ? "t3.ex
 async function install(dir, key) {
   const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
-    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
+    process.env.T2CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
@@ -183,7 +183,7 @@ async function main() {
         "The desktop app is at https://github.com/pingdotgg/t3code/releases",
     );
   }
-  const dir = path.join(t3Home(), "runtime", "versions", version);
+  const dir = path.join(t2Home(), "runtime", "versions", version);
   if (!isComplete(dir)) await install(dir, key);
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.
@@ -191,7 +191,7 @@ async function main() {
   const child = spawn(executable(dir), process.argv.slice(2), {
     stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
     // The executable lives in the T3 home, so this is how it knows npm launched it.
-    env: { ...process.env, T3CODE_NPM_LAUNCHER_PATH: import.meta.filename },
+    env: { ...process.env, T2CODE_NPM_LAUNCHER_PATH: import.meta.filename },
   });
   if (ipc) {
     process.on("message", (message) => child.connected && child.send(message));

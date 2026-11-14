@@ -4,7 +4,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import {
   acpUnfinishedStopMessage,
   type AcpSubagentSessionEvent,
-} from "@t3tools/provider-acp/server/adapter";
+} from "@t2code/provider-acp/server/adapter";
 
 const decodeChildState = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -38,7 +38,7 @@ export function extractAcpSubagentSessionEvent(
   notification: AcpSchema.SessionNotification,
 ): AcpSubagentSessionEvent | undefined {
   const update = notification.update;
-  if (update.sessionUpdate !== "_t3_unknown") return;
+  if (update.sessionUpdate !== "_t2_unknown") return;
   if (update.originalSessionUpdate === "subagent_update") {
     const child = decodeChildState(update.raw);
     if (Option.isNone(child)) return;

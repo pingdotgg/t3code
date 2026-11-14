@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
+import { PI_T2_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
 
 // Only stub modules supplied by Pi and Node. A leftover T3 import must fail here.
 const source = NodeModule.stripTypeScriptTypes(PI_T3_MCP_EXTENSION_SOURCE)
@@ -104,11 +104,11 @@ export async function loadMcpBridge(
   await mcpExtensionScript.runInNewContext({
     process: {
       env: {
-        T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
-        T3_MCP_URL: "http://fixture.invalid/mcp",
-        T3_MCP_BEARER_TOKEN: "fixture-token",
-        T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
-        T3_PI_RUNTIME_MODE: options.runtimeMode,
+        T2_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
+        T2_MCP_URL: "http://fixture.invalid/mcp",
+        T2_MCP_BEARER_TOKEN: "fixture-token",
+        T2_PI_MCP_EXTENSION_PATH: "/fixture/pi-t2-extension.ts",
+        T2_PI_RUNTIME_MODE: options.runtimeMode,
       },
     },
     AbortSignal,

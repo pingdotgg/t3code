@@ -25,7 +25,7 @@ export function ThreadContextDivider(props: {
           {props.active ? (
             <ShimmeringWorkContent
               className="flex-none"
-              textClassName="font-t3-medium"
+              textClassName="font-t2-medium"
               compact
               icon="brain"
               iconSubtleColor={props.iconColor}
@@ -36,8 +36,8 @@ export function ThreadContextDivider(props: {
             <Text
               className={
                 props.failed
-                  ? "shrink font-t3-medium text-xs text-danger-foreground"
-                  : "shrink font-t3-medium text-xs text-foreground-muted"
+                  ? "shrink font-t2-medium text-xs text-danger-foreground"
+                  : "shrink font-t2-medium text-xs text-foreground-muted"
               }
             >
               {props.label}
@@ -78,7 +78,7 @@ export function ThreadStatusLine(props: {
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="shrink font-t3-medium text-xs text-foreground-muted" numberOfLines={1}>
+      <Text className="shrink font-t2-medium text-xs text-foreground-muted" numberOfLines={1}>
         {line.label}
       </Text>
     </>

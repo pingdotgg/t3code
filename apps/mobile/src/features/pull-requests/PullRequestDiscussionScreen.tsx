@@ -258,7 +258,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
               >
                 <View className="flex-row items-center gap-2">
                   <PullRequestAvatar actor={comment.author} size={28} />
-                  <Text className="min-w-0 flex-1 text-sm font-t3-medium">
+                  <Text className="min-w-0 flex-1 text-sm font-t2-medium">
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">

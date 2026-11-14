@@ -497,7 +497,7 @@ describe("rightPanelStore", () => {
       projectId: "project-a",
       repository: "pingdotgg/t3code",
       number: 49038,
-      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+      url: "https://source.tanstack.com/@pingdotgg/t2code/pull/49038",
     };
     const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
     expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({

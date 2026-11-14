@@ -4,7 +4,7 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t2code/shared/markdownLinks";
 import { isNetworkPath } from "@t2code/shared/path";
 import { clampHtmlRenderHeight, HTML_RENDER_COLUMN_WIDTH, HTML_RENDER_MAX_TITLE_LENGTH, HTML_RENDER_MEASURE_FONTS, HTML_RENDER_MEASURE_WIDTHS, htmlRenderTheme, htmlRenderThemeFragment, injectHtmlRenderBootstrap, type HtmlRenderReference } from "@t2code/shared/htmlRender";
-import { T3_CODE_DARK_THEME_COLORS, T3_CODE_LIGHT_THEME_COLORS, type ThemeAppearance } from "@t2code/shared/themePalettes";
+import { T2_CODE_DARK_THEME_COLORS, T2_CODE_LIGHT_THEME_COLORS, type ThemeAppearance } from "@t2code/shared/themePalettes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -250,7 +250,7 @@ export class HtmlRender extends Context.Service<
       | HeadlessChrome.HtmlRenderBrowserError
     >;
   }
->()("t3/htmlRender/HtmlRender") {}
+>()("@t2code/cli/htmlRender/HtmlRender") {}
 
 const IMAGE_MIME_TYPES: Record<string, string> = {
   png: "image/png",
@@ -541,7 +541,7 @@ const MEASURE_WIDTHS = [
 ];
 
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
-  htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
+  htmlRenderTheme(T2_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
 
 const make = Effect.gen(function* () {
@@ -795,7 +795,7 @@ const make = Effect.gen(function* () {
     const inlined = yield* inline(source, input.localImages);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
-      appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
+      appearance === "light" ? T2_CODE_LIGHT_THEME_COLORS : T2_CODE_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );

@@ -119,7 +119,7 @@ function PendingLinkRequest(props: {
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
+        <Text className="font-t2-bold text-base text-foreground">
           {item.url === undefined
             ? gt`Link a machine to this environment`
             : gt`Link ${{ target: linkDestination(item.url) }} to this environment`}
@@ -328,7 +328,7 @@ function LinkRequestSheet(props: {
             accessibilityRole="alert"
             className="gap-1 rounded-xl border border-warning-border bg-warning p-3"
           >
-            <Text className="font-t3-bold text-sm text-warning-foreground">
+            <Text className="font-t2-bold text-sm text-warning-foreground">
               <T>Check this address</T>
             </Text>
             <Text className="font-sans text-xs leading-snug text-warning-foreground">
@@ -527,8 +527,8 @@ function LinkPairingWait(props: {
         <Text
           className={
             props.pairing.kind === "unavailable"
-              ? "font-t3-bold text-sm text-warning-foreground"
-              : "font-t3-bold text-sm text-foreground"
+              ? "font-t2-bold text-sm text-warning-foreground"
+              : "font-t2-bold text-sm text-foreground"
           }
         >
           {notice.title}
@@ -582,7 +582,7 @@ function MachineRow(props: {
     : machine.connected
       ? null
       : machine.connectOnly
-        ? "T3 Connect"
+        ? "T2 Connect"
         : gt`Not connected`;
   return (
     <Pressable

@@ -14,7 +14,7 @@ function snapshot(overrides: Partial<WorktreeSetupSnapshot>): WorktreeSetupSnaps
     endedAt: null,
     branch: "t3/feature",
     baseRef: "main",
-    worktreePath: "/repo/.t3/worktrees/feature",
+    worktreePath: "/repo/.t2/worktrees/feature",
     setupScript: null,
     stages: [
       {
@@ -54,7 +54,7 @@ it("ticks the running stage while finished stages keep their duration", async ()
   const section = screen.getByRole("region", { name: "Worktree setup" });
 
   expect(section.element().textContent).toContain("Fetch base branch3s");
-  expect(section.element().textContent).toContain("Check out files7s");
+  expect(section.element().textContent).toContain("Check out files7.0s");
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_000);

@@ -402,7 +402,7 @@ function ZipArchiveProgress(props: {
   const locale = useFormattingLocale();
   return (
     <View className="flex-1 justify-center gap-3 bg-sheet px-8">
-      <Text className="text-xl font-t3-semibold text-foreground">
+      <Text className="text-xl font-t2-semibold text-foreground">
         {props.totalBytes > 0 ? (
           <T>
             <Var>{formatAttachmentSize(props.receivedBytes, messages, locale)}</Var>

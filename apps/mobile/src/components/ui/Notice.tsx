@@ -57,7 +57,7 @@ export function Notice(props: {
       ) : null}
       <View className="min-w-0 flex-1 gap-0.5">
         {props.title ? (
-          <AppText selectable className={cn("text-base font-t3-semibold", tone.text)}>
+          <AppText selectable className={cn("text-base font-t2-semibold", tone.text)}>
             {props.title}
           </AppText>
         ) : null}
@@ -65,7 +65,7 @@ export function Notice(props: {
           selectable
           textRole="footnote"
           accessibilityLiveRegion="polite"
-          className={cn(tone.text, !props.floating && !props.title && "font-t3-medium")}
+          className={cn(tone.text, !props.floating && !props.title && "font-t2-medium")}
         >
           {props.message}
         </AppText>

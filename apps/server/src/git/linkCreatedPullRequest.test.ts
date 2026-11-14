@@ -128,7 +128,7 @@ describe("linkCreatedPullRequest", () => {
         result: prResult({
           status: "created",
           number: 42,
-          url: "https://github.com/t3tools/t3code/pull/42",
+          url: "https://github.com/ashutoshpw/t2code/pull/42",
         }),
         cwd: "/work/project",
         commandId: Effect.succeed(CommandId.make("server:pr-created-link:1")),
@@ -147,7 +147,7 @@ describe("linkCreatedPullRequest", () => {
         host: "github.com",
         repository: "t3tools/t3code",
         number: 42,
-        url: "https://github.com/t3tools/t3code/pull/42",
+        url: "https://github.com/ashutoshpw/t2code/pull/42",
         source: "created",
       });
       expect(linked[1]).toMatchObject({
@@ -225,7 +225,7 @@ describe("linkCreatedPullRequest", () => {
       expect(lookups).toEqual({ thread: 0, identity: 0 });
 
       yield* link(
-        { status: "created", number: 42, url: "https://github.com/t3tools/t3code/pull/42" },
+        { status: "created", number: 42, url: "https://github.com/ashutoshpw/t2code/pull/42" },
         "/work/tracked",
       );
       expect(lookups).toEqual({ thread: 1, identity: 0 });

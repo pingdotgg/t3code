@@ -59,7 +59,7 @@ const Machine = Schema.Struct({
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
 });
-const EnvironmentReadTool = Tool.make("t3_environment_read", {
+const EnvironmentReadTool = Tool.make("t2_environment_read", {
   ...shared,
   description:
     "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
@@ -76,7 +76,7 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
+const EnvironmentPreferencesTool = Tool.make("t2_environment_preferences_update", {
   ...shared,
   description:
     "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
@@ -118,7 +118,7 @@ const mcpShared = {
   ...shared,
   dependencies: [...shared.dependencies, SecretRequests.SecretRequests, Project.ProjectService],
 };
-const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
+const McpServersReadTool = Tool.make("t2_mcp_servers_read", {
   ...mcpShared,
   description:
     "List the environment's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored }`.",
@@ -132,7 +132,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
+const McpServerUpdateTool = Tool.make("t2_mcp_server_update", {
   ...mcpShared,
   description:
     "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there.",

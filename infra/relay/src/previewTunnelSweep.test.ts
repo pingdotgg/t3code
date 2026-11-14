@@ -11,7 +11,7 @@ import { describe, expect } from "vite-plus/test";
 import * as PreviewTunnelSweep from "./previewTunnelSweep.ts";
 
 const KEY = "0123456789abcdef";
-const TUNNEL_NAME = `t3coderelay-managedendpoint-pr-42-${KEY}`;
+const TUNNEL_NAME = `t2coderelay-managedendpoint-pr-42-${KEY}`;
 
 const makeFakeCloudflare = (options: {
   readonly tunnels: ReadonlyArray<{ readonly id: string; readonly name: string }>;

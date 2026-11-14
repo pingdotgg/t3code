@@ -35,7 +35,7 @@ export function PullRequestActivityFilters({
           accessibilityLabel={gt`Activity type, ${{ kind: kinds.find((kind) => kind.id === value.kind)?.title ?? "" }}`}
           className="min-h-11 flex-row items-center gap-2 active:opacity-60"
         >
-          <Text className="text-sm font-t3-semibold">
+          <Text className="text-sm font-t2-semibold">
             {kinds.find((kind) => kind.id === value.kind)?.title}
           </Text>
           <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />

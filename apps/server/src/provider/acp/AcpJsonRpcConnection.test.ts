@@ -1022,7 +1022,7 @@ describe("AcpSessionRuntime", () => {
       const started = yield* runtime.start();
 
       expect(started.sessionSetupResult._meta).toMatchObject({
-        t3SessionLoadReady: "replay_idle",
+        t2SessionLoadReady: "replay_idle",
       });
     }).pipe(
       Effect.provide(

@@ -544,7 +544,7 @@ export function buildResourceTelemetryHistory(
     processSampleCount += deltas.length;
     aggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
-      ...allT3,
+      ...allT2,
       ioReadBytes: ioReadTotal,
       ioWriteBytes: ioWriteTotal,
     });

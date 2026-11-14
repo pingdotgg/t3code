@@ -148,7 +148,7 @@ describe("ssh tunnel scripts", () => {
     assert.include(script, '"$T2_STAGING/$T2_ARCHIVE" 240');
     assert.notInclude(script, "T2_LOCK_CANDIDATE");
     assert.notInclude(script, "-mmin");
-    assert.equal(script.split("if ! t3_runtime_ready; then").length - 1, 2);
+    assert.equal(script.split("if ! t2_runtime_ready; then").length - 1, 2);
     assert.isBelow(
       script.indexOf('"$T2_STAGING/t3" --version'),
       script.indexOf('> "$T2_STAGING/.install-complete"'),
@@ -590,7 +590,7 @@ describe("ssh tunnel scripts", () => {
             });
           }
           if (args.some((arg, index) => arg === "-s" && args[index + 1] === "--"))
-            return makeSuccessfulProcess('{"remotePort":3773}\n');
+            return makeSuccessfulProcess('{"remotePort":3772}\n');
           if (args.includes("sh")) stops += 1;
           return makeSuccessfulProcess("");
         }),
@@ -747,7 +747,7 @@ describe("ssh tunnel scripts", () => {
         Effect.succeed(
           commandArgs(command).includes("-N")
             ? { ...makeRunningProcess(() => undefined), stderr }
-            : makeSuccessfulProcess('{"remotePort":3773}\n'),
+            : makeSuccessfulProcess('{"remotePort":3772}\n'),
         ),
       );
       const httpClient = HttpClient.make((request) =>
@@ -956,8 +956,8 @@ describe("ssh tunnel scripts", () => {
         assert.equal(outcome, replaced ? "replaced the forward" : result.success.httpBaseUrl);
         if (serverGone) {
           assert.deepEqual(forwardPorts, [
-            "41773:127.0.0.1:3773",
-            `${portTaken ? 41774 : 41773}:127.0.0.1:3773`,
+            "41773:127.0.0.1:3772",
+            `${portTaken ? 41774 : 41773}:127.0.0.1:3772`,
           ]);
           yield* TestClock.adjust(Duration.seconds(60));
           const restored = yield* Fiber.join(reconnect);

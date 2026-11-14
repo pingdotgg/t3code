@@ -856,7 +856,7 @@ describe("pull request panel context beside a thread", () => {
 
     // regression: a Source PR in a GitHub checkout opened as a GitHub PR "not found"
     it("names the linked pull request's host even when the legacy field names the same one", () => {
-      const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/49038";
+      const url = "https://source.tanstack.com/@pingdotgg/t2code/pull/49038";
       expect(
         threadPullRequestPanelTarget({
           projectId: "proj-a",

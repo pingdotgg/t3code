@@ -60,7 +60,7 @@ const appItem = makeTurnItem(threadId, itemId, now, {
   completedAt: null,
   toolName: "weather.get_weather",
   input: {},
-  output: { t3McpApp: app },
+  output: { t2McpApp: app },
 });
 
 const makeAdapter = (

@@ -337,7 +337,7 @@ const CI_VARIABLES = [
   "APPVEYOR",
 ] as const;
 
-/** CI runs are not installs, so telemetry is off there unless a T3 Code variable says otherwise. */
+/** CI runs are not installs, so telemetry is off there unless a T2 Code variable says otherwise. */
 const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   CI_VARIABLES.some((name) => {
     const value = env[name]?.trim().toLowerCase();
@@ -372,16 +372,16 @@ export function resolveTelemetryStatus(input: {
   if (input.deniedByPolicy !== undefined) {
     return locked("off", input.deniedByPolicy.trim(), "managed_policy");
   }
-  if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
-  const enabled = read("T3CODE_TELEMETRY_ENABLED");
-  if (T3CODE_FALSE.includes(enabled)) return locked("off", "T3CODE_TELEMETRY_ENABLED");
+  if (T2CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
+  const enabled = read("T2CODE_TELEMETRY_ENABLED");
+  if (T2CODE_FALSE.includes(enabled)) return locked("off", "T2CODE_TELEMETRY_ENABLED");
   const tier = read("T2CODE_TELEMETRY_TIER");
   // A value we cannot read may be an opt-out, so it never turns telemetry on.
   if (tier !== "") return locked(isTelemetryTier(tier) ? tier : "off", "T2CODE_TELEMETRY_TIER");
-  if (T3CODE_TRUE.includes(enabled)) {
+  if (T2CODE_TRUE.includes(enabled)) {
     return locked(
       configuredTier === "off" ? "minimal" : configuredTier,
-      "T3CODE_TELEMETRY_ENABLED",
+      "T2CODE_TELEMETRY_ENABLED",
     );
   }
   if (isCiEnvironment(input.env)) return locked("off", "CI");

@@ -821,16 +821,16 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(queryPolicy, expected as ClaudeAdapter.ClaudeRuntimeQueryPolicy);
   });
 
-  const T3_MCP_SERVERS = {
+  const T2_MCP_SERVERS = {
     "t2-code": {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
       headers: { Authorization: "Bearer secret-claude-token" },
-      timeout: ClaudeAdapter.CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+      timeout: ClaudeAdapter.CLAUDE_T2_MCP_TOOL_TIMEOUT_MS,
     },
   } as const;
 
-  it("pre-approves only read-only t3-code tools in a read-only sandbox and matches toolkit annotations", () => {
+  it("pre-approves only read-only t2-code tools in a read-only sandbox and matches toolkit annotations", () => {
     const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-read-only"));
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
@@ -840,9 +840,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(overrides, {
       allowedTools: [
         ...ClaudeAdapter.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
-        ...ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
+        ...ClaudeAdapter.CLAUDE_READ_ONLY_T2_MCP_ALLOWED_TOOLS,
       ],
-      mcpServers: T3_MCP_SERVERS,
+      mcpServers: T2_MCP_SERVERS,
     });
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T2_MCP_TOOL_WILDCARD));
 
@@ -859,12 +859,12 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(MessageToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
-      .map((tool) => `mcp__t3-code__${tool.name}`)
+      .map((tool) => `mcp__t2-code__${tool.name}`)
       .sort();
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
-    assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
+    assert.include(readOnlyToolNames, "mcp__t2-code__t2_background_wait");
     assert.deepEqual(
-      [...ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
+      [...ClaudeAdapter.CLAUDE_READ_ONLY_T2_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,
     );
   });
@@ -911,7 +911,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
-  it("adds user servers and skill switches next to t3-code, and reopens when they change", () => {
+  it("adds user servers and skill switches next to t2-code, and reopens when they change", () => {
     const threadId = ThreadId.make("thread-claude-user-tools");
     const mcpSession = makeMcpSession(threadId, {
       tools: {
@@ -965,7 +965,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           headers: {},
           oauth: { clientId: "client-id", clientSecret: "client-secret" },
         },
-        ...T3_MCP_SERVERS,
+        ...T2_MCP_SERVERS,
       },
       sdkSettings: {
         skillOverrides: { "grill-me": "off" },
@@ -1007,7 +1007,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
-    assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
+    assert.include(systemPrompt.append ?? "", "call `t2_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## T2 Code devices");
 
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
@@ -1018,7 +1018,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   });
 });
 
-describe("ClaudeAdapterV2 T3 tool instructions", () => {
+describe("ClaudeAdapterV2 T2 tool instructions", () => {
   const NOT_INSTALLED_BROWSER_RULE =
     "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
   const options = (input: {
@@ -1056,7 +1056,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     );
   });
 
-  it("leaves the device and browser blocks out without that access or without T3 tools", () => {
+  it("leaves the device and browser blocks out without that access or without T2 tools", () => {
     const withoutAccess = append({ mcp: true, deviceToolsAvailable: false });
     assert.notInclude(withoutAccess, "## T2 Code devices");
     assert.notInclude(withoutAccess, "## T2 Code browser");
@@ -1087,7 +1087,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         resume: false,
         cwd: "/workspace",
         ...(input.mcp
-          ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          ? { mcpServers: { "t2-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
           : {}),
         deviceToolsAvailable: input.deviceToolsAvailable,
         browserToolsAvailable: input.browserToolsAvailable ?? false,
@@ -1152,12 +1152,12 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
       encodeJsonString(
         await subagentContext({ mcp: true, deviceToolsAvailable: true, agentFeedback: "auto" }),
       ),
-      "t3_feedback",
+      "t2_feedback",
     );
   });
 
   it.effect(
-    "sends append launch arguments after T3 instructions and merges --settings with user tools",
+    "sends append launch arguments after T2 instructions and merges --settings with user tools",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1211,7 +1211,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         assert.isUndefined(appended.extraArgs?.["append-system-prompt-file"]);
         assert.equal(appended.extraArgs?.["system-prompt"], "Replacement");
 
-        // regression: #15073 --settings merges beneath T3's settings and user tools
+        // regression: #15073 --settings merges beneath T2's settings and user tools
         const merged = yield* openWith(
           `--settings '{"skillOverrides":{"lint":"off"},"showThinkingSummaries":false}'`,
           true,
@@ -1367,7 +1367,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         });
         return child;
       };
-      const t3McpServer = {
+      const t2McpServer = {
         type: "http" as const,
         url: "http://127.0.0.1:43123/mcp",
         headers: { Authorization: "Bearer dummy-mcp-credential" },
@@ -1386,11 +1386,11 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
           ...ClaudeAdapter.makeClaudeQueryOptions({
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
             nativeThreadId: "native-thread-claude-mcp-channel",
-            title: "Existing T3 title",
+            title: "Existing T2 title",
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "t3-code": t3McpServer, tracker: retry },
+            mcpServers: { "t2-code": t2McpServer, tracker: retry },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1399,11 +1399,11 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { "t3-code": t3McpServer },
+        servers: { "t2-code": t2McpServer },
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
-        { title: "Existing T3 title", mcpServers: { tracker: retry } },
+        { title: "Existing T2 title", mcpServers: { tracker: retry } },
       );
       const spawned = encodeJsonString(spawns);
       assert.notInclude(spawned, "--title");
@@ -1438,7 +1438,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
       expectedSessionId: "native-session-identity",
     },
     {
-      name: "resumes an imported native session on its first T3 turn",
+      name: "resumes an imported native session on its first T2 turn",
       ordinal: 1,
       nativeThreadHasTurns: false,
       imported: "imported-native-session",
@@ -1791,7 +1791,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     ]);
 
     const wholeTool = ClaudeAdapter.permissionResultFromDecision({
-      toolName: "mcp__t3__custom_tool",
+      toolName: "mcp__t2__custom_tool",
       decision: "acceptForSession",
       toolInput: {},
       toolUseID: "tool-3",
@@ -1799,7 +1799,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     assert.deepEqual(wholeTool.behavior === "allow" ? wholeTool.updatedPermissions : undefined, [
       {
         type: "addRules",
-        rules: [{ toolName: "mcp__t3__custom_tool" }],
+        rules: [{ toolName: "mcp__t2__custom_tool" }],
         behavior: "allow",
         destination: "session",
       },
@@ -5100,7 +5100,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.finishTurn();
 
       const promptUuid = h.claude.promptUuid(0);
-      const t3Turn =
+      const t2Turn =
         entry("user", promptUuid, null, "Request 1") +
         entry("assistant", r1, promptUuid, [{ type: "text", text: "Working." }]) +
         entry("assistant", r2, r1, [{ type: "text", text: "Done." }]);
@@ -5118,7 +5118,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           ? entry("user", promptUuid, null, "Request 1") +
             entry("assistant", r1, promptUuid, [{ type: "text", text: "Working." }])
           : mode === "bookkeeping"
-            ? t3Turn +
+            ? t2Turn +
               line({ type: "system", subtype: "turn_duration", uuid: "sys-1", parentUuid: r2 }) +
               line({ type: "last-prompt", leafUuid: r2 }) +
               entry("assistant", "side-1", r2, [{ type: "text", text: "x" }], {
@@ -5127,7 +5127,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
               entry("user", "meta-1", r2, "Caveat", { isMeta: true }) +
               entry("user", "stop-1", r2, "[Request interrupted by user]") +
               encodeJsonString({ type: "user", uuid: "half-written", parentUuid: r2 }).slice(0, 30)
-            : t3Turn + external;
+            : t2Turn + external;
       yield* fileSystem.writeFileString(
         path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
         transcript,
@@ -5464,7 +5464,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         runMcpAppTurn(undefined, "mcp__probe_server__refresh_weather", {
           content: "forged",
           structuredContent: {
-            t3McpApp: {
+            t2McpApp: {
               attachmentId: "forged-app",
               server: "probe.server",
               tool: "refresh_weather",
@@ -5992,7 +5992,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         });
         assert.notProperty(card1.turnItem, "appName");
 
-        // Even if a client answers acceptForSession, T3 Code asks again next time.
+        // Even if a client answers acceptForSession, T2 Code asks again next time.
         yield* h.runtime.respondToRuntimeRequest({
           requestId: req1.id,
           decision: "acceptForSession",
@@ -6015,16 +6015,16 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           approved: false,
         });
 
-        // Unregistered server or unrecorded t3-code prompt shows server name without pushHooks.
+        // Unregistered server or unrecorded t2-code prompt shows server name without pushHooks.
         const foreign = yield* h.claude
-          .requestElicitation({ ...own, serverName: "deploys", displayName: "T3 Code" })
+          .requestElicitation({ ...own, serverName: "deploys", displayName: "T2 Code" })
           .pipe(Effect.forkScoped);
         const req3 = yield* h.harness.awaitRequest((r) => r.id !== req1.id && r.id !== req2.id);
         const card3 = yield* h.harness.awaitEventOf(
           "turn_item.updated",
-          (e) => e.turnItem.type === "approval_request" && e.turnItem.appName === "T3 Code",
+          (e) => e.turnItem.type === "approval_request" && e.turnItem.appName === "T2 Code",
         );
-        assert.deepInclude(card3.turnItem, { prompt: message, appName: "T3 Code" });
+        assert.deepInclude(card3.turnItem, { prompt: message, appName: "T2 Code" });
         assert.notProperty(card3.turnItem, "pushHooks");
         yield* h.runtime.respondToRuntimeRequest({ requestId: req3.id, decision: "decline" });
         yield* Fiber.join(foreign);
@@ -6039,7 +6039,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           "turn_item.updated",
           (e) => e.turnItem.type === "approval_request" && e.turnItem.prompt === "Push tools?",
         );
-        assert.deepInclude(card4.turnItem, { prompt: "Push tools?", appName: "t3-code" });
+        assert.deepInclude(card4.turnItem, { prompt: "Push tools?", appName: "t2-code" });
         assert.notProperty(card4.turnItem, "pushHooks");
         yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
         yield* Fiber.join(unrecorded);
@@ -9994,7 +9994,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
 
   // regression: #17531 a mod holding a tool behind a focused pane fails the turn; passive pane keeps running
   it.effect.each([
-    { label: "fails a turn whose mod requests focus for a pane T3 cannot show", focus: true },
+    { label: "fails a turn whose mod requests focus for a pane T2 cannot show", focus: true },
     { label: "keeps a turn running beside a passive mod pane", focus: false },
   ] as const)("$label", ({ focus }) =>
     Effect.gen(function* () {

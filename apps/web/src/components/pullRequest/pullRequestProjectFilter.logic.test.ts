@@ -1,6 +1,8 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentId, ProjectId } from "@t2code/contracts";
 import { describe, expect, it } from "vite-plus/test";
+
+import { findScopedProject } from "./pullRequestList.logic";
 import { pullRequestFilterProjects } from "@t2code/client-runtime/pull-request-project-filter";
 
 const cups = EnvironmentId.make("env-cups");
@@ -13,7 +15,7 @@ const labels = new Map([
 function project(
   id: string,
   environmentId = nucbox,
-  canonicalKey: string | null = "github.com/pingdotgg/t2code",
+  canonicalKey: string | null = "github.com/pingdotgg/t3code",
 ) {
   return {
     id: ProjectId.make(id),
@@ -44,9 +46,23 @@ describe("pull request project filter choices", () => {
     expect(choices[1]?.faviconPath).toBe("main/favicon.png");
   });
 
+  it("keeps a saved worktree selection as the repository's only choice", () => {
+    const projects = [project("main"), project("worktree"), project("worktree", cups)];
+    const selected = findScopedProject(projects, nucbox, "worktree");
+
+    const choices = pullRequestFilterProjects(projects, labels, selected);
+
+    expect(choices.filter((choice) => choice.environmentId === nucbox)).toEqual([
+      { ...projects[1], title: "t2code · nucbox-1" },
+    ]);
+    expect(findScopedProject(choices, nucbox, "worktree")).toBeDefined();
+    expect(findScopedProject(choices, nucbox, "main")).toBeUndefined();
+    expect(findScopedProject(choices, cups, "worktree")).toBeDefined();
+  });
+
   it("matches canonical repositories regardless of casing", () => {
     const main = project("main");
-    const worktree = project("worktree", nucbox, "GitHub.com/PingDotGG/T2Code");
+    const worktree = project("worktree", nucbox, "GitHub.com/PingDotGG/T3Code");
 
     expect(pullRequestFilterProjects([main, worktree], labels)).toEqual([main]);
   });
@@ -58,4 +74,56 @@ describe("pull request project filter choices", () => {
     expect(main.title).toBe("t2code");
   });
 
+  it("distinguishes same-named repositories on one server by checkout path", () => {
+    const projects = [
+      project("upstream"),
+      project("fork", nucbox, "github.com/juliusmarminge/t2code"),
+    ];
+
+    const choices = pullRequestFilterProjects(projects, labels);
+
+    expect(choices.map((choice) => choice.title)).toEqual([
+      "t2code · nucbox-1 · /work/fork",
+      "t2code · nucbox-1 · /work/upstream",
+    ]);
+  });
+
+  // regression: #9948 project filter deduplication must not merge across hosts
+  it("keeps repositories on different hosts separate", () => {
+    const choices = pullRequestFilterProjects(
+      [project("github"), project("enterprise", nucbox, "git.example.com/pingdotgg/t3code")],
+      labels,
+    );
+
+    expect(choices.map((choice) => choice.id)).toEqual(["enterprise", "github"]);
+  });
+
+  // regression: #9948 project filter deduplication must not merge unidentified repos
+  it("does not merge projects whose repository identity is unknown", () => {
+    const choices = pullRequestFilterProjects(
+      [project("first", nucbox, null), project("second", nucbox, null)],
+      labels,
+    );
+
+    expect(choices.map((choice) => choice.title)).toEqual([
+      "t2code · nucbox-1 · /work/first",
+      "t2code · nucbox-1 · /work/second",
+    ]);
+  });
+
+  it("distinguishes servers with the same display name and checkout path", () => {
+    const first = project("main");
+    const second = project("main", cups);
+    const repeatedLabels = new Map([
+      [cups, "nucbox-1"],
+      [nucbox, "nucbox-1"],
+    ]);
+
+    const choices = pullRequestFilterProjects([first, second], repeatedLabels);
+
+    expect(choices.map((choice) => choice.title)).toEqual([
+      "t2code · nucbox-1 · /work/main · env-cups",
+      "t2code · nucbox-1 · /work/main · env-nucbox",
+    ]);
+  });
 });

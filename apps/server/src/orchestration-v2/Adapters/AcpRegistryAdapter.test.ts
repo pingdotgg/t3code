@@ -1036,7 +1036,7 @@ describe("AcpRegistryAdapter", () => {
       );
       assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token", false));
       assert.equal(
-        copilot.initial.processEnvironment?.T3CODE_THREAD_ID,
+        copilot.initial.processEnvironment?.T2CODE_THREAD_ID,
         "thread-acp-registry-mcp-transport",
       );
       assert.equal(copilot.initial.processEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
@@ -1162,7 +1162,7 @@ describe("AcpRegistryAdapter", () => {
                     prompt: "test prompt",
                     state: {
                       interactionMode: "default",
-                      hasT3Mcp: false,
+                      hasT2Mcp: false,
                       hasDeviceTools: false,
                       hasBrowserTools: false,
                     },

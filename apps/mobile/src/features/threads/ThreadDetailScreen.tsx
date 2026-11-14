@@ -46,7 +46,7 @@ import type { EnvironmentId, MessageId, RuntimeRequestId, RunId } from "@t2code/
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { isProviderNativeSubagentThread, type OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
 import type { UsageLimitsReport } from "@t2code/contracts/providerUsageLimits";
-import type { ServerConfig as T3ServerConfig } from "@t2code/contracts/server";
+import type { ServerConfig as T2ServerConfig } from "@t2code/contracts/server";
 import { appendCodexArtifactTemplateUsePrompt, type CodexArtifactTemplate } from "@t2code/shared/codexArtifactTemplates";
 import { declinePendingApprovals, sendApprovalFeedback, type ApprovalResponder, type ThreadUserInputQuestion } from "@t2code/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";

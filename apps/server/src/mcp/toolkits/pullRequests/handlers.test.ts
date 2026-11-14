@@ -32,14 +32,13 @@ import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequest
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import * as PullRequestsHandlers from "./handlers.ts";
 import { listThreadPullRequests } from "./handlers.ts";
+import * as PullRequestsHandlers from "./handlers.ts";
 import { CHILD_PULL_REQUEST_REPORT_NEXT, PullRequestsToolkit } from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
@@ -1772,6 +1771,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           expect(JSON.stringify(asked?.inputRequests)).toContain("(contents digest-2)");
         }),
       );
+
       it.effect("a reply that accepts pushes nothing when the person declined in the app", () =>
         Effect.gen(function* () {
           const { sessions, provide } = yield* shown;
@@ -1788,6 +1788,28 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           expect(error).toMatchObject({ message: UNCONFIRMED });
           expect(git.attempts).toEqual([{ approvedDigest: null }]);
         }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+
+      it.effect.each(["decline", "cancel"])(
+        "pushes nothing when the reply is %s, whatever the app recorded",
+        (action) =>
+          Effect.gen(function* () {
+            const { sessions, provide } = yield* shown;
+            const git = hooked(() => "digest-1");
+            const harness = yield* makeHarness({ thread: lowerThread(), git });
+            const state = yield* ask(harness, provide);
+            yield* sessions.answerApprovalRequests(THREAD_ID, question(), true);
+
+            const error = yield* harness
+              .call("pull_request_create", args)
+              .pipe(provide(asClient(true, { action, state })), Effect.flip);
+            expect(error).toMatchObject({
+              message:
+                "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.",
+            });
+            expect(git.attempts).toEqual([{ approvedDigest: null }]);
+            expect(yield* sessions.findApprovalRequest(THREAD_ID, question())).toBeUndefined();
+          }).pipe(Effect.provide(McpProviderSessions.layer)),
       );
 
       it.effect("an approval of one request does not let another through", () =>

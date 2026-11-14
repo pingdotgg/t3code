@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPreviewStage, previewSweepTargets, tunnelCnameContent } from "./previewStages.ts";
+import {
+  isPreviewStage,
+  isPreviewTunnelName,
+  isPreviewTunnelRecordName,
+  previewSweepTargets,
+  tunnelCnameContent,
+} from "./previewStages.ts";
 
 const KEY = "0123456789abcdef";
 
@@ -13,10 +19,26 @@ describe("preview stages", () => {
     expect(isPreviewStage("pr-42/../prod")).toBe(false);
   });
 
+  it("matches only tunnels of the exact stage", () => {
+    expect(isPreviewTunnelName(`t2coderelay-managedendpoint-pr-42-${KEY}`, "pr-42")).toBe(true);
+    expect(isPreviewTunnelName(`t2coderelay-managedendpoint-pr-42-${KEY}`, "pr-4")).toBe(false);
+    expect(isPreviewTunnelName(`t2coderelay-managedendpoint-prod-${KEY}`, "pr-42")).toBe(false);
+    expect(isPreviewTunnelName(`t2coderelay-managedendpoint-pr-42-xyz`, "pr-42")).toBe(false);
+  });
+
+  it("matches only hostnames of the exact stage under the tunnel zone", () => {
+    const zone = "tunnels.example.com";
+    expect(isPreviewTunnelRecordName(`pr-42-${KEY}.${zone}`, "pr-42", zone)).toBe(true);
+    expect(isPreviewTunnelRecordName(`PR-42-${KEY}.Tunnels.example.com`, "pr-42", zone)).toBe(true);
+    expect(isPreviewTunnelRecordName(`pr-4-${KEY}.${zone}`, "pr-42", zone)).toBe(false);
+    expect(isPreviewTunnelRecordName(`pr-42-${KEY}.other.com`, "pr-42", zone)).toBe(false);
+    expect(isPreviewTunnelRecordName(`relay.${zone}`, "pr-42", zone)).toBe(false);
+  });
+
   it("targets only this stage's tunnels and the records that point at them", () => {
     const zone = "tunnels.example.com";
-    const mine = `t3coderelay-managedendpoint-pr-42-${KEY}`;
-    const otherStage = `t3coderelay-managedendpoint-pr-7-${KEY}`;
+    const mine = `t2coderelay-managedendpoint-pr-42-${KEY}`;
+    const otherStage = `t2coderelay-managedendpoint-pr-7-${KEY}`;
     const otherKey = "fedcba9876543210";
     const targets = previewSweepTargets({
       stage: "pr-42",

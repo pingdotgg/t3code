@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { withRelayClientTracing } from "@t2code/shared/relayTracing";
@@ -24,32 +24,13 @@ import * as Tracer from "effect/Tracer";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
-import {
-  type ConnectionAttemptError,
-  type ConnectionTarget,
-  ConnectionTransientError,
-  type NetworkStatus,
-  NO_REFUSED_ROUTES,
-  type PreparedConnection,
-  type SupervisorConnectionState,
-} from "./model.ts";
+import { type ConnectionAttemptError, type ConnectionTarget, ConnectionTransientError, type NetworkStatus, NO_REFUSED_ROUTES, type PreparedConnection, type SupervisorConnectionState } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import {
-  connectionRouteId,
-  connectionRouteKind,
-  connectionRoutes,
-  type ConnectionRouteKind,
-  entryWithLabel,
-  entryWithRoutes,
-  insertRoute,
-  routeHttpBaseUrl,
-  usableRoutes,
-  type ReportedEndpoint,
-} from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRoutes, type ConnectionRouteKind, entryWithLabel, entryWithRoutes, insertRoute, routeHttpBaseUrl, usableRoutes, type ReportedEndpoint } from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
@@ -1181,7 +1162,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       replacementReady = true;
       return "reset" as const;
     }
-    // Only a session over T3 Connect holds the old account's credential.
+    // Only a session over T2 Connect holds the old account's credential.
     if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
       yield* logManagedRelayAccountChange;
       yield* dropReplacement;

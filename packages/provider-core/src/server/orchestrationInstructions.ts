@@ -106,9 +106,9 @@ const T2_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## T2 Code interaction mode: Plan
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until T2 Code supplies a different interaction-mode instruction.`;
 
-export interface T3AcpInstructionState {
+export interface T2AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
-  readonly hasT3Mcp: boolean;
+  readonly hasT2Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
@@ -136,12 +136,12 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
 export function t2AcpPromptWithInstructions(input: {
   readonly prompt: string;
-  readonly state: T3AcpInstructionState;
-  readonly previousState?: T3AcpInstructionState;
+  readonly state: T2AcpInstructionState;
+  readonly previousState?: T2AcpInstructionState;
 }): string {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
-    input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
+    input.previousState.hasT2Mcp === input.state.hasT2Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
     input.previousState.toolExposure === input.state.toolExposure
@@ -217,14 +217,14 @@ const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boo
   (hasBrowserTools ? `\n${T2_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T2_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
-function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
+function prependT2OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<t2_code_orchestration_instructions>${instructions.trim()}</t2_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
 }
 
 /** For providers whose instructions ride on the prompt, so a compacted conversation loses them. */
 export function t2OrchestrationPrompt(input: {
   readonly prompt: string;
-  readonly hasT3Mcp: boolean;
+  readonly hasT2Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
@@ -234,7 +234,7 @@ export function t2OrchestrationPrompt(input: {
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
-  if (!input.hasT3Mcp) return input.prompt;
+  if (!input.hasT2Mcp) return input.prompt;
   const instructions = [
     ...(input.orchestrationDelivered
       ? [
@@ -250,7 +250,7 @@ export function t2OrchestrationPrompt(input: {
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
     ? input.prompt
-    : prependT3OrchestrationInstructions(input.prompt, instructions.join("\n\n"));
+    : prependT2OrchestrationInstructions(input.prompt, instructions.join("\n\n"));
 }
 
 export function t2OrchestrationSystemPrompt(
@@ -258,5 +258,5 @@ export function t2OrchestrationSystemPrompt(
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT2Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

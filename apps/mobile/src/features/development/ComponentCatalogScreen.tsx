@@ -103,7 +103,7 @@ export function ComponentCatalogScreen() {
         {page === "controls" ? (
           <>
             <View className="gap-3">
-              <AppText className="text-lg font-t3-semibold">Lists and selection</AppText>
+              <AppText className="text-lg font-t2-semibold">Lists and selection</AppText>
               <ListSection separated footer="Input rows of a form">
                 <ListInputRow label="Name" value={text} onChangeText={setText} />
                 <ListInputRow label="Token" value={text} onChangeText={setText} secret stored />
@@ -154,7 +154,7 @@ export function ComponentCatalogScreen() {
             </View>
             <View className="gap-3">
               <NativeAppBarExample />
-              <AppText className="text-lg font-t3-semibold">Buttons</AppText>
+              <AppText className="text-lg font-t2-semibold">Buttons</AppText>
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Primary" tone="primary" onPress={announceAction} />
                 <Button label="Secondary" onPress={announceAction} />
@@ -175,7 +175,7 @@ export function ComponentCatalogScreen() {
         ) : null}
         {page === "forms" ? (
           <View className="gap-3">
-            <AppText className="text-lg font-t3-semibold">Forms</AppText>
+            <AppText className="text-lg font-t2-semibold">Forms</AppText>
             <AppTextInput
               accessibilityLabel="Example name"
               placeholder="Name"
@@ -219,7 +219,7 @@ export function ComponentCatalogScreen() {
         ) : null}
         {page === "feedback" ? (
           <View className="gap-3">
-            <AppText className="text-lg font-t3-semibold">Feedback and presentation</AppText>
+            <AppText className="text-lg font-t2-semibold">Feedback and presentation</AppText>
             <Notice message="This action could not finish. Try again." tone="danger" />
             <Button label="Show notice" onPress={announceAction} />
             <View className="flex-row flex-wrap gap-2">

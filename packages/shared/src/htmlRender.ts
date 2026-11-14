@@ -1,33 +1,7 @@
-import {
-  T3_CODE_DARK_THEME_COLORS,
-  T3_CODE_LIGHT_THEME_COLORS,
-  type ThemeAppearance,
-  type ThemeColors,
-} from "./themePalettes.ts";
+import { T2_CODE_DARK_THEME_COLORS, T2_CODE_LIGHT_THEME_COLORS, type ThemeAppearance, type ThemeColors } from "./themePalettes.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
-import {
-  HOST_CONTEXT_CHANGED_METHOD,
-  OPEN_LINK_METHOD,
-  SIZE_CHANGED_METHOD,
-  SHORTCUTS_METHOD,
-  KEY_DOWN_METHOD,
-  OPEN_IMAGE_METHOD,
-  SELECTION_METHOD,
-  THEME_FRAGMENT_KEY,
-  CONTAIN_SCROLL_FRAGMENT_KEY,
-  INERT_LINKS_FRAGMENT_KEY,
-  FILE_PREVIEW_SCROLL_METHOD,
-  FILE_PREVIEW_RESTORE_SCROLL_METHOD,
-  FILE_PREVIEW_SCROLL_RESTORED_METHOD,
-} from "./htmlRender/protocol.ts";
-import {
-  base as baseCss,
-  bootstrap,
-  escape,
-  nativeOpenImage,
-  selection,
-  filePreviewScroll,
-} from "./htmlRender/assets.generated.ts";
+import { HOST_CONTEXT_CHANGED_METHOD, OPEN_LINK_METHOD, SIZE_CHANGED_METHOD, SHORTCUTS_METHOD, KEY_DOWN_METHOD, OPEN_IMAGE_METHOD, SELECTION_METHOD, THEME_FRAGMENT_KEY, CONTAIN_SCROLL_FRAGMENT_KEY, INERT_LINKS_FRAGMENT_KEY, FILE_PREVIEW_SCROLL_METHOD, FILE_PREVIEW_RESTORE_SCROLL_METHOD, FILE_PREVIEW_SCROLL_RESTORED_METHOD } from "./htmlRender/protocol.ts";
+import { base as baseCss, bootstrap, escape, nativeOpenImage, selection, filePreviewScroll } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
@@ -531,8 +505,8 @@ function hasViewportMeta(markup: string): boolean {
 }
 
 function bootstrapMarkup(markup: string): string {
-  const dark = htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark");
-  const light = htmlRenderTheme(T3_CODE_LIGHT_THEME_COLORS, "light");
+  const dark = htmlRenderTheme(T2_CODE_DARK_THEME_COLORS, "dark");
+  const light = htmlRenderTheme(T2_CODE_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}`;
   return [
     /<meta\s[^<>]*charset/i.test(markup.slice(0, 4096)) ? "" : '<meta charset="utf-8">',

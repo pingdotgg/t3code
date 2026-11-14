@@ -9,7 +9,7 @@ import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
-import { OPENCODE_2_STILL_STOPPING, OPENCODE_PROVIDER, t3McpServerName } from "@t2code/provider-opencode/testing";
+import { OPENCODE_2_STILL_STOPPING, OPENCODE_PROVIDER, t2McpServerName } from "@t2code/provider-opencode/testing";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t2code/provider-testing/replayGate";
 import { T3_MCP_TOOL_NAMES } from "@t2code/shared/t3McpToolPresentation";

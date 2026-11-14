@@ -1,8 +1,8 @@
 import * as FileSystem from "effect/FileSystem";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
@@ -105,12 +105,12 @@ describe("resolveBoundEndpoints", () => {
       resolveBoundEndpoints({
         platform: "linux",
         host: "0.0.0.0",
-        port: 3773,
+        port: 3772,
         interfaces: INTERFACES,
       }),
     ).toEqual([
-      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3772/" },
     ]);
   });
 
@@ -132,15 +132,15 @@ describe("resolveBoundEndpoints", () => {
       resolveBoundEndpoints({
         platform: "linux",
         host: "0.0.0.0",
-        port: 3773,
+        port: 3772,
         interfaces,
         isolatedBridges: new Set(["fhciowner"]),
       }),
     ).toEqual([
-      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-      { kind: "lan", httpBaseUrl: "http://192.168.10.20:3773/" },
-      { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773/" },
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3772/" },
+      { kind: "lan", httpBaseUrl: "http://192.168.10.20:3772/" },
+      { kind: "lan", httpBaseUrl: "http://192.168.1.20:3772/" },
     ]);
   });
 
@@ -151,10 +151,10 @@ describe("resolveBoundEndpoints", () => {
       tunl0: virtualInterface("10.234.5.1", "00:00:00:00:00:00"),
     };
     expect(
-      resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3773, interfaces }),
+      resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3772, interfaces }),
     ).toEqual([
-      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3772/" },
     ]);
   });
 
@@ -163,7 +163,7 @@ describe("resolveBoundEndpoints", () => {
       resolveBoundEndpoints({
         platform: "linux",
         host: "203.0.113.20",
-        port: 3773,
+        port: 3772,
         interfaces: INTERFACES,
       }),
     ).toEqual([]);
@@ -174,11 +174,11 @@ describe("resolveBoundEndpoints", () => {
       resolveBoundEndpoints({
         platform: "linux",
         host: "0.0.0.0",
-        port: 3773,
+        port: 3772,
         interfaces: INTERFACES,
         onCloudVm: true,
       }),
-    ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }]);
+    ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3772/" }]);
   });
 });
 
@@ -208,7 +208,7 @@ const layerTailscaleUp = Layer.succeed(
   ),
 );
 
-const T3_DESCRIPTOR_BODY = JSON.stringify({
+const T2_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
   label: "Serve test",
   platform: { os: "darwin", arch: "arm64" },
@@ -219,7 +219,7 @@ const T3_DESCRIPTOR_BODY = JSON.stringify({
 const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status: number) =>
   HttpClientResponse.fromWeb(
     request,
-    new Response(status === 200 ? T3_DESCRIPTOR_BODY : null, { status }),
+    new Response(status === 200 ? T2_DESCRIPTOR_BODY : null, { status }),
   );
 
 const layerConnect = (
@@ -248,12 +248,12 @@ const layerServeConfig = (host: string) =>
     Effect.map(ServerConfig.ServerConfig, (config) => ({
       ...config,
       host,
-      port: 3773,
+      port: 3772,
       tailscaleServeEnabled: true,
       tailscaleServePort: 443,
     })),
   ).pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-direct-" })),
     Layer.provide(NodeServices.layer),
     Layer.merge(
       Layer.succeed(
@@ -305,7 +305,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
         );
         const resolving = yield* Effect.forkScoped(service.resolve());
         yield* Deferred.await(probeStarted);
-        const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+        const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" };
         expect(yield* service.resolveAvailable()).toEqual([bound]);
         yield* Deferred.succeed(finishProbe, undefined);
         const validated = yield* Fiber.join(resolving);
@@ -386,13 +386,13 @@ describe("DirectEndpoints Tailscale Serve", () => {
         );
 
         const expectedSecond = [
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773/" },
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" },
+          { kind: "lan", httpBaseUrl: "http://192.168.1.20:3772/" },
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ];
         const expectedThird = [
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "lan", httpBaseUrl: "http://192.168.1.30:3773/" },
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" },
+          { kind: "lan", httpBaseUrl: "http://192.168.1.30:3772/" },
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ];
 
@@ -423,7 +423,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
   );
 });
 
-describe("DirectEndpoints over T3 Connect", () => {
+describe("DirectEndpoints over T2 Connect", () => {
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
@@ -469,7 +469,7 @@ describe("DirectEndpoints over T3 Connect", () => {
     return { service, tunnelWanted, listened };
   });
 
-  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
+  effectIt.effect("opens a loopback server to private networks only while T2 Connect is on", () =>
     Effect.gen(function* () {
       // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
       yield* Effect.acquireRelease(

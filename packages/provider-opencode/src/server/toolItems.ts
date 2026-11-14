@@ -2,7 +2,7 @@ import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2"
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { parseGrepOutput } from "@t2code/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
-import { resolveT3McpToolId } from "@t2code/shared/t3McpToolPresentation";
+import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import { commandDescription, formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivity";
 import { MAX_TOOL_OUTPUT_IMAGES, readToolOutputImage, SEND_TO_USER_TOOL_NAME, sentMessageFromToolItem, type ToolOutputImage } from "@t2code/shared/toolOutput";
 
@@ -43,7 +43,7 @@ type ToolItemBase = Omit<
 function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
-  if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  if (toolName.startsWith("mcp__") || resolveT2McpToolId(toolName) !== null) return "dynamic_tool";
   // OpenCode 2 registers the user's MCP servers as `t3u-<digest>-<server>`, so their tool names
   // say nothing about what the tool does.
   if (toolName.startsWith("t3u-")) return "dynamic_tool";

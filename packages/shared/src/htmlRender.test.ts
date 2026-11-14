@@ -168,6 +168,80 @@ describe("readHtmlRenderImageRequest", () => {
   });
 });
 
+describe("readHtmlRenderKeyDown", () => {
+  it("reads the key of a keydown notification and nothing else", () => {
+    const notification = (params: unknown) => ({
+      jsonrpc: "2.0",
+      method: "t3/notifications/keydown",
+      params,
+    });
+    expect(readHtmlRenderKeyDown(notification({ key: "k", code: "KeyK", metaKey: true }))).toEqual({
+      key: "k",
+      code: "KeyK",
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      repeat: false,
+    });
+    expect(readHtmlRenderKeyDown(notification({ key: 1, code: "KeyK" }))).toBeUndefined();
+    expect(
+      readHtmlRenderKeyDown({ jsonrpc: "2.0", method: "ui/open-link", params: { key: "k" } }),
+    ).toBeUndefined();
+  });
+});
+
+describe("readHtmlRenderContentHeight", () => {
+  it("reads only the height of an MCP Apps size-changed notification", () => {
+    const notification = (params: unknown) => ({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params,
+    });
+    expect(readHtmlRenderContentHeight(notification({ height: 412 }))).toBe(412);
+    expect(readHtmlRenderContentHeight(notification({ height: "412" }))).toBe(undefined);
+    expect(readHtmlRenderContentHeight(notification({ height: 0 }))).toBe(undefined);
+    expect(readHtmlRenderContentHeight({ ...notification({ height: 412 }), method: "x" })).toBe(
+      undefined,
+    );
+  });
+});
+
+describe("htmlRenderThemeMessage", () => {
+  it("is an MCP Apps host-context-changed notification carrying the theme variables", () => {
+    const theme = htmlRenderTheme(T2_CODE_DARK_THEME_COLORS, "dark");
+    expect(htmlRenderThemeMessage(theme)).toEqual({
+      jsonrpc: "2.0",
+      method: "ui/notifications/host-context-changed",
+      params: { theme: "dark", styles: { variables: theme.variables } },
+    });
+  });
+});
+
+describe("htmlRenderTheme", () => {
+  it("exposes the brand accent as --accent and keeps the fragment decodable", () => {
+    const theme = htmlRenderTheme(T2_CODE_LIGHT_THEME_COLORS, "light");
+    expect(theme.variables["--accent"]).toBe(T2_CODE_LIGHT_THEME_COLORS.accent);
+    expect(theme.variables["--chart-1"]).toBe(T2_CODE_LIGHT_THEME_COLORS.accent);
+    expect(theme.variables["--chart-6"]).toBeDefined();
+    const fragment = htmlRenderThemeFragment(theme);
+    expect(JSON.parse(decodeURIComponent(fragment.slice("#t3-theme=".length)))).toEqual(theme);
+    expect(fragment).not.toContain("&");
+    expect(htmlRenderTheme(T2_CODE_DARK_THEME_COLORS, "dark").variables["--background"]).toBe(
+      T2_CODE_DARK_THEME_COLORS.canvas,
+    );
+  });
+});
+
+describe("readHtmlRenderReference", () => {
+  it("clamps height and rejects malformed references", () => {
+    expect(readHtmlRenderReference({ ...reference, height: 99_999 })?.height).toBe(2000);
+    expect(readHtmlRenderReference({ ...reference, title: "  " })?.title).toBe("HTML");
+    expect(readHtmlRenderReference({ ...reference, attachmentId: 4 })).toBeUndefined();
+    expect(readHtmlRenderReference({ ...reference, height: Number.NaN })).toBeUndefined();
+  });
+});
+
 describe("htmlRenderFromToolItem", () => {
   const result = { htmlRender: reference, message: "Rendered above your reply." };
 

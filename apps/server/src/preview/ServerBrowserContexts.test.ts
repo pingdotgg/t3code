@@ -209,7 +209,7 @@ describe("ServerBrowserContexts", () => {
       await pool.contextFor("work-team");
       const order: string[] = [];
       launches.rm.mockImplementationOnce(async () => {
-        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
+        // oxlint-disable-next-line t2code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
         await new Promise((resolve) => setTimeout(resolve, 10));
         order.push("removed");
       });

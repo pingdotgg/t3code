@@ -60,7 +60,7 @@ export function SubagentRow(props: {
           <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
             <Text
               numberOfLines={1}
-              className="min-w-0 shrink font-t3-medium text-sm text-foreground"
+              className="min-w-0 shrink font-t2-medium text-sm text-foreground"
             >
               {presentation.title}
             </Text>
@@ -73,7 +73,7 @@ export function SubagentRow(props: {
             </Text>
             <Text
               className={cn(
-                "shrink-0 text-xs font-t3-medium",
+                "shrink-0 text-xs font-t2-medium",
                 SUBAGENT_TONE_TEXT_CLASS[presentation.tone],
               )}
             >

@@ -7,13 +7,13 @@ import { applyGitStatusStreamEvent, branchNameFromTitle, formatGeneratedBranchNa
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
     expect(normalizeGitRemoteUrl("git@github.com:T2Tools/T2Code.git")).toBe(
-      "github.com/t2tools/t2code",
+      "github.com/ashutoshpw/t2code",
     );
     expect(normalizeGitRemoteUrl("https://github.com/T2Tools/T2Code.git")).toBe(
-      "github.com/t2tools/t2code",
+      "github.com/ashutoshpw/t2code",
     );
     expect(normalizeGitRemoteUrl("ssh://git@github.com/T2Tools/T2Code")).toBe(
-      "github.com/t2tools/t2code",
+      "github.com/ashutoshpw/t2code",
     );
     expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git?view=compact")).toBe(
       "github.com/t3tools/t3code",
@@ -121,7 +121,7 @@ describe("normalizeGitRemoteUrl", () => {
       "ssh.dev.azure.com/v4/t2tools/platform/t2code",
     );
     expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/T2Tools/T2Code")).toBe(
-      "ssh.dev.azure.com/v3/t2tools/t2code",
+      "ssh.dev.azure.com/v3/ashutoshpw/t2code",
     );
   });
 
@@ -183,12 +183,12 @@ describe("parseOriginUrlFromGitConfig", () => {
       '[remote "upstream"]',
       "\turl = https://github.com/other/repo.git",
       '[remote "origin"]',
-      "\turl = git@github.com:pingdotgg/t2code.git",
+      "\turl = git@github.com:pingdotgg/t3code.git",
       "\tfetch = +refs/heads/*:refs/remotes/origin/*",
       '[branch "main"]',
       "\tremote = origin",
     ].join("\n");
-    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t2code.git");
+    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
   });
 
   it("forgets only the remote whose URL list Git resets", () => {
@@ -283,22 +283,22 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef-extra`)).toBe(false);
   });
 
-  it("still recognizes the legacy t2code prefix without configuration", () => {
-    expect(isTemporaryWorktreeBranch("t2code/deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t2code/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t2code/feature/demo")).toBe(false);
+  it("still recognizes the legacy t3code prefix without configuration", () => {
+    expect(isTemporaryWorktreeBranch("t3code/deadbeef")).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3code/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3code/feature/demo")).toBe(false);
   });
 
   it("recognizes a configured custom prefix alongside the defaults", () => {
     const prefixes = temporaryWorktreeBranchPrefixes("acme");
     expect(isTemporaryWorktreeBranch("acme/deadbeef", prefixes)).toBe(true);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef`, prefixes)).toBe(true);
-    expect(isTemporaryWorktreeBranch("t2code/deadbeef", prefixes)).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3code/deadbeef", prefixes)).toBe(true);
     expect(isTemporaryWorktreeBranch("acme/feature/demo", prefixes)).toBe(false);
     // A custom prefix equal to a default never duplicates or displaces.
     expect(temporaryWorktreeBranchPrefixes(WORKTREE_BRANCH_PREFIX)).toEqual([
       WORKTREE_BRANCH_PREFIX,
-      "t2code",
+      "t3code",
     ]);
   });
 

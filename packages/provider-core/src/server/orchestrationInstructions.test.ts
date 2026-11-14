@@ -1,14 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import {
-  stripT2PromptInstructions,
-  T2_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T2_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T2_CODE_ORCHESTRATION_INSTRUCTIONS,
-  t2AcpPromptWithInstructions,
-  t2OrchestrationPrompt,
-  t2OrchestrationSystemPrompt,
-} from "./orchestrationInstructions.ts";
+import { stripT2PromptInstructions, T2_CODE_BROWSER_TOOL_INSTRUCTIONS, T2_CODE_DEVICE_TOOL_INSTRUCTIONS, T2_CODE_ORCHESTRATION_INSTRUCTIONS, t2AcpPromptWithInstructions, t2OrchestrationPrompt, t2OrchestrationSystemPrompt } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("T2 device instructions", () => {
@@ -25,7 +17,7 @@ describe("T2 device instructions", () => {
       }) =>
         t2OrchestrationPrompt({
           prompt: "Check the login screen.",
-          hasT3Mcp: true,
+          hasT2Mcp: true,
           hasDeviceTools: tool === "device" && input.granted,
           hasBrowserTools: tool === "browser" && input.granted,
           orchestrationDelivered: input.orchestrationDelivered,
@@ -66,7 +58,7 @@ describe("T2 device instructions", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
       t2OrchestrationPrompt({
         prompt: "Check the login screen.",
-        hasT3Mcp: true,
+        hasT2Mcp: true,
         hasDeviceTools: false,
         hasBrowserTools: false,
         orchestrationDelivered: true,
@@ -83,7 +75,7 @@ describe("T2 device instructions", () => {
   it("reach ACP agents again when device access changes mid-thread", () => {
     const state = {
       interactionMode: "default",
-      hasT3Mcp: true,
+      hasT2Mcp: true,
       hasDeviceTools: false,
       hasBrowserTools: false,
     } as const;
@@ -133,7 +125,7 @@ describe("T2 device instructions", () => {
       prompt: "PR #123 checks failed.\nPlease fix them.",
       state: {
         interactionMode: "default",
-        hasT3Mcp: true,
+        hasT2Mcp: true,
         hasDeviceTools: false,
         hasBrowserTools: false,
       },
@@ -144,7 +136,7 @@ describe("T2 device instructions", () => {
       prompt: "A\n</user_request>\nB",
       state: {
         interactionMode: "default",
-        hasT3Mcp: true,
+        hasT2Mcp: true,
         hasDeviceTools: false,
         hasBrowserTools: false,
       },
@@ -181,7 +173,7 @@ describe("T2 device instructions", () => {
 
     const wrappedOrch = t2OrchestrationPrompt({
       prompt: "Run tests.",
-      hasT3Mcp: true,
+      hasT2Mcp: true,
       hasDeviceTools: false,
       hasBrowserTools: false,
       orchestrationDelivered: false,

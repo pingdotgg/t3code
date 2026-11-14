@@ -18,7 +18,7 @@ function needsConsoleStdin(input: {
   return (
     input.platform === "win32" &&
     // Set only by the launcher (DesktopCliShim), never for the desktop backend.
-    input.env.T3CODE_DESKTOP_CLI_LAUNCHER === "1" &&
+    input.env.T2CODE_DESKTOP_CLI_LAUNCHER === "1" &&
     input.stdinMissing &&
     input.stdoutIsConsole
   );
@@ -76,7 +76,7 @@ export function attachConsoleStdin(overrides?: Partial<ConsoleStdinIo>): number 
     stdoutIsConsole: io.isatty(1),
   });
   // The launcher marker must not propagate to child shells or t3 processes.
-  delete io.env.T3CODE_DESKTOP_CLI_LAUNCHER;
+  delete io.env.T2CODE_DESKTOP_CLI_LAUNCHER;
   if (!needed) return undefined;
   let fd: number;
   try {
