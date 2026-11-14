@@ -11,6 +11,7 @@ import {
   remoteWebOrigin,
   repositoryUrlFromPagePath,
 } from "@t3tools/source-control-core/shared/definition";
+import { azureDevOpsAttachment } from "./azureDevOpsMedia.ts";
 import { icon } from "./icon.ts";
 
 // Azure DevOps Server runs on any hostname; its `_git` route identifies it.
@@ -219,4 +220,8 @@ export const definition = defineSourceControl({
     );
   },
   canReadChangeRequestOnHost: () => false,
+  mediaUrl: (url) => {
+    const attachment = azureDevOpsAttachment(url);
+    return attachment && { fetchUrl: attachment.fetchUrl, fileName: attachment.fileName };
+  },
 });

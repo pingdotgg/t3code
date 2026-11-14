@@ -37,7 +37,6 @@
     "./advertisedEndpoint": "./src/advertisedEndpoint.ts",
     "./agentAwareness": "./src/agentAwareness.ts",
     "./git": "./src/git.ts",
-    "./azureDevOpsMedia": "./src/azureDevOpsMedia.ts",
     "./sourceControl": "./src/sourceControl.ts",
     "./logging": "./src/logging.ts",
     "./releaseResource": "./src/releaseResource.ts",
