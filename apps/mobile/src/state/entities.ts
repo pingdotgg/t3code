@@ -51,7 +51,8 @@ const EMPTY_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
 );
 /** Stands for the localized fallback title, resolved where the link renders. */
 const FALLBACK_THREAD_TITLE = Symbol("fallback-thread-title");
-type ThreadLinkTitle = string | typeof FALLBACK_THREAD_TITLE;
+const THREAD_LINK_ERROR = Symbol("thread-link-error");
+type ThreadLinkTitle = string | typeof FALLBACK_THREAD_TITLE | typeof THREAD_LINK_ERROR;
 
 const EMPTY_THREAD_LINK_TITLES_ATOM = Atom.make<ReadonlyMap<string, ThreadLinkTitle>>(
   new Map(),
@@ -74,7 +75,7 @@ const threadTitleAtom = Atom.family((key: string) => {
     );
     return AsyncResult.isSuccess(titles)
       ? (titles.value[ref.threadId]?.title ?? (titles.waiting ? FALLBACK_THREAD_TITLE : null))
-      : FALLBACK_THREAD_TITLE;
+      : AsyncResult.isFailure(titles) ? THREAD_LINK_ERROR : FALLBACK_THREAD_TITLE;
   }).pipe(Atom.withLabel(`mobile-thread-title:${key}`));
 });
 
@@ -87,6 +88,7 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
     for (const refKey of refKeys) {
       const title = get(threadTitleAtom(refKey));
       if (title !== null) titles.set(refKey, title);
+
     }
     return titles;
   }).pipe(Atom.withLabel(`mobile-thread-link-titles:${key}`));
@@ -230,7 +232,7 @@ export function useLiveThreadLinkLabels(
       if (machine !== undefined) {
         return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
+      return title === THREAD_LINK_ERROR ? gt`Could not load thread` : title === FALLBACK_THREAD_TITLE ? gt`Loading thread…` : undefined;
     },
     resolve,
   );

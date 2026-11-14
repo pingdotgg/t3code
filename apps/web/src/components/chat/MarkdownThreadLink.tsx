@@ -144,7 +144,7 @@ export function MarkdownThreadLink(props: {
     );
   }
   if (missing && resolved === null) {
-    const unknown = unknownThreadLinkLabel(props.link, props.environmentId, messages);
+    const unknown = lookup.error ? gt`Could not load thread` : unknownThreadLinkLabel(props.link, props.environmentId, messages);
     return <UnresolvedChip label={props.label ?? unknown} tooltip={unknown} />;
   }
   const ref = resolved?.ref ?? writtenRef;
