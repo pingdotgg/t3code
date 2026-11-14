@@ -19,7 +19,7 @@ describe("AcpSessionRuntime process scope", () => {
           const scope = yield* Scope.make();
           yield* AcpSessionRuntime.make({
             cwd: process.cwd(),
-            clientInfo: { name: "t3-test", version: "0.0.0" },
+            clientInfo: { name: "t2-test", version: "0.0.0" },
             spawn: { command: "/bin/sh", args: ["-c", script], shell: false },
           }).pipe(
             Effect.provideService(Scope.Scope, scope),

@@ -513,10 +513,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t2-mobil
 
 /* Paint find results without changing rendered markdown or copied text. File find has its own
    names and marker, so it and thread find can be open at the same time. */
-[data-thread-find-highlights]::highlight(t3-thread-find),
-[data-thread-find-highlights] ::highlight(t3-thread-find),
-[data-file-find-highlights]::highlight(t3-file-find),
-[data-file-find-highlights] ::highlight(t3-file-find) {
+[data-thread-find-highlights]::highlight(t2-thread-find),
+[data-thread-find-highlights] ::highlight(t2-thread-find),
+[data-file-find-highlights]::highlight(t2-file-find),
+[data-file-find-highlights] ::highlight(t2-file-find) {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 
@@ -526,10 +526,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t2-mobil
   }
 }
 
-[data-thread-find-highlights]::highlight(t3-thread-find-active),
-[data-thread-find-highlights] ::highlight(t3-thread-find-active),
-[data-file-find-highlights]::highlight(t3-file-find-active),
-[data-file-find-highlights] ::highlight(t3-file-find-active) {
+[data-thread-find-highlights]::highlight(t2-thread-find-active),
+[data-thread-find-highlights] ::highlight(t2-thread-find-active),
+[data-file-find-highlights]::highlight(t2-file-find-active),
+[data-file-find-highlights] ::highlight(t2-file-find-active) {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -558,11 +558,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t2-mobil
 
 /* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
    The tokens carry the theme because a highlight selector cannot take the dark variant. */
-:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-block) {
+:root[data-read-aloud-highlights] ::highlight(t2-read-aloud-block) {
   background-color: var(--read-aloud-block);
 }
 
-:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-word) {
+:root[data-read-aloud-highlights] ::highlight(t2-read-aloud-word) {
   background-color: var(--read-aloud-word);
 }
 
@@ -575,7 +575,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t2-mobil
 }
 
 /* The word a click reads from while a reply is read aloud. */
-:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-hover) {
+:root[data-read-aloud-highlights] ::highlight(t2-read-aloud-hover) {
   text-decoration-line: underline;
   text-decoration-thickness: 2px;
   text-decoration-color: var(--read-aloud-word);

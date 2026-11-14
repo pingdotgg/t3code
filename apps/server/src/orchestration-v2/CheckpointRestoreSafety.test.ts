@@ -481,7 +481,7 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-removed-" });
+    const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-v2-restore-removed-" });
     const worktreePath = path.join(parent, "worktree");
     const isolated = yield* checkIsolated(
       { id: ThreadId.make("restore-removed"), worktreePath },

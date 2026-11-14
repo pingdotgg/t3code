@@ -2108,7 +2108,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ).pipe(
             Effect.andThen(
               Queue.offer(connection.events, {
-                type: "t3.ui_request_expired",
+                type: "t2.ui_request_expired",
                 requestId: String(requestId),
                 pending,
               }),
@@ -2393,7 +2393,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           Effect.matchEffect({
             onSuccess: (data) =>
               Queue.offer(connection.events, {
-                type: "t3.settle_probe",
+                type: "t2.settle_probe",
                 providerTurnId,
                 settleAfterAgentActivity,
                 settleProbeGeneration,
@@ -2403,7 +2403,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             // Failed probes must reach the pump; command-only turns emit no agent events to settle them.
             onFailure: () =>
               Queue.offer(connection.events, {
-                type: "t3.settle_probe",
+                type: "t2.settle_probe",
                 providerTurnId,
                 settleAfterAgentActivity,
                 settleProbeGeneration,
@@ -2472,7 +2472,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           pendingWake !== null &&
           openToolTurn === undefined &&
           !interactiveUiRequest &&
-          !String(event["type"]).startsWith("t3.") &&
+          !String(event["type"]).startsWith("t2.") &&
           event["type"] !== "response"
         ) {
           pendingWake.events.push(event);
@@ -3015,7 +3015,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             return;
           }
-          case "t3.ui_request_expired": {
+          case "t2.ui_request_expired": {
             const requestId = recordString(event, "requestId");
             if (requestId === undefined) return;
             const pending = pendingPrompts.get(requestId);
@@ -3024,18 +3024,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             yield* cancelPrompt(pending, yield* DateTime.now);
             return;
           }
-          case "t3.flush_extension_errors": {
+          case "t2.flush_extension_errors": {
             for (const extensionError of outOfTurnExtensionErrors.splice(0)) {
               yield* emitExtensionError(extensionError);
             }
             return;
           }
-          case "t3.rollback_barrier": {
+          case "t2.rollback_barrier": {
             if (rollbackBarrier !== null && event["barrier"] === rollbackBarrier)
               yield* Deferred.succeed(rollbackBarrier, undefined);
             return;
           }
-          case "t3.settle_probe": {
+          case "t2.settle_probe": {
             const data = event["data"];
             const probeFailed = event["probeFailed"] === true;
             const settleAfterAgentActivity = event["settleAfterAgentActivity"] === true;
@@ -4447,7 +4447,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* finalizeTurn(state);
                 }
                 if (outOfTurnExtensionErrors.length > 0) {
-                  yield* Queue.offer(connection.events, { type: "t3.flush_extension_errors" });
+                  yield* Queue.offer(connection.events, { type: "t2.flush_extension_errors" });
                 }
                 return null;
               }).pipe(
@@ -5088,7 +5088,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   }
                   // RPC responses bypass the pump; drain prior native events before replacing their binding.
                   const queued = yield* Queue.offer(connection.events, {
-                    type: "t3.rollback_barrier",
+                    type: "t2.rollback_barrier",
                     barrier,
                   });
                   if (!queued) return yield* protocolError("Pi transport closed during rollback");

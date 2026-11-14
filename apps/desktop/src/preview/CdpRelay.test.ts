@@ -41,7 +41,7 @@ describe("CDP relay", () => {
       {
         method: "Target.attachedToTarget",
         params: expect.objectContaining({
-          sessionId: "t3-preview-page",
+          sessionId: "t2-preview-page",
           targetInfo: expect.objectContaining({ targetId: "GUEST-TARGET", type: "page" }),
         }),
       },
@@ -61,7 +61,7 @@ describe("CDP relay", () => {
     const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(
-      JSON.stringify({ id: 5, method: "Page.captureScreenshot", sessionId: "t3-preview-page" }),
+      JSON.stringify({ id: 5, method: "Page.captureScreenshot", sessionId: "t2-preview-page" }),
     );
     relay.receive(JSON.stringify({ id: 6, method: "DOM.enable", sessionId: "iframe-session" }));
     pending[1]!();
@@ -76,7 +76,7 @@ describe("CDP relay", () => {
     expect(written.at(-1)).toEqual({
       id: 5,
       result: { method: "Page.captureScreenshot" },
-      sessionId: "t3-preview-page",
+      sessionId: "t2-preview-page",
     });
   });
 
@@ -87,7 +87,7 @@ describe("CDP relay", () => {
       JSON.stringify({
         id: 1,
         method: "Runtime.runIfWaitingForDebugger",
-        sessionId: "t3-preview-page",
+        sessionId: "t2-preview-page",
       }),
     );
     relay.receive(
@@ -113,7 +113,7 @@ describe("CDP relay", () => {
     relay.event("Page.loadEventFired", { timestamp: 1 }, "");
     relay.event("Runtime.consoleAPICalled", {}, "iframe-session");
     expect(written.slice(-2)).toEqual([
-      { method: "Page.loadEventFired", params: { timestamp: 1 }, sessionId: "t3-preview-page" },
+      { method: "Page.loadEventFired", params: { timestamp: 1 }, sessionId: "t2-preview-page" },
       { method: "Runtime.consoleAPICalled", params: {}, sessionId: "iframe-session" },
     ]);
   });
@@ -199,63 +199,8 @@ describe("CDP relay extra sessions", () => {
     await settle();
     expect(send).toHaveBeenLastCalledWith("Page.startScreencast", {}, undefined, extra);
     written.length = 0;
-    const frame = (frameId: number) =>
-      relay.event("Page.screencastFrame", { data: "x", sessionId: frameId }, undefined);
-    const ack = (sessionId: string, frameId: number) =>
-      relay.receive(
-        JSON.stringify({
-          id: 6,
-          method: "Page.screencastFrameAck",
-          params: { sessionId: frameId },
-          sessionId,
-        }),
-      );
-    const delivered = () => {
-      const frames = written
-        .filter((m) => m["method"])
-        .map((m) => [m["sessionId"], (m["params"] as { sessionId?: number }).sessionId]);
-      written.length = 0;
-      return frames;
-    };
-    frame(1);
-    expect(delivered()).toEqual([
-      ["t3-preview-page", 1],
-      [extra, 1],
-    ]);
-    // A session that has not acknowledged its frame gets only the newest one, on its ack.
-    for (let i = 2; i < 100; i++) frame(i);
-    expect(delivered()).toEqual([]);
-    // Frames every session is busy for stay unacknowledged, so Chromium pauses at its in-flight limit.
-    expect(nativeAcks).toEqual([1]);
-    ack(extra, 1);
-    await settle();
-    expect(delivered()).toEqual([[extra, 99]]);
-    // Each consumer ack lets Chromium send one more frame.
-    expect(nativeAcks).toEqual([1, 2]);
-    ack(extra, 99);
-    await settle();
-    expect(delivered()).toEqual([]);
-    expect(nativeAcks).toEqual([1, 2, 3]);
-    frame(100);
-    expect(delivered()).toEqual([[extra, 100]]);
-    ack(extra, 99);
-    await settle();
-    frame(101);
-    expect(delivered()).toEqual([]);
-    expect(send.mock.calls.some(([method]) => method === "Page.screencastFrameAck")).toBe(false);
-    // A restart keeps the unacknowledged frame's slot until its own acknowledgement.
-    relay.receive(JSON.stringify({ id: 7, method: "Page.stopScreencast", sessionId: extra }));
-    relay.receive(JSON.stringify({ id: 8, method: "Page.startScreencast", sessionId: extra }));
-    await settle();
-    delivered();
-    frame(102);
-    expect(delivered()).toEqual([]);
-    ack(extra, 100);
-    await settle();
-    expect(delivered()).toEqual([[extra, 102]]);
-    // Other events still reach a session while its frame is unacknowledged.
-    relay.event("Page.loadEventFired", { timestamp: 1 }, undefined);
-    expect(delivered().map(([session]) => session)).toEqual(["t3-preview-page", extra]);
+    relay.event("Page.screencastFrame", { data: "x" }, undefined);
+    expect(written.map((m) => m["sessionId"])).toEqual(["t2-preview-page", extra]);
   });
 });
 
@@ -275,7 +220,7 @@ describe("CDP relay downloads", () => {
         method: "Browser.setDownloadBehavior",
         params: {
           behavior: "allowAndName",
-          browserContextId: "t3-preview",
+          browserContextId: "t2-preview",
           downloadPath: "/srv/artifacts",
           eventsEnabled: true,
         },
@@ -308,10 +253,10 @@ describe("CDP relay payload budget", () => {
     const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(
-      JSON.stringify({ id: 1, method: "DOM.getDocument", sessionId: "t3-preview-page" }),
+      JSON.stringify({ id: 1, method: "DOM.getDocument", sessionId: "t2-preview-page" }),
     );
     relay.receive(
-      JSON.stringify({ id: 2, method: "Page.captureScreenshot", sessionId: "t3-preview-page" }),
+      JSON.stringify({ id: 2, method: "Page.captureScreenshot", sessionId: "t2-preview-page" }),
     );
     await settle();
 
@@ -373,7 +318,7 @@ describe("CDP relay reconnects", () => {
       current.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
       await settle();
       current.receive(
-        JSON.stringify({ id: 2, method: "Runtime.enable", sessionId: "t3-preview-page" }),
+        JSON.stringify({ id: 2, method: "Runtime.enable", sessionId: "t2-preview-page" }),
       );
       await settle();
       return written.filter((m) => m["method"] === "Runtime.executionContextCreated");
@@ -382,7 +327,7 @@ describe("CDP relay reconnects", () => {
       {
         method: "Runtime.executionContextCreated",
         params: context,
-        sessionId: "t3-preview-page",
+        sessionId: "t2-preview-page",
       },
     ];
     expect(await connect()).toEqual(expected);

@@ -272,12 +272,12 @@ export const HTML_RENDER_THEME_GUIDE = [
 export const HTML_RENDER_LAYOUT_GUIDE = [
   `Frame width is reply width (${HTML_RENDER_COLUMN_WIDTH}px desktop, ~360px phones), on the thread background.`,
   "Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background.",
-  "T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths; wrap wide tables in overflow-x:auto divs.",
+  "T2 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths; wrap wide tables in overflow-x:auto divs.",
   "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
   "Let content set height; vh or height:100% on html/body is rejected or loops.",
 ].join(" ");
 
-export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
+export const HTML_RENDER_FULLSCREEN_PARAM = "t2-fullscreen";
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
@@ -513,7 +513,7 @@ function bootstrapMarkup(markup: string): string {
     hasViewportMeta(markup)
       ? ""
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<style id="t3-theme">${defaultCss}</style>`,
+    `<style id="t2-theme">${defaultCss}</style>`,
     `<style>${baseCss}</style>`,
     `<script>${bootstrap}</script>`,
   ].join("");

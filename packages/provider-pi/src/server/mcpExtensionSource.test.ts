@@ -225,7 +225,7 @@ describe("Pi MCP tool exposure", () => {
   };
 
   it.each(["session_start", "session_tree", "model_select", "before_agent_start"])(
-    "declares optional T3 tools for OpenAI-compatible gateways at %s",
+    "declares optional T2 tools for OpenAI-compatible gateways at %s",
     async (hookName) => {
       const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
       const hook = bridge.handlers.get(hookName);

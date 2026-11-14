@@ -11,11 +11,11 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
+import { launchOrReuseRemoteServer, type RemoteT2RunnerOptions } from "./tunnel.ts";
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
-  runner: RemoteT3RunnerOptions,
+  runner: RemoteT2RunnerOptions,
 ) {
   let script = "";
   const spawner = ChildProcessSpawner.make((command) =>

@@ -478,7 +478,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     record: PiRpcRecord,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
-    const id = `t3-${nextRequestId++}`;
+    const id = `t2-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
     const operation = String(record["type"] ?? "request");
     pendingRequests.set(id, { operation, deferred });

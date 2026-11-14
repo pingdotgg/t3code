@@ -77,14 +77,14 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
-      yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
+      yield* htmlRender.prepare(`<div title="Saved to '/t2-missing/a.png'"></div>`, false);
       yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
       yield* htmlRender.prepare(
         `<svg><foreignObject><textarea>Example: <style></textarea><p>Saved "${png}"</p></foreignObject></svg>`,
         false,
       );
       yield* htmlRender.prepare(
-        `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
+        `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t2-missing/a.png'</textarea><plaintext>Saved "${png}"`,
         false,
       );
       yield* htmlRender.prepare(
@@ -108,11 +108,11 @@ describe("HtmlRender", () => {
       const encodedPng = path.join(directory, "sh%6Ft.png");
       const literalPercent = path.join(directory, "100%25.png");
       const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
-      const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
-      const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
-      const quotedInAttr = `<div title="Saved as '${png}' or url(/t3-missing/old.png)" alt="/t3-missing/whole.png">Done</div>`;
-      const quotedInTitle = `<title>Shots "${png}" and '/t3-missing/title.png'</title>`;
-      const quotedInTextareaBody = `Saved as "${png}" and '/t3-missing/body.png'`;
+      const commented = `<!-- 📸\r\n<img src="/t2-missing/shot.png"> -->`;
+      const quotedInText = `<p>Saved as "${png}"; delete '/t2-missing/old.png' first.</p>`;
+      const quotedInAttr = `<div title="Saved as '${png}' or url(/t2-missing/old.png)" alt="/t2-missing/whole.png">Done</div>`;
+      const quotedInTitle = `<title>Shots "${png}" and '/t2-missing/title.png'</title>`;
+      const quotedInTextareaBody = `Saved as "${png}" and '/t2-missing/body.png'`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -134,8 +134,8 @@ describe("HtmlRender", () => {
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
           `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
-          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t3-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
+          `<textarea title="Saved to '/t2-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
+          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t2-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
           `<svg><title>Icon</svg><img alt="after unclosed svg title" src="${png}">`,
           `<svg><script/></svg><svg><style data-base=/assets/>.s{background:url(${png})}</style></svg><img alt="after svg script and style" src="${png}">`,
           `<svg><script><![CDATA[const icon = "<svg></svg>"; new Image().src = "${png}";]]></script></svg>`,
@@ -163,7 +163,7 @@ describe("HtmlRender", () => {
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).toContain(
-        `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${pngUri})">${quotedInTextareaBody}</textarea>`,
+        `<textarea title="Saved to '/t2-missing/attr.png'" style="background:url(${pngUri})">${quotedInTextareaBody}</textarea>`,
       );
       expect(prepared).toContain(quotedInTitle);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
@@ -180,8 +180,8 @@ describe("HtmlRender", () => {
           .replace(quotedInTextareaBody, ""),
       ).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
-      expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
-      expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
+      expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t2-theme">'));
+      expect(prepared.indexOf('<style id="t2-theme">')).toBeLessThan(prepared.indexOf("<title>"));
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -353,7 +353,7 @@ describe("HtmlRender", () => {
       });
       expect(stored?.endsWith(".html")).toBe(true);
       const html = yield* fileSystem.readFileString(stored ?? "");
-      expect(html).toContain('<style id="t3-theme">');
+      expect(html).toContain('<style id="t2-theme">');
       expect(html).toContain("<p>Quarterly revenue</p>");
       // Antigravity reports the call without its result, so the thread's
       // provider session keeps the page for one call with these arguments.
@@ -571,7 +571,7 @@ describe("HtmlRender", () => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const file = yield* fileSystem.makeTempFileScoped({ prefix: "t3-browser-spawn-" });
+          const file = yield* fileSystem.makeTempFileScoped({ prefix: "t2-browser-spawn-" });
           const outcome = yield* HtmlRender.HtmlRender.use((htmlRender) =>
             htmlRender.preview({ html: "<p>x</p>" }).pipe(Effect.flip),
           ).pipe(
@@ -600,7 +600,7 @@ describe("HtmlRender", () => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const directory = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3-fake-browser-",
+            prefix: "t2-fake-browser-",
           });
           const executable = path.join(directory, "chrome-headless-shell");
           const exitRecord = path.join(directory, "exited");
@@ -654,7 +654,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const directory = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3-fake-browser-",
+            prefix: "t2-fake-browser-",
           });
           const executable = path.join(directory, "chrome-headless-shell");
           yield* fileSystem.writeFileString(
@@ -682,7 +682,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const directory = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3-fake-browser-",
+            prefix: "t2-fake-browser-",
           });
           const executable = path.join(directory, "chrome-headless-shell");
           const refusal =

@@ -122,7 +122,7 @@ export function createScopeStopper(agentScope: AgentScopeShape, unit: string | u
 }
 
 export interface AgentControlGroups {
-  /** Relative to the cgroup root, such as `/user.slice/.../app-t3code-agents.slice`. */
+  /** Relative to the cgroup root, such as `/user.slice/.../app-t2code-agents.slice`. */
   readonly slice: string;
   readonly scopes: ReadonlyArray<{
     readonly path: string;
@@ -206,14 +206,14 @@ export function agentScopeCommand(input: {
 }): AgentScopeCommand {
   const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args], shell };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t2-agent", command, ...args], shell };
   }
   return {
     command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
-      "t3-agent",
+      "t2-agent",
       scope.runtimeDir,
       scope.systemdRun,
       "--user",

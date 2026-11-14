@@ -1419,7 +1419,7 @@ export function buildRemoteNodeEnvScript(input?: RemoteT2RunnerOptions): string 
   );
 }
 
-export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
+export function buildRemoteLaunchScript(input?: RemoteT2RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
     T2_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     T2_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
@@ -1448,7 +1448,7 @@ function buildRemotePairingScript(stateKey: string, input?: RemoteT2RunnerOption
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
     T2_STATE_KEY: stateKey,
     T2_ENSURE_T2_HOME_SCRIPT: REMOTE_ENSURE_T2_HOME_SCRIPT,
-    T2_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
+    T2_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT2RunnerScript(input)),
   });
 }
 

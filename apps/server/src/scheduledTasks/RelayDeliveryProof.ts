@@ -75,7 +75,7 @@ const make = Effect.gen(function* () {
         token: proof,
         typ: RELAY_HOOK_DELIVERY_TYP,
         issuer: normalizeRelayIssuer(relayIssuer.value),
-        audience: `t3-env:${environmentId}`,
+        audience: `t2-env:${environmentId}`,
         maxTokenAge: MAX_PROOF_AGE,
       });
       if (payload._tag === "Unavailable") return payload;

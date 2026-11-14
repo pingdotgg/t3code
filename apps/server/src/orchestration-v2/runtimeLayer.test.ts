@@ -1513,7 +1513,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               parentCheckpointId: null,
               ordinalWithinScope: 0,
               appRunOrdinal: null,
-              ref: CheckpointRef.make(`refs/t3/${name}`),
+              ref: CheckpointRef.make(`refs/t2/${name}`),
               status: "ready",
               files: [],
               capturedAt: now,
@@ -8515,9 +8515,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const eventSink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const fileSystem = yield* FileSystem.FileSystem;
-      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-missing-" });
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-repair-missing-" });
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repair-replacement-",
+        prefix: "t2-repair-replacement-",
       });
       const prefix = `repair-${status}`;
       const projectId = ProjectId.make(`${prefix}-project`);
@@ -8685,9 +8685,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const fileSystem = yield* FileSystem.FileSystem;
-      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-busy-" });
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-repair-busy-" });
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repair-busy-replacement-",
+        prefix: "t2-repair-busy-replacement-",
       });
       const projectId = ProjectId.make("repair-busy-project");
       yield* projects.create({

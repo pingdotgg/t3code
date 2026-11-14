@@ -1,11 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t3tools/contracts/settings";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t2code/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 
@@ -107,14 +104,14 @@ function ReclaimRow({
         status.reclaimFailure !== undefined
           ? gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
           : status.incrementalVacuumEnabled
-            ? gt`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
-            : gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
+            ? gt`Shrinks on its own over time. Reclaiming it now restarts T2 Code there. It will be offline for about ${{ minutes }} min.`
+            : gt`Restarts T2 Code there. It will be offline for about ${{ minutes }} min.`
       }
       {...(restarting ? { loading: true } : { detail: amount })}
       onPress={() =>
         Dialog.confirm({
           title: gt`Reclaim ${{ amount }} on ${{ environment: label }}?`,
-          message: gt`T3 Code on ${{ environment: label }} stops, rebuilds its database, and starts again. It will be offline for about ${{ minutes }} min. Running agents stop when it restarts.`,
+          message: gt`T2 Code on ${{ environment: label }} stops, rebuilds its database, and starts again. It will be offline for about ${{ minutes }} min. Running agents stop when it restarts.`,
           confirmText: gt`Restart and reclaim`,
           onConfirm: () => void start(),
         })

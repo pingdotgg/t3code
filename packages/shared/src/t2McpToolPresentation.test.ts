@@ -8,11 +8,11 @@ import {
 } from "./t2McpToolPresentation.ts";
 
 describe("resolveT2McpToolPresentation", () => {
-  it("recognizes every T3 tool across provider prefixes and completion suffixes", () => {
+  it("recognizes every T2 tool across provider prefixes and completion suffixes", () => {
     for (const tool of T2_MCP_TOOL_NAMES) {
       const presentation = resolveT2McpToolPresentation(tool);
       for (const prefix of [
-        "mcp__t3-code__",
+        "mcp__t2-code__",
         "mcp__t3_code__",
         "mcp__t3code__",
         "T3-code.",
@@ -35,16 +35,16 @@ describe("resolveT2McpToolPresentation", () => {
 
   it("matches OpenCode 2's per-thread server names, whose thread ids hold underscores", () => {
     expect(
-      resolveT2McpToolPresentation("t3-code-thread_opencode2-adapter_delegate_task")?.displayName,
+      resolveT2McpToolPresentation("t2-code-thread_opencode2-adapter_delegate_task")?.displayName,
     ).toBe("Delegate a child task");
-    expect(resolveT2McpToolPresentation("t3-code-thread_opencode2-adapter_not_a_tool")).toBeNull();
+    expect(resolveT2McpToolPresentation("t2-code-thread_opencode2-adapter_not_a_tool")).toBeNull();
   });
 });
 
 describe("resolveT2McpToolDefinition", () => {
   it("labels an action tool call as the action it ran", () => {
     expect(
-      resolveT2McpToolDefinition("mcp__t3-code__preview_act", { action: "type" })?.labels,
+      resolveT2McpToolDefinition("mcp__t2-code__preview_act", { action: "type" })?.labels,
     ).toEqual(resolveT2McpToolDefinition("preview_type")?.labels);
     expect(resolveT2McpToolDefinition("t2_thread_transfer", { action: "fork" })?.displayName).toBe(
       resolveT2McpToolDefinition("t2_thread_fork")?.displayName,
@@ -57,7 +57,7 @@ describe("resolveT2McpToolDefinition", () => {
 
 describe("resolveT2McpSummaryAction", () => {
   it("summarizes an action tool by the action each call ran", () => {
-    expect(resolveT2McpSummaryAction("mcp__t3-code__t3_queue", { action: "list" })).toBe(
+    expect(resolveT2McpSummaryAction("mcp__t2-code__t3_queue", { action: "list" })).toBe(
       "queue-list",
     );
     expect(resolveT2McpSummaryAction("t2_queue", { action: "edit" })).toBe("queue-edit");

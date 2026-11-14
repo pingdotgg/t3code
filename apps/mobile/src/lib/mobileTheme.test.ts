@@ -226,7 +226,7 @@ describe("mobile themes", () => {
     },
   );
 
-  it("keeps T3 Chat light grouped cards distinct from the sheet", () => {
+  it("keeps T2 Chat light grouped cards distinct from the sheet", () => {
     const variables = getMobileThemeVariables("t2-chat", "light");
     const group = variables["--color-grouped-card"];
     expect(contrastRatio(group, variables["--color-sheet-solid"])).toBeGreaterThanOrEqual(1.1);

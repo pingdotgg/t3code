@@ -4,14 +4,19 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import type { GitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
@@ -138,6 +143,16 @@ const lookupFailingWith = (cause: unknown, detail: string) =>
     ),
   );
 
+it.effect("tells the user a host's fixed explanation of a failed repository lookup", () =>
+  Effect.gen(function* () {
+    const error = yield* lookupFailingWith(
+      { userFacingDetail: "Repositories are named workspace/repository." },
+      "Repositories are named workspace/repository.",
+    );
+    assert.strictEqual(error.detail, "Repositories are named workspace/repository.");
+  }),
+);
+
 it.effect("keeps a host's raw response text out of a failed repository lookup", () =>
   Effect.gen(function* () {
     const error = yield* lookupFailingWith(
@@ -194,6 +209,109 @@ it.effect("clones a looked-up repository after creating missing parent directori
       ),
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each(["--bare", "source.git"])(
+  "clones a local repository named %s as a working tree",
+  (repositoryName) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-clone-options-" });
+      yield* git.execute({
+        operation: "test.init",
+        cwd: parent,
+        args: ["init", "--bare", path.join(parent, repositoryName)],
+      });
+      const destinationPath = path.join(parent, "checkout");
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+        const result = yield* service.cloneRepository({
+          remoteUrl: repositoryName,
+          destinationPath,
+        });
+        assert.strictEqual(result.cwd, destinationPath);
+        assert.isTrue(yield* fs.exists(path.join(destinationPath, ".git")));
+      }).pipe(Effect.provide(layer({ git })));
+    }).pipe(
+      Effect.provide(
+        GitVcsDriver.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t2-clone-options-config-",
+            }),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
+
+it.effect.each([
+  { readsWhen: "before git creates the repository", readBeforeInit: true },
+  { readsWhen: "while HEAD is unborn", readBeforeInit: false },
+])("lists the cloned branches after a ref list was read $readsWhen", ({ readBeforeInit }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-refs-" });
+    const source = path.join(parent, "source");
+    const destinationPath = path.join(parent, "checkout");
+    const run = (cwd: string, args: ReadonlyArray<string>) =>
+      git.execute({ operation: "test.git", cwd, args });
+    yield* run(parent, ["init", "--initial-branch=staging", source]);
+    yield* run(source, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const refNames = git
+      .listRefs({ cwd: destinationPath })
+      .pipe(Effect.map((result) => result.refs.map((ref) => ref.name)));
+    let duringClone: ReadonlyArray<string> | null = null;
+    // Stands in for git clone so the read lands at a chosen point inside it.
+    const cloneInTwoSteps = Effect.gen(function* () {
+      yield* fs.makeDirectory(destinationPath).pipe(Effect.orDie);
+      if (readBeforeInit) duringClone = yield* refNames;
+      yield* run(parent, ["init", "--initial-branch=staging", destinationPath]);
+      if (!readBeforeInit) duringClone = yield* refNames;
+      return yield* run(destinationPath, ["pull", source, "staging"]);
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      yield* service.cloneRepository({ remoteUrl: source, destinationPath });
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            ...git,
+            execute: (input) => (input.args[0] === "clone" ? cloneInTwoSteps : git.execute(input)),
+          },
+        }),
+      ),
+    );
+
+    assert.deepStrictEqual(duringClone, []);
+    assert.deepStrictEqual(yield* refNames, ["staging"]);
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), {
+            prefix: "t3-clone-refs-config-",
+          }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );
 
 it.effect("reports clone progress from git's stderr and keeps its error text on failure", () =>
@@ -381,8 +499,32 @@ it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is re
   }),
 );
 
+it.effect("reports both failures and setup guidance when the GitHub SSH retry fails too", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
+    const error = yield* Effect.flip(
+      cloneInTemporaryDirectory(rejectingHttps(calls, true), {
+        remoteUrl: "https://github.com/octocat/t2code.git",
+      }),
+    );
+
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(
+      error.detail,
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled. Cloning over SSH instead also failed: git@github.com: Permission denied (publickey). Run `gh auth setup-git` on the server or add an SSH key to your GitHub account, then retry.",
+    );
+  }),
+);
+
 it.effect.each([
   ["the caller asked for HTTPS", "https://github.com/octocat/t2code.git", undefined, "https"],
+  [
+    "git failed for another reason",
+    "https://github.com/octocat/t2code.git",
+    undefined,
+    undefined,
+    "remote_unreachable",
+  ],
   [
     "the remote is not GitHub",
     "https://gitlab.com/octocat/t2code.git",
@@ -655,6 +797,27 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
     ),
   );
 });
+
+// regression: #19219 publishing did not explain why the first push failed
+it.effect("says the repository exists when an unclassified publish push fails", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(
+      service.publishRepository({
+        cwd: "/workspace",
+        provider: SourceControlProviderKind.make("github"),
+        repository: "octocat/t2code",
+        visibility: "private",
+        protocol: "https",
+      }),
+    );
+
+    assert.strictEqual(
+      error.detail,
+      'Created octocat/t2code and added it as remote "origin", but the push failed. Fix the problem, then push again.',
+    );
+  }).pipe(Effect.provide(layer({ git: failingPush() }))),
+);
 
 it.effect("publish succeeds with status remote_added when the local repo has no commits", () => {
   let pushCalls = 0;

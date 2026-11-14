@@ -21,7 +21,7 @@ import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { codexExecLaunchArgs, codexMcpListLaunchArgs, resolveCodexLaunchArgs } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
-import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
+
 import { normalizeCliError, toJsonSchemaObject } from "@t2code/provider-core/server/textGenerationUtils";
 import { codexModelFamily, getModelSelectionStringOptionValue, readCustomModelEntries } from "@t2code/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
@@ -125,7 +125,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   ): Effect.Effect<string, TextGenerationError> =>
     fileSystem
       .makeTempFile({
-        prefix: `t3code-${prefix}-${process.pid}-`,
+        prefix: `t2code-${prefix}-${process.pid}-`,
       })
       .pipe(
         // Codex cannot open a path that runs through a symlinked temp directory (Arch's /tmp),

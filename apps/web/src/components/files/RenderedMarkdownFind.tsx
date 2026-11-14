@@ -144,7 +144,7 @@ function fileFindHighlights(doc: Document) {
     highlights.set(name, highlight);
     return highlight;
   };
-  return { all: register("t3-file-find", 0), active: register("t3-file-find-active", 1) };
+  return { all: register("t2-file-find", 0), active: register("t2-file-find-active", 1) };
 }
 
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */

@@ -366,6 +366,78 @@ export const tweets = [
     link: "https://x.com/JoshuaRileyDev/status/2094379365408616837",
   },
   {
+    handle: "aronprins",
+    content:
+      "T2 Code works better than Claude and Codex combined… and T2 actually combines then (and more!) 🤯\n\nHuge shoutout to @theo and @jullerino\n\nAmazing product fellers 🔥🙌",
+    excerpt:
+      "T2 Code works better than Claude and Codex combined… and T2 actually combines then (and more!)",
+    link: "https://x.com/aronprins/status/2089761738358915267",
+  },
+  {
+    handle: "teja2495",
+    content:
+      "I’ve completely switched to T2 Code for all my workflows. I just switch between different subscriptions and harnesses depending on what I need.",
+    excerpt: "I’ve completely switched to T2 Code for all my workflows.",
+    link: "https://x.com/teja2495/status/2052420254991581623",
+  },
+  {
+    handle: "enunomaduro",
+    content: "So I tried @theo's T2 Code...",
+    link: "https://x.com/enunomaduro/status/2091915930141876495",
+  },
+  {
+    handle: "pocarles",
+    content:
+      "Only using Codex and T2 now.\n\nI thought all AI coding harnesses had roughly the same impact. Using T2 Code taught me how wrong I was. The interface between you and the model changes everything.",
+    excerpt:
+      "Using T2 Code taught me how wrong I was. The interface between you and the model changes everything.",
+    link: "https://x.com/pocarles/status/2054673964274758046",
+  },
+  {
+    handle: "BennettBuhner",
+    content:
+      "T2 Code is literally Codex but better; all your favorite models and harnesses, accessible anywhere! The app is great but the website is even greater, so instead of needing to SSH into a machine, T2 IS my SSH!",
+    excerpt:
+      "T2 Code is literally Codex but better; all your favorite models and harnesses, accessible anywhere.",
+    link: "https://x.com/BennettBuhner/status/2054667115697754387",
+  },
+  {
+    handle: "leodev",
+    content:
+      "T2 Code is probably the first coding gui that didn't suck performance wise and had a smart team behind it.",
+    link: "https://x.com/leodev/status/2054679746353537042",
+  },
+  {
+    handle: "Shay_Benshabtay",
+    content:
+      "T2 code is not perfect, but it's damn good. Open and fun , I can make my own fork for my uses and use the great tooling with my own needs.",
+    link: "https://x.com/Shay_Benshabtay/status/2054668503857156326",
+  },
+  {
+    handle: "iamkaffe",
+    content: "T2 Code was the first one to truly care about Linux users.",
+    link: "https://x.com/iamkaffe/status/2054675539311411280",
+  },
+  {
+    handle: "kostyniuk00",
+    content:
+      "I was not expecting a year ago, that my anti-AI colleagues would thank me a year later, for persuading them to try T2 Code Beta, that really helped them with organizing their workflows. \n\nFantastic product by @jullerino and @theo. Go try it out if you haven’t yet!",
+    excerpt:
+      "My anti-AI colleagues thanked me for persuading them to try T2 Code Beta. Fantastic product.",
+    link: "https://x.com/kostyniuk00/status/2052041388179468521",
+  },
+  {
+    handle: "Josikinz",
+    content:
+      "T2 code is better because it’s like if the codex Mac app didn’t make my computer run like shit 😋",
+    link: "https://x.com/Josikinz/status/2030367951694745870",
+  },
+  {
+    handle: "mil000",
+    content: "T2 code saved my relationship!",
+    link: "https://x.com/mil000/status/2030120041451246071",
+  },
+  {
     handle: "pcstyle53",
     content:
       "the fact that @theo's team got the terminal in t2 code so good that you can use advanced TUIs inside it is insane to me",
