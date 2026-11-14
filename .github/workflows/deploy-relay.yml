@@ -25,9 +25,9 @@ jobs:
   plan_prod:
     name: Plan production relay
     # A manual run from another branch would deploy that branch to production.
-    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 10
+    if: github.repository == 'pingdotgg/t2code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       id-token: write
       contents: read
