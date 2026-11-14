@@ -23,6 +23,7 @@ import * as SpacesDatabaseTools from "../src/spaces/SpacesDatabaseTools.ts";
 import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import { forgetPeerLinksPreviewHistory } from "./migrate-dev-db-peer-links.ts";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 
 export class MigrateDevDbNotInWorktreeError extends Schema.TaggedError<MigrateDevDbNotInWorktreeError>()(
@@ -632,34 +633,91 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
   };
 });
 
-// Peer links preview builds recorded 68-70 before main took those slots for other migrations.
-// A snapshot with exactly that history drops the preview's schema so main's 68+ can run.
-const PEER_LINKS_PREVIEW_HISTORY = [
-  "68:PeerLinks",
-  "69:PeerLinkFence",
-  "70:WaitingLinkRequestIndex",
-];
-
-const forgetPeerLinksPreviewHistory = Effect.fn("forgetPeerLinksPreviewHistory")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'`;
-  if (tables.length === 0) return;
-  const tail = yield* sql<{ migration_id: number; name: string }>`
-    SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 68
-    ORDER BY migration_id`;
-  const history = tail.map((row) => `${row.migration_id}:${row.name}`);
-  if (history.join() !== PEER_LINKS_PREVIEW_HISTORY.join()) return;
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`DROP INDEX IF EXISTS orchestration_v2_projection_turn_items_waiting_link_idx`;
-      yield* sql`DROP TABLE IF EXISTS peer_environment_links`;
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 68`;
-    }),
-  );
+const resolveCanonicalPath = Effect.fn("migrateDevDb.resolveCanonicalPath")(function* (
+  filePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let current = path.resolve(filePath);
+  const suffix: string[] = [];
+  for (;;) {
+    const canonical = yield* fs.realPath(current).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeedNone,
+      ),
+    );
+    if (Option.isSome(canonical)) return path.join(canonical.value, ...suffix);
+    const link = yield* fs.readLink(current).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeedNone,
+      ),
+    );
+    if (Option.isSome(link)) {
+      // Preserve .. until realpath resolves any symlinked ancestors.
+      current = path.isAbsolute(link.value)
+        ? link.value
+        : `${path.dirname(current)}${path.sep}${link.value}`;
+      continue;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return path.join(yield* fs.realPath(current), ...suffix);
+    suffix.unshift(path.basename(current));
+    current = parent;
+  }
 });
 
 const SQLITE_BUSY = 5;
+
+const readFileIdentity = Effect.fn("migrateDevDb.readFileIdentity")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const info = yield* fs.stat(file).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeedNone,
+    ),
+  );
+  if (Option.isNone(info)) return null;
+  if (Option.isNone(info.value.ino) || info.value.ino.value <= 0n) {
+    return yield* new MigrateDevDbFileIdentityUnavailableError({ path: file });
+  }
+  return `${info.value.dev}:${info.value.ino.value}`;
+});
+
+const resolveDatabaseFamily = Effect.fn("migrateDevDb.resolveDatabaseFamily")(function* (
+  databasePath: string,
+) {
+  const path = yield* Path.Path;
+  const canonicalPath = yield* resolveCanonicalPath(databasePath);
+  const members = [...new Set([databasePath, canonicalPath])].flatMap((root) =>
+    DATABASE_ACCESS_SUFFIXES.map((member) => ({ file: `${root}${member}`, member })),
+  );
+  const files = yield* Effect.forEach(members, ({ file, member }) =>
+    Effect.all([
+      resolveCanonicalPath(file),
+      resolveCanonicalPath(path.dirname(file)).pipe(
+        Effect.map((directory) => path.join(directory, path.basename(file))),
+      ),
+    ]).pipe(
+      Effect.flatMap((paths) =>
+        Effect.forEach([...new Set(paths)], (file) =>
+          readFileIdentity(file).pipe(Effect.map((identity) => ({ path: file, member, identity }))),
+        ),
+      ),
+    ),
+  );
+  return { databasePath: canonicalPath, files: files.flat() };
+});
+
+type DatabaseFileRole = {
+  readonly family: string;
+  readonly member: string;
+  readonly access: "read-only" | "metadata-only" | "read-write";
+};
 
 export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   input: RunMigrateDevDbInput,

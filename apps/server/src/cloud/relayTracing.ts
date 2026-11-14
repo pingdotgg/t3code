@@ -1,6 +1,6 @@
-import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type { TelemetryTier } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import type { TelemetryTier } from "@t2code/contracts/settings";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { nodeProcessRuntimeAttributes, processServiceInstanceId } from "@t2code/shared/observability";
 import { isRelayTracingEnabled } from "@t2code/shared/otelEnvironment";
 import * as RelayTracing from "@t2code/shared/relayTracing";
@@ -25,7 +25,7 @@ export const allowedFor = (
   configuredTier?: TelemetryTier,
 ) =>
   policy?.limits?.telemetry !== false &&
-  env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
+  env.T2CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
   isRelayTracingEnabled(env, { configuredTier });
 
 /** Gives `set` the saved tier now and after each settings change. Unreadable settings read `off`. */
@@ -50,7 +50,7 @@ const followSavedTier = Effect.fn("RelayTracing.followSavedTier")(function* (
 const readSavedTier = (set: (tier: TelemetryTier) => void) =>
   Effect.map(ServerSettings.readServerSettingsFromDisk, (saved) => set(saved.telemetryTier));
 
-/** Relay traces leave the machine for T3 Connect, so a policy or the `off` tier stops them. */
+/** Relay traces leave the machine for T2 Connect, so a policy or the `off` tier stops them. */
 export const relayLayer = <E, R>(
   resource: Omit<RelayTracing.RelayClientTracingResource, "serviceInstanceId">,
   savedTier: (set: (tier: TelemetryTier) => void) => Effect.Effect<void, E, R>,

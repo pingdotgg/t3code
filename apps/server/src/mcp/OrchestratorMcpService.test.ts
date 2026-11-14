@@ -4416,7 +4416,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   it.effect("a task may pick the agent's own mode only from a full-access parent", () =>
     Effect.gen(function* () {
       const agentId = ProviderInstanceId.make("acp-agent");
-      const mode = [{ id: "_t3/session-mode", value: "yolo" }] as const;
+      const mode = [{ id: "_t2/session-mode", value: "yolo" }] as const;
       const delegateFrom = (
         runtimeMode: "approval-required" | "full-access",
         held: ModelSelection["options"],
@@ -4466,7 +4466,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       capabilities: {
                         optionDescriptors: [
                           {
-                            id: "_t3/session-mode",
+                            id: "_t2/session-mode",
                             label: "Mode",
                             type: "select",
                             role: "mode",
@@ -5041,7 +5041,7 @@ describe("OrchestratorMcpService thread stop", () => {
   });
 
   it.effect(
-    "t3_thread_interrupt stop reports the run it interrupted on a running turn with a queued message",
+    "t2_thread_interrupt stop reports the run it interrupted on a running turn with a queued message",
     () =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("mcp-thread-stop");
@@ -5358,7 +5358,7 @@ describe("OrchestratorMcpService thread stop", () => {
           const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
             .providerTurns[0]!;
 
-          // Parent ends its turn while delegate runs: t3_thread_list exposes an id task_status accepts.
+          // Parent ends its turn while delegate runs: t2_thread_list exposes an id task_status accepts.
           const parent = turns.find((entry) => entry.turn.threadId === parentThreadId)!;
           const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
             .providerTurns[0]!;

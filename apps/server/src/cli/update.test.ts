@@ -109,6 +109,69 @@ it.effect("authenticates each release page until the requested channel is found"
   }),
 );
 
+it.effect(
+  "uses --github-token to resolve draft preview releases and explains auth when missing",
+  () =>
+    Effect.gen(function* () {
+      const authHeaders: Array<string | undefined> = [];
+      const httpClient = HttpClient.make((request) => {
+        authHeaders.push(request.headers.authorization);
+        const releases =
+          request.headers.authorization === "Bearer cli-token"
+            ? [
+                { tag_name: "v1.2.5", draft: true },
+                { tag_name: "v1.2.5-preview.20261112.4603", draft: true },
+                { tag_name: "v1.2.4" },
+              ]
+            : [{ tag_name: "v1.2.4" }];
+        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
+      });
+
+      const previewVersion = yield* resolveNewestVersion("preview", "cli-token").pipe(
+        Effect.provideService(HostProcess.Environment, { GH_TOKEN: "env-token" }),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      assert.equal(previewVersion, "1.2.5-preview.20261112.4603");
+      assert.deepStrictEqual(authHeaders, ["Bearer cli-token"]);
+
+      // Stable still ignores draft releases even when authenticated.
+      const stableVersion = yield* resolveNewestVersion("stable", "cli-token").pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      assert.equal(stableVersion, "1.2.4");
+
+      const unauthenticated = yield* resolveNewestVersion("preview").pipe(
+        Effect.flip,
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([]))),
+          ),
+        ),
+      );
+      assert.equal(
+        unauthenticated.message,
+        "No published preview release was found. If it's behind auth, run `t2 update --channel preview --github-token $(gh auth token)`.",
+      );
+
+      const rejected = yield* resolveNewestVersion("preview", "bad-token").pipe(
+        Effect.flip,
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("Unauthorized", { status: 401 })),
+            ),
+          ),
+        ),
+      );
+      assert.include(rejected.message, "GitHub rejected the provided token");
+    }),
+);
+
 it.effect("reads the newest version from the update feed file a mirror publishes", () =>
   Effect.gen(function* () {
     const requested: string[] = [];
@@ -523,6 +586,91 @@ it.layer(NodeServices.layer)("t2 update launcher", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
+  const launcherFixture = Effect.fnUntraced(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-update-" });
+    const oldExe = path.join(root, "runtime/versions/1.0.0/t2");
+    const newExe = path.join(root, "runtime/versions/2.0.0/t2");
+    const launcher = path.join(root, "t2");
+    for (const file of [oldExe, newExe]) {
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.writeFileString(file, "");
+    }
+    yield* fs.symlink(oldExe, launcher);
+    return { root, oldExe, newExe, launcher, launchersFile: path.join(root, "runtime/launchers") };
+  });
+
+  it.effect("records a relative launcher path as absolute", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
+
+      yield* repointLauncher({
+        launchedAs: path.relative(path.resolve("."), launcher),
+        baseDir: root,
+        targetEntryPath: newExe,
+      });
+
+      assert.equal(yield* fs.readFileString(launchersFile), `\n${launcher}\n`);
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("fails instead of repointing a launcher it cannot record", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { root, oldExe, newExe, launcher, launchersFile } = yield* launcherFixture();
+      // Appending to a directory fails the way a read-only or full disk would.
+      yield* fs.makeDirectory(launchersFile);
+
+      const result = yield* repointLauncher({
+        launchedAs: launcher,
+        baseDir: root,
+        targetEntryPath: newExe,
+      }).pipe(Effect.exit);
+
+      assert.isTrue(Exit.isFailure(result));
+      assert.equal(yield* fs.readLink(launcher), oldExe);
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect.each(["recording", "repointing"] as const)(
+    "never leaves a repointed launcher unrecorded when t2 update dies while %s",
+    (step) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
+
+        yield* repointLauncher({
+          launchedAs: launcher,
+          baseDir: root,
+          targetEntryPath: newExe,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (path, data, options) =>
+              step === "recording" && path === launchersFile
+                ? Effect.die("t2 update was killed")
+                : fs.writeFileString(path, data, options),
+            rename: (from, to) =>
+              step === "repointing" && to === launcher
+                ? Effect.die("t2 update was killed")
+                : fs.rename(from, to),
+          }),
+          Effect.exit,
+        );
+
+        const repointed = (yield* readPosixLauncherTarget(launcher)) === newExe;
+        const recorded = (yield* fs
+          .readFileString(launchersFile)
+          .pipe(Effect.orElseSucceed(() => "")))
+          .split("\n")
+          .includes(launcher);
+        assert.isFalse(repointed && !recorded);
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
   it.effect("leaves a plain copy or a foreign symlink alone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -709,6 +857,61 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       ]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, { PATH: "" }),
+    ),
+  );
+
+  it.effect("suggests rerunning with --github-token when an unauthenticated release 404s", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-update-404-" });
+      const service = Layer.mock(BootService.BootService, {
+        status: Effect.succeed<BootService.BootServiceStatus>({
+          supported: true,
+          installed: false,
+          current: false,
+          unitPath: path.join(baseDir, "t2code.service"),
+          logPath: path.join(baseDir, "boot-service.log"),
+        }),
+      });
+
+      const error = yield* runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
+        requestedVersion: "99.0.0",
+        allowDowngrade: false,
+        assumeYes: true,
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            service,
+            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+                ),
+              ),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      assert.equal(
+        error.message,
+        "No release archive was found for t2@99.0.0. If it's behind auth, run `t2 update 99.0.0 --yes --github-token $(gh auth token)`.",
+      );
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );

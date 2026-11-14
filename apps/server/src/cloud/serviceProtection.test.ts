@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as ChildProcess from "effect/process/ChildProcess";
@@ -118,6 +119,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+it.each([
+  [
+    "Debian, where sshd.service aliases ssh.service",
+    "Id=tailscaled.service\nLoadState=loaded\n\nId=ssh.service\nLoadState=loaded\n\nId=ssh.service\nLoadState=loaded\n",
+    ["tailscaled.service", "ssh.service"],
+  ],
+  [
+    "Fedora without Tailscale",
+    "Id=tailscaled.service\nLoadState=not-found\n\nId=ssh.service\nLoadState=not-found\n\nId=sshd.service\nLoadState=loaded\n",
+    ["sshd.service"],
+  ],
+])("finds remote-access services on %s", (_, shown, expected) => {
+  expect(ServiceProtection.loadedRemoteAccessUnits(shown)).toEqual(expected);
 });
 
 const fakeSudo = (exitCode: number, onRun: (command: ChildProcess.StandardCommand) => void) =>

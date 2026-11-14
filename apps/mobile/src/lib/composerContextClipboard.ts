@@ -115,7 +115,7 @@ export async function importComposerContextClipboard(
   }
   if (threads.text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
     throw new Error("Context text is too large to paste.");
-  const selectors = copied.selectors ?? [];
+  const selectors = copied?.selectors ?? [];
   if (
     new TextEncoder().encode(JSON.stringify(selectors)).byteLength >
     SPACE_CONTEXT_LIMITS.maxEnvelopeBytes
@@ -124,7 +124,9 @@ export async function importComposerContextClipboard(
   // Inspect raw identities before forward-compatible decoding can omit an unsupported record.
   const rawText = primary
     ? input.fragment
-    : decodeURIComponent(/data-t2-context-fragment=["']([^"']+)["']/.exec(input.html)?.[1] ?? "");
+    : copied === null
+      ? ""
+      : decodeURIComponent(/data-t2-context-fragment=["']([^"']+)["']/.exec(input.html)?.[1] ?? "");
   const raw: { records: readonly unknown[]; selectors?: readonly Record<string, unknown>[] } =
     rawText ? JSON.parse(rawText) : { records: [] };
   const rawEntries = [...raw.records, ...(raw.selectors ?? [])];
@@ -152,7 +154,7 @@ export async function importComposerContextClipboard(
     if (Object.keys(selector).some((key) => !keys.has(key)))
       throw new Error("This selector shape is not supported. Copy its completed context instead.");
   }
-  const entries = [...copied.records, ...selectors];
+  const entries = [...(copied?.records ?? []), ...selectors];
   for (const ref of spaceReferences) {
     if (
       entries.filter((entry) => entry.contextId === ref.contextId && entry.kind === ref.kind)

@@ -43,7 +43,7 @@ const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
 
-/** T3's title for a batch whose launch text it never saw. */
+/** T2's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
 
 interface AntigravityChildLaunch {

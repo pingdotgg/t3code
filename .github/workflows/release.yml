@@ -891,7 +891,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/build-nitro-android
         with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.T2_TASK_CACHE_READ_TOKEN }}
           version-code: ${{ github.run_number }}
           version-name: ${{ needs.preflight.outputs.version }}
           abis: arm64-v8a
@@ -1647,7 +1647,7 @@ jobs:
               --prod \
               --skip-domain \
               --yes \
-              --build-env "T3CODE_GITHUB_STARS=$github_stars" \
+              --build-env "T2CODE_GITHUB_STARS=$github_stars" \
               --token "$VERCEL_TOKEN" \
               --scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}"
           )"

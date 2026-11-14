@@ -412,7 +412,7 @@ const config: ExpoConfig = {
       "expo-audio",
       {
         microphonePermission,
-        recordAudioAndroid: true,
+        recordAudioAndroid: false,
         enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
       },
@@ -424,7 +424,7 @@ const config: ExpoConfig = {
           "Allow T2 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.",
         microphonePermission,
         barcodeScannerEnabled: true,
-        recordAudioAndroid: true,
+        recordAudioAndroid: false,
       },
     ],
     [

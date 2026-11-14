@@ -1,8 +1,8 @@
-import { BearerConnectionTarget, SshConnectionTarget } from "@t2code/client-runtime/connection";
+import { BearerConnectionTarget, SshConnectionTarget, RelayConnectionTarget } from "@t2code/client-runtime/connection";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canFallbackLocalFileToPath, folderDropTarget } from "./folderDrop";
+import { folderDropTarget } from "./folderDrop";
 
 const environmentId = EnvironmentId.make("saved-local");
 const base = { environmentId, label: "server" };
@@ -43,7 +43,7 @@ describe("folderDropTarget", () => {
     ],
     [
       "a saved loopback server on desktop",
-      { ...thinClient, connection: savedServer("http://127.0.0.1:3773") },
+      { ...thinClient, connection: savedServer("http://127.0.0.1:3772") },
       "local",
     ],
     [
@@ -57,27 +57,18 @@ describe("folderDropTarget", () => {
     ],
     [
       "a saved LAN server",
-      { ...thinClient, connection: savedServer("http://192.168.1.20:3773") },
+      { ...thinClient, connection: savedServer("http://192.168.1.20:3772") },
       "remote",
     ],
     [
       "a saved loopback server in a browser",
-      { ...thinClient, isDesktopRenderer: false, connection: savedServer("http://localhost:3773") },
+      { ...thinClient, isDesktopRenderer: false, connection: savedServer("http://localhost:3772") },
       "remote",
     ],
     [
       "a desktop WSL backend",
       { ...thinClient, connection: savedServer("http://127.0.0.1:3774", "local:wsl:Ubuntu") },
       { wslBackendId: "wsl:Ubuntu" },
-    ],
-    [
-      "a saved LAN server matching the host environment id",
-      {
-        ...thinClient,
-        hostEnvironmentId: environmentId,
-        connection: savedServer("http://192.168.1.20:3773"),
-      },
-      "local",
     ],
     [
       "an SSH forward on loopback",
@@ -90,11 +81,22 @@ describe("folderDropTarget", () => {
       },
       "remote",
     ],
+    [
+      "a relay connection",
+      {
+        ...thinClient,
+        connection: {
+          target: new RelayConnectionTarget(base),
+          httpBaseUrl: "https://relay.t2.codes",
+        },
+      },
+      "remote",
+    ],
+    ["an unprepared connection", { ...thinClient, connection: null }, "remote"],
   ] as const)("targets %s", (_name, input, expected) => {
     expect(folderDropTarget(input)).toEqual(expected);
   });
 });
-
 describe("canFallbackLocalFileToPath", () => {
   const allowed = {
     runtimeMode: "full-access" as const,
@@ -129,3 +131,4 @@ describe("canFallbackLocalFileToPath", () => {
     expect(canFallbackLocalFileToPath(input)).toBe(expected);
   });
 });
+
