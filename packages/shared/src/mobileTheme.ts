@@ -10,11 +10,11 @@ import {
   type MobileThemeId as SharedMobileThemeId,
   type ThemeAppearance,
   type ThemeColors,
-} from "@t3tools/shared/themePalettes";
+} from "@t2code/shared/themePalettes";
 import {
   STANDARD_THEME_PREVIEW_COLORS,
   type ThemePreviewColors,
-} from "@t3tools/shared/themePreview";
+} from "@t2code/shared/themePreview";
 
 export const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
   gray: "#6b7280",

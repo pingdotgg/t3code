@@ -1,14 +1,16 @@
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { EnvironmentId, ProjectId, ThreadId, type PullRequestLinkedThreadsResult } from "@t2code/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findPromptLinkProjects, findPromptLinkPullRequestThread, parseNewThreadLink, resolvePromptLinkModelSelection } from "./promptLinks.ts";
+import { findPromptLinkProjects, findPromptLinkPullRequestThread, pickPromptLinkPullRequestThread, resolvePromptLinkModelSelection } from "./promptLinks.ts";
 
-const github = (path: string) => ({
-  host: "github.com",
-  path,
-  url: `https://github.com/${path}`,
+const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
+  canonicalKey,
+  locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${canonicalKey}` },
+  ...(origin ? { origin: { canonicalKey: origin } } : {}),
 });
 
 const forgejoMounted = {
@@ -30,14 +32,14 @@ describe("parseNewThreadLink", () => {
   it("reads a repository by GitHub short form or by any known host's URL", () => {
     expect(
       parseNewThreadLink(
-        "?prompt=Rate+me&repo=https://github.com/pingdotgg/t3code.git&provider=Codex&model=gpt-5",
+        "?prompt=Rate+me&repo=https://github.com/pingdotgg/t2code.git&provider=Codex&model=gpt-5",
       ),
     ).toEqual({
       ok: true,
       value: {
         kind: "new",
         prompt: { text: "Rate me", hiddenCharacters: 0 },
-        repository: github("pingdotgg/t3code"),
+        repository: github("pingdotgg/t2code"),
         provider: "codex",
         model: "gpt-5",
       },
@@ -131,11 +133,11 @@ describe("parseNewThreadLink", () => {
   });
 
   it("reads a pull request by GitHub short form or by any known host's URL", () => {
-    const t3code = { repository: github("pingdotgg/t3code"), number: 42 };
+    const t2code = { repository: github("pingdotgg/t2code"), number: 42 };
     for (const [pr, pullRequest] of [
-      ["pingdotgg/t3code/42", t3code],
-      ["pingdotgg/t3code#42", t3code],
-      ["https://github.com/pingdotgg/t3code/pull/42/files", t3code],
+      ["pingdotgg/t2code/42", t2code],
+      ["pingdotgg/t2code#42", t2code],
+      ["https://github.com/pingdotgg/t2code/pull/42/files", t2code],
       [
         "https://bitbucket.org/atlassian/python-bitbucket/pull-requests/7/overview",
         {
@@ -195,18 +197,12 @@ describe("parseNewThreadLink", () => {
   });
 });
 
-const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
-  canonicalKey,
-  locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${canonicalKey}` },
-  ...(origin ? { origin: { canonicalKey: origin } } : {}),
-});
-
 describe("findPromptLinkProjects", () => {
   it("keeps exact matches in order, never a fork of the repository or an archived project", () => {
     const projects = [
       {
         id: "fork",
-        repositoryIdentity: identity("github.com/pingdotgg/t3code", "github.com/me/t3code"),
+        repositoryIdentity: identity("github.com/pingdotgg/t3code", "github.com/me/t2code"),
       },
       { id: "none", repositoryIdentity: null },
       {
@@ -214,29 +210,16 @@ describe("findPromptLinkProjects", () => {
         archivedAt: "2026-12-01T00:00:00.000Z",
         repositoryIdentity: identity("github.com/pingdotgg/t3code"),
       },
-      { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T3Code") },
+      { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T2Code") },
       { id: "older", repositoryIdentity: identity("github.com/pingdotgg/t3code") },
     ];
-    const ids = (path: string) =>
-      findPromptLinkProjects(projects, github(path)).map((project) => project.id);
-    expect(ids("pingdotgg/t3code")).toEqual(["recent", "older"]);
-    expect(ids("me/t2code")).toEqual(["fork"]);
-    expect(ids("gitlab/x")).toEqual([]);
 
-    expect(
-      findPromptLinkProjects(
-        [
-          {
-            id: "archived-only",
-            archivedAt: "2026-12-01T00:00:00.000Z",
-            repositoryIdentity: identity("github.com/pingdotgg/t3code"),
-          },
-        ],
-        github("pingdotgg/t3code"),
-      ),
-    ).toEqual([]);
+    const ids = (owner: string, name: string) =>
+      findPromptLinkProjects(projects, { owner, name }).map((project) => project.id);
+    expect(ids("pingdotgg", "t2code")).toEqual(["recent", "older"]);
+    expect(ids("me", "t2code")).toEqual(["fork"]);
+    expect(ids("gitlab", "x")).toEqual([]);
   });
-
   it("matches a Bitbucket checkout cloned over its SSH host", () => {
     const projects = [
       { id: "ssh", repositoryIdentity: identity("altssh.bitbucket.org/acme/web") },
@@ -250,8 +233,19 @@ describe("findPromptLinkProjects", () => {
     expect(findPromptLinkProjects(projects, repository).map((project) => project.id)).toEqual([
       "ssh",
     ]);
+  });
+
+
+  it("matches a checkout of the repository's GitCafe mirror", () => {
+    const projects = [
+      { id: "gitcafe", repositoryIdentity: identity("git.cafe/pingdotgg/t3code") },
+      { id: "staging", repositoryIdentity: identity("staging.git.cafe/pingdotgg/t3code") },
+      { id: "gitlab", repositoryIdentity: identity("gitlab.com/pingdotgg/t3code") },
+    ];
+    expect(
       findPromptLinkProjects(projects, { owner: "pingdotgg", name: "t3code" }).map(
         (project) => project.id,
+      ),
     ).toEqual(["gitcafe", "staging"]);
   });
 });
@@ -280,7 +274,7 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
       ],
-      { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
+      { owner: "acme", name: "web", number: 7 },
     );
     expect(found?.id).toBe("parent");
   });
@@ -315,6 +309,45 @@ describe("findPromptLinkPullRequestThread", () => {
       parsed.value.pullRequest,
     );
     expect(found?.id).toBe("port-3000");
+  });
+});
+
+describe("pickPromptLinkPullRequestThread", () => {
+  it("takes the first open thread in order once every earlier lookup has answered", () => {
+    const laptop = EnvironmentId.make("laptop");
+    const server = EnvironmentId.make("server");
+    const linked = (
+      id: string,
+      archivedAt: string | null = null,
+    ): PullRequestLinkedThreadsResult => ({
+      threads: [{ id: ThreadId.make(id), projectId: ProjectId.make("p"), title: id, archivedAt }],
+    });
+    const none: PullRequestLinkedThreadsResult = { threads: [] };
+    const pick = (
+      ...results: ReadonlyArray<AsyncResult.AsyncResult<PullRequestLinkedThreadsResult, unknown>>
+    ) =>
+      pickPromptLinkPullRequestThread(
+        results.map((result, index) => ({ environmentId: index === 0 ? laptop : server, result })),
+      );
+    // A value shown while it refetches is not an answer yet.
+    expect(pick(AsyncResult.success(none, { waiting: true }))).toBeUndefined();
+    expect(pick(AsyncResult.success(none), AsyncResult.initial(true))).toBeUndefined();
+    expect(pick(AsyncResult.initial(true), AsyncResult.success(linked("b")))).toBeUndefined();
+    const laptopThread = { environmentId: laptop, id: ThreadId.make("a") };
+    expect(pick(AsyncResult.success(linked("a")), AsyncResult.initial(true))).toEqual(laptopThread);
+    expect(pick(AsyncResult.success(linked("a")), AsyncResult.success(linked("b")))).toEqual(
+      laptopThread,
+    );
+    expect(pick(AsyncResult.success(none), AsyncResult.success(linked("old")))).toEqual({
+      environmentId: server,
+      id: ThreadId.make("old"),
+    });
+    expect(
+      pick(
+        AsyncResult.success(linked("archived", "2026-01-01T00:00:00.000Z")),
+        AsyncResult.fail(1),
+      ),
+    ).toBeNull();
   });
 });
 
@@ -367,5 +400,38 @@ describe("resolvePromptLinkModelSelection", () => {
     expect(
       resolvePromptLinkModelSelection(providers, { provider: "cursor", model: null }),
     ).toBeNull();
+  });
+
+  it("checks other usable instances in ready-before-warning order for the requested model", () => {
+    const providers = [
+      provider("warn", "codex", "warning", [
+        { slug: "work-only", name: "Work Only", isDefault: true },
+        { slug: "warn-only", name: "Warn Only" },
+      ]),
+      provider("personal", "codex", "ready", [{ slug: "base", name: "Base", isDefault: true }]),
+      provider("work", "codex", "ready", [
+        { slug: "work-only", name: "Work Only", isDefault: true },
+      ]),
+      provider("broken", "codex", "error", [{ slug: "broken-only", name: "Broken Only" }]),
+    ];
+
+    expect(
+      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "work-only" }),
+    ).toEqual({
+      selection: { instanceId: "work", model: "work-only" },
+      exact: true,
+    });
+    expect(
+      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "warn-only" }),
+    ).toEqual({
+      selection: { instanceId: "warn", model: "warn-only" },
+      exact: true,
+    });
+    expect(
+      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "broken-only" }),
+    ).toEqual({
+      selection: { instanceId: "personal", model: "base" },
+      exact: false,
+    });
   });
 });

@@ -3147,15 +3147,15 @@ describe("EnvironmentRegistry routes", () => {
 
   it.effect("saves the Tailscale mark when the server reports a learned address as tailnet", () =>
     Effect.gen(function* () {
-      const httpBaseUrl = "http://100.101.102.103:3773/";
-      const learnedId = `learned:${LAN_TARGET.environmentId}:http://100.101.102.103:3773@${LAN_TARGET.connectionId}`;
+      const httpBaseUrl = "http://100.101.102.103:3772/";
+      const learnedId = `learned:${LAN_TARGET.environmentId}:http://100.101.102.103:3772@${LAN_TARGET.connectionId}`;
       const learned = new BearerConnectionTarget({ ...LAN_TARGET, connectionId: learnedId });
       const learnedProfile = new BearerConnectionProfile({
         connectionId: learnedId,
         environmentId: LAN_TARGET.environmentId,
         label: LAN_TARGET.label,
         httpBaseUrl,
-        wsBaseUrl: "ws://100.101.102.103:3773/",
+        wsBaseUrl: "ws://100.101.102.103:3772/",
         learned: true,
       });
       const harness = yield* makeHarness(

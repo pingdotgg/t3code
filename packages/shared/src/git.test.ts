@@ -2,7 +2,7 @@ import type { VcsStatusRemoteResult, VcsStatusResult } from "@t2code/contracts/g
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyGitStatusStreamEvent, branchNameFromTitle, formatGeneratedBranchName, isBareGitConfig, isTemporaryWorktreeBranch, normalizeGitRemoteUrl, parseGitRemoteRepository, parseOriginUrlFromGitConfig, refSearchMatches, resolveAutoFeatureBranchName, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX, buildGeneratedWorktreeBranchName, buildTemporaryWorktreeBranchName, flattenTemporaryWorktreeBranchName } from "./git.ts";
+import { applyGitStatusStreamEvent, branchNameFromTitle, formatGeneratedBranchName, isBareGitConfig, isTemporaryWorktreeBranch, normalizeGitRemoteUrl, parseGitRemoteRepository, parseOriginUrlFromGitConfig, refSearchMatches, resolveAutoFeatureBranchName, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX, buildGeneratedWorktreeBranchName, buildTemporaryWorktreeBranchName, flattenTemporaryWorktreeBranchName, sanitizeWorktreeBranchPrefix, temporaryWorktreeBranchPrefixes } from "./git.ts";
 
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
