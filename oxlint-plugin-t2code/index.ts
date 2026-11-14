@@ -1,6 +1,7 @@
 import { definePlugin } from "@oxlint/plugins";
 
 import maxSettingsDescriptionLength from "./rules/max-settings-description-length.ts";
+import maxFileLines from "./rules/max-file-lines.ts";
 import namespaceNodeImports from "./rules/namespace-node-imports.ts";
 import noDomTestEnvironment from "./rules/no-dom-test-environment.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
@@ -31,8 +32,10 @@ import noTestInLoop from "./rules/no-test-in-loop.ts";
 import noTestTimeoutOrUnreasonedSkip from "./rules/no-test-timeout-or-unreasoned-skip.ts";
 import noRpcPermissionBypass from "./rules/no-rpc-permission-bypass.ts";
 import noUnboundedRetry from "./rules/no-unbounded-retry.ts";
+import noThrowInEffectGenerator from "./rules/no-throw-in-effect-generator.ts";
 import noUnscopedHas from "./rules/no-unscoped-has.ts";
 import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
+import noWorkspaceImportsInScriptsTests from "./rules/no-workspace-imports-in-scripts-tests.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import preferEffectFn from "./rules/prefer-effect-fn.ts";
 import preferRedactedConfig from "./rules/prefer-redacted-config.ts";
@@ -47,6 +50,7 @@ export default definePlugin({
   },
   rules: {
     "max-settings-description-length": maxSettingsDescriptionLength,
+    "max-file-lines": maxFileLines,
     "namespace-node-imports": namespaceNodeImports,
     "no-dom-test-environment": noDomTestEnvironment,
     "no-em-dash-copy": noEmDashCopy,
@@ -77,8 +81,10 @@ export default definePlugin({
     "no-test-timeout-or-unreasoned-skip": noTestTimeoutOrUnreasonedSkip,
     "no-rpc-permission-bypass": noRpcPermissionBypass,
     "no-unbounded-retry": noUnboundedRetry,
+    "no-throw-in-effect-generator": noThrowInEffectGenerator,
     "no-unscoped-has": noUnscopedHas,
     "no-wall-clock-in-tests": noWallClockInTests,
+    "no-workspace-imports-in-scripts-tests": noWorkspaceImportsInScriptsTests,
     "prefer-catch-tags": preferCatchTags,
     "prefer-effect-fn": preferEffectFn,
     "prefer-redacted-config": preferRedactedConfig,

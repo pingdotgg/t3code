@@ -341,7 +341,7 @@ function UncachedShikiCodeBlock({
   const incrementalHighlight = preserveLines
     ? createIncrementalHighlightedDocument(highlighter, language, themeName)
     : null;
-  // oxlint-disable-next-line t2code/react-effect-budget -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
   const highlighted = (() => {
     const result = (() => {

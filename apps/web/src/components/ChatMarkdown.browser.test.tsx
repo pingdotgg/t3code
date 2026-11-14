@@ -14,6 +14,10 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t2code/shared/markdownTaskEdits";
+import { useRightPanelStore } from "../rightPanelStore";
+import { remarkEnableOrderedListNumbers } from "@t2code/shared/markdownPipeline";
+import { setMarkdownTaskChecked } from "@t2code/shared/markdownTaskList";
+import { remarkEnableOrderedListNumbers } from "@t2code/shared/markdownPipeline";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
@@ -769,7 +773,7 @@ describe("ChatMarkdown favicon privacy", () => {
     expect([...resolvedFaviconUrls]).toEqual([expectedExampleFaviconUrl]);
     await rerender(markdown("https://example.com"));
     expect(container.querySelectorAll("img")).toHaveLength(1);
-    await rerender(markdown("https://github.com/pingdotgg/t2code/pull/1"));
+    await rerender(markdown("https://github.com/ashutoshpw/t2code/pull/1"));
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(container.querySelector("a svg")).not.toBeNull();
   });

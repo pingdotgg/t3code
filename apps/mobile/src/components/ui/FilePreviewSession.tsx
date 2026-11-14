@@ -123,7 +123,7 @@ function ResolvedFilePreview(
     props.onRequestClose();
   });
   // Resolves once per presentation and holds local file leases until it closes.
-  // oxlint-disable-next-line t2code/react-effect-budget -- resolves preview files and holds their local file leases until the preview closes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- resolves preview files and holds their local file leases until the preview closes
   useEffect(() => {
     const controller = new AbortController();
     const leases: (() => void)[] = [];

@@ -185,7 +185,7 @@ function InlineAudio(
   };
   useMediaAudioSessionHold(status.playing);
   const fullscreenVideoOpen = useFullscreenVideoOpen();
-  // oxlint-disable-next-line t2code/react-effect-budget -- drops the play request on fullscreen video, finish or error, and pauses the player for fullscreen
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- drops the play request on fullscreen video, finish or error, and pauses the player for fullscreen
   useEffect(() => {
     if (fullscreenVideoOpen || status.didJustFinish || status.error) {
       // oxlint-disable-next-line react/set-state-in-effect -- Native completion and fullscreen takeover invalidate the pending playback request.

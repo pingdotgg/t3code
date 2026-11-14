@@ -302,7 +302,7 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   // Status-bar, accessibility and programmatic scrolls bypass the gate; activate visible rows after settling.
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // oxlint-disable-next-line t2code/react-effect-budget -- clears the row activation timer on unmount
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const hasSearchQuery = props.searchQuery.trim().length > 0;
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {

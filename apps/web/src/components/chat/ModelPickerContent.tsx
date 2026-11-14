@@ -295,7 +295,7 @@ function ModelPickerList({
 function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
   const view = useOwnerWindow();
   const handleKeyDown = useEffectEvent(onKeyDown);
-  // oxlint-disable-next-line t2code/react-effect-budget -- subscribes a capture-phase window keydown listener for the picker's lifetime
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for the picker's lifetime
   useEffect(() => {
     const listener = (event: KeyboardEvent) => handleKeyDown(event);
     view.addEventListener("keydown", listener, true);

@@ -192,7 +192,7 @@ export function GuestPage() {
   }, [credential, shareId]);
   // Pasting another guest link into this tab changes only the hash, which does not reload the
   // page; reload so the new invite is read instead of the one already captured.
-  // oxlint-disable-next-line t2code/react-effect-budget -- hashchange listener reloads the page when another guest link is pasted into this tab
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- hashchange listener reloads the page when another guest link is pasted into this tab
   useEffect(() => {
     const onHashChange = () => {
       if (window.location.hash !== "") window.location.reload();
@@ -233,7 +233,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     ...initialGuestStreamState,
     awaitingRowIds: readAwaitingRowIds(),
   }));
-  // oxlint-disable-next-line t2code/react-effect-budget -- persists the awaiting row ids to sessionStorage so a reload keeps them
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- persists the awaiting row ids to sessionStorage so a reload keeps them
   useEffect(() => writeAwaitingRowIds(stream.awaitingRowIds), [stream.awaitingRowIds]);
   // EventSource closes for good only on a non-200 response, which the guest routes send for a
   // missing, invalid, or ended session. Network drops reconnect on their own.
@@ -297,7 +297,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     if (stream.view) document.title = broadcasting ? APP_DISPLAY_NAME : stream.view.title;
   }, [broadcasting, stream.view]);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- opens the guest EventSource stream and closes it on cleanup
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
     const source = new EventSource(
       `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,

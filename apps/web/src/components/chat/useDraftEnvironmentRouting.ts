@@ -437,12 +437,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     readonly scope: string;
   } | null>(null);
   const environmentChangeScopeRef = useRef("");
-  // oxlint-disable-next-line t2code/react-effect-budget -- mirrors the current change scope into a ref that async environment switches compare against
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- mirrors the current change scope into a ref that async environment switches compare against
   useLayoutEffect(() => {
     environmentChangeScopeRef.current = environmentChangeScope;
   });
   // Leaving the scope, or unmounting, abandons a change still in flight.
-  // oxlint-disable-next-line t2code/react-effect-budget -- abandons an in-flight environment change when the draft or project scope changes or unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- abandons an in-flight environment change when the draft or project scope changes or unmounts
   useLayoutEffect(
     () => () => {
       if (environmentChangeRef.current?.scope === environmentChangeScope) {

@@ -54,8 +54,8 @@ describe("presentThreadLinkedPullRequests", () => {
       presentThreadLinkedPullRequests([
         linkedPr(7, {
           host: "gitlab.com",
-          repository: "t2tools/t2code",
-          url: "https://gitlab.com/t2tools/t2code/-/merge_requests/7",
+          repository: "ashutoshpw/t2code",
+          url: "https://gitlab.com/ashutoshpw/t2code/-/merge_requests/7",
         }),
       ])?.accessibilityLabel,
     ).toBe("#7 merge request open");

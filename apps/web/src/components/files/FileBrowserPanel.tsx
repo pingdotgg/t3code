@@ -442,7 +442,7 @@ export default function FileBrowserPanel({
     },
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
-  // oxlint-disable-next-line t2code/react-effect-budget -- makes the Pierre tree model re-render row decorations when loading directories change
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
   useEffect(() => {
     if (loadingDirectoriesRef.current === loadingDirectories) return;
     loadingDirectoriesRef.current = loadingDirectories;
@@ -477,7 +477,7 @@ export default function FileBrowserPanel({
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
   });
-  // oxlint-disable-next-line t2code/react-effect-budget -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
     if (!answersPanelFind) return;
     return subscribePreviewAction(onPanelAction, view);
@@ -567,7 +567,7 @@ export default function FileBrowserPanel({
         })),
     );
   }, [entries, model]);
-  // oxlint-disable-next-line t2code/react-effect-budget -- loads the selected file's ancestor directories and aborts on cleanup
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
   useEffect(() => {
     if (!selectedPath) return;
     const controller = new AbortController();
@@ -603,7 +603,7 @@ export default function FileBrowserPanel({
     resourceKey: `files:${environmentId}:${cwd}`,
   });
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
     if (!ready) return;
     if (previousTreePathsRef.current === treePaths) return;
@@ -633,13 +633,13 @@ export default function FileBrowserPanel({
     }
   }, [ready, entryKinds, model, treePaths]);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- expands every directory in the Pierre tree model while expand-all is on and no search is active
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
     if (expandAll && !query.trim())
       setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
   }, [expandableDirectoryPaths, expandAll, model, query]);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
   useEffect(() => {
     if (!selectedPath) {
       handledRevealRef.current = null;

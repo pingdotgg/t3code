@@ -114,7 +114,7 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
     ? readyPool === workerPool || workerPool.isInitialized() || !workerPool.isWorkingPool()
     : typeof window === "undefined";
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- initializes the diff worker pool and marks it ready when its async startup settles
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- initializes the diff worker pool and marks it ready when its async startup settles
   useEffect(() => {
     if (ready || !workerPool) return;
 

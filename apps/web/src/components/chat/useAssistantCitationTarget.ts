@@ -137,7 +137,7 @@ export function useAssistantCitationTarget({
   // in a cleanup: StrictMode and <Activity> replay cleanups on a live activation.
   // Unmounting needs no retire; the rows observing it unmount with the list.
   const activatedRef = useRef<CitationNavigation | null>(null);
-  // oxlint-disable-next-line t2code/react-effect-budget -- retires the replaced citation scroll and activates the new one, releasing the timeline follow
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- retires the replaced citation scroll and activates the new one, releasing the timeline follow
   useEffect(() => {
     if (activatedRef.current === current) return;
     activatedRef.current?.retire();

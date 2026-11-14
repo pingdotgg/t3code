@@ -1,6 +1,6 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
 import { readLocalApi } from "../../localApi";
 import { isQueuedEditDraftOwned } from "./queuedRunEditState";
 import { restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
@@ -21,11 +21,11 @@ import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
-import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
-import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import { restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
+import { collectComposerPromptInlineTokens } from "@t2code/client-runtime/composer-editor/mentions";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { compressImageForStash } from "../../lib/imageCompression";
-import { formatInlineContextReference, removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference, removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
@@ -310,6 +310,17 @@ export function useComposerStash(input: {
       entry.records || entry.selectors
         ? importContextRecords(entry.records ?? [], null, composerDraftTarget, entry.selectors)
         : new Map<string, string>();
+    // A reply only makes sense in the thread that holds the response, and one already pending wins.
+    const stashedReply = entry.records?.find(isResponseContextRecord);
+    if (
+      stashedReply &&
+      !getComposerDraft(composerDraftTarget)?.replyTo &&
+      typeof composerDraftTarget !== "string" &&
+      stashedReply.citation.threadId === composerDraftTarget.threadId &&
+      stashedReply.citation.environmentId === composerDraftTarget.environmentId
+    ) {
+      setComposerDraftReplyTo(composerDraftTarget, stashedReply);
+    }
     const restoredPrompt = replaceComposerContextReferences(entry.prompt, (reference) => {
       const contextId = rewrittenContextIds.get(reference.contextId);
       return contextId
@@ -649,6 +660,7 @@ export function useComposerStash(input: {
     const stashedSelectors = storedContextDraft?.selectors;
     const stashedRecords: ComposerContextRecord[] = [
       ...(storedContextDraft?.records ?? []),
+      ...(replyTo ? [replyTo] : []),
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
       ...readTerminalContexts().map(terminalContextRecord),
@@ -953,7 +965,7 @@ export function useComposerStash(input: {
       ).terminalOpen,
     ),
   }));
-  // oxlint-disable-next-line t2code/react-effect-budget -- registers the capture-phase stash shortcut with the command registry while the composer is mounted
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- registers the capture-phase stash shortcut with the command registry while the composer is mounted
   useEffect(() => {
     if (hiddenThread) return;
     return registerCommands(

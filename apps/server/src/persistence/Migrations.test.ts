@@ -15,6 +15,7 @@ import { databaseMigrationProgress, DATABASE_MIGRATION_PROGRESS_MESSAGE } from "
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import { forkMigrationManifest } from "./forkMigrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -26,6 +27,22 @@ const history = Effect.gen(function* () {
   `;
   return rows.map((row) => [row.migration_id, row.name] as const);
 });
+
+const forkHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM t2_fork_migrations ORDER BY migration_id
+  `;
+  return rows.map((row) => [row.migration_id, row.name] as const);
+});
+
+const shiftLedgerUp = (through: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (let id = through; id >= 74; id--) {
+      yield* sql`UPDATE effect_sql_migrations SET migration_id = ${id + 1} WHERE migration_id = ${id}`;
+    }
+  });
 
 const v2TableCount = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -256,6 +273,11 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+});
+
+it("keeps fork-owned migrations out of upstream's id sequence", () => {
+  const mainNames = new Set<string>(migrationManifest.map(([, name]) => name));
+  for (const [, name] of forkMigrationManifest) assert.isFalse(mainNames.has(name), name);
 });
 
 // The npm launcher reads the highest migration id from these file names.

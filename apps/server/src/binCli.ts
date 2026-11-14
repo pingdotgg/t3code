@@ -6,6 +6,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
@@ -47,6 +48,7 @@ import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1, trustSystemCertificates } from "./outboundHttp.ts";
 import { execCommand, execProviderGlobalFlag } from "./cli/exec.ts";
+import { legacyEnvDeprecationMessage, legacyEnvProvider } from "@t2code/shared/legacyT3Identity";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -412,6 +414,19 @@ export const runCliWith = (
     ),
   );
 
+const layerLegacyEnvConfig = Layer.unwrap(
+  Effect.sync(() => {
+    const { provider, usedLegacyNames } = legacyEnvProvider(process.env);
+    const layer = ConfigProvider.layer(provider);
+    return usedLegacyNames.length === 0
+      ? layer
+      : Layer.merge(
+          layer,
+          Layer.effectDiscard(Effect.logWarning(legacyEnvDeprecationMessage(usedLegacyNames))),
+        );
+  }),
+);
+
 export function runCli() {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
@@ -457,7 +472,7 @@ export function runCli() {
           }),
     ),
     Effect.scoped,
-    Effect.provide(layerCliRuntime),
+    Effect.provide(Layer.mergeAll(layerCliRuntime, layerLegacyEnvConfig)),
     // runMain reports a fatal error with console.log, which corrupts `--json` output on stdout.
     Effect.tapCause((cause) =>
       Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))

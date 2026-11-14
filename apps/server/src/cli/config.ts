@@ -1,3 +1,5 @@
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { copyLegacyHome, describeLegacyHomeCopy } from "@t2code/shared/legacyT3Identity";
 import * as NetService from "@t2code/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@t2code/shared/hostClassification";
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "@t2code/shared/observability";
@@ -20,8 +22,8 @@ import * as CliError from "effect/cli/CliError";
 
 import { isRemoteReachableHost } from "../auth/utils.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
-import * as ServerConfig from "../config.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
+import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
@@ -87,7 +89,6 @@ const EnvServerConfig = Config.all({
   otlpExportIntervalMs: Config.Int("T2CODE_OTLP_EXPORT_INTERVAL_MS").pipe(
     Config.withDefault(10_000),
   ),
-
   otlpHeaders: Config.schema(OtlpHeadersFromString, "T2CODE_OTLP_HEADERS").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -274,6 +275,19 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     normalizedFlags.baseDir,
     Option.fromUndefinedOr(env.t2Home),
   ).pipe(Option.filter((value) => value.trim().length > 0));
+  // The desktop migrates its own home before passing it in the bootstrap.
+  if (
+    Option.isNone(explicitBaseDir) &&
+    bootstrap?.t2Home === undefined &&
+    devUrl === undefined &&
+    mode !== "desktop"
+  ) {
+    const copyResult = copyLegacyHome({ homeDirectory: yield* HostProcess.HomeDirectory });
+    const message = describeLegacyHomeCopy(copyResult);
+    if (message !== undefined) {
+      yield* copyResult._tag === "copied" ? Effect.logInfo(message) : Effect.logWarning(message);
+    }
+  }
   const baseDir = yield* resolveBaseDir(
     Option.getOrUndefined(
       resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.t2Home)),

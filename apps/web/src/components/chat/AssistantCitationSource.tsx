@@ -376,7 +376,7 @@ export function AssistantCitationSource({
 }) {
   const m = useMessages();
   const rootRef = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t2code/react-effect-budget -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
   useEffect(() => {
     const root = rootRef.current;
     const list = listRef.current;

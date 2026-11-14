@@ -57,7 +57,7 @@ export function useBrowserViewportResize(options: {
       ? resolveBrowserDeviceViewportLayout(containerSize, effectiveViewport, zoomFactor)
       : resolveBrowserViewportLayout(containerSize, effectiveViewport, zoomFactor);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- cancels the drag and the keyboard commit timer when the component unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- cancels the drag and the keyboard commit timer when the component unmounts
   useEffect(
     () => () => {
       dragVersionRef.current += 1;

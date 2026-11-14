@@ -277,7 +277,7 @@ function ExpandedWorkGroupEntries({
     setExpandedContentHeight(height);
   };
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- reads expanded row sizes from LegendList's measured state after layout
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reads expanded row sizes from LegendList's measured state after layout
   useLayoutEffect(updateExpandedContentHeight, [entries, updateExpandedContentHeight]);
 
   return (

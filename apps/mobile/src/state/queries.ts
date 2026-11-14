@@ -9,10 +9,11 @@ import { type EnvironmentId, type ProjectId, trimAsciiWhitespace } from "@t2code
 import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t2code/contracts/git";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { type EnvironmentId, type OrchestrationV2ProjectedTurnItem, type ProjectId, type ThreadPullRequestLink, trimAsciiWhitespace, type VcsListRefsInput, type VcsListRefsResult, type VcsRef } from "@t2code/contracts";
 import { createThreadSearchResultsAtomFamily, makeThreadSearchKey, THREAD_SEARCH_SETTLE_MS, visibleThreadSearch, type EnvironmentThreadSearchMatch, type SettledThreadSearch, type ThreadSearchResultsState, type ThreadSearchScope } from "@t2code/client-runtime/state/thread-search";
 import { messageSearchTokens } from "@t2code/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t2code/shared/String";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@t2code/contracts";
+
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { turnItemDetailRevision } from "@t2code/client-runtime/work-log/item-detail";
@@ -78,7 +79,7 @@ export interface ComposerPathSearchTarget {
 export function useDebouncedValue<A>(value: A, delayMs: number): A {
   const [debounced, setDebounced] = useState(value);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- timer that publishes the value after the delay and clears on change
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- timer that publishes the value after the delay and clears on change
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebounced(value);
@@ -289,7 +290,7 @@ export function useThreadSearch(
       : result.isLoading
         ? THREAD_SEARCH_SETTLE_MS
         : 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
   useEffect(() => {
     if (settleDelayMs === null || shownKey === null) return;
     const timer = setTimeout(() => {

@@ -142,7 +142,7 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     };
   };
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- pushes visibility, radius and stacking to the desktop browser surface after layout
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- pushes visibility, radius and stacking to the desktop browser surface after layout
   useLayoutEffect(() => {
     presentationRef.current = { visible, cornerRadius, zIndex };
     updateRef.current?.();

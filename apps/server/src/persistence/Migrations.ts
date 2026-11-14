@@ -18,7 +18,7 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
-import { reconcileLegacyMcpIdentityMigration } from "./reconcileLegacyMcpIdentityMigration.ts";
+import { reconcileForkMigrations, runForkMigrations } from "./forkMigrations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
@@ -705,7 +705,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   if (toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID) {
-    yield* reconcileLegacyMcpIdentityMigration();
+    yield* reconcileForkMigrations();
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   const pending = migrationEntries.filter(
@@ -744,7 +744,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  const forkMigrations = toMigrationInclusive === undefined ? yield* runForkMigrations() : [];
+  const migrations = [...executedMigrations, ...forkMigrations].map(
+    ([id, name]) => `${id}_${name}`,
+  );
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));

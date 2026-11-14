@@ -33,7 +33,7 @@ export function useFileChipShare(
     reportFailure: false,
   });
   const requestRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t2code/react-effect-budget -- aborts the in-flight file share download when the component unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
   useEffect(() => () => requestRef.current?.abort(), []);
 
   return (target: FileChipTarget, mode: "share" | "save-to-library" = "share") => {

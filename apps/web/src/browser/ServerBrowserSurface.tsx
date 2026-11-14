@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t2code/contracts/preview";
 import { createPreviewFramePainter, createPreviewStreamClient, previewStreamControlLabel, previewStreamModifiers, type PreviewStreamClient, type PreviewStreamControl, type PreviewStreamDownload, type PreviewStreamFileChooser, uploadPreviewStreamFiles, type PreviewStreamInput, type PreviewStreamMouseButton, type PreviewStreamPointer, type PreviewStreamSelectMenu, type PreviewStreamViewport, previewStreamHostSetupMessage } from "@t2code/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, PreviewStreamHostSetup, PreviewViewportSetting } from "@t2code/contracts";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
@@ -11,7 +11,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
@@ -678,7 +678,7 @@ export function ServerBrowserSurface(props: {
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- cancels the pending input animation frame when the component unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
     () => () => {
       if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);

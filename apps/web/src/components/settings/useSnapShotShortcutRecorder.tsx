@@ -82,7 +82,7 @@ export function useSnapShotShortcutRecorder({
       );
     }
   };
-  // oxlint-disable-next-line t2code/react-effect-budget -- releases the desktop bridge's SnapShot shortcut suppression on unmount
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- releases the desktop bridge's SnapShot shortcut suppression on unmount
   useEffect(
     () => () => {
       requests.clear();

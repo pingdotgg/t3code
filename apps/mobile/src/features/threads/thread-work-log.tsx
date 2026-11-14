@@ -129,7 +129,7 @@ export function ThreadDisclosureChevron(props: {
   const expandedAngle = props.collapsedDirection === "right" ? 90 : 180;
   const rotation = useSharedValue(props.expanded ? expandedAngle : 0);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- drives the chevron's Reanimated rotation value when the expanded state changes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- drives the chevron's Reanimated rotation value when the expanded state changes
   useLayoutEffect(() => {
     rotation.set(
       withTiming(props.expanded ? expandedAngle : 0, {
@@ -671,7 +671,7 @@ function ThreadWorkGroupList(props: {
   const initialScrollIndex = resolveThreadWorkGroupInitialScroll(props.activities, initialPosition);
   const listRef = useRef<LegendListRef>(null);
   const previousTextSize = useRef(props.rowSizing.textSizeKey);
-  // oxlint-disable-next-line t2code/react-effect-budget -- clears the list's cached row sizes when the text size changes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- clears the list's cached row sizes when the text size changes
   useLayoutEffect(() => {
     if (previousTextSize.current === props.rowSizing.textSizeKey) return;
     previousTextSize.current = props.rowSizing.textSizeKey;
@@ -714,7 +714,7 @@ function ThreadWorkGroupList(props: {
     loadedRef.current = true;
     handleMetricsChange();
   };
-  // oxlint-disable-next-line t2code/react-effect-budget -- subscribes to LegendList's totalSize state to report content height in the same commit
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to LegendList's totalSize state to report content height in the same commit
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
     if (!state) return;

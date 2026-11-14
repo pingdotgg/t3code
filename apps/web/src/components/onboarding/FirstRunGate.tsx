@@ -193,7 +193,7 @@ export function FirstRunGate({
     if (transitioned !== gateState) setGateState(transitioned);
   }
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- persists onboarding completion to settings once the gate settles on skipping the wizard
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
   useEffect(() => {
     if (decision === "wizard" || !hydrated) return;
     if (persistCompletion && onboardingCompletedAt === null) {
@@ -201,7 +201,7 @@ export function FirstRunGate({
     }
   }, [decision, hydrated, onboardingCompletedAt, persistCompletion]);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- timer gives up on a pending first-run decision after the timeout
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- timer gives up on a pending first-run decision after the timeout
   useEffect(() => {
     if (!enabled || decision !== "pending" || !hydrated) return;
     const timer = window.setTimeout(

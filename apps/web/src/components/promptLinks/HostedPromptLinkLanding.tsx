@@ -1,7 +1,7 @@
 import { parseNewThreadLink } from "@t2code/client-runtime/prompt-links";
 import { type LinkedPrompt, promptLinkAppPath, promptLinkDeepLink, promptLinkRepositoryName } from "@t2code/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t2code/shared/promptLinksCopy";
-import { useRouter, useLocation } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -174,7 +174,7 @@ function HostedPromptLinkLanding({
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- redirects window.location to the app deep link once when the user chose to always open in the app
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
   useEffect(() => {
     if (!openOnLoad || !summary.ok || autoOpenedRef.current) return;
     autoOpenedRef.current = true;

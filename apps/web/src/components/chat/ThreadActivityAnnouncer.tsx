@@ -1,4 +1,4 @@
-import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
+import type { ScreenReaderAnnouncements } from "@t2code/contracts/settings";
 import { memo, useEffect, useRef } from "react";
 
 import { useLiveRegion } from "../../hooks/useLiveRegion";
@@ -6,17 +6,8 @@ import { useMessages } from "gt-react";
 
 import type { TimelineEntry } from "../../session-logic";
 
-import {
-  nextThreadAnnouncement,
-  type ThreadActivitySnapshot,
-  type ThreadAnnouncementMemory,
-} from "@t3tools/client-runtime/state/thread-activity-announcement";
-import {
-  nextTurnDetailAnnouncement,
-  NO_TURN_DETAIL,
-  turnDetail,
-  type TurnDetailMemory,
-} from "./turnDetailAnnouncement";
+import { nextThreadAnnouncement, type ThreadActivitySnapshot, type ThreadAnnouncementMemory } from "@t2code/client-runtime/state/thread-activity-announcement";
+import { nextTurnDetailAnnouncement, NO_TURN_DETAIL, turnDetail, type TurnDetailMemory } from "./turnDetailAnnouncement";
 
 // Long enough for a screen reader to finish a short label before the next one.
 const ACTIVITY_GAP_MS = 2_000;
@@ -84,7 +75,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     waiting: { label: string; timer: ReturnType<typeof setTimeout> } | null;
   }>({ quietUntil: 0, waiting: null });
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- writes the turn's status, messages and steps to the aria-live region after commit
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- writes thread status changes to the aria-live region after commit
   useEffect(() => {
     const step = stepRef.current;
     const write = (text: string, quietMs: number) => {

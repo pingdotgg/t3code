@@ -94,7 +94,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   const selectedSheet = useRef(0);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // oxlint-disable-next-line t2code/react-effect-budget -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
     const controller = new AbortController();
     const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {

@@ -74,7 +74,7 @@ const threadSearch = createThreadSearchResultsAtomFamily({
 export function useDebouncedValue<A>(value: A, delayMs: number): A {
   const [debounced, setDebounced] = useState(value);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- debounce timer that publishes the value after delayMs
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- debounce timer that publishes the value after delayMs
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebounced(value);
@@ -186,7 +186,7 @@ export function useThreadSearch(
       : result.isLoading
         ? THREAD_SEARCH_SETTLE_MS
         : 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
   useEffect(() => {
     if (settleDelayMs === null || shownKey === null) return;
     const timer = window.setTimeout(() => {

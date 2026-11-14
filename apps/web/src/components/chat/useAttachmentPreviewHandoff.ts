@@ -32,7 +32,7 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
   const handoffByMessageId = input.handoff;
 
   // Blob URLs are a browser resource owned per thread; leaving the thread or the view ends them.
-  // oxlint-disable-next-line t2code/react-effect-budget -- revokes the thread's blob preview URLs when the thread changes or the view unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- revokes the thread's blob preview URLs when the thread changes or the view unmounts
   useEffect(() => () => blobPreviews.revokeThread(threadId), [blobPreviews, threadId]);
 
   const serverAttachmentResources = selectHandoffImageResources(

@@ -29,6 +29,7 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = preview.file === file ? preview.src : readComposerImageThumbnail(file);
 
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- owns the local blob URL and decodes its replacement before swapping the visible image
   useLayoutEffect(() => {
     let disposed = false;
     let localUrl: string | undefined;

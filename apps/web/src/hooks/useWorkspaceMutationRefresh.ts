@@ -18,7 +18,7 @@ export function useWorkspaceMutationRefresh(input: {
   // The resource is read fresh on mount, so the mutation it mounts under needs no refresh.
   const handledTokenRef = useRef(enabled ? token : null);
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- refetches the resource once per new workspace mutation token
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- refetches the resource once per new workspace mutation token
   useEffect(() => {
     if (!enabled) return;
     if (token === null || token === handledTokenRef.current) return;

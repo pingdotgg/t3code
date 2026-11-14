@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import * as Migrator from "effect/sql/Migrator";
+import { normalizeLegacyForkRecord } from "./forkMigrations.ts";
+import { migrationManifest } from "./Migrations.ts";
 
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 
@@ -55,7 +57,8 @@ export function recordedMigrations(
     return db
       .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
       .all()
-      .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
+      .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }))
+      .flatMap((row) => normalizeLegacyForkRecord(row) ?? []);
   } catch {
     return null;
   } finally {

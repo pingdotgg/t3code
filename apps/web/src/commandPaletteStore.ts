@@ -64,7 +64,7 @@ export function isCommandPalettePopupMounted(): boolean {
 
 /** Called from inside the popup, so it counts exactly while the popup element is in the DOM. */
 export function useCommandPalettePopupMount(): void {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Every keydown listener asks whether the popup is on screen; a counter kept at commit time spares them a document query per keystroke.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Every keydown listener asks whether the popup is on screen; a counter kept at commit time spares them a document query per keystroke.
   useLayoutEffect(() => {
     mountedPopups += 1;
     return () => {
@@ -86,7 +86,7 @@ export function isCommandPaletteMounted(): boolean {
  * palette cannot stay open, so the last unmount resets the store.
  */
 export function useCommandPaletteMount(): void {
-  // oxlint-disable-next-line t2code/react-effect-budget -- The palette's mount gates its global shortcuts, and leaving the route while it is open calls no close handler, so only unmount can reset the store.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- The palette's mount gates its global shortcuts, and leaving the route while it is open calls no close handler, so only unmount can reset the store.
   useEffect(() => {
     mountedPalettes += 1;
     return () => {

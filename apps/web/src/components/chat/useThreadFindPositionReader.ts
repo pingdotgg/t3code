@@ -38,7 +38,7 @@ export function useThreadFindPositionReader({
 }) {
   const m = useMessages();
   // Layout effect so a find opened right after a thread switch reads this viewport.
-  // oxlint-disable-next-line t2code/react-effect-budget -- attaches the timeline viewport's position reader to the thread find registry
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- attaches the timeline viewport's position reader to the thread find registry
   useLayoutEffect(() => {
     if (!timelineViewportElement) return;
     const read: ThreadFindPositionReader = (query) => {

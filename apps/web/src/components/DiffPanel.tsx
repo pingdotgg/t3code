@@ -2,10 +2,10 @@ import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ReviewBranchCommitsResult } from "@t3tools/contracts/review";
+import type { RunId } from "@t2code/contracts/baseSchemas";
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t2code/contracts/checkpointDiff";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ReviewBranchCommitsResult } from "@t2code/contracts/review";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@t2code/client-runtime/errors";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
@@ -1038,7 +1038,7 @@ export default function DiffPanel({
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
   const externalRevealRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t2code/react-effect-budget -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
     if (!selectedFilePath) {
       externalRevealRef.current = null;

@@ -197,7 +197,7 @@ function useZipArchive(input: {
   const limit = isLocal || loadAnyway ? Infinity : ARCHIVE_MAX_BYTES;
   // The parent mints a new refresh callback on every render; it must not reload the archive.
   const refresh = useEffectEvent(input.refresh);
-  // oxlint-disable-next-line t2code/react-effect-budget -- Load archive bytes and cancel the stream on cleanup.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Load archive bytes and cancel the stream on cleanup.
   useEffect(() => {
     if (!uri) return;
     const abort = new AbortController();
@@ -752,9 +752,9 @@ function ZipEntryView(props: {
   const [busy, setBusy] = useState<"save" | "attach" | null>(null);
   const action = useRef<AbortController | null>(null);
   const pendingViewerError = useRef<string | null>(null);
-  // oxlint-disable-next-line t2code/react-effect-budget -- Cancel a pending save or attach when the entry closes.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Cancel a pending save or attach when the entry closes.
   useEffect(() => () => action.current?.abort(), []);
-  // oxlint-disable-next-line t2code/react-effect-budget -- Write the selected entry to a cached file and release it on cleanup.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Write the selected entry to a cached file and release it on cleanup.
   useEffect(() => {
     if (tooBig) return;
     const controller = new AbortController();

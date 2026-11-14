@@ -24,7 +24,7 @@ export function MiddleTruncate({
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
-  // oxlint-disable-next-line t2code/react-effect-budget -- fits the head span's DOM text and refits it through a ResizeObserver
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
     // A new head can keep the same box size, so refit here, not only on resize.
