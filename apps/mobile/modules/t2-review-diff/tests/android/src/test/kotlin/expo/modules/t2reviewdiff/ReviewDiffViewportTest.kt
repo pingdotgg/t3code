@@ -25,7 +25,7 @@ class ReviewDiffViewportTest {
   @Test
   fun immediateNavigationStopsAnActiveFling() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    val view = T3ReviewDiffView(activity, AppContext())
+    val view = T2ReviewDiffView(activity, AppContext())
     val scroller = view.javaClass.getDeclaredField("verticalScroller").apply {
       isAccessible = true
     }.get(view) as android.widget.OverScroller

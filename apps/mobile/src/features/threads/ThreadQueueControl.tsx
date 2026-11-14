@@ -165,7 +165,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
+  // oxlint-disable-next-line t2code/react-effect-budget -- pops the navigator once the server-side queue empties after it had runs
   useEffect(() => {
     if (queuedRuns.length > 0) {
       hadQueuedRuns.current = true;

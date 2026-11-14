@@ -186,12 +186,12 @@ export function useDictationShortcut(input: ShortcutInput) {
   const subscribeKeys = input.subscribeKeys;
   const mode = useClientSettings((settings) => settings.voiceShortcutMode);
   const current = useRef(input);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed actions to the window keyboard listener and shortcut registry
+  // oxlint-disable-next-line t2code/react-effect-budget -- publishes committed actions to the window keyboard listener and shortcut registry
   useEffect(() => {
     current.current = input;
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the window keyboard listeners and dictation target registry entry
+  // oxlint-disable-next-line t2code/react-effect-budget -- owns the window keyboard listeners and dictation target registry entry
   useEffect(() => {
     const targets = targetsByWindow.get(view) ?? new Map<symbol, () => ShortcutInput>();
     targetsByWindow.set(view, targets);

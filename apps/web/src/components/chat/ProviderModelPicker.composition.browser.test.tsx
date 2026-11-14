@@ -1,5 +1,5 @@
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";

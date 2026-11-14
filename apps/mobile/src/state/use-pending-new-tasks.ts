@@ -1,34 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  buildPendingNewTasks,
-  isQueuedCreationSending,
-  type PendingNewTask,
-  type ThreadOutboxSendGate,
-} from "./pending-new-tasks-model";
+import { threadKey } from "@t2code/client-runtime/state/entities";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { buildPendingNewTasks, isQueuedCreationSending, type PendingNewTask, type ThreadOutboxSendGate } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom, withLaunchingThreads } from "./pending-thread-creation";
 import { flattenQueuedThreadMessages } from "./thread-outbox-model";
 import { environmentThreadShells } from "./threads";
 import { newTaskComposerDraftsAtom } from "./use-composer-drafts";
-import {
-  editingQueuedMessageIdsAtom,
-  retryingQueuedMessageIdsAtom,
-  threadOutboxShellStatusesAtom,
-  useThreadOutboxMessages,
-} from "./use-thread-outbox";
+import { editingQueuedMessageIdsAtom, retryingQueuedMessageIdsAtom, threadOutboxShellStatusesAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { environmentSession, sessionHasScope } from "./session";
 import { workspaceConnections } from "./workspace";
 
-export type {
-  PendingDraftTask,
-  PendingNewTask,
-  PendingQueuedTask,
-} from "./pending-new-tasks-model";
+export type { PendingDraftTask, PendingNewTask, PendingQueuedTask } from "./pending-new-tasks-model";
 
 const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
   const connected = get(workspaceConnections.environmentsAtom).flatMap((environment) =>

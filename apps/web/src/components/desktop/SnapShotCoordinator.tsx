@@ -493,7 +493,7 @@ function Active({
       }
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to SnapShot events from the desktop bridge and drains pending ones while enabled
+  // oxlint-disable-next-line t2code/react-effect-budget -- subscribes to SnapShot events from the desktop bridge and drains pending ones while enabled
   useEffect(() => {
     const bridge = getDesktopSnapShotBridge();
     if (
@@ -506,7 +506,7 @@ function Active({
     return bridge.onSnapShotEvent((event) => handleSnapShotEvent(bridge, event));
   }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget, drainingRef]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
+  // oxlint-disable-next-line t2code/react-effect-budget -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
   useEffect(() => {
     const dismissOnBlur = () => {
       pendingAnimationStartsRef.current.clear();
@@ -548,7 +548,7 @@ function useRememberLastUsedProject(route: ThreadRouteTarget | null) {
           projectId: workspace.projectId,
         })
       : draftProjectKey;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
     if (projectKey && projectKey !== readLastUsedProjectKey()) {
       writeLocalStorageValue(

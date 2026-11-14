@@ -1,16 +1,14 @@
-import {
-  applyTerminalAttachStreamEvent,
-  EMPTY_TERMINAL_SESSION_STATE,
-} from "@t3tools/client-runtime/state/terminal";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { TerminalProcessChangedError, type TerminalSummary } from "@t3tools/contracts/terminal";
 import * as Cause from "effect/Cause";
-import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } from "@t2code/client-runtime/state/terminal";
+import { EnvironmentId, ThreadId, TerminalProcessChangedError, type ScopedThreadRef, type FilesystemEntryMetadata, type ResolvedKeybindingsConfig, type TerminalSummary } from "@t2code/contracts";
+import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t2code/shared/keybindings";
 import type { GhosttyTerminalSurfaceOptions } from "@t3tools/terminal-ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -328,7 +326,7 @@ vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
 vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
 vi.mock("../hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+  const { DEFAULT_CLIENT_SETTINGS } = await import("@t2code/contracts/settings");
   return {
     useClientSettings: <T,>(select: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T) =>
       select(DEFAULT_CLIENT_SETTINGS),

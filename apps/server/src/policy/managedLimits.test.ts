@@ -1,4 +1,4 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -8,7 +8,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@t2code/shared/Net";
 
 import * as EnvironmentAuthPolicy from "../auth/EnvironmentAuthPolicy.ts";
 import * as ManagedLimits from "./managedLimits.ts";
@@ -398,7 +398,7 @@ it.effect(
       // Effect's spawner types that throw.
       yield* ManagedLimits.closeTailscaleServeTo(desktopAndLocal, {
         host: "127.0.0.1",
-        port: 3773,
+        port: 3771,
       }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,

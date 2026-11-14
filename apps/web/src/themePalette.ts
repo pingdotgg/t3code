@@ -8,7 +8,7 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "./i18n/messages";
 import { canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition, createVividThemeColors, formatThemeColorNumber, getDefaultThemeColors, getStandardThemeColors, isThemeColor, mixThemeRgbColors, parseThemeColor, solveOklchLightness, themeContrastRatio, themeOklchToRgb, themeRelativeLuminance, themeRgbToHexColor, toCanonicalThemeColor, THEME_BLACK_FOREGROUND, THEME_WHITE_FOREGROUND, type ThemeRgbColor } from "@t2code/shared/themeColors";
 import { getThemeColorsForMode, getThemeModes, isRecord, isReservedThemeId, isThemeAppearance, isThemeCss, isThemeId, isThemeLabel, parseThemeCollection, parseThemeFile as parseSharedThemeFile, parseThemeSyntax, renameTheme as renameSharedTheme, THEME_FILE_VERSION, type ThemeFile } from "@t2code/shared/themeFile";
-import { BUILT_IN_THEMES, EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, RESERVED_THEME_IDS, APP_THEME_VARIABLES, THEME_COLOR_ROLES, type ThemeAppearance, type ThemeColorRole, type ThemeColors, type ThemeDefinition, type ThemeSyntax, type ThemeVariants } from "@t2code/shared/themePalettes";
+import { BUILT_IN_THEMES, EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T2_CHAT_THEME, RESERVED_THEME_IDS, APP_THEME_VARIABLES, THEME_COLOR_ROLES, type ThemeAppearance, type ThemeColorRole, type ThemeColors, type ThemeDefinition, type ThemeSyntax, type ThemeVariants } from "@t2code/shared/themePalettes";
 import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable, type ContextChipAccentKind } from "./lib/contextChipAccents";
 
 import { markedTextEnglish, translatableError, type MarkedText } from "@t2code/client-runtime/errors";
@@ -17,24 +17,24 @@ import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
+export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T2_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 export { createVividThemeColors, getStandardThemeColors, isThemeColor, themeColorToHex, toCanonicalThemeColor, updateThemeColorFamily } from "@t2code/shared/themeColors";
 export { getThemeColorsForMode, getThemeModes, themeIdFromName, THEME_FILE_VERSION, withInstalledThemeId } from "@t2code/shared/themeFile";
 export type { ThemeCollection, ThemeColorOverrides, ThemeFile, ThemeVariantOverrides } from "@t2code/shared/themeFile";
 
-const T3_CHAT_THEME_ID = "t3-chat" as const;
+const T2_CHAT_THEME_ID = "t2-chat" as const;
 const GROVE_THEME_ID = "grove" as const;
 const OCEAN_THEME_ID = "ocean" as const;
 const EMBER_THEME_ID = "ember" as const;
 const IRIS_THEME_ID = "iris" as const;
-export const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-export const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
-const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
+export const CUSTOM_THEMES_STORAGE_KEY = "t2code:themes:v1";
+export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t2code:theme-follow-system";
+export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t2code:theme-appearance-mode";
+export const THEME_HALVES_STORAGE_KEY = "t2code:theme-halves:v1";
+const ENVIRONMENT_THEMES_STORAGE_KEY = "t2code:environment-themes:v1";
 
-const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
+const LEGACY_T2_CHAT_DARK_THEME_ID = "t3-chat-dark";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
@@ -363,7 +363,7 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
 }
 
 const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
-  [LEGACY_T3_CHAT_DARK_THEME_ID]: T3_CHAT_THEME_ID,
+  [LEGACY_T2_CHAT_DARK_THEME_ID]: T2_CHAT_THEME_ID,
   "t3-grove": GROVE_THEME_ID,
   "t3-ocean": OCEAN_THEME_ID,
   "t3-ember": EMBER_THEME_ID,
@@ -377,7 +377,7 @@ function normalizeThemeId(themeId: string): string {
 }
 
 export function canonicalThemePreference(theme: string): string {
-  return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? theme : normalizeThemeId(theme);
+  return theme === LEGACY_T2_CHAT_DARK_THEME_ID ? theme : normalizeThemeId(theme);
 }
 
 function themeIdFromPreference(theme: ThemePreference): string {
@@ -385,7 +385,7 @@ function themeIdFromPreference(theme: ThemePreference): string {
 }
 
 function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
-  return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? "dark" : null;
+  return theme === LEGACY_T2_CHAT_DARK_THEME_ID ? "dark" : null;
 }
 
 // Roles where index.css visibly differs from the shared palette mobile uses: the message

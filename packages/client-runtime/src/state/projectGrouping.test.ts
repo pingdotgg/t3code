@@ -416,7 +416,7 @@ describe("buildProjectGroups", () => {
       repositoryIdentity: null,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const fresh = makeProject("fresh", "/work/t3code/", {
+    const fresh = makeProject("fresh", "/work/t2code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
 
@@ -429,6 +429,25 @@ describe("buildProjectGroups", () => {
     expect(groups[0]?.representative.id).toBe("fresh");
     expect(groups[0]?.memberProjectRefs).toHaveLength(2);
   });
+
+  it("uses repository identity from a duplicate registration when the winner lacks it", () => {
+    const identified = makeProject("identified", "/work/t3code", {
+      updatedAt: "2026-07-01T00:00:00.000Z",
+    });
+    const freshUnidentified = makeProject("fresh", "/work/t2code/", {
+      repositoryIdentity: null,
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    });
+    const sibling = makeProject("sibling", "/work/t3code-2");
+
+    const groups = buildProjectGroups({
+      projects: [identified, freshUnidentified, sibling],
+      settings: settings("repository"),
+    });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["fresh", "sibling"]);
+  });
+
 });
 
 describe("project pins and archives", () => {

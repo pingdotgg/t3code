@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@t2code/contracts/preview";
 import * as Option from "effect/Option";
 import type * as Atom from "effect/reactivity/Atom";
 import { Profiler } from "react";

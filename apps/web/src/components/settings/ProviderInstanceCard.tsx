@@ -33,6 +33,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { disallowedProviderMessage, isManagedDriverAllowed } from "@t2code/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import type { ProviderClientDefinition, ProviderEnvironmentField } from "@t2code/provider-core/client";

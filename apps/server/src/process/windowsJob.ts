@@ -3,7 +3,7 @@ import * as NodeModule from "node:module";
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
 
-const KERNEL32 = "t3-kernel32";
+const KERNEL32 = "t2-kernel32";
 // AssignProcessToJobObject needs both rights; GetProcessTimes needs the third.
 const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;

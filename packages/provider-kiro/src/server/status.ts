@@ -3,10 +3,11 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts/server";
+import { type ModelCapabilities, ProviderDriverKind, type ProviderOptionDescriptor, type ServerProviderAuth, type ServerProviderModel } from "@t2code/contracts";
 import type { KiroSettings } from "../settings.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { createModelCapabilities } from "@t3tools/shared/model";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { createModelCapabilities } from "@t2code/shared/model";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,19 +17,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
-import {
-  AUTH_PROBE_TIMEOUT_MS,
-  buildServerProvider,
-  COMPACT_SLASH_COMMAND,
-  isCommandMissingCause,
-  parseCliVersionResult,
-  buildSelectOptionDescriptor,
-  type ProviderProbeResult,
-  providerModelsFromSettings,
-  type ServerProviderDraft,
-  providerProbeEnvironment,
-  spawnAndCollect,
-} from "@t3tools/provider-core/server/snapshotProbe";
+import { AUTH_PROBE_TIMEOUT_MS, buildServerProvider, COMPACT_SLASH_COMMAND, isCommandMissingCause, parseCliVersionResult, buildSelectOptionDescriptor, type ProviderProbeResult, providerModelsFromSettings, type ServerProviderDraft, providerProbeEnvironment, spawnAndCollect } from "@t2code/provider-core/server/snapshotProbe";
 
 const KIRO_DRIVER_KIND = ProviderDriverKind.make("kiro");
 const KIRO_PRESENTATION = {

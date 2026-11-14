@@ -36,18 +36,22 @@ function readProviderContext(expanded: string): unknown {
 }
 
 describe("assistant citation references", () => {
-  it("preserves legacy v1 link bytes without adding a comment", () => {
+  it("parses legacy v1 link bytes; the canonical writer emits the t2 scheme", () => {
     expect(parseAssistantCitationHref(legacyHref)).toStrictEqual(legacyCitation);
-    expect(formatAssistantCitationHref(legacyCitation)).toBe(legacyHref);
-    expect(formatAssistantCitationHref({ ...legacyCitation, comment: undefined })).toBe(legacyHref);
-    expect(serializeAssistantCitation(legacyCitation)).toBe(`[Assistant quote](${legacyHref})`);
+    const rewritten = formatAssistantCitationHref(legacyCitation);
+    expect(rewritten.startsWith("t2-citation://v1/")).toBe(true);
+    expect(parseAssistantCitationHref(rewritten)).toStrictEqual(legacyCitation);
+    expect(formatAssistantCitationHref({ ...legacyCitation, comment: undefined })).toBe(rewritten);
+    expect(serializeAssistantCitation(legacyCitation)).toBe(
+      `[Assistant quote](${formatAssistantCitationHref(legacyCitation)})`,
+    );
   });
 
   it("round-trips complete quote data without a server origin", () => {
     const href = formatAssistantCitationHref(citation);
     expect(parseAssistantCitationHref(href)).toEqual(citation);
     expect(href).toMatch(
-      /^t3-citation:\/\/v1\/environment%2Fremote\/thread%3Aone\/assistant%3Fone\?/,
+      /^t2-citation:\/\/v1\/environment%2Fremote\/thread%3Aone\/assistant%3Fone\?/,
     );
     expect(href).not.toContain("localhost");
     const marker = serializeAssistantCitation(citation);

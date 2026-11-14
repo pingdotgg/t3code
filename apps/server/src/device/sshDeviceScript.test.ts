@@ -32,7 +32,7 @@ const completeSdk = async (sdk: string, adb = "echo Android Debug Bridge") => {
 /** Runs the probe through the SSH shell setup, then `after` in that same shell. */
 const probeAndroid = (setup: (home: string) => Promise<Record<string, string>>, after = "true") =>
   Effect.promise(async () => {
-    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-sdk-"));
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-ssh-sdk-"));
     try {
       const env = await setup(home);
       await executable(NodePath.join(home, "bin/npm"), "echo 10.0.0");

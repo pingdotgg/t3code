@@ -1,11 +1,7 @@
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  isCompactionCommandMessage,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { isCompactionCommandMessage, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { modelSelectionsEqual } from "@t2code/shared/model";
+import { runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
 
 /**
  * Clients hide pending queued messages, fold async answers into their question, and replace

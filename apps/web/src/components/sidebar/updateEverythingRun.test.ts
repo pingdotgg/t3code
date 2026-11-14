@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig, ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerConfig, ServerSelfUpdateOutcome } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -8,18 +8,14 @@ import { serverEnvironment } from "~/state/server";
 import { toastManager } from "../ui/toast";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 import type { UpdateEverythingRun } from "./updateEverything.logic";
-import {
-  retryFailedUpdateRunServers,
-  setUpdateEverythingRun,
-  startDesktopUpdateLaunchNotice,
-} from "./updateEverythingRun";
+import { retryFailedUpdateRunServers, setUpdateEverythingRun, startDesktopUpdateLaunchNotice } from "./updateEverythingRun";
 
 function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
   const now = 1_800_000_000_000;
   vi.useFakeTimers({ now });
   const store = new Map([
     [
-      "t3code:update-everything-result:v1",
+      "t2code:update-everything-result:v1",
       JSON.stringify({
         savedAt: now,
         localVersion: null,

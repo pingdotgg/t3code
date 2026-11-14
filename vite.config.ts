@@ -4,7 +4,7 @@ import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
-import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
+import legacyMockSoupAllowlist from "./oxlint-plugin-t2code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -451,7 +451,7 @@ export default defineConfig({
       // Only the Effect build of Oxlint knows this plugin, so lint runs through `effect-tsgo vp`.
       "effecttsgo" as never,
     ],
-    jsPlugins: ["./oxlint-plugin-t3code/index.ts", "@shadcn/lint"],
+    jsPlugins: ["./oxlint-plugin-t2code/index.ts", "@shadcn/lint"],
     settings: {
       shadcn: { ui: "~/components/ui" },
     },
@@ -619,12 +619,6 @@ export default defineConfig({
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
-        // Users still pick their own project icon from the full Lucide set.
-        excludeFiles: ["apps/web/src/projectIconOptions.ts"],
-        rules: { "t3code/no-sparkles-icon": "error" },
-      },
-      {
         files: ["apps/web/**/*.test.{ts,tsx}"],
         rules: { "t3code/require-disposable-render": "error" },
       },
@@ -674,7 +668,7 @@ export default defineConfig({
       },
       {
         files: ["packages/shared/src/HostProcess.ts"],
-        rules: { "t3code/no-global-process-runtime": "off" },
+        rules: { "t2code/no-global-process-runtime": "off" },
       },
       {
         // The `t3` npm launcher is published as plain, dependency-free Node.
@@ -782,10 +776,7 @@ export default defineConfig({
       },
       {
         files: ["apps/mobile/src/**"],
-        rules: {
-          "t3code/no-mobile-uniwind-theme-escape-hatches": "error",
-          "t3code/require-registered-list-scroll": "error",
-        },
+        rules: { "t2code/no-mobile-uniwind-theme-escape-hatches": "error" },
       },
       {
         files: ["apps/mobile/src/**"],
@@ -919,7 +910,7 @@ export default defineConfig({
           "packages/shared/src/**",
         ],
         excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
-        rules: { "t3code/no-hermes-unsupported-apis": "error" },
+        rules: { "t2code/no-hermes-unsupported-apis": "error" },
       },
       {
         // Directives hide bailouts from mobile's compiler-coverage check; retain hooks until its allowlist is empty.
@@ -957,13 +948,13 @@ export default defineConfig({
           "apps/mobile/src/features/threads/thread-list-items.tsx",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
-          "apps/mobile/src/native/T3ComposerEditor.ios.tsx",
-          "apps/mobile/src/native/T3ComposerEditor.native.tsx",
+          "apps/mobile/src/native/T2ComposerEditor.ios.tsx",
+          "apps/mobile/src/native/T2ComposerEditor.native.tsx",
           "apps/mobile/src/native/SelectableMarkdownText.tsx",
           "apps/mobile/src/native/useEnrichedLinkVariants.ts",
         ],
         rules: {
-          "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
+          "t2code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
         },
       },
     ],

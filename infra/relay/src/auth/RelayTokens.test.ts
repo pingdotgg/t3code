@@ -27,7 +27,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
     teamId: "team-id",
     keyId: "key-id",
     privateKey: Redacted.make("private-key"),
-    bundleId: "com.t3tools.t3code.dev",
+    bundleId: "com.t2tools.t2code.dev",
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
   managedEndpointConnectorTokenKey: Redacted.make("unused"),

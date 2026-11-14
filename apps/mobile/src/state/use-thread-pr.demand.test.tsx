@@ -1,18 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentRegistry,
-  EnvironmentSupervisor,
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type SupervisorConnectionState,
-  type PreparedConnection,
-  type ConnectionCatalogEntry,
-} from "@t3tools/client-runtime/connection";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { EnvironmentRegistry, EnvironmentSupervisor, AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type SupervisorConnectionState, type PreparedConnection, type ConnectionCatalogEntry } from "@t2code/client-runtime/connection";
+import type { RpcSession } from "@t2code/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
@@ -44,7 +36,7 @@ vi.mock("react-native", () => ({
 vi.mock("../connection/runtime", async () => {
   const { Atom } = await import("effect/reactivity");
   const Layer = await import("effect/Layer");
-  const { EnvironmentRegistry } = await import("@t3tools/client-runtime/connection");
+  const { EnvironmentRegistry } = await import("@t2code/client-runtime/connection");
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.suspend(() =>

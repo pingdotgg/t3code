@@ -1,9 +1,5 @@
-import { SERVER_EXIT_CODE_MANAGED_POLICY } from "@t3tools/contracts/desktopBootstrap";
-import {
-  ManagedPolicyClient,
-  ManagedPolicyDocument,
-  type ManagedPolicyRemote,
-} from "@t3tools/contracts/managedPolicy";
+import { SERVER_EXIT_CODE_MANAGED_POLICY } from "@t2code/contracts/desktopBootstrap";
+import { ManagedPolicyClient, ManagedPolicyDocument, type ManagedPolicyRemote } from "@t2code/contracts/managedPolicy";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -348,7 +344,7 @@ export class WindowsRegistry extends Context.Service<
       subkey: string,
     ) => Effect.Effect<RegistryKey | undefined, WindowsRegistryError>;
   }
->()("@t3tools/shared/managedPolicyFile/WindowsRegistry") {}
+>()("@t2code/shared/managedPolicyFile/WindowsRegistry") {}
 
 // (HKEY)(LONG)0x80000002, sign-extended to 64 bits.
 const HKEY_LOCAL_MACHINE = -0x7ffffffen;

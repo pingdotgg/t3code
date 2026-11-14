@@ -54,7 +54,7 @@ function clearRetainedContextPayloads(payloads: RetainedContextPayloads): void {
 // Deleted chips keep their payloads until their draft's undo history ends.
 export function useRetainedContextPayloads(draftTargetKey: string): RetainedContextPayloads {
   const [ephemeralPayloads] = useState(createRetainedContextPayloads);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears unnamed composer payloads when the composer unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- clears unnamed composer payloads when the composer unmounts
   useEffect(
     () => () => {
       clearRetainedContextPayloads(ephemeralPayloads);

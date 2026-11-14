@@ -1,8 +1,8 @@
-import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProviderTurn } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { TurnTokenUsage } from "@t2code/contracts/providerRuntime";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,13 +13,7 @@ import * as AnalyticsService from "./AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import { projectEvent } from "./eventProjection.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
-import {
-  ProviderTurnAnalytics,
-  layer,
-  providerTurnProperties,
-  type ProviderTurnAnalyticsContext,
-  type ProviderTurnSegment,
-} from "./ProviderUsageAnalytics.ts";
+import { ProviderTurnAnalytics, layer, providerTurnProperties, type ProviderTurnAnalyticsContext, type ProviderTurnSegment } from "./ProviderUsageAnalytics.ts";
 
 const makeServerProvider = (driver: string, models: ReadonlyArray<string>): ServerProvider => ({
   instanceId: ProviderInstanceId.make(driver),

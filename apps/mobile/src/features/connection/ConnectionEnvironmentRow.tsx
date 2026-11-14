@@ -1,10 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { hasSavedBearerRoute, hostFreezeNotice } from "@t2code/client-runtime/connection";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";

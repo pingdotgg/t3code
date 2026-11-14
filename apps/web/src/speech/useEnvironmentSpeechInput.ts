@@ -1,30 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  cancelEnvironmentSpeechModelDownload,
-  downloadEnvironmentSpeechModel,
-  getEnvironmentSpeechModels,
-  getEnvironmentSpeechStatus,
-  getSpeechModelDownloadOutcome,
-  prewarmEnvironmentSpeech,
-  selectEnvironmentSpeechModel,
-  speechModelDownloadErrorDetail,
-  VoiceTranscriptionError,
-  voiceInputBlocksSubmission,
-} from "@t3tools/client-runtime/voice-input";
-import type {
-  EnvironmentPresentation as BaseEnvironmentPresentation,
-  PreparedConnection,
-} from "@t3tools/client-runtime/connection";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  CLOUD_SPEECH_LABELS,
-  type EnvironmentSpeechModel,
-  type EnvironmentSpeechStatus,
-  type SpeechBenchmarkTier,
-} from "@t3tools/contracts/speech";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
+import { CLOUD_SPEECH_LABELS, type EnvironmentSpeechModel, type EnvironmentSpeechStatus, type SpeechBenchmarkTier } from "@t3tools/contracts/speech";
+import { cancelEnvironmentSpeechModelDownload, downloadEnvironmentSpeechModel, getEnvironmentSpeechModels, getEnvironmentSpeechStatus, getSpeechModelDownloadOutcome, prewarmEnvironmentSpeech, selectEnvironmentSpeechModel, speechModelDownloadErrorDetail, VoiceTranscriptionError, voiceInputBlocksSubmission } from "@t2code/client-runtime/voice-input";
+import type { EnvironmentPresentation as BaseEnvironmentPresentation, PreparedConnection } from "@t2code/client-runtime/connection";
+import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t2code/contracts";
+import type { EnvironmentId, EnvironmentSpeechModel, EnvironmentSpeechStatus, ProjectId, SpeechBenchmarkTier } from "@t2code/contracts";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
+import { chooseSetupSpeechModel, encodeSpeechWav } from "@t2code/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -35,11 +18,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
 
-import {
-  getClientSettings,
-  readEnvironmentSettings,
-  useClientSettingsHydrated,
-} from "../hooks/useSettings";
+import { getClientSettings, readEnvironmentSettings, useClientSettingsHydrated } from "../hooks/useSettings";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
@@ -47,21 +26,8 @@ import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import {
-  bindAudioGrant,
-  chooseAudioDestination,
-  useAudioChoice,
-  useRawAudioChoice,
-} from "./voiceConsent";
-import {
-  IDLE_VOICE_STATE,
-  presentVoiceOwner,
-  useRetainedVoiceInputSession,
-  useVoiceInputSessionActivity,
-  useVoiceInputSessionSnapshot,
-  type VoiceInputSessionActivity,
-  type VoiceInputTarget,
-} from "./voiceInputSession";
+import { bindAudioGrant, chooseAudioDestination, useAudioChoice, useRawAudioChoice } from "./voiceConsent";
+import { IDLE_VOICE_STATE, presentVoiceOwner, useRetainedVoiceInputSession, useVoiceInputSessionActivity, useVoiceInputSessionSnapshot, type VoiceInputSessionActivity, type VoiceInputTarget } from "./voiceInputSession";
 
 /** A product name, shown untranslated. */
 export const APPLE_SPEECH_LABEL = "Apple Speech";
@@ -335,7 +301,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     [input.ownerKey, input.presented],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
+  // oxlint-disable-next-line t2code/react-effect-budget -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
     if (rawAudio || !prepared || cloudProvider) return;
     let disposed = false;
@@ -353,7 +319,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
+  // oxlint-disable-next-line t2code/react-effect-budget -- polls download progress while the setup dialog owns an active model download
   useEffect(() => {
     if (!(setup.open || setup.inline) || !setup.downloading || !prepared || !setupModelId) return;
     let disposed = false;
@@ -383,7 +349,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [prepared, setup.downloading, setup.inline, setup.open, setupModelId]);
 
   const previousOwnerRef = useRef(input.ownerKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
   useEffect(() => {
     const previous = previousOwnerRef.current;
     if (previous === input.ownerKey && !input.disabled) return;

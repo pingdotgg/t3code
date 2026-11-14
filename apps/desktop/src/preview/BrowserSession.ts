@@ -21,9 +21,14 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
-const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
-/** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
-const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t3code-preview-ephemeral-";
+const PREVIEW_PARTITION_PREFIX = "persist:t2code-preview-";
+/**
+ * Incognito partitions deliberately omit the `persist:` prefix, which is what
+ * makes Chromium keep them in memory and discard them with the process. They
+ * still carry the product prefix so `isPartition` can admit them — the
+ * `will-attach-webview` gate rejects anything it does not recognise.
+ */
+const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t2code-preview-ephemeral-";
 const PROFILE_PARTITION_MARKER = "profile-";
 
 export type BrowserSessionPartitionNamespace = "profile";
@@ -165,7 +170,7 @@ const certificateApprovalKey = ({ origin, fingerprint, error }: CertificateAppro
   JSON.stringify([origin, fingerprint, error]);
 
 /** Kept beside the profile's cookies, so it lives and dies with them. */
-const CERTIFICATE_APPROVALS_FILE = "t3code-certificate-approvals.json";
+const CERTIFICATE_APPROVALS_FILE = "t2code-certificate-approvals.json";
 
 /** Server-chosen certificate names must not add lines or flood the prompt. */
 const promptCertificateName = (name: string): string => {

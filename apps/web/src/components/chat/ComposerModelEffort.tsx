@@ -1,14 +1,8 @@
-import {
-  buildTraitsTriggerDisplay,
-  getDescriptorStringValue,
-  isReasoningControl,
-  selectableProviderOptionChoices,
-  serviceTierSpeed,
-} from "@t3tools/client-runtime/model-traits";
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { EffortDisplay } from "@t3tools/contracts/settings";
-import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
+import { buildTraitsTriggerDisplay, getDescriptorStringValue, isReasoningControl, selectableProviderOptionChoices, serviceTierSpeed } from "@t2code/client-runtime/model-traits";
+import type { ProviderOptionDescriptor } from "@t2code/contracts/model";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { EffortDisplay } from "@t2code/contracts/settings";
+import { getProviderOptionCurrentLabel } from "@t2code/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
@@ -16,26 +10,14 @@ import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react
 import type { MessageResolver } from "~/i18n/messages";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { cn } from "~/lib/utils";
-import {
-  Menu,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
 import { composerFloatingLayerProps, focusCheckedPermission } from "./composerEventScope";
 import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
 import { DockedPickerContext } from "./ProviderModelPicker";
-import {
-  getTraitsSectionVisibility,
-  type TraitsSelectionInput,
-  ULTRATHINK_IN_BODY_NOTE,
-  useTraitsSelection,
-} from "./TraitsPicker";
+import { getTraitsSectionVisibility, type TraitsSelectionInput, ULTRATHINK_IN_BODY_NOTE, useTraitsSelection } from "./TraitsPicker";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;

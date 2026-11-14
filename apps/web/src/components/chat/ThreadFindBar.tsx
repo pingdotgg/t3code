@@ -44,7 +44,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const gt = useGT();
   useImperativeHandle(props.open ? props.stepRef : null, () => props.onStep, [props.onStep]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
+  // oxlint-disable-next-line t2code/react-effect-budget -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {
     if (!props.open) return;
     inputRef.current?.focus();

@@ -1,4 +1,4 @@
-import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
+import { isSameOrInsideProjectPath } from "@t2code/shared/path";
 
 import type { Project, ThreadShell } from "./types";
 

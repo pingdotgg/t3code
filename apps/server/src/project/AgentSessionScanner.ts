@@ -1011,7 +1011,7 @@ function normalizeForWorktreeMatch(value: string, caseFold: boolean): string {
   return caseFold ? normalized.toLowerCase() : normalized;
 }
 
-function isT3ManagedWorktree(
+function isT2ManagedWorktree(
   candidatePath: string,
   worktreesDir: string,
   caseFold: boolean,
@@ -1019,6 +1019,7 @@ function isT3ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
+    normalized.includes("/.t2/worktrees/") ||
     normalized.includes("/.t3/worktrees/")
   );
 }
@@ -1175,17 +1176,17 @@ export const make = Effect.gen(function* () {
     );
   const isT3OwnedPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
     normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
-      normalizeForWorktreeMatch(t3Dirs.baseDir, foldWorktreeCase),
-    ) || isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase);
+      normalizeForWorktreeMatch(t2Dirs.baseDir, foldWorktreeCase),
+    ) || isT2ManagedWorktree(candidatePath, t2Dirs.worktreesDir, foldWorktreeCase);
   // Scratch roots are never discovered, but one the user added as a project imports like any other.
   const isExcludedProjectPath = (
     candidatePath: string,
     explicitRoots: ReadonlySet<string>,
-    t3Dirs = configuredT3Dirs,
+    t2Dirs = configuredT2Dirs,
   ) =>
     (isScratchPath(candidatePath) &&
       !explicitRoots.has(normalizeProjectPathForComparison(candidatePath))) ||
-    isT3OwnedPath(candidatePath, t3Dirs);
+    isT2OwnedPath(candidatePath, t2Dirs);
 
   /** Reads the stored projects once per operation, with the comparison keys of their roots. */
   const listProjects = Effect.fn("AgentSessionScanner.listProjects")(function* () {

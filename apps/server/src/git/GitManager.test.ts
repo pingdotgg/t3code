@@ -974,7 +974,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("a git read in flight during a T3 git action does not outlive it", () =>
+  it.effect("a git read in flight during a T2 git action does not outlive it", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t2code-git-manager-");
       yield* initRepo(repoDir);
@@ -4975,11 +4975,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* initRepo(repoDir);
         const originDir = yield* createBareRemote();
         const companionDir = yield* createBareRemote();
-        const companionUrl = "https://source.tanstack.com/@pingdotgg/t3code.private.git";
+        const companionUrl = "https://source.tanstack.com/@pingdotgg/t2code.private.git";
         yield* configureVisibleRemoteUrlWithLocalRewrite(
           repoDir,
           "origin",
-          "https://github.com/pingdotgg/t3code.git",
+          "https://github.com/pingdotgg/t2code.git",
           originDir,
         );
         yield* runGit(repoDir, ["push", "origin", "main"]);
@@ -5011,7 +5011,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               headRefName: "t3/private-fix",
               state: "open",
               isCrossRepository: true,
-              headRepositoryNameWithOwner: "pingdotgg/t3code.private",
+              headRepositoryNameWithOwner: "pingdotgg/t2code.private",
               headRepositoryOwnerLogin: "pingdotgg",
             },
           ],
@@ -5022,7 +5022,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               ...source.service,
               // Source spells the owner `@owner` in its URLs; its provider reads past that.
               repositoryNameFromRemoteUrl: (remoteUrl) =>
-                remoteUrl === companionUrl ? "pingdotgg/t3code.private" : null,
+                remoteUrl === companionUrl ? "pingdotgg/t2code.private" : null,
             },
           },
         });

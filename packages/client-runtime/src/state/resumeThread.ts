@@ -1,13 +1,8 @@
-import type {
-  ResumeThreadQueueInput,
-  SetThreadInteractionModeInput,
-  SetThreadRuntimeModeInput,
-  StartThreadTurnInput,
-} from "../operations/index.ts";
+import type { ResumeThreadQueueInput, SetThreadInteractionModeInput, SetThreadRuntimeModeInput, StartThreadTurnInput } from "../operations/index.ts";
 import type { AtomCommandResult } from "./runtime.ts";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;

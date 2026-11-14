@@ -5,15 +5,9 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
-import type {
-  OrchestrationV2NativeChildStep,
-  OrchestrationV2NativeChildWork,
-} from "@t3tools/contracts/orchestrationV2";
-import type {
-  AcpPromptBackgroundActivity,
-  AcpSubagentTranscriptEntry,
-} from "@t3tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import type { OrchestrationV2NativeChildStep, OrchestrationV2NativeChildWork } from "@t2code/contracts/orchestrationV2";
+import type { AcpPromptBackgroundActivity, AcpSubagentTranscriptEntry } from "@t2code/provider-acp/server/adapter";
+import type { AcpToolCallState } from "@t2code/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -23,11 +17,7 @@ import * as Schema from "effect/Schema";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 import { protoFields } from "./AntigravityConfig.ts";
 export { protoFields };
-import {
-  boundAntigravityToolText,
-  isCutAntigravityToolText,
-  sanitizeAntigravityToolPayload,
-} from "./AntigravityProtocol.ts";
+import { boundAntigravityToolText, isCutAntigravityToolText, sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
 const STEP_METADATA = 5;

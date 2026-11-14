@@ -56,7 +56,7 @@ private func tokenPatch(_ id: String, key: String = "tokens", chunk: Int = 0) ->
   "{\"resetKey\":\"\(key)\",\"chunkIndex\":\(chunk),\"tokensByRowId\":\(tokenPayload(id))}"
 }
 
-private extension T3ReviewDiffView {
+private extension T2ReviewDiffView {
   static func afterTokens(on queue: DispatchQueue, _ completion: @escaping () -> Void) {
     queue.async { DispatchQueue.main.async(execute: completion) }
   }
@@ -80,7 +80,7 @@ private extension T3ReviewDiffView {
                  "additive patches", "reset rejects old patch"]
     guard index < names.count else { runReleasedTokenDecodeCase(); return }
     tokenDecodeProbe.reset()
-    let view = T3ReviewDiffView()
+    let view = T2ReviewDiffView()
     view.setContentResetKey("content")
     view.setTokensResetKey("tokens")
     var errors: [String] = []
@@ -164,7 +164,7 @@ private extension T3ReviewDiffView {
 
   static func runReleasedTokenDecodeCase() {
     tokenDecodeProbe.reset()
-    var view: T3ReviewDiffView? = T3ReviewDiffView()
+    var view: T2ReviewDiffView? = T2ReviewDiffView()
     let queue = view!.payloadDecodeQueue
     let released = { [weak view] in view == nil }
     queue.suspend()
@@ -179,7 +179,7 @@ private extension T3ReviewDiffView {
   }
 
   static func runEnteredTokenDecodeCase(invalid: Bool) {
-    let view = T3ReviewDiffView()
+    let view = T2ReviewDiffView()
     let release = DispatchSemaphore(value: 0)
     tokenDecodeProbe.reset { entry in
       guard entry == 1 else { return }
@@ -200,7 +200,7 @@ private extension T3ReviewDiffView {
   }
 
   static func runReleasedEnteredTokenDecodeCase() {
-    var view: T3ReviewDiffView? = T3ReviewDiffView()
+    var view: T2ReviewDiffView? = T2ReviewDiffView()
     let released = { [weak view] in view == nil }
     let queue = view!.payloadDecodeQueue
     let release = DispatchSemaphore(value: 0)

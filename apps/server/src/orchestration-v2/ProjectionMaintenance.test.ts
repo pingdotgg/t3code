@@ -1,27 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ContextTransferId,
-  EventId,
-  MessageId,
-  NodeId,
-  PlanId,
-  ProjectId,
-  ProviderThreadId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { ContextTransferId, EventId, MessageId, NodeId, PlanId, ProjectId, ProviderThreadId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2AppThread, OrchestrationV2DomainEvent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { historicalMessage, limitCommandOutput } from "@t2code/provider-core/server/handoffBudget";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,23 +25,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import {
-  makeDynamicToolItem,
-  makeMessage,
-  makeNode,
-  makeProviderThread,
-  makeRun,
-  makeThread as makeFixtureThread,
-  messageUpdatedEvent,
-  nodeUpdatedEvent,
-  providerThreadUpdatedEvent,
-  runEvent,
-  TEST_MODEL_SELECTION,
-  TEST_PROVIDER_DRIVER,
-  TEST_PROVIDER_INSTANCE_ID,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeDynamicToolItem, makeMessage, makeNode, makeProviderThread, makeRun, makeThread as makeFixtureThread, messageUpdatedEvent, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, TEST_MODEL_SELECTION, TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 

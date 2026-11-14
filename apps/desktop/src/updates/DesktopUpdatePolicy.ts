@@ -5,11 +5,7 @@
  *
  * @module DesktopUpdatePolicy
  */
-import {
-  managedUpdatesMessage,
-  type ManagedPolicyDocument,
-  type ManagedUpdatesMode,
-} from "@t3tools/contracts/managedPolicy";
+import { managedUpdatesMessage, type ManagedPolicyDocument, type ManagedUpdatesMode } from "@t2code/contracts/managedPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,7 +22,7 @@ export interface UpdatePolicy {
 }
 
 export class DesktopUpdatePolicy extends Context.Service<DesktopUpdatePolicy, UpdatePolicy>()(
-  "@t3tools/desktop/updates/DesktopUpdatePolicy",
+  "@t2code/desktop/updates/DesktopUpdatePolicy",
 ) {}
 
 export const unmanagedUpdatePolicy: UpdatePolicy = {

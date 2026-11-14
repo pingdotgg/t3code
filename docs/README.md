@@ -49,7 +49,7 @@ anything.
 - [03 · Providers](./internals/03_providers.md)
 - [04 · Environment auth](./internals/04_environment-auth.md)
 - [05 · Remote environments](./internals/05_remote.md)
-- [06 · T2 Connect](./internals/06_t3-connect.md)
+- [06 · T2 Connect](./internals/06_t2-connect.md)
 - [07 · Server updates](./internals/07_server-updates.md)
 - [08 · Product analytics](./internals/08_product-analytics.md)
 - [09 · Connection runtime](./internals/09_connection-runtime.md)

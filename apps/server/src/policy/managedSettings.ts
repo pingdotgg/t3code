@@ -1,13 +1,8 @@
-import type { McpServerProjectOverride } from "@t3tools/contracts/agentTools";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicySetting } from "@t3tools/contracts/managedPolicy";
-import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectSettingsOverrides,
-  ServerSettings,
-  withIdleCompaction,
-} from "@t3tools/contracts/settings";
+import type { McpServerProjectOverride } from "@t2code/contracts/agentTools";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ManagedPolicySetting } from "@t2code/contracts/managedPolicy";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { DEFAULT_SERVER_SETTINGS, ProjectSettingsOverrides, ServerSettings, withIdleCompaction } from "@t2code/contracts/settings";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";

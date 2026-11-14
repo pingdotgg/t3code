@@ -186,7 +186,7 @@ const ReviewNotice = function ReviewNotice(props: { readonly notice: string }) {
   const gt = useGT();
   return (
     <ContentBand tone="warning">
-      <Text className="text-xs font-t3-bold text-warning-foreground">
+      <Text className="text-xs font-t2-bold text-warning-foreground">
         {gt`Partial diff`.toUpperCase()}
       </Text>
       <Text className="text-xs leading-normal text-warning-foreground">{props.notice}</Text>
@@ -226,7 +226,7 @@ export function ReviewSelectionActionBar(props: {
             tintColorClassName="accent-primary-foreground"
             type="monochrome"
           />
-          <Text className="text-base font-t3-bold text-primary-foreground">{action.title}</Text>
+          <Text className="text-base font-t2-bold text-primary-foreground">{action.title}</Text>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -348,8 +348,8 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
       <Text
         className={
           selected
-            ? "text-xs font-t3-bold text-foreground"
-            : "text-xs font-t3-medium text-foreground-secondary"
+            ? "text-xs font-t2-bold text-foreground"
+            : "text-xs font-t2-medium text-foreground-secondary"
         }
         numberOfLines={2}
       >
@@ -746,7 +746,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     if (error) {
       children.push(
         <ContentBand key="review-error">
-          <Text className="text-sm font-t3-bold text-foreground">
+          <Text className="text-sm font-t2-bold text-foreground">
             <T>Review unavailable</T>
           </Text>
           <Text className="text-xs leading-normal text-foreground-muted">{error}</Text>

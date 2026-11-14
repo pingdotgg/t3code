@@ -38,7 +38,7 @@ export function ComposerCommandMenuLayer(props: {
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
   const portalContainer = usePortalContainer();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the menu from the composer's DOM rect, tracking window resize, scroll and ancestor resizes
+  // oxlint-disable-next-line t2code/react-effect-budget -- positions the menu from the composer's DOM rect, tracking window resize, scroll and ancestor resizes
   useLayoutEffect(() => {
     if (!anchor) return;
     // A thread pop-out shows the composer in another window than the one running this code.

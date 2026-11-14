@@ -305,9 +305,7 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const candidates = [
-    ...(envWithLegacyFallback(environment, "T2CODE_INSTALL_BIN_DIR")
-      ? [envWithLegacyFallback(environment, "T2CODE_INSTALL_BIN_DIR") as string]
-      : []),
+    ...(environment.T2CODE_INSTALL_BIN_DIR ? [environment.T2CODE_INSTALL_BIN_DIR] : []),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)

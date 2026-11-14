@@ -3,7 +3,7 @@ import {
   WINDOWS_POLICY_GROUPS,
   WINDOWS_POLICY_LISTS,
   WINDOWS_POLICY_VALUES,
-} from "@t3tools/shared/managedPolicyFile";
+} from "@t2code/shared/managedPolicyFile";
 
 import { windowsAdmx } from "./policyTemplates.ts";
 

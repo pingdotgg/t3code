@@ -214,7 +214,7 @@ describe("resolveLiveThreadBranchUpdate", () => {
 
   it("allows a temporary worktree ref to reconcile to a semantic branch", () => {
     const update = resolveLiveThreadBranchUpdate({
-      threadBranch: "t3code/a9628676",
+      threadBranch: "t2code/a9628676",
       gitStatus: status({ refName: "feature/diff-panel-toggle" }),
     });
 

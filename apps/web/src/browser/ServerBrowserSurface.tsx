@@ -432,7 +432,7 @@ export function ServerBrowserSurface(props: {
     [pdfUrl, send],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
     if (!element) return;
@@ -647,7 +647,7 @@ export function ServerBrowserSurface(props: {
     visible,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
   useEffect(() => {
     if (documentHidden) {
       releaseHeldInput();
@@ -657,7 +657,7 @@ export function ServerBrowserSurface(props: {
     syncNoFrameTimer(documentHidden);
   }, [clearInput, documentHidden, releaseHeldInput]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -678,7 +678,7 @@ export function ServerBrowserSurface(props: {
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
+  // oxlint-disable-next-line t2code/react-effect-budget -- cancels the pending input animation frame when the component unmounts
   useEffect(
     () => () => {
       if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);

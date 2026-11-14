@@ -4,7 +4,7 @@ import { hasHostedPairingRequest, readHostedPairingRequest } from "./hostedPairi
 
 describe("hostedPairing", () => {
   it("reads hosted pairing host and query token parameters", () => {
-    const url = new URL("https://app.t3.codes/pair?host=100.64.1.2:3772&token=ABCD1234");
+    const url = new URL("https://app.t2.codes/pair?host=100.64.1.2:3772&token=ABCD1234");
 
     expect(readHostedPairingRequest(url)).toEqual({
       host: "100.64.1.2:3772",

@@ -1,4 +1,4 @@
-package expo.modules.t3reviewdiff
+package expo.modules.t2reviewdiff
 
 import android.app.Activity
 import android.graphics.Color
@@ -93,7 +93,7 @@ class ReviewDiffTokenDecodeTest {
     val ids: List<String> = listOf("b"),
     val entries: Int = 1,
     val acks: List<Boolean> = emptyList(),
-    val enqueue: (T3ReviewDiffView, (String, Int) -> Unit) -> Unit
+    val enqueue: (T2ReviewDiffView, (String, Int) -> Unit) -> Unit
   )
 
   private fun queuedCases() = listOf(
@@ -255,9 +255,9 @@ class ReviewDiffTokenDecodeTest {
     }
   }
 
-  private fun fixture(run: (T3ReviewDiffView, ExecutorService) -> Unit) {
+  private fun fixture(run: (T2ReviewDiffView, ExecutorService) -> Unit) {
     val controller = Robolectric.buildActivity(Activity::class.java).setup()
-    val view = T3ReviewDiffView(controller.get(), AppContext())
+    val view = T2ReviewDiffView(controller.get(), AppContext())
     controller.get().setContentView(view)
     val executor = field(view, "payloadDecodeExecutor") as ExecutorService
     try {
@@ -277,7 +277,7 @@ class ReviewDiffTokenDecodeTest {
   private fun field(target: Any, name: String): Any = target.javaClass.getDeclaredField(name)
     .apply { isAccessible = true }.get(target)
 
-  private fun tokens(view: T3ReviewDiffView) = field(
+  private fun tokens(view: T2ReviewDiffView) = field(
     view.getChildAt(0),
     "tokensByRowId"
   ) as Map<*, *>

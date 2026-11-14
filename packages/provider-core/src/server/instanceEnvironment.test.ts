@@ -1,16 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretProviderId } from "@t2code/contracts/secretReference";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t2code/shared/HostProcess";
 
-import {
-  mergeProviderInstanceEnvironment,
-  withVendorCliInstallPath,
-} from "./instanceEnvironment.ts";
+import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "./instanceEnvironment.ts";
 
 // Effect's spawner extends the real process.env, so these cases set it and return what was there.
 function replaceServerEnv(values: Record<string, string | undefined>) {

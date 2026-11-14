@@ -8,16 +8,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  ManagedPolicyLimits,
-  ManagedProviderInstance,
-  ManagedProviderLimits,
-  ManagedUpdatesPolicy,
-} from "@t3tools/contracts/managedPolicy";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import { ManagedPolicyLimits, ManagedProviderInstance, ManagedProviderLimits, ManagedUpdatesPolicy } from "@t2code/contracts/managedPolicy";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t2code/contracts/settings";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { ManagedPolicyFileError } from "@t2code/shared/managedPolicyFile";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";

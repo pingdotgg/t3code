@@ -6,7 +6,7 @@
  */
 import * as NodeModule from "node:module";
 
-import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -17,15 +17,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  ManagedPolicyFileError,
-  managedPolicyPath,
-  layerWindowsRegistry,
-  readManagedPolicy,
-  readManagedPolicyFile,
-  resolveRemotePolicy,
-} from "@t3tools/shared/managedPolicyFile";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { ManagedPolicyFileError, managedPolicyPath, layerWindowsRegistry, readManagedPolicy, readManagedPolicyFile, resolveRemotePolicy } from "@t2code/shared/managedPolicyFile";
 
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";

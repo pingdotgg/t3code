@@ -317,8 +317,8 @@ class ReviewDiffGeometryTest {
 
   @Test
   fun headerPathLimitsKeepFirstMatchAndNeverReadCodeRows() {
-    val parent = T3ReviewDiffView(RuntimeEnvironment.getApplication(), AppContext())
-    val reference = T3ReviewDiffView(RuntimeEnvironment.getApplication(), AppContext())
+    val parent = T2ReviewDiffView(RuntimeEnvironment.getApplication(), AppContext())
+    val reference = T2ReviewDiffView(RuntimeEnvironment.getApplication(), AppContext())
     val canvas = parent.getChildAt(0)
     val oracle = reference.getChildAt(0)
     val spec = View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY)

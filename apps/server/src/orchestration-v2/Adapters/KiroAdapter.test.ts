@@ -1,22 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  MessageId,
-  NodeId,
-  ProviderSessionId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  type ProviderTurnId,
-  type RuntimeRequestId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderApprovalDecision, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { MessageId, NodeId, ProviderSessionId, RunAttemptId, RunId, ThreadId, type ProviderTurnId, type RuntimeRequestId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderApprovalDecision, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { AcpScript, makeAcpContractDriver } from "@t2code/provider-acp/testing";
+import * as AdapterContract from "@t2code/provider-testing/adapterContract";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
+import { htmlRenderFromToolItem } from "@t2code/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -32,34 +23,14 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  ProviderAdapterTurnStartError,
-  type ProviderAdapterError,
-  type ProviderAdapterEvent,
-  type ProviderAdapterTurnInput,
-  ProviderCompactionUnsupportedError,
-  ProviderAdapterRuntimePolicy,
-} from "@t3tools/provider-core/server/ProviderAdapter";
-import {
-  decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
-} from "./AcpAdapter.testkit.ts";
-import {
-  makeProviderReplayGate,
-  type ProviderReplayGate,
-} from "@t3tools/provider-testing/replayGate";
-import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
-import { KiroSettings } from "@t3tools/provider-kiro/settings";
-import {
-  KIRO_PROVIDER,
-  kiroApprovalOptions,
-  kiroAutopilotValue,
-  kiroPermissionDisposition,
-  makeKiroAdapter,
-} from "@t3tools/provider-kiro/testing";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import { ProviderAdapterTurnStartError, type ProviderAdapterError, type ProviderAdapterEvent, type ProviderAdapterTurnInput, ProviderCompactionUnsupportedError, ProviderAdapterRuntimePolicy } from "@t2code/provider-core/server/ProviderAdapter";
+import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
+import { makeProviderReplayGate, type ProviderReplayGate } from "@t2code/provider-testing/replayGate";
+import { readProviderReplayTranscript } from "@t2code/provider-testing/replayTranscript";
+import { KiroSettings } from "@t2code/provider-kiro/settings";
+import { KIRO_PROVIDER, kiroApprovalOptions, kiroAutopilotValue, kiroPermissionDisposition, makeKiroAdapter } from "@t2code/provider-kiro/testing";
 
 const testLayer = AdapterHarness.testLayer();
 
@@ -215,7 +186,7 @@ const configResult = (configOptions: ReadonlyArray<unknown>) =>
   answer("session/set_config_option", { configOptions });
 const reasoning = (value: string) => [{ id: "reasoningEffort", value }];
 
-/** Kiro's `session/new` result, recorded from 2.27.0 and trimmed to what T3 reads. */
+/** Kiro's `session/new` result, recorded from 2.27.0 and trimmed to what T2 reads. */
 const sessionSetup = (configOptions: ReadonlyArray<unknown>) => ({
   _meta: { schemaVersion: "1.0.0", id: SESSION_ID, agentMode: "vibe", source: "local" },
   sessionId: SESSION_ID,
@@ -230,13 +201,13 @@ const sessionSetup = (configOptions: ReadonlyArray<unknown>) => ({
   configOptions,
 });
 
-/** What Kiro sends right after `initialize` and around `session/new`, all unknown to T3. */
+/** What Kiro sends right after `initialize` and around `session/new`, all unknown to T2. */
 const kiroSessionNoise: ReadonlyArray<Frame> = [
   kiroNotification("_kiro/mcp/status", { sessionId: SESSION_ID, servers: [] }),
   kiroNotification("_kiro/sessions/changed", { upserted: [], deleted: [] }),
 ];
 
-// Kiro advertises `sessionCapabilities.close`, so T3 closes the session on teardown.
+// Kiro advertises `sessionCapabilities.close`, so T2 closes the session on teardown.
 const closeSession: ReadonlyArray<Frame> = [
   outbound("session/close", { sessionId: SESSION_ID }),
   answer("session/close", {}),
@@ -292,7 +263,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       model: string,
       options?: ModelSelection["options"],
     ) => Effect.Effect<void, ProviderAdapterError>;
-    /** Runs T3's compact action as turn `ordinal`. */
+    /** Runs T2's compact action as turn `ordinal`. */
     readonly compact: (ordinal: number) => Effect.Effect<void, ProviderAdapterError>;
     readonly interrupt: (
       providerTurnId: ProviderTurnId,
@@ -469,7 +440,7 @@ describe("KiroAdapter", () => {
         outbound("initialize"),
         answer("initialize", KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS),
         outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        // No autopilot option advertised, so T3 sends no config write.
+        // No autopilot option advertised, so T2 sends no config write.
         answer("session/new", sessionSetup([modeOption])),
         turnPrompt,
         update({
@@ -482,7 +453,7 @@ describe("KiroAdapter", () => {
         Effect.gen(function* () {
           yield* startTurn;
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-          // `_kiro/session/compact` is not advertised, so T3 must not send it.
+          // `_kiro/session/compact` is not advertised, so T2 must not send it.
           const compacted = yield* Effect.exit(compact(2));
           const error = Exit.isFailure(compacted) ? Cause.squash(compacted.cause) : undefined;
           assert.instanceOf(error, ProviderAdapterTurnStartError);
@@ -833,7 +804,7 @@ describe("KiroAdapter early Stop", () => {
 
   /**
    * Runs a Kiro turn and presses Stop as soon as it runs. Once Stop holds its
-   * cancel, `drive` gets the replay gate, a receipt for the cancel T3 sends,
+   * cancel, `drive` gets the replay gate, a receipt for the cancel T2 sends,
    * and Stop's exit.
    */
   const earlyStop = (input: {
@@ -1001,16 +972,16 @@ describe("KiroAdapter early Stop", () => {
 });
 
 describe("KiroAdapter MCP tools", () => {
-  // Probed live on Kiro 2.33.1 against a stdio MCP server named t3-code, without
-  // the permission round trip. Kiro titles the call "@t3-code/html_render", names
+  // Probed live on Kiro 2.33.1 against a stdio MCP server named t2-code, without
+  // the permission round trip. Kiro titles the call "@t2-code/html_render", names
   // it in `tool_id`, and keeps only the result's text.
-  it.effect("shows T3's html_render as T3's tool with the page T3 published", () =>
+  it.effect("shows T2's html_render as T2's tool with the page T2 published", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const toolCallId = "tooluse_4N3LnlI9PRlphUtzdBQGDD";
       const args = { html: "<p>hi</p>", title: "Probe", height: 120 };
-      const rawInput = { tool_id: "t3-code::html_render", arguments: args };
-      const kiroMeta = { kiro: { serverName: "t3-code", toolOrigin: "default" } };
+      const rawInput = { tool_id: "t2-code::html_render", arguments: args };
+      const kiroMeta = { kiro: { serverName: "t2-code", toolOrigin: "default" } };
       const page = { attachmentId: "kiro-mcp-html-render-page", title: "Probe", height: 120 };
       yield* runKiroScript({
         scenario: "mcp-html-render",
@@ -1023,7 +994,7 @@ describe("KiroAdapter MCP tools", () => {
           update({
             sessionUpdate: "tool_call",
             toolCallId,
-            title: "@t3-code/html_render",
+            title: "@t2-code/html_render",
             kind: "other",
             status: "pending",
             rawInput,
@@ -1040,7 +1011,7 @@ describe("KiroAdapter MCP tools", () => {
             sessionUpdate: "tool_call_update",
             toolCallId,
             status: "completed",
-            title: "@t3-code/html_render",
+            title: "@t2-code/html_render",
             rawInput,
             rawOutput: { response: "Rendered.", imageBase64Urls: [], message: "Rendered." },
             content: [{ type: "content", content: { type: "text", text: "Rendered." } }],
@@ -1051,7 +1022,7 @@ describe("KiroAdapter MCP tools", () => {
         ],
         drive: ({ events, startTurn }) =>
           Effect.gen(function* () {
-            // T3's MCP server records the page when Kiro calls html_render.
+            // T2's MCP server records the page when Kiro calls html_render.
             yield* mcpSessions.recordHtmlRender(
               ThreadId.make("thread-kiro-mcp-html-render"),
               args,
@@ -1069,7 +1040,7 @@ describe("KiroAdapter MCP tools", () => {
             const completed = items.at(-1);
             assert.deepEqual(
               items.map((item) => item.toolName),
-              items.map(() => "t3-code.html_render"),
+              items.map(() => "t2-code.html_render"),
             );
             assert.equal(completed?.status, "completed");
             assert.deepEqual(completed?.input, args);
@@ -1085,7 +1056,7 @@ describe("KiroAdapter MCP tools", () => {
 
 describe("KiroAdapter unknown model", () => {
   // Recorded live from Kiro 2.27.0 with the thread on a model id the account
-  // lacks. Kiro has not advertised `model` yet, so T3 sends the id; Kiro
+  // lacks. Kiro has not advertised `model` yet, so T2 sends the id; Kiro
   // accepts it and fails the prompt with its own explanation.
   it.effect("fails the turn with Kiro's own unavailable-model message", () =>
     Effect.gen(function* () {
@@ -1117,7 +1088,7 @@ describe("KiroAdapter unknown model", () => {
       yield* runKiroScript({
         scenario: "unknown-model",
         model: "not-a-kiro-model",
-        // As recorded: Kiro already runs on Autopilot, so T3 writes only the model.
+        // As recorded: Kiro already runs on Autopilot, so T2 writes only the model.
         runtimeMode: "full-access",
         frames: [
           ...(frames as ReadonlyArray<Frame>),

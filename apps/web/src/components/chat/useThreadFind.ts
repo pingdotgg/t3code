@@ -209,13 +209,13 @@ export function useThreadFind({
       }));
     }
   });
-  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
+  // oxlint-disable-next-line t2code/react-effect-budget -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
     if (!refreshAfterSearchRef.current || remote.isPending) return;
     refreshAfterSearchRef.current = false;
     if (!remote.error) refreshLiveResults();
   }, [remote.isPending, remote.error]);
-  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
+  // oxlint-disable-next-line t2code/react-effect-budget -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
     if (!trackLiveContent) {
       wasTrackingRef.current = false;

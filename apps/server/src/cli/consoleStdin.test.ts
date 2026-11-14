@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { attachConsoleStdin, interactiveStdin } from "./consoleStdin.ts";
 
 function makeFixture(overrides?: Parameters<typeof attachConsoleStdin>[0]) {
-  const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_CLI_LAUNCHER: "1" };
+  const env: NodeJS.ProcessEnv = { T2CODE_DESKTOP_CLI_LAUNCHER: "1" };
   let opened = 0;
   let attachedStdin: { readonly isTTY?: boolean } | undefined;
   const io: Parameters<typeof attachConsoleStdin>[0] = {
@@ -37,7 +37,7 @@ describe("attachConsoleStdin", () => {
     expect(attachConsoleStdin(fixture.io)).toBe(42);
     expect(fixture.attachedStdin()?.isTTY).toBe(true);
     expect(interactiveStdin()).toBe(42);
-    expect(fixture.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
+    expect(fixture.env.T2CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
   });
 
   it("preserves redirected pipe input", () => {
@@ -59,6 +59,6 @@ describe("attachConsoleStdin", () => {
     expect(attachConsoleStdin(fixture.io)).toBeUndefined();
     expect(interactiveStdin()).toBe("inherit");
     expect(fixture.openedCount()).toBe(0);
-    expect(fixture.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
+    expect(fixture.env.T2CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
   });
 });

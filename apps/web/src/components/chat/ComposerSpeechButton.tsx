@@ -1,5 +1,5 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
-import { speechModelDownloadPercent } from "@t3tools/shared/speech";
+import type { VoiceInputState } from "@t2code/client-runtime/voice-input";
+import { speechModelDownloadPercent } from "@t2code/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, type PointerEvent } from "react";
@@ -312,7 +312,7 @@ export function ComposerDictationLevelPill(props: { ownerKey: string; live: bool
 export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void): boolean {
   const heardNothing = state.phase === "error" && state.errorCode === "no-speech";
   const dismiss = useEffectEvent(onDismiss);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a timer clears the "no speech" note
   useEffect(() => {
     if (!heardNothing) return;
     const timer = window.setTimeout(dismiss, 2_500);

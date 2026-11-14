@@ -117,7 +117,7 @@ const makeTildeProviderFixtures = Effect.fn(
   const homePath = yield* HostProcess.HomeDirectory;
   const fixtureDir = yield* fileSystem.makeTempDirectoryScoped({
     directory: homePath,
-    prefix: ".t3-provider-path-test-",
+    prefix: ".t2-provider-path-test-",
   });
   yield* fileSystem.writeFileString(
     path.join(fixtureDir, "package.json"),

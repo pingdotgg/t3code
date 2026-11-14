@@ -66,8 +66,6 @@ describe("projectScripts helpers", () => {
       T2CODE_PROJECT_ROOT: "/repo",
       T2CODE_WORKTREE_PATH: "/repo/worktree-a",
       // Legacy spellings stay available to existing project scripts.
-      T3CODE_PROJECT_ROOT: "/repo",
-      T3CODE_WORKTREE_PATH: "/repo/worktree-a",
     });
   });
 

@@ -2,7 +2,6 @@ import { OtlpHeadersFromString, OtlpProtocol } from "@t2code/shared/observabilit
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Option from "effect/Option";
-import { envIntConfig, envStringConfig } from "@t2code/shared/legacyEnvConfig";
 
 const trimNonEmptyOption = (value: string): Option.Option<string> => {
   const trimmed = value.trim();
@@ -10,10 +9,10 @@ const trimNonEmptyOption = (value: string): Option.Option<string> => {
 };
 
 export const trimmedString = (name: string) =>
-  envStringConfig(name).pipe(Config.option, Config.map(Option.flatMap(trimNonEmptyOption)));
+  Config.String(name).pipe(Config.option, Config.map(Option.flatMap(trimNonEmptyOption)));
 
 const optionalIntWithDefault = (name: string, fallback: number) =>
-  envIntConfig(name).pipe(Config.withDefault(fallback));
+  Config.Int(name).pipe(Config.withDefault(fallback));
 
 const optionalBoolean = (name: string) =>
   Config.Boolean(name).pipe(Config.option, Config.map(Option.getOrElse(() => false)));
@@ -41,12 +40,12 @@ export const DesktopConfig = Config.all({
   appDataDirectory: trimmedString("APPDATA"),
   xdgConfigHome: trimmedString("XDG_CONFIG_HOME"),
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
-  t3Home: trimmedString("T2CODE_HOME"),
+  t2Home: trimmedString("T2CODE_HOME"),
   devServerUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option),
   /** Development only: its own profile, so side-by-side dev windows don't share one or its lock. */
   userDataDirectoryOverride: trimmedString("T2CODE_DESKTOP_USER_DATA_DIR"),
   appUserModelIdOverride: trimmedString("T2CODE_DESKTOP_APP_USER_MODEL_ID"),
-  devRemoteT3ServerEntryPath: trimmedString("T2CODE_DEV_REMOTE_T2_SERVER_ENTRY_PATH"),
+  devRemoteServerEntryPath: trimmedString("T2CODE_DEV_REMOTE_SERVER_ENTRY_PATH"),
   configuredBackendPort: Config.Port("T2CODE_PORT").pipe(Config.option),
   commitHashOverride: trimmedString("T2CODE_COMMIT_HASH"),
   desktopLanHostOverride: trimmedString("T2CODE_DESKTOP_LAN_HOST"),

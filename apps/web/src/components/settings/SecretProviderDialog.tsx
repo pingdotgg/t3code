@@ -1,28 +1,16 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import type { SecretProviderConfig } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SecretProviderId } from "@t2code/contracts/secretReference";
+import type { SecretProviderConfig } from "@t2code/contracts/settings";
 import * as Result from "effect/Result";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import {
-  draftFromSecretProvider,
-  secretProviderFromDraft,
-  type SecretProviderDraft,
-} from "./SecretProviderDialog.logic";
+import { draftFromSecretProvider, secretProviderFromDraft, type SecretProviderDraft } from "./SecretProviderDialog.logic";
 
 /** Mounted per open, so each open starts from a fresh draft. */
 export function SecretProviderDialog({

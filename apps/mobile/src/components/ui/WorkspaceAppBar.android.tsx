@@ -114,11 +114,11 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const [owner] = useState(() => ({}));
   // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
     if (tabActive) store?.set(owner, props);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
   useLayoutEffect(
     () => (store && tabActive ? () => store.clear(owner) : undefined),
     [store, owner, tabActive],

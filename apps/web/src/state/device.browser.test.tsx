@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DeviceServiceState } from "@t3tools/contracts/device";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t2code/contracts/device";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,10 +9,7 @@ import { page } from "vite-plus/test/browser";
 import { useEffect } from "react";
 
 import { act, render } from "../../test/render";
-import {
-  startAgentOpenedPreviews,
-  resetDeviceSessionBaselinesForTests,
-} from "../components/preview/agentOpenedPreviews";
+import { startAgentOpenedPreviews, resetDeviceSessionBaselinesForTests } from "../components/preview/agentOpenedPreviews";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "./device";

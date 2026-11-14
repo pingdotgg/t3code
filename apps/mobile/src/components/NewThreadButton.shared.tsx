@@ -34,7 +34,7 @@ export function NewThreadButton(props: {
         type="monochrome"
       />
       {props.extended && props.expanded !== false ? (
-        <AppText className="text-[16px] font-t3-medium text-primary-foreground">
+        <AppText className="text-[16px] font-t2-medium text-primary-foreground">
           <T>New thread</T>
         </AppText>
       ) : null}

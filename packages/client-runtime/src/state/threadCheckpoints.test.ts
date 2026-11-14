@@ -1,23 +1,9 @@
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  MessageId,
-  NodeId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Checkpoint,
-  OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts/orchestrationV2";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, NodeId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Checkpoint, OrchestrationV2ConversationMessage } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  deriveThreadCheckpointSummaries,
-  findLatestTurnChangingFile,
-} from "./threadCheckpoints.ts";
+import { deriveThreadCheckpointSummaries, findLatestTurnChangingFile } from "./threadCheckpoints.ts";
 
 function checkpoint(
   run: string,

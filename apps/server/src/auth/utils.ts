@@ -1,10 +1,10 @@
-import type { AuthClientMetadata, AuthClientMetadataDeviceType, AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
+import type { AuthClientMetadata, AuthClientMetadataDeviceType, AuthClientPresentationMetadata } from "@t2code/contracts/auth";
 import type { AuthClientMetadata, AuthClientMetadataDeviceType, AuthClientPresentationMetadata } from "@t2code/contracts";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; the cookie name stays a plain function.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
-import { isPrivateNetworkHost, isSharedAddressSpaceHost, isTailnetHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import { isPrivateNetworkHost, isSharedAddressSpaceHost, isTailnetHost, normalizeHostname } from "@t2code/shared/hostClassification";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";

@@ -1,9 +1,9 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveSelfInvocation, type SelfInvocation } from "@t2code/shared/nodeRuntime";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { KiroSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@t2code/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -16,40 +16,21 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import {
-  makeAcpAdapter,
-  type AcpAdapterFlavor,
-  type AcpAdapterRuntimeInput,
-  type AcpAdapterSubagentUpdate,
-} from "@t3tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
-import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
-import {
-  ProviderAdapterDriverCreateError,
-  type ProviderAdapterDriver,
-  type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import {
-  KIRO_AGENT_CONFIG_ID,
-  KIRO_AUTOPILOT_CONFIG_ID,
-  KIRO_EFFORT_CONFIG_ID,
-  KIRO_MODEL_CONFIG_ID,
-  kiroApprovalOptions,
-  kiroApprovalPresentation,
-  kiroAutopilotValue,
-  kiroPermissionDisposition,
-  makeKiroAcpRuntime,
-} from "./acpSupport.ts";
+import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { makeAcpAdapter, type AcpAdapterFlavor, type AcpAdapterRuntimeInput, type AcpAdapterSubagentUpdate } from "@t2code/provider-acp/server/adapter";
+import type { AcpToolCallState } from "@t2code/provider-acp/server/runtimeModel";
+import { makeAcpNativeLoggerFactory } from "@t2code/provider-acp/server/nativeLogging";
+import { ProviderAdapterDriverCreateError, type ProviderAdapterDriver, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
+import { makeProviderFailure } from "@t2code/provider-core/server/failure";
+import type * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
+import type * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
+import type * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
+import { KIRO_AGENT_CONFIG_ID, KIRO_AUTOPILOT_CONFIG_ID, KIRO_EFFORT_CONFIG_ID, KIRO_MODEL_CONFIG_ID, kiroApprovalOptions, kiroApprovalPresentation, kiroAutopilotValue, kiroPermissionDisposition, makeKiroAcpRuntime } from "./acpSupport.ts";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
-/** T3's slug for "Kiro default", and Kiro's documented default model id. */
+/** T2's slug for "Kiro default", and Kiro's documented default model id. */
 const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
@@ -64,7 +45,7 @@ const decodeKiroExtensionMethods = Schema.decodeUnknownOption(
 );
 
 /**
- * Kiro answers a `/compact` prompt as chat, so T3 compacts with Kiro's own request,
+ * Kiro answers a `/compact` prompt as chat, so T2 compacts with Kiro's own request,
  * on deployments whose `initialize` result lists it among Kiro's extension methods.
  */
 const kiroCompactSession = {
@@ -218,7 +199,7 @@ const applyKiroModel = Effect.fn("KiroAdapter.applyKiroModel")(function* (
 });
 
 /**
- * Bound on waiting for Kiro to advertise the model T3 just wrote. Kiro 2.27.0
+ * Bound on waiting for Kiro to advertise the model T2 just wrote. Kiro 2.27.0
  * sent it 40-90 ms after the write's result.
  */
 const KIRO_MODEL_ADVERT_BOUND = "2 seconds";
@@ -520,7 +501,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
     deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
     // Kiro run them itself; `enabled` alone hands them to the client as
-    // `_kiro/hooks/*` requests, which T3 does not answer.
+    // `_kiro/hooks/*` requests, which T2 does not answer.
     clientCapabilitiesMeta: { kiro: { hooks: { enabled: true, v2: true } } },
     makeRuntime,
     promptFailure: kiroPromptFailure,
@@ -537,7 +518,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
     // there would put the agent's own model back.
     ownedModelOptionIds: ["reasoningEffort", KIRO_AGENT_CONFIG_ID],
     // With Autopilot off (Supervised) Kiro asks the user to accept a turn's
-    // changes before it ends. T3's runtime policy answers its per-tool prompts
+    // changes before it ends. T2's runtime policy answers its per-tool prompts
     // either way, and a runtime-mode change reopens the session to reapply it.
     sessionConfigForPolicy: (policy) => [
       { id: KIRO_AUTOPILOT_CONFIG_ID, value: kiroAutopilotValue(policy) },

@@ -33,10 +33,10 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
       />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">T2 Code</Text>
+          <Text className="text-lg font-t2-bold tracking-[-0.4px] text-foreground">T2 Code</Text>
           {stageLabel ? (
             <View className="rounded-full bg-subtle px-2 py-1">
-              <Text className="text-3xs font-t3-bold tracking-[1.1px] text-foreground-muted">
+              <Text className="text-3xs font-t2-bold tracking-[1.1px] text-foreground-muted">
                 {stageLabel.toUpperCase()}
               </Text>
             </View>

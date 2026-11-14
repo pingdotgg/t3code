@@ -1,26 +1,14 @@
 import { useMessages, msg } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  isAtomCommandOutcomeUnknown,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  FORGET_SIDE_CHAT_ATTEMPT,
-  FORGET_SIDE_CHAT_WARNING,
-  SIDE_CHAT_UNCONFIRMED,
-  makeUnconfirmedSideChatForks,
-  sideChatHasStarted,
-  sideChatTurnKey,
-} from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { CommandId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { StartThreadTurnInput } from "@t2code/client-runtime/operations";
+import { type AtomCommandResult, isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { FORGET_SIDE_CHAT_ATTEMPT, FORGET_SIDE_CHAT_WARNING, SIDE_CHAT_UNCONFIRMED, makeUnconfirmedSideChatForks, sideChatHasStarted, sideChatTurnKey } from "@t2code/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -136,7 +124,7 @@ export function useSideChat(input: {
         commandId,
         sourceThreadId: threadRef.threadId,
         targetThreadId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+        // oxlint-disable-next-line t2code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
         title: "Side chat",
       },
     });

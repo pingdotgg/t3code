@@ -272,7 +272,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     if (!textbox?.contains(view.document.activeElement)) drawer.focus({ preventScroll: true });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the drawer's form, moves initial focus when opened from outside the composer and subscribes capture-phase listeners
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- registers the drawer's form, moves initial focus when opened from outside the composer and subscribes capture-phase listeners
   useEffect(() => {
     const drawer = drawerRef.current;
     if (drawer) drawerForms.set(drawer, composerFormRef);

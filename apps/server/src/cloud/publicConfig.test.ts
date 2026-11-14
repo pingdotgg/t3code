@@ -15,9 +15,9 @@ it.effect("normalizes the hosted app URL to an absolute origin", () =>
   Effect.gen(function* () {
     assert.equal(
       yield* hostedAppUrlConfig.pipe(
-        provideEnv({ T2CODE_HOSTED_APP_URL: "https://nightly.app.t3.codes" }),
+        provideEnv({ T2CODE_HOSTED_APP_URL: "https://nightly.app.t2.codes" }),
       ),
-      "https://nightly.app.t3.codes",
+      "https://nightly.app.t2.codes",
     );
     assert.equal(
       yield* hostedAppUrlConfig.pipe(

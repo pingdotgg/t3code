@@ -14,8 +14,8 @@ import { collectComposerContextReferences } from "@t2code/shared/composerContext
 import { resolveComposerChipRange } from "@t2code/shared/composerInlineTokens";
 import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
-import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
-import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
+import { ComposerEditor as NativeComposerEditor } from "../native/T2ComposerEditor";
+import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T2ComposerEditor";
 import { appendComposerDraftAttachments, composerContextImportsAtom, createComposerDraftContextHistory, cutComposerDraftImageIds, getComposerDraftAfterSelection, getComposerDraftSnapshot, insertComposerDraftContext, insertComposerDraftText, rememberComposerDraftSelection, setComposerDraftContext, setComposerContextImporting, useComposerDraft, useComposerDraftResetGeneration } from "../state/use-composer-drafts";
 import { importComposerContextClipboard } from "../lib/composerContextClipboard";
 import { startComposerDraftOperation } from "../state/composerDraftOperations";
@@ -63,7 +63,7 @@ export function ComposerEditor({
     ? preferencesResult.value.composerEnterBehavior
     : undefined;
   const contextHistory = createComposerDraftContextHistory();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
+  // oxlint-disable-next-line t2code/react-effect-budget -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
   useEffect(() => () => contextHistory.dispose(), [contextHistory]);
   const changeText = (text: string) => {
     const restored = contextHistory.restore(
@@ -371,4 +371,4 @@ export function ComposerEditor({
     </>
   );
 }
-export type { ComposerEditorHandle, ComposerEditorSelection, ComposerTextPaste } from "../native/T3ComposerEditor";
+export type { ComposerEditorHandle, ComposerEditorSelection, ComposerTextPaste } from "../native/T2ComposerEditor";

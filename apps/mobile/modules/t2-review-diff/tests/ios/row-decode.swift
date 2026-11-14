@@ -43,7 +43,7 @@ private extension ReviewDiffContentView {
   }
 }
 
-private extension T3ReviewDiffView {
+private extension T2ReviewDiffView {
   // One worker/main round decodes, the next prepares and publishes geometry.
   func afterRowPipeline(_ completion: @escaping () -> Void) {
     Self.afterRowPipeline(on: payloadDecodeQueue, completion)
@@ -92,7 +92,7 @@ private func rowDecodePayload(_ file: String) -> String {
   return String(data: try! JSONSerialization.data(withJSONObject: objects), encoding: .utf8)!
 }
 
-private extension T3ReviewDiffView {
+private extension T2ReviewDiffView {
   static func runQueuedRowDecodeCase(_ index: Int) {
     let names = ["A to B", "reset", "reset then B", "unchanged reset key", "current success", "current error", "obsolete error"]
     guard index < names.count else {
@@ -100,7 +100,7 @@ private extension T3ReviewDiffView {
       return
     }
     rowDecodeProbe.reset()
-    let view = T3ReviewDiffView()
+    let view = T2ReviewDiffView()
     view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
     view.layoutSubviews()
     view.setContentResetKey("section-a")
@@ -164,7 +164,7 @@ private extension T3ReviewDiffView {
 
   static func runReleasedRowDecodeCase() {
     rowDecodeProbe.reset()
-    var view: T3ReviewDiffView? = T3ReviewDiffView()
+    var view: T2ReviewDiffView? = T2ReviewDiffView()
     let isReleased = { [weak view] in view == nil }
     let queue = view!.payloadDecodeQueue
     queue.suspend()
@@ -172,7 +172,7 @@ private extension T3ReviewDiffView {
     view = nil
     check(isReleased(), "Queued row work must not retain the view")
     queue.resume()
-    T3ReviewDiffView.afterRowPipeline(on: queue) {
+    T2ReviewDiffView.afterRowPipeline(on: queue) {
       check(rowDecodeProbe.count == 0, "Release before worker resume must skip decoding")
       print("Passed release before worker resume, decoder entries=0")
       runRunningRowDecodeCase(invalid: false)
@@ -180,7 +180,7 @@ private extension T3ReviewDiffView {
   }
 
   static func runRunningRowDecodeCase(invalid: Bool) {
-    let view = T3ReviewDiffView()
+    let view = T2ReviewDiffView()
     let release = DispatchSemaphore(value: 0)
     let b = rowDecodePayload("current")
     var publications = 0
@@ -211,7 +211,7 @@ private extension T3ReviewDiffView {
   }
 
   static func runReleasedRunningRowDecodeCase() {
-    var view: T3ReviewDiffView? = T3ReviewDiffView()
+    var view: T2ReviewDiffView? = T2ReviewDiffView()
     let isReleased = { [weak view] in view == nil }
     let queue = view!.payloadDecodeQueue
     let release = DispatchSemaphore(value: 0)
@@ -238,7 +238,7 @@ private extension T3ReviewDiffView {
   }
 
   static func runAdditiveTokenPatchCase() {
-    let view = T3ReviewDiffView()
+    let view = T2ReviewDiffView()
     view.setTokensResetKey("tokens")
     view.payloadDecodeQueue.suspend()
     var acknowledgements: [Bool] = []
@@ -252,11 +252,11 @@ private extension T3ReviewDiffView {
       check(acknowledgements == [true, true], "Every additive token patch must be acknowledged")
       check(Set(view.contentView.tokensByRowId.keys) == Set(["one", "two"]), "Token patches must never coalesce")
       print("Passed additive token patches and acknowledgements; all 12 row/payload lifecycle cases passed")
-      T3ReviewDiffView.runQueuedTokenDecodeCase(0)
+      T2ReviewDiffView.runQueuedTokenDecodeCase(0)
     }
   }
 }
 
 private func runRowDecodeTests() {
-  T3ReviewDiffView.runQueuedRowDecodeCase(0)
+  T2ReviewDiffView.runQueuedRowDecodeCase(0)
 }

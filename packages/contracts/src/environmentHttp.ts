@@ -1,16 +1,4 @@
-import {
-  SpeechSynthesisProvider,
-  SpeechSynthesisRequest,
-  SpeechSynthesisCatalog,
-  SpeechSynthesisError,
-  SpeechSynthesisModelRequest,
-  SpeechSynthesisPrepareRequest,
-  SpeechSynthesisStream,
-  SpeechMath,
-  SpeechMathRequest,
-  SpeechSynthesisTimings,
-  SpeechSynthesisTimingsRequest,
-} from "./readAloud.ts";
+import { SpeechSynthesisProvider, SpeechSynthesisRequest, SpeechSynthesisCatalog, SpeechSynthesisError, SpeechSynthesisModelRequest, SpeechSynthesisPrepareRequest, SpeechSynthesisStream, SpeechMath, SpeechMathRequest, SpeechSynthesisTimings, SpeechSynthesisTimingsRequest } from "./readAloud.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -23,106 +11,17 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import {
-  AuthAccessTokenResult,
-  AuthBrowserSessionRequest,
-  AuthBrowserSessionResult,
-  AuthCreatePairingCredentialInput,
-  AuthMcpApprovalDecisionRequest,
-  AuthMcpApprovalDetails,
-  AuthMcpApprovalError,
-  AuthMcpApprovalRedirect,
-  AuthMcpAuthorizationRequest,
-  AuthMcpAuthorizationServerMetadata,
-  AuthMcpClientRegistration,
-  AuthMcpProtectedResourceMetadata,
-  AuthMcpRegisteredClient,
-  AuthMcpRegistrationError,
-  AuthMcpTokenError,
-  AuthMcpRevokeRequest,
-  AuthMcpTokenRequest,
-  AuthMcpTokenResult,
-  AuthPairingCredentialResult,
-  AuthRevokeClientSessionInput,
-  AuthRevokePairingLinkInput,
-  AuthApproveConnectDeviceInput,
-  AuthApproveConnectDeviceResult,
-  AuthRevokeConnectDeviceInput,
-  AuthRevokeConnectDeviceResult,
-  AuthEnvironmentScope,
-  AuthTokenExchangeRequest,
-  AuthSessionState,
-  AuthWebSocketTicketParams,
-  AuthWebSocketTicketResult,
-  ServerAuthSessionMethod,
-} from "./auth.ts";
-import {
-  EnvironmentConnectHealthEndpoint,
-  EnvironmentConnectMintCredentialEndpoint,
-  EnvironmentHttpCloudErrors,
-  EnvironmentHttpForbiddenError,
-  EnvironmentHttpInternalServerError,
-  EnvironmentHttpUnauthorizedError,
-  EnvironmentScopeRequiredError,
-} from "./environmentConnectHttp.ts";
-import {
-  ExecutionEnvironmentDescriptor,
-  ORCHESTRATION_PROTOCOL_HEADER,
-  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-} from "./environment.ts";
-import {
-  DpopFailureReason,
-  AuthSessionId,
-  ForwardCompatibleOptional,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
-import {
-  CloudSpeechApiKey,
-  CloudSpeechError,
-  CloudSpeechKeys,
-  CloudSpeechModelId,
-  CloudSpeechModels,
-  CloudSpeechProvider,
-  OpenRouterSignIn,
-  OpenRouterSignInCode,
-  OpenRouterSignInError,
-  OpenRouterSignInRequest,
-  OpenRouterSignInStatus,
-  OpenRouterSignInStatusRequest,
-  EnvironmentSpeechAccelerationRequest,
-  EnvironmentSpeechModelLinkRequest,
-  EnvironmentSpeechModelRequest,
-  EnvironmentSpeechModelDownload,
-  EnvironmentSpeechModels,
-  EnvironmentSpeechModelUnloadTimeoutRequest,
-  EnvironmentSpeechPostProcessingRequest,
-  EnvironmentSpeechPostProcessingResult,
-  EnvironmentSpeechStatus,
-  EnvironmentSpeechTranscriptionResult,
-} from "./speech.ts";
+import { AuthAccessTokenResult, AuthBrowserSessionRequest, AuthBrowserSessionResult, AuthCreatePairingCredentialInput, AuthMcpApprovalDecisionRequest, AuthMcpApprovalDetails, AuthMcpApprovalError, AuthMcpApprovalRedirect, AuthMcpAuthorizationRequest, AuthMcpAuthorizationServerMetadata, AuthMcpClientRegistration, AuthMcpProtectedResourceMetadata, AuthMcpRegisteredClient, AuthMcpRegistrationError, AuthMcpTokenError, AuthMcpRevokeRequest, AuthMcpTokenRequest, AuthMcpTokenResult, AuthPairingCredentialResult, AuthRevokeClientSessionInput, AuthRevokePairingLinkInput, AuthApproveConnectDeviceInput, AuthApproveConnectDeviceResult, AuthRevokeConnectDeviceInput, AuthRevokeConnectDeviceResult, AuthEnvironmentScope, AuthTokenExchangeRequest, AuthSessionState, AuthWebSocketTicketParams, AuthWebSocketTicketResult, ServerAuthSessionMethod } from "./auth.ts";
+import { EnvironmentConnectHealthEndpoint, EnvironmentConnectMintCredentialEndpoint, EnvironmentHttpCloudErrors, EnvironmentHttpForbiddenError, EnvironmentHttpInternalServerError, EnvironmentHttpUnauthorizedError, EnvironmentScopeRequiredError } from "./environmentConnectHttp.ts";
+import { ExecutionEnvironmentDescriptor, ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "./environment.ts";
+import { DpopFailureReason, AuthSessionId, ForwardCompatibleOptional, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CloudSpeechApiKey, CloudSpeechError, CloudSpeechKeys, CloudSpeechModelId, CloudSpeechModels, CloudSpeechProvider, OpenRouterSignIn, OpenRouterSignInCode, OpenRouterSignInError, OpenRouterSignInRequest, OpenRouterSignInStatus, OpenRouterSignInStatusRequest, EnvironmentSpeechAccelerationRequest, EnvironmentSpeechModelLinkRequest, EnvironmentSpeechModelRequest, EnvironmentSpeechModelDownload, EnvironmentSpeechModels, EnvironmentSpeechModelUnloadTimeoutRequest, EnvironmentSpeechPostProcessingRequest, EnvironmentSpeechPostProcessingResult, EnvironmentSpeechStatus, EnvironmentSpeechTranscriptionResult } from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
-import {
-  OrchestrationV2ShellHttpSnapshot,
-  OrchestrationV2ShellResumable,
-  OrchestrationV2ThreadBoundedSnapshot,
-  OrchestrationV2ThreadDetailSnapshot,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadTranscript,
-} from "./orchestrationV2.ts";
+import { OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadDetailSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadTranscript } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import {
-  PullRequestDiffInput,
-  PullRequestDiffResult,
-  PullRequestOperationError,
-  PullRequestUnavailableError,
-} from "./pullRequest.ts";
-import {
-  RelayEnvironmentConfigRequest,
-  RelayEnvironmentLinkProof,
-  RelayLinkProofRequest,
-} from "./relay.ts";
+import { PullRequestDiffInput, PullRequestDiffResult, PullRequestOperationError, PullRequestUnavailableError } from "./pullRequest.ts";
+import { RelayEnvironmentConfigRequest, RelayEnvironmentLinkProof, RelayLinkProofRequest } from "./relay.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),
@@ -239,7 +138,7 @@ export class EnvironmentAuthInvalidError extends Schema.TaggedError<EnvironmentA
   }
 }
 
-/** The host requires approval for this T3 Connect device and nobody has given it yet. */
+/** The host requires approval for this T2 Connect device and nobody has given it yet. */
 export class EnvironmentConnectApprovalPendingError extends Schema.TaggedError<EnvironmentConnectApprovalPendingError>()(
   "EnvironmentConnectApprovalPendingError",
   {
@@ -432,7 +331,7 @@ export const EnvironmentConnectReachabilityCause = Schema.Literals([
 ]);
 export type EnvironmentConnectReachabilityCause = typeof EnvironmentConnectReachabilityCause.Type;
 
-/** Whether other devices can reach this environment through its T3 Connect tunnel. */
+/** Whether other devices can reach this environment through its T2 Connect tunnel. */
 export const EnvironmentConnectReachability = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("reachable"),
@@ -464,24 +363,24 @@ export function formatConnectReachable(
   ].join(" · ");
 }
 
-/** Sections of docs/user/t3-connect-troubleshooting.md (GitHub heading anchors). */
-const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
+/** Sections of docs/user/t2-connect-troubleshooting.md (GitHub heading anchors). */
+const T2_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-hosts-tunnel-is-offline",
   "port-7844-is-blocked-on-the-host",
-  "the-tunnel-works-but-t3-code-does-not-answer",
-  "t3-code-on-the-host-returned-an-error",
-  "the-t3-connect-address-does-not-resolve-or-answer",
-  "this-device-cant-reach-t3-connect",
+  "the-tunnel-works-but-t2-code-does-not-answer",
+  "t2-code-on-the-host-returned-an-error",
+  "the-t2-connect-address-does-not-resolve-or-answer",
+  "this-device-cant-reach-t2-connect",
   "sign-in-account-or-link-problems",
   "the-clock-is-off",
-  "the-host-runs-an-older-t3-code",
-  "t3-connect-returned-an-error",
+  "the-host-runs-an-older-t2-code",
+  "t2-connect-returned-an-error",
 ] as const;
-export type T3ConnectTroubleshootingSection = (typeof T3_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
+export type T3ConnectTroubleshootingSection = (typeof T2_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
 /** Clients, the CLI, and server logs link here as "More info". */
 export function t3ConnectTroubleshootingUrl(section: T3ConnectTroubleshootingSection): string {
-  return `https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-connect-troubleshooting.md#${section}`;
+  return `https://github.com/pingdotgg/t2code/blob/main/docs/user/t2-connect-troubleshooting.md#${section}`;
 }
 
 const REACHABILITY_SECTION = {
@@ -490,10 +389,10 @@ const REACHABILITY_SECTION = {
   connector_not_ready: "the-hosts-tunnel-is-offline",
   no_connector: "the-hosts-tunnel-is-offline",
   edge_unreachable: "port-7844-is-blocked-on-the-host",
-  origin_unreachable: "the-tunnel-works-but-t3-code-does-not-answer",
-  unexpected_response: "the-tunnel-works-but-t3-code-does-not-answer",
-  dns_failed: "the-t3-connect-address-does-not-resolve-or-answer",
-  timeout: "the-t3-connect-address-does-not-resolve-or-answer",
+  origin_unreachable: "the-tunnel-works-but-t2-code-does-not-answer",
+  unexpected_response: "the-tunnel-works-but-t2-code-does-not-answer",
+  dns_failed: "the-t2-connect-address-does-not-resolve-or-answer",
+  timeout: "the-t2-connect-address-does-not-resolve-or-answer",
 } satisfies Record<EnvironmentConnectReachabilityCause, T3ConnectTroubleshootingSection>;
 
 export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachabilityCause): string {
@@ -657,7 +556,7 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
   .add(HttpApiEndpoint.get("authorize", "/oauth/mcp/authorize"))
   .add(
     HttpApiEndpoint.post("approval", "/oauth/mcp/approval", {
-      // The hosted app sends the owner's T3 Connect credential; the environment's own page uses its cookie.
+      // The hosted app sends the owner's T2 Connect credential; the environment's own page uses its cookie.
       headers: OptionalBearerHeaders,
       payload: AuthMcpAuthorizationRequest,
       success: [AuthMcpApprovalDetails, AuthMcpApprovalRedirect],
@@ -666,7 +565,7 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
   )
   .add(
     HttpApiEndpoint.post("decision", "/oauth/mcp/decision", {
-      // The hosted app sends the owner's T3 Connect credential; the environment's own page uses its cookie.
+      // The hosted app sends the owner's T2 Connect credential; the environment's own page uses its cookie.
       headers: OptionalBearerHeaders,
       payload: AuthMcpApprovalDecisionRequest,
       success: AuthMcpApprovalRedirect,

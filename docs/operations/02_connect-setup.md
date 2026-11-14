@@ -1,6 +1,6 @@
 # T2 Connect setup
 
-Deployment and client configuration for T2 Connect. See [T2 Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
+Deployment and client configuration for T2 Connect. See [T2 Connect](../internals/06_t2-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
 
 ## Public application configuration
 

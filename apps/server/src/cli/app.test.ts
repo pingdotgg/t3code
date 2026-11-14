@@ -290,7 +290,7 @@ describe("t2code app", () => {
     (responseKind) =>
       withTempDirectory("t3-app-response-test-", (root) =>
         Effect.gen(function* () {
-          const baseDir = NodePath.join(root, ".t3");
+          const baseDir = NodePath.join(root, ".t2");
           const desktop = yield* fakeDesktop({
             baseDir,
             reply: (request) =>

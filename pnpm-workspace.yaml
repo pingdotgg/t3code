@@ -3,7 +3,7 @@ packages:
   - apps/mobile-nitro/Modules/*
   - evals
   - infra/*
-  - oxlint-plugin-t3code
+  - oxlint-plugin-t2code
   - packages/*
   - scripts
 

@@ -333,7 +333,7 @@ function MiniPlayerShell({
   const handleRef = useRef<HTMLDivElement | null>(null);
   // The player's own window: a thread pop-out is another one.
   const view = useOwnerWindow();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
   useEffect(() => {
     if (!pillOpen) return;
     const dismiss = (event: PointerEvent) => {

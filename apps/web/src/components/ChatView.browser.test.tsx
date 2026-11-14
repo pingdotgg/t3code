@@ -1,28 +1,10 @@
-import {
-  scopeProjectRef,
-  scopeThreadRef,
-  scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
-import {
-  EventId,
-  MessageId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadLaunchInput,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  decodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import { EventId, MessageId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ProviderThread, type OrchestrationV2ThreadLaunchInput } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME, decodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -37,39 +19,15 @@ import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
-import {
-  composerFileNeedsReattach,
-  DraftId,
-  readComposerDraftPrompt,
-  useComposerDraftStore,
-} from "~/composerDraftStore";
+import { composerFileNeedsReattach, DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
-import {
-  forgetVoiceRecording,
-  readVoiceRecording,
-  saveVoiceRecording,
-} from "~/lib/voiceRecordingStore";
+import { forgetVoiceRecording, readVoiceRecording, saveVoiceRecording } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import {
-  addPreparingComposerImages,
-  removePreparingComposerImages,
-} from "~/components/chat/preparingComposerImages";
+import { addPreparingComposerImages, removePreparingComposerImages } from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
-import {
-  CLAUDE_PROVIDER,
-  CODEX_PROVIDER,
-  ENVIRONMENT_ID,
-  PROJECT_ID,
-  answerRpc,
-  dispatchedCommands,
-  installFakeEnvironment,
-  pushThreadEvent,
-  rejectPendingCommand,
-  threadWithHistory,
-  type FakeDriver,
-} from "../../test/fakeEnvironment";
+import { CLAUDE_PROVIDER, CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID, answerRpc, dispatchedCommands, installFakeEnvironment, pushThreadEvent, rejectPendingCommand, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { act, stubGlobal } from "../../test/render";
 
@@ -1089,7 +1047,7 @@ it("a delegated thread names its source by the environment's current name in bot
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
     ...threadWithHistory("thread-delegated", 1),
-    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    linkOrigin: { sessionId: "session-source", label: "T2 Code · old-name", access: "full-access" },
     delegatedFrom: {
       environmentId: ENVIRONMENT_ID,
       threadId: ThreadId.make("parent"),

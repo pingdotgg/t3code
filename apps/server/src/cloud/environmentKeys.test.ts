@@ -15,7 +15,7 @@ import {
 
 const layerServerSecretStore = () =>
   ServerSecretStore.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-environment-keys-test-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-environment-keys-test-" })),
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(

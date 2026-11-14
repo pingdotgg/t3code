@@ -1,11 +1,7 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PreviewStreamControl,
-  PreviewStreamEvents,
-  PreviewStreamInput,
-} from "@t3tools/client-runtime/preview/server-browser-stream";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PreviewStreamControl, PreviewStreamEvents, PreviewStreamInput } from "@t2code/client-runtime/preview/server-browser-stream";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -21,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   painted: null as (() => void) | null,
 }));
 
-vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (original) => ({
+vi.mock(import("@t2code/client-runtime/preview/server-browser-stream"), async (original) => ({
   ...(await original()),
   createPreviewStreamClient: mocks.createClient as never,
   createPreviewFramePainter: (_canvas, onPainted) => {

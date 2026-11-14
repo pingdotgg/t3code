@@ -71,7 +71,7 @@ const onChange = (path: string, event: NodeFS.WatchEventType) => {
   debounce ??= setTimeout(flush, 200);
 };
 
-// oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
+// oxlint-disable-next-line t2code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
 const linux = NodeOS.platform() === "linux";
 // Linux recursive watches stay on a replaced directory's old inode, so watch each directory
 // itself and reattach a child whenever its name is renamed.

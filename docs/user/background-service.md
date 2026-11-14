@@ -28,7 +28,7 @@ To pair devices over your LAN or tailnet without T2 Connect, run `t2 up --lan` (
 
 ## Configure the service environment
 
-Add `KEY=VALUE` entries to `service.env` in your T3 home directory (`~/.t3/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+Add `KEY=VALUE` entries to `service.env` in your T2 home directory (`~/.t2/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
 T2CODE_PORT=3773
@@ -36,7 +36,7 @@ T2CODE_HOST=127.0.0.1
 ```
 
 - `PATH`, `T2CODE_HOME`, `T2_BOOT_SERVICE_UNIT`, and `T2_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
-- Run `t2code service restart` after editing (and `chmod 600 ~/.t3/service.env` if it holds secrets).
+- Run `t2code service restart` after editing (and `chmod 600 ~/.t2/service.env` if it holds secrets).
 
 ## Platform support
 
@@ -87,7 +87,7 @@ Run `t2code service status` on the host to see the log path and health checks:
 | `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t2code service install`.                                                      |
 | `restart-pending`                      | Run `t2code service restart` to switch to the newly installed version.                                                                              |
 
-For T2 Connect issues, see [T2 Connect troubleshooting](./t3-connect-troubleshooting.md).
+For T2 Connect issues, see [T2 Connect troubleshooting](./t2-connect-troubleshooting.md).
 
 ## Reclaim database space
 
