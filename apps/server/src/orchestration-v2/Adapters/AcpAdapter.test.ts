@@ -685,7 +685,7 @@ describe("AcpAdapter", () => {
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
       assert.include(promptTexts[1] ?? "", "<runtime_info>");
-      assert.include(promptTexts[1] ?? "", "T3 Code interaction mode: Default");
+      assert.include(promptTexts[1] ?? "", "T2 Code interaction mode: Default");
       assert.equal(watchedSessions.length, 2);
       assert.equal(watchedSessions[0], watchedSessions[1]);
 
@@ -974,9 +974,9 @@ describe("AcpAdapter", () => {
 
         const firstDef = yield* runTurn("/src/app.ts crashes on startup.");
         assert.equal(firstDef.textBlockCount, 2);
-        assert.include(firstDef.prompt, "T3 Code interaction mode: Default");
-        assert.notInclude(firstDef.prompt, "## T3 Code browser");
-        assert.include(firstDef.prompt, "T3 Code orchestration");
+        assert.include(firstDef.prompt, "T2 Code interaction mode: Default");
+        assert.notInclude(firstDef.prompt, "## T2 Code browser");
+        assert.include(firstDef.prompt, "T2 Code orchestration");
         assert.include(firstDef.prompt, "<runtime_info>");
         assert.equal(firstDef.configWriteCount, 0);
 
@@ -987,7 +987,7 @@ describe("AcpAdapter", () => {
         const firstPlan = yield* runTurn("Plan this change.", {
           runtimePolicy: { interactionMode: "plan" },
         });
-        assert.include(firstPlan.prompt, "T3 Code interaction mode: Plan");
+        assert.include(firstPlan.prompt, "T2 Code interaction mode: Plan");
         assert.deepEqual(firstPlan.modeSets, [planModeId]);
         assert.include(
           (yield* runTurn("Continue planning.", { runtimePolicy: { interactionMode: "plan" } }))
@@ -2106,7 +2106,7 @@ describe("AcpAdapter", () => {
           (i) =>
             i.threadId === task?.childThreadId &&
             i.type === "dynamic_tool" &&
-            i.toolName === "t3-code.task_status",
+            i.toolName === "t2-code.task_status",
         ),
       );
       for (const tid of [acp.threadId, task?.childThreadId]) {
@@ -2945,7 +2945,7 @@ describe("AcpAdapter", () => {
         (c) => c.type === "web_search" && c.nativeItemRef?.nativeId?.endsWith("grok-web-fetch"),
       );
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
-        { url: "https://t3.codes", snippet: "T3 Code page" },
+        { url: "https://t2.codes", snippet: "T2 Code page" },
       ]);
       assert.equal(fetchItem?.title, "Fetch: https://t3.codes");
 
@@ -4130,7 +4130,7 @@ describe("AcpAdapter", () => {
         "Bearer rollback-target-token",
       );
       assert.equal(
-        acp.runtimeInputs[1]?.processEnvironment?.T3CODE_THREAD_ID,
+        acp.runtimeInputs[1]?.processEnvironment?.T2CODE_THREAD_ID,
         "thread-acp-rollback-session-target",
       );
       const mcp = acp.runtimeInputs[1]?.mcpServers?.[0];

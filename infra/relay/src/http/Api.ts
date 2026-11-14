@@ -1739,6 +1739,22 @@ export const layerServerApi = HttpApiBuilder.group(
           });
           return { pending };
         }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "updateEnvironmentLabel",
+        Effect.fn("relay.api.server.updateEnvironmentLabel")(function* (args) {
+          const { params, payload } = args;
+          const principal = yield* RelayEnvironmentPrincipal;
+          if (principal.environmentId !== params.environmentId) {
+            return yield* new HttpApiError.Unauthorized({});
+          }
+          yield* links.updateLabel({
+            environmentId: params.environmentId,
+            environmentPublicKey: principal.environmentPublicKey,
+            label: payload.label,
+          });
+          return { ok: true as const };
+        }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),
 );
@@ -1771,6 +1787,7 @@ const RelayCommonPersistenceError = Schema.Union([
   EnvironmentLinks.EnvironmentLinkListPersistenceError,
   EnvironmentLinks.EnvironmentLinkLookupPersistenceError,
   EnvironmentLinks.EnvironmentLinkRevokePersistenceError,
+  EnvironmentLinks.EnvironmentLabelUpdatePersistenceError,
   ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError,
   EnvironmentCredentials.EnvironmentCredentialAuthenticatePersistenceError,
   EnvironmentCredentials.EnvironmentCredentialRevokePersistenceError,

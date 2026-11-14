@@ -7,11 +7,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { hasSavedBearerRoute, hostFreezeNotice } from "@t2code/client-runtime/connection";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -22,6 +22,7 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
 import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
@@ -60,6 +61,7 @@ export function ConnectionEnvironmentRow(props: {
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
   readonly draftUrl?: string | undefined;
   readonly onDraftUrlChange?: (environmentId: EnvironmentId, url: string | undefined) => void;
+  readonly onRename?: (environmentId: EnvironmentId) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
     updates: { readonly displayUrl: string },
@@ -73,8 +75,6 @@ export function ConnectionEnvironmentRow(props: {
     setLocalUrl(nextUrl);
     props.onDraftUrlChange?.(props.environment.environmentId, nextUrl);
   };
-  const [label, setLabel] = useState(props.environment.environmentLabel);
-  const [url, setUrl] = useState(props.environment.displayUrl);
   const [label, setLabel] = useState(props.environment.environmentLabel);
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
@@ -96,9 +96,18 @@ export function ConnectionEnvironmentRow(props: {
     enabled &&
     (props.environment.connectionState === "connecting" ||
       props.environment.connectionState === "reconnecting");
-  const handleSave = async () => {
+  const sessionState = useAtomValue(
+    environmentSession.sessionStateValueAtom(props.environment.environmentId),
+  );
+  const canRename =
+    props.environment.connectionState === "connected" &&
+    Boolean(
+      sessionState?.authenticated && sessionState.scopes?.includes(AuthOrchestrationOperateScope),
+    );
+  const handleSave = useCallback(async () => {
     const trimmedUrl = url.trim();
     const result = await props.onUpdate(props.environment.environmentId, {
+      label: label.trim(),
       displayUrl: trimmedUrl,
     });
     if (AsyncResult.isSuccess(result)) {
@@ -114,7 +123,7 @@ export function ConnectionEnvironmentRow(props: {
         ? (errorDisplayMessage(error, m) ?? error.message)
         : gt`The environment could not be updated.`,
     );
-  };
+  }, [label, url, props, gt]);
 
   const toggleLabel = props.opensDetails
     ? gt`Manage ${{ environment: props.environment.environmentLabel }}`
@@ -143,7 +152,7 @@ export function ConnectionEnvironmentRow(props: {
               tintColorClassName="accent-foreground-muted"
             />
             <Text
-              className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
+              className="min-w-0 flex-shrink text-base font-t2-bold leading-snug text-foreground"
               numberOfLines={1}
             >
               {props.environment.environmentLabel}
@@ -238,13 +247,33 @@ export function ConnectionEnvironmentRow(props: {
               justifyContent: "center",
             }}
           >
-            <SymbolView
-              name="chevron.down"
-              size={12}
-              tintColorClassName="accent-icon-subtle"
-              type="monochrome"
-              style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
-            />
+            <View className="flex-row items-center gap-2">
+              {canRename && props.onRename ? (
+                <Pressable
+                  accessibilityLabel={gt`Rename ${{ environmentLabel: String(props.environment.environmentLabel) }}`}
+                  accessibilityRole="button"
+                  className="h-8 w-8 items-center justify-center rounded-full active:bg-subtle"
+                  onPress={(event) => {
+                    event.stopPropagation();
+                    props.onRename?.(props.environment.environmentId);
+                  }}
+                >
+                  <SymbolView
+                    name="pencil"
+                    size={13}
+                    tintColorClassName="accent-icon-subtle"
+                    type="monochrome"
+                  />
+                </Pressable>
+              ) : null}
+              <SymbolView
+                name="chevron.down"
+                size={12}
+                tintColorClassName="accent-icon-subtle"
+                type="monochrome"
+                style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
+              />
+            </View>
           </Pressable>
         ) : null}
       </View>
@@ -261,18 +290,29 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">
-              {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
+              {gt`Managed by ${{ product: "T2 Connect" }}. Tunnel details update automatically.`}
             </Text>
           ) : (
-            <ConnectionFormField
-              label="URL"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              placeholder="192.168.1.100:8080"
-              value={url}
-              onChangeText={setUrl}
-            />
+            <>
+              <ConnectionFormField
+                label={gt({ context: "noun, environment name field" })`Label`}
+                autoCapitalize="words"
+                autoCorrect={false}
+                placeholder={gt`My MacBook`}
+                value={label}
+                onChangeText={setLabel}
+              />
+
+              <ConnectionFormField
+                label="URL"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                placeholder="192.168.1.100:8080"
+                value={url}
+                onChangeText={setUrl}
+              />
+            </>
           )}
 
           {Platform.OS === "android" ? (
@@ -316,7 +356,7 @@ export function ConnectionEnvironmentRow(props: {
                     tintColorClassName="accent-primary-foreground"
                     type="monochrome"
                   />
-                  <Text className="text-xs font-t3-bold tracking-[0.8px] text-primary-foreground">
+                  <Text className="text-xs font-t2-bold tracking-[0.8px] text-primary-foreground">
                     {gt`Save`.toUpperCase()}
                   </Text>
                 </Pressable>

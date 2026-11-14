@@ -79,7 +79,7 @@ export class WorktreeSetupTracker extends Context.Service<
       input: WorktreeSetupSubscribeInput,
     ) => Stream.Stream<WorktreeSetupSnapshot | null>;
   }
->()("t3/project/WorktreeSetupTracker") {}
+>()("@t2code/cli/project/WorktreeSetupTracker") {}
 
 const TAIL_LINE_LIMIT = 4;
 

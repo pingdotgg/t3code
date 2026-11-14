@@ -9,14 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { AGENT_DEVICE_SHELL, deviceFailure, makeDeviceTools, type ShellCall } from "./devices.ts";
-import {
-  buildBase,
-  buildMessages,
-  makeSample,
-  McpToolUseCase,
-  t3SubagentContext,
-  t3SystemAppend,
-} from "./run.ts";
+import { buildBase, buildMessages, makeSample, McpToolUseCase, t3SubagentContext, t3SystemAppend } from "./run.ts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
@@ -61,7 +54,7 @@ const model = "claude-opus-5-5";
 const base = buildBase(capture, { model, keepUserInstructions: false });
 const json = (text: string) => JSON.parse(text);
 
-it.effect("answers device calls with T3's handlers over the case's world", () =>
+it.effect("answers device calls with T2's handlers over the case's world", () =>
   Effect.gen(function* () {
     const { devices, deviceHosts } = deviceCase({}).setup.world ?? {};
     const tools = yield* makeDeviceTools({ devices: devices ?? [], deviceHosts }, base.environment);
@@ -76,7 +69,7 @@ it.effect("answers device calls with T3's handlers over the case's world", () =>
     assert.match(command, /^\/home\/user\/\.t3\/userdata\/device\/.+\/agent-device$/);
     assert.include(opened.quickStart, command);
     assert.deepEqual(tools.launchers, [command]);
-    // The image never reaches the model; T3's text result has the rest.
+    // The image never reaches the model; T2's text result has the rest.
     assert.deepEqual(json((yield* tools.call("device_screenshot", {})).text).screenshot, {
       mimeType: "image/png",
       width: 1206,
@@ -106,18 +99,18 @@ it.effect("gives a native subagent T3's SubagentStart context instead of T3's ap
     const shown = (sample: typeof native) =>
       buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
     const reminders = shown(native)?.join("\n") ?? "";
-    // A ref without T3's hook gives the subagent nothing.
+    // A ref without T2's hook gives the subagent nothing.
     assert.equal(
       reminders.includes("SubagentStart hook additional context"),
       subagentContext !== "",
     );
     assert.include(reminders, subagentContext);
     // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
-    const blocks = shown({ ...native, subagentContext: "## T3 Code devices" }) ?? [];
+    const blocks = shown({ ...native, subagentContext: "## T2 Code devices" }) ?? [];
     assert.equal(blocks.at(-2), testCase.prompt);
     assert.equal(
       blocks.at(-1),
-      "<system-reminder>\nSubagentStart hook additional context: ## T3 Code devices\n</system-reminder>",
+      "<system-reminder>\nSubagentStart hook additional context: ## T2 Code devices\n</system-reminder>",
     );
   }),
 );

@@ -1,12 +1,7 @@
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  buildComposerPromptHistoryEntries,
-  recallableComposerPrompt,
-  stepComposerPromptHistory,
-  type ComposerPromptHistoryPosition,
-} from "./composerPromptHistory";
+import { buildComposerPromptHistoryEntries, recallableComposerPrompt, stepComposerPromptHistory, type ComposerPromptHistoryPosition } from "./composerPromptHistory";
 
 const entries = buildComposerPromptHistoryEntries([
   { id: "m1", role: "user", text: "first" },
@@ -75,7 +70,7 @@ describe("recallableComposerPrompt", () => {
 });
 
 describe("buildComposerPromptHistoryEntries", () => {
-  it("skips messages sent by automations, agents, and T3 Code", () => {
+  it("skips messages sent by automations, agents, and T2 Code", () => {
     const typed = buildComposerPromptHistoryEntries([
       { id: "m1", role: "user", text: "typed" },
       { id: "m2", role: "user", text: "scheduled", scheduledTaskId: ScheduledTaskId.make("task") },

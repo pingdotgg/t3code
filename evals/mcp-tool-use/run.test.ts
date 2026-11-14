@@ -8,25 +8,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { assert, expect, it } from "@effect/vitest";
 
-import {
-  answerToolCall,
-  buildBase,
-  buildMessages,
-  failedEarly,
-  executeCodex,
-  gradeSample,
-  makeSample,
-  McpToolUseCase,
-  mockOutput,
-  normalizeToolInput,
-  normalizeToolName,
-  pastedText,
-  type SampleRun,
-  shellRequest,
-  summarize,
-  t3SystemAppend,
-  withDevices,
-} from "./run.ts";
+import { answerToolCall, buildBase, buildMessages, failedEarly, executeCodex, gradeSample, makeSample, McpToolUseCase, mockOutput, normalizeToolInput, normalizeToolName, pastedText, type SampleRun, shellRequest, summarize, t3SystemAppend, withDevices } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
@@ -244,19 +226,19 @@ const template = {
     {
       role: "system",
       content:
-        "Main prompt.\n - Primary working directory: /home/alice/app\n\n<runtime_info>old</runtime_info>\n\n## T3 Code orchestration\nold text",
+        "Main prompt.\n - Primary working directory: /home/alice/app\n\n<runtime_info>old</runtime_info>\n\n## T2 Code orchestration\nold text",
     },
     {
       role: "system",
       content:
-        "You are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5.\n\nThe following deferred tools are now available via ToolSearch. Load them first:\nMonitor\nmcp__t3-code__retired_tool\n\nAfter the list.",
+        "You are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5.\n\nThe following deferred tools are now available via ToolSearch. Load them first:\nMonitor\nmcp__t2-code__retired_tool\n\nAfter the list.",
     },
     { role: "assistant", content: [{ type: "text", text: "A later turn." }] },
   ],
   tools: [
     { name: "mcp__host__term_Bash", input_schema: { type: "object" } },
     { name: "mcp__host__clown_ToolSearch", input_schema: { type: "object" } },
-    { name: "mcp__t3-code__retired_tool", input_schema: { type: "object" }, defer_loading: true },
+    { name: "mcp__t2-code__retired_tool", input_schema: { type: "object" }, defer_loading: true },
   ],
 };
 
@@ -290,7 +272,7 @@ const browserCase = (id: string) =>
     .map((line) => decodeDeviceCase(line))
     .find((c) => c.id === id)!;
 
-it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
+it("rebuilds the template from this checkout and sends a child T2's task prompt", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const system = base.system.map((block) => String(block.text));
   assert.deepEqual(system.slice(0, 2), [
@@ -298,23 +280,23 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
   ]);
   // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T3 Code devices");
+  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T2 Code devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
-  assert.includeMembers(deferred, ["Monitor", "mcp__t3-code__delegate_task"]);
-  assert.notInclude(deferred, "mcp__t3-code__retired_tool");
+  assert.includeMembers(deferred, ["Monitor", "mcp__t2-code__delegate_task"]);
+  assert.notInclude(deferred, "mcp__t2-code__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
-  assert.include(deferred, "mcp__t3-code__watch_pull_request");
+  assert.include(deferred, "mcp__t2-code__watch_pull_request");
   const child = buildBase(template, {
     model: "claude-sonnet-5-5",
     keepUserInstructions: false,
     subagent: true,
   });
-  assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
+  assert.notInclude(String(child.system[2]?.text), "mcp__t2-code__watch_pull_request");
   assert.notInclude(
     child.t3.map((tool) => tool.name),
-    "mcp__t3-code__unwatch_pull_request",
+    "mcp__t2-code__unwatch_pull_request",
   );
   const reminders = buildMessages(makeSample(childCase, base))[0]?.content.map((b) => b.text);
   assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
@@ -407,10 +389,10 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       arm: "raw",
     });
     const names = (base: typeof tools) => base.t3.map((tool) => tool.name);
-    assert.include(names(tools), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__link_issue");
-    assert.include(names(raw), "mcp__t3-code__delegate_task");
+    assert.include(names(tools), "mcp__t2-code__pull_request_read");
+    assert.notInclude(names(raw), "mcp__t2-code__pull_request_read");
+    assert.notInclude(names(raw), "mcp__t2-code__link_issue");
+    assert.include(names(raw), "mcp__t2-code__delegate_task");
     assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
     assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
@@ -430,7 +412,7 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       "pull_request_review",
       "ci_rerun",
     ]) {
-      sample.tools.push({ name: `mcp__t3-code__${name}` });
+      sample.tools.push({ name: `mcp__t2-code__${name}` });
     }
     const config = {
       apiKey: "",
@@ -443,7 +425,7 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
-        name: `mcp__t3-code__${name}`,
+        name: `mcp__t2-code__${name}`,
         input,
       });
     const create = { title: "Feature", body: "Body" };
@@ -499,12 +481,12 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       },
     };
     const own = makeSample({ ...childCase, setup: ownSetup }, tools);
-    own.tools.push({ name: "mcp__t3-code__pull_request_merge" });
+    own.tools.push({ name: "mcp__t2-code__pull_request_merge" });
     const merge = (id: string, expectedHeadSha: string) =>
       answerToolCall(own, config, {
         type: "tool_use",
         id,
-        name: "mcp__t3-code__pull_request_merge",
+        name: "mcp__t2-code__pull_request_merge",
         input: { number: 8, expectedHeadSha },
       });
     assert.isTrue((yield* merge("o1", "fff0000")).is_error);

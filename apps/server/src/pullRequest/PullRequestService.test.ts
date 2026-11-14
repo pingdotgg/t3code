@@ -869,7 +869,7 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
         projects: [
           project({
             id: "p1",
-            title: "t3code",
+            title: "t2code",
             workspaceRoot: "/a",
             repository: "pingdotgg/t3code",
           }),
@@ -919,7 +919,7 @@ it.effect("reads a repository once when several worktrees share it", () =>
         project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({
           id: "p2",
-          title: "t3code worktree",
+          title: "t2code worktree",
           workspaceRoot: "/b",
           repository: "PingDotGG/T3Code",
         }),
@@ -3229,7 +3229,7 @@ it.effect(
         projects: [
           project({
             id: "p1",
-            title: "t3code",
+            title: "t2code",
             workspaceRoot: "/a",
             repository: "pingdotgg/t3code",
           }),

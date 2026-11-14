@@ -210,7 +210,7 @@ const layerGitFixtureTemplates = Layer.effect(
   GitFixtureTemplates,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const repo = yield* makeTempDir("t3code-git-template-");
+    const repo = yield* makeTempDir("t2code-git-template-");
     // An empty template skips copying git's sample hooks into every test repository.
     yield* runGit(repo, ["init", "--initial-branch=main", "--template="]);
     yield* runGit(repo, ["config", "user.email", "test@example.com"]);
@@ -220,7 +220,7 @@ const layerGitFixtureTemplates = Layer.effect(
     yield* fs.writeFileString(NodePath.join(repo, "README.md"), "hello\n");
     yield* runGit(repo, ["add", "README.md"]);
     yield* runGit(repo, ["commit", "-m", "Initial commit"]);
-    const bareRemote = yield* makeTempDir("t3code-git-remote-template-");
+    const bareRemote = yield* makeTempDir("t2code-git-remote-template-");
     yield* runGit(bareRemote, ["init", "--bare", "--template="]);
     yield* fs.makeDirectory(NodePath.join(bareRemote, "hooks"), { recursive: true });
     return { repo, bareRemote };
@@ -247,7 +247,7 @@ function createBareRemote(): Effect.Effect<
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const templates = yield* GitFixtureTemplates;
-    const remoteDir = yield* makeTempDir("t3code-git-remote-");
+    const remoteDir = yield* makeTempDir("t2code-git-remote-");
     yield* fs.copy(templates.bareRemote, remoteDir, { overwrite: true });
     return remoteDir;
   });
@@ -694,7 +694,7 @@ function makeManager(input?: {
   );
   const textGeneration = createTextGeneration(input?.textGeneration);
   const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-    prefix: "t3-git-manager-test-",
+    prefix: "t2-git-manager-test-",
   });
 
   const layerServerSettings = ServerSettings.ServerSettingsService.layerTest(input?.serverSettings);
@@ -834,7 +834,7 @@ const asThreadId = (threadId: string) => threadId as ThreadId;
 
 const layerGitManagerTest = layerGitFixtureTemplates.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-manager-test-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-git-manager-test-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -3249,7 +3249,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     Effect.sync(() => {
       const headContext = {
         headBranch: "t2code/git-audit-stability",
-        headRepositoryNameWithOwner: "justsomelegs/t3code",
+        headRepositoryNameWithOwner: "justsomelegs/t2code",
         headRepositoryOwnerLogin: "justsomelegs",
         isCrossRepository: false,
       };
@@ -3265,7 +3265,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             state: "open",
             updatedAt: Option.none(),
             isCrossRepository: true,
-            headRepositoryNameWithOwner: "justsomelegs/t3code",
+            headRepositoryNameWithOwner: "justsomelegs/t2code",
             headRepositoryOwnerLogin: "justsomelegs",
           },
           headContext,
@@ -3732,7 +3732,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["add", "first.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "First commit"]);
       NodeFS.mkdirSync(NodePath.join(repoDir, ".husky"));
-      const ran = NodePath.join(yield* makeTempDir("t3code-hook-ran-"), "ran");
+      const ran = NodePath.join(yield* makeTempDir("t2code-hook-ran-"), "ran");
       const writeHook = (name: string, label = name) =>
         NodeFS.writeFileSync(
           NodePath.join(repoDir, ".husky", name),
@@ -4607,7 +4607,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const fetched = yield* driver.fetchWorktreeBaseCommit({ cwd: repoDir, refName: "stable" });
       expect(fetched).not.toBeNull();
-      const worktreePath = NodePath.join(yield* makeTempDir("t3code-git-worktrees-"), "feature");
+      const worktreePath = NodePath.join(yield* makeTempDir("t2code-git-worktrees-"), "feature");
       yield* driver.createWorktree({
         cwd: repoDir,
         path: worktreePath,
@@ -4663,7 +4663,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(remoteDir, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
 
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const worktreePath = NodePath.join(yield* makeTempDir("t3code-git-worktrees-"), "feature");
+      const worktreePath = NodePath.join(yield* makeTempDir("t2code-git-worktrees-"), "feature");
       yield* driver.createWorktree({
         cwd: repoDir,
         path: worktreePath,
@@ -4675,7 +4675,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(worktreePath, ["add", "feature.txt"]);
       yield* runGit(worktreePath, ["commit", "-m", "Feature commit"]);
 
-      const peerDir = yield* makeTempDir("t3code-git-peer-");
+      const peerDir = yield* makeTempDir("t2code-git-peer-");
       yield* runGit(peerDir, ["clone", remoteDir, "."]);
       yield* runGit(peerDir, ["config", "user.email", "peer@example.com"]);
       yield* runGit(peerDir, ["config", "user.name", "Peer User"]);

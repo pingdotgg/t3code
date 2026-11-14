@@ -23,7 +23,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentQueryAtomFamily, createEnvironmentRpcQueryAtomFamily, createEnvironmentRpcSubscriptionAtomFamily, createEnvironmentSubscriptionAtomFamily, createRuntimeCommand } from "./runtime.ts";
+import { createAtomCommandScheduler, createEnvironmentCommand, createEnvironmentRpcCommand, createEnvironmentQueryAtomFamily, createEnvironmentRpcQueryAtomFamily, createEnvironmentRpcSubscriptionAtomFamily, createEnvironmentSubscriptionAtomFamily, createRuntimeCommand } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -231,6 +231,26 @@ export type ServerUpdateState =
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+}
+
+export class EnvironmentLabelUpdateUnsupportedError extends Schema.TaggedError<EnvironmentLabelUpdateUnsupportedError>()(
+  "EnvironmentLabelUpdateUnsupportedError",
+  {
+    requestedLabel: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "This environment server does not support renaming.";
+  }
+}
+
+export function verifyEnvironmentLabelUpdate(
+  requestedLabel: string,
+  settings: { readonly environmentLabel: string },
+): Effect.Effect<void, EnvironmentLabelUpdateUnsupportedError> {
+  return settings.environmentLabel === requestedLabel
+    ? Effect.void
+    : new EnvironmentLabelUpdateUnsupportedError({ requestedLabel });
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
@@ -1108,6 +1128,15 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const updateStateAtom = (environmentId: EnvironmentId | null) =>
     environmentId === null ? EMPTY_SERVER_UPDATE_STATE_ATOM : updateStateValueAtom(environmentId);
+  const updateEnvironmentLabel = createEnvironmentCommand(runtime, {
+    label: "environment-data:server:update-environment-label",
+    scheduler: configScheduler,
+    concurrency: configConcurrency,
+    execute: (environmentLabel: string) =>
+      request(WS_METHODS.serverUpdateSettings, {
+        patch: { environmentLabel },
+      }).pipe(Effect.tap((settings) => verifyEnvironmentLabelUpdate(environmentLabel, settings))),
+  });
   const updateServer = createRuntimeCommand<
     EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
     E,
@@ -2056,6 +2085,7 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.instanceId}`,
       },
     }),
+    updateEnvironmentLabel,
     signalProcess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:signal-process",
       tag: WS_METHODS.serverSignalProcess,

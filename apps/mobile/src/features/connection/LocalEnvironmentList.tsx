@@ -22,6 +22,7 @@ export function LocalEnvironmentList({
   | "onRemove"
   | "onSetEnabled"
   | "onSetPinned"
+  | "onRename"
   | "onUpdate"
   | "opensDetails"
 > & {
@@ -48,7 +49,7 @@ export function LocalEnvironmentList({
           <T>No environments connected yet.</T>
           {"\n"}
           <T>
-            Tap <Text className="font-t3-bold text-foreground">+</Text> to add one.
+            Tap <Text className="font-t2-bold text-foreground">+</Text> to add one.
           </T>
         </Text>
       </View>

@@ -1,32 +1,13 @@
 import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  RunId,
-  RuntimeRequestId,
-  TurnItemId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
-import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, EnvironmentId, MessageId, NodeId, RunId, RuntimeRequestId, TurnItemId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ComposerContextId, type ResponseContextRecord } from "@t2code/contracts/composerContext";
+import type { OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import { type LegendListRef } from "@legendapp/list/react";
-import {
-  createRef,
-  Profiler,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactElement,
-} from "react";
+import { createRef, Profiler, useRef, useState, type ComponentProps, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
@@ -51,10 +32,7 @@ import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
-import {
-  type PendingApproval,
-  deriveTimelineEntriesFromVisibleTurnItems,
-} from "../../session-logic";
+import { type PendingApproval, deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
@@ -62,7 +40,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -434,7 +412,7 @@ describe("MessagesTimeline work rows", () => {
       });
       const projectedItem = v2Item("dynamic_tool", {
         runId: null,
-        toolName: "mcp__t3-code__t3_thread_read",
+        toolName: "mcp__t2-code__t3_thread_read",
         input: { threadId: "older-thread" },
         output: {
           thread: {
@@ -2525,7 +2503,7 @@ it("shows an approval's characters that a screen would not draw, and the beginni
   expect(cut!.textContent).not.toContain("Scroll to read");
 });
 
-it("shows T3 Code's push hooks approval as its own question and another server's as before", async () => {
+it("shows T2 Code's push hooks approval as its own question and another server's as before", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();
   const sentence =
@@ -2557,7 +2535,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
       requestKind: "mcp-elicitation",
       createdAt: fixture.time(6),
       detail: "Deploy web to production?",
-      appName: "t3-code",
+      appName: "t2-code",
       options,
       responseCapability: "live",
     },
@@ -2579,7 +2557,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
     .element(own.getByText("Run this repository's push hooks?", { exact: true }))
     .toBeVisible();
   // The sentence another client would show, the digest and a server name are not on the card.
-  expect(own.element().textContent).not.toMatch(/contents|7b6cd23a|t3-code|Push feature/);
+  expect(own.element().textContent).not.toMatch(/contents|7b6cd23a|t2-code|Push feature/);
   const details = own.element().querySelector('[data-approval-detail="push-hooks"]')!;
   expect(
     [...details.querySelectorAll("dt")].map((term, index) => [
@@ -2604,7 +2582,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
   await expect
     .element(other.getByLabelText("App access request", { exact: true }))
     .toHaveTextContent("Deploy web to production?");
-  await expect.element(other.getByText("t3-code", { exact: true })).toBeVisible();
+  await expect.element(other.getByText("t2-code", { exact: true })).toBeVisible();
   expect(other.element().querySelector('[data-approval-detail="push-hooks"]')).toBeNull();
   await other.getByRole("button", { name: "Decline", exact: true }).click();
   expect(onRespondToApproval).toHaveBeenLastCalledWith(otherRequest, "decline");

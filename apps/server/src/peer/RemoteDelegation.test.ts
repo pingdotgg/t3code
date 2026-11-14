@@ -653,7 +653,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       },
     );
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-remote-delegation-box-",
+      prefix: "t2-remote-delegation-box-",
     }).pipe(Layer.provide(NodeServices.layer));
     const layerBoxSecrets = ServerSecretStore.layer.pipe(
       Layer.provideMerge(layerConfig),

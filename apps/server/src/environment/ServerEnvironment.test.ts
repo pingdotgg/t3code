@@ -4,15 +4,20 @@ import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { SERVICE_LAUNCHER_CONTEXT_ENV } from "../cloud/serviceProtocol.ts";
 import { PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -72,7 +77,16 @@ const makeServerConfig = Effect.fn(function* (baseDir: string) {
   } satisfies ServerConfig.ServerConfig["Service"];
 });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmentLive", (it) => {
+const testNodeServices = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  Layer.succeed(HostProcess.Environment, {
+    ...process.env,
+    [SERVICE_LAUNCHER_CONTEXT_ENV]: undefined,
+  }),
+);
+
+it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
   it.effect("publishes proven install ownership only for manually updated servers", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -299,7 +313,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-server-environment-name-test-",
+        prefix: "t2-server-environment-name-test-",
       });
       yield* Effect.gen(function* () {
         const settings = yield* ServerSettings.ServerSettingsService;
@@ -362,6 +376,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const disabled = yield* serverEnvironment.getDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
+  it.effect("answers the descriptor while secret file reads are stalled", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t2-server-environment-stalled-secrets-test-",
+      });
+      let stalled = false;
+      let stalledReads = 0;
+      const layerStallableSecretStore = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
+          ServerSecretStore.ServerSecretStore.of({
+            ...secrets,
+            get: (name) =>
+              stalled
+                ? Effect.sync(() => {
+                    stalledReads++;
+                  }).pipe(Effect.andThen(Effect.never))
+                : secrets.get(name),
+          }),
+        ),
+      ).pipe(Layer.provide(ServerSecretStore.layer));
+
+      const descriptor = yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        yield* serverEnvironment.getDescriptor;
+        stalled = true;
+        const probe = Effect.gen(function* () {
+          const pending = yield* serverEnvironment.getDescriptor.pipe(
+            Effect.timeoutOption("10 seconds"),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("10 seconds");
+          return yield* Fiber.join(pending);
+        });
+        yield* probe;
+        return yield* probe;
+      }).pipe(
+        Effect.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(layerStallableSecretStore),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+          ),
+        ),
+      );
+
+      expect(Option.isSome(descriptor)).toBe(true);
+      // Both probes wait on the one stalled read instead of each starting another.
+      expect(stalledReads).toBe(1);
+    }),
+  );
+
+  it.effect("uses a custom label until it is cleared", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t2-server-environment-label-test-",
+      });
+
+      const labels = yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        const reported = (yield* serverEnvironment.getDescriptor).label;
+        yield* serverEnvironment.setEnvironmentLabel("Build server");
+        const custom = (yield* serverEnvironment.getDescriptor).label;
+        yield* serverEnvironment.setEnvironmentLabel("");
+        const reset = (yield* serverEnvironment.getDescriptor).label;
+        return { reported, custom, reset };
+      }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
+
+      expect(labels.custom).toBe("Build server");
+      expect(labels.reset).toBe(labels.reported);
     }),
   );
 });

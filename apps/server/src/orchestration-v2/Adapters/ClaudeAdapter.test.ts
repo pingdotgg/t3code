@@ -876,7 +876,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   });
 
   const T3_MCP_SERVERS = {
-    "t3-code": {
+    "t2-code": {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
       headers: { Authorization: "Bearer secret-claude-token" },
@@ -898,7 +898,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ],
       mcpServers: T3_MCP_SERVERS,
     });
-    assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD));
+    assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T2_MCP_TOOL_WILDCARD));
 
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
@@ -1005,7 +1005,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       readOnlySandbox: false,
     });
     assert.deepEqual<unknown>(overrides, {
-      allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD],
+      allowedTools: [ClaudeAdapter.CLAUDE_T2_MCP_TOOL_WILDCARD],
       mcpServers: {
         supabase: {
           type: "stdio",
@@ -1062,7 +1062,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.notInclude(systemPrompt.append ?? "", "## T2 Code devices");
 
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
@@ -5958,7 +5958,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 
-    it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
+    it.effect("shows T2 Code's own recorded approval without server name and asks every time", () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Push branch.");
@@ -5966,7 +5966,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         const message = "Push tools and run this repository's hook file .husky/pre-push?";
         const pushHooks = { branch: "tools", files: [".husky/pre-push"], commands: [] };
         const own: ElicitationRequest = {
-          serverName: "t3-code",
+          serverName: "t2-code",
           message,
           mode: "form",
           requestedSchema: { type: "object", properties: {} },
@@ -11440,7 +11440,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
   const makeWorkflowHarness = (options: ClaudeHarnessOptions = {}) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-wf-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-wf-" });
       const transcriptDir = NodePath.join(configDir, "projects", "workflow");
       yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
       yield* fileSystem.writeFileString(

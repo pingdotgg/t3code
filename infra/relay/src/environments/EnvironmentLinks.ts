@@ -116,6 +116,18 @@ export class EnvironmentLinkPrunePersistenceError extends Schema.TaggedError<Env
   }
 }
 
+export class EnvironmentLabelUpdatePersistenceError extends Schema.TaggedError<EnvironmentLabelUpdatePersistenceError>()(
+  "EnvironmentLabelUpdatePersistenceError",
+  {
+    environmentId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Failed to update the label for environment '${this.environmentId}'`;
+  }
+}
+
 export const REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS = 30;
 const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
 
@@ -187,6 +199,9 @@ export class EnvironmentLinks extends Context.Service<
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
+    readonly updateLabel: (input: {
+      readonly label: string;
+    }) => Effect.Effect<void, EnvironmentLabelUpdatePersistenceError>;
   }
 >()("t3code-relay/environments/EnvironmentLinks") {}
 
@@ -243,6 +258,28 @@ const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
 
   return EnvironmentLinks.of({
+    updateLabel: Effect.fn("relay.environment_links.update_label")(function* (input) {
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* db
+        .update(relayEnvironmentLinks)
+        .set({ environmentLabel: input.label, updatedAt })
+        .where(
+          and(
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+            isNull(relayEnvironmentLinks.revokedAt),
+          ),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLabelUpdatePersistenceError({
+                environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+    }),
     upsert: Effect.fn("relay.environment_links.upsert")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.proof.environmentId,

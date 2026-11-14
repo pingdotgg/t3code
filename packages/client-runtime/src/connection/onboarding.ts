@@ -51,6 +51,7 @@ export interface DirectPairingInput {
 
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
+  readonly label?: string;
   readonly httpBaseUrl: string;
 }
 
@@ -416,8 +417,14 @@ export const prepareBearerConnectionUpdate = Effect.fn(
     });
   }
 
-  // The server names itself, so a new address keeps the saved name.
-  const label = entry.target.label;
+  const submittedLabel = options.input.label?.trim();
+  if (submittedLabel === "") {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Environment label cannot be empty.")),
+    });
+  }
+  const label = submittedLabel ?? entry.profile.value.label;
   const httpBaseUrl = yield* Effect.try({
     try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
     catch: (cause) =>
@@ -477,6 +484,9 @@ const provisionSshRegistration = Effect.fn(
     sshTunnelClaim: provisioned.bootstrap.tunnelClaim,
   };
 });
+
+export const prepareSshRegistration = (input: SshConnectionInput) =>
+  provisionSshRegistration(input).pipe(Effect.map(({ registration }) => registration));
 
 const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",

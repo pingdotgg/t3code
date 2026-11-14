@@ -74,7 +74,7 @@ import { AdvertisedEndpointListRow, CreatePairingLink, NetworkAccessDescription 
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
 import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID, type PairingLinkSharing } from "./AccessClientsSettings";
-import { CloudLinkRow, CloudRemoteEnvironmentRows, LocalEnvironmentMcpUrlRow, SavedBackendListRow } from "./SavedEnvironmentRows";
+import { CloudLinkRow, CloudRemoteEnvironmentRows, LocalEnvironmentMcpUrlRow, SavedBackendListRow, EnvironmentLabelControl } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -315,6 +315,8 @@ function ConnectionsSettingsContent({
   };
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
+  // An address the map already knows for the machine being added; remounts the dialog with it.
+  const [addBackendHost, setAddBackendHost] = useState("");
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
   // Set by a read-only linked thread whose machine this client is about to pair with.
   const [addPrefill, setAddPrefill] = useAtom(addEnvironmentPrefillAtom);
@@ -322,6 +324,7 @@ function ConnectionsSettingsContent({
     setAddBackendDialogOpen(open);
     if (open) {
       setRouteTarget(null);
+      setAddBackendHost("");
     } else {
       setSavedBackendError(null);
       setAddPrefill(null);
@@ -329,12 +332,14 @@ function ConnectionsSettingsContent({
   };
   const openAddRoute = (target: EnvironmentPresentation) => {
     setRouteTarget(target);
+    setAddBackendHost("");
     setSavedBackendError(null);
     setAddBackendDialogOpen(true);
   };
   // A machine the map knows only through a link is paired as that machine, at its address.
   const openAddEnvironment = (target: AddEnvironmentPrefill) => {
     setRouteTarget(null);
+    setAddBackendHost(target.host ?? "");
     setSavedBackendError(null);
     setAddPrefill(target);
   };
@@ -386,6 +391,12 @@ function ConnectionsSettingsContent({
   );
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
+  const canRenamePrimary = useEnvironmentScope(primaryEnvironmentId, AuthOrchestrationOperateScope);
+  const environmentLabels = environments.map((environment) => ({
+    environmentId: environment.environmentId,
+    label: environment.label,
+  }));
+
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
@@ -1533,6 +1544,24 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             title={gt`No environment selected`}
             description={gt`Connect an environment to view its settings and access.`}
           />
+          {primaryEnvironment && primaryEnvironmentId ? (
+            <SettingsRow
+              title="Environment name"
+              description="Shown to clients connected to this environment. Clear the name to use the machine name."
+              control={
+                <EnvironmentLabelControl
+                  environmentId={primaryEnvironmentId}
+                  label={primaryEnvironment.label}
+                  environmentLabels={environmentLabels}
+                  canRename={canRenamePrimary}
+                  showValue
+                />
+              }
+            />
+          ) : null}
+          {canReadRelay || canManageRelay ? (
+            <CloudLinkRow canReadRelay={canReadRelay} canManageRelay={canManageRelay} />
+          ) : null}
         </SettingsSection>
       )}
     </>
@@ -1576,10 +1605,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
             {/* Actions on several machines at once, such as linking several, go here. */}
             <AddEnvironmentDialog
-              key={addPrefill?.environmentId ?? "any"}
+              key={`${addPrefill?.environmentId ?? "any"}:${addBackendHost}`}
               open={addBackendDialogOpen || addPrefill !== null}
               prefill={addPrefill}
               routeTarget={routeTarget}
+              initialHost={addBackendHost}
               error={savedBackendError}
               savedEnvironments={savedEnvironments}
               onOpenChange={handleAddBackendDialogOpenChange}
@@ -1600,6 +1630,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   key={environment.environmentId}
                   environment={environment}
                   initialRoutesOpen
+                  environmentLabels={environmentLabels}
                   removingEnvironmentId={removingSavedEnvironmentId}
                   onSetEnabled={handleSetSavedBackendEnabled}
                   onSetPinned={handleSetEnvironmentPinned}
@@ -1637,6 +1668,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   ) : null}
                   <SavedBackendListRow
                     environment={environment}
+                    environmentLabels={environmentLabels}
                     removingEnvironmentId={removingSavedEnvironmentId}
                     onSetEnabled={handleSetSavedBackendEnabled}
                     onSetPinned={handleSetEnvironmentPinned}

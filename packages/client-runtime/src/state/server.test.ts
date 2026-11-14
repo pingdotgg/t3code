@@ -16,8 +16,9 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
-import { diagnosticsHistorySinceTimestamp, hydrateUsageSummary, isLegacyUpdateHandoffLoss, matchesServerUpdateReadyEvent, mergeIncrementalDiagnosticsBuckets, nudgeReconnectDuringUpdateRestart, resolveServerUpdateProgressResult, serverUpdateStateAtom, splitMoreInfoLink, validateServerUpdateReadyEvent, waitForDesktopUpdateTarget } from "./server.ts";
+import { diagnosticsHistorySinceTimestamp, hydrateUsageSummary, isLegacyUpdateHandoffLoss, matchesServerUpdateReadyEvent, mergeIncrementalDiagnosticsBuckets, nudgeReconnectDuringUpdateRestart, resolveServerUpdateProgressResult, serverUpdateStateAtom, splitMoreInfoLink, validateServerUpdateReadyEvent, waitForDesktopUpdateTarget, verifyEnvironmentLabelUpdate } from "./server.ts";
 import { recordFetchedWorkspaceSnapshot, resolveServerConfigValue, withFetchedWorkspaceSnapshots } from "./environmentServers.ts";
+import { applyServerConfigProjection } from "./serverConfigProjection.ts";
 
 const CONFIG = {
   availableEditors: [],
@@ -515,4 +516,39 @@ describe("usage summary revision deduplication", () => {
       missingRevisionReply,
     );
   });
+});
+
+describe("environment label updates", () => {
+  it("projects environment label updates into the server descriptor", () => {
+    const current = applyServerConfigProjection(
+      Option.none(),
+      snapshotEvent({
+        ...CONFIG,
+        environment: {
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "Before",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.33",
+          capabilities: { repositoryIdentity: true },
+        },
+      }),
+    );
+    const next = applyServerConfigProjection(current, {
+      version: 1,
+      type: "environmentLabelUpdated",
+      payload: { label: "After" },
+    });
+
+    expect(Option.getOrThrow(next).config.environment.label).toBe("After");
+  });
+
+  it.effect("detects servers that ignore environment label updates", () =>
+    Effect.gen(function* () {
+      yield* verifyEnvironmentLabelUpdate("Build server", { environmentLabel: "Build server" });
+      const error = yield* Effect.flip(
+        verifyEnvironmentLabelUpdate("Build server", { environmentLabel: "" }),
+      );
+      expect(error.message).toBe("This environment server does not support renaming.");
+    }),
+  );
 });

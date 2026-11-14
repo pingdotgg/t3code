@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  captureConfigBinding,
-  editCaptureConfig,
-  niriConfigConflict,
-} from "./captureConfigEdit.ts";
+import { captureConfigBinding, editCaptureConfig, niriConfigConflict } from "./captureConfigEdit.ts";
 import { readKdlNodes } from "./captureConfigKdl.ts";
 
 const app = "com.t3tools.T3Code";

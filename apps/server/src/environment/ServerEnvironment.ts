@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -52,6 +53,7 @@ export class ServerEnvironment extends Context.Service<
   {
     readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
     readonly getDescriptor: Effect.Effect<ExecutionEnvironmentDescriptor>;
+    readonly setEnvironmentLabel: (label: string) => Effect.Effect<void>;
   }
 >()("@t2code/cli/environment/ServerEnvironment") {}
 
@@ -217,6 +219,9 @@ export const make = Effect.gen(function* () {
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const windowsDrivePaths = yield* opensWindowsDrivePaths();
+  // Client-authored display name; empty means "use the resolved machine label".
+  const environmentLabel = yield* Ref.make("");
+
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     serverVersion: packageJson.version,
@@ -388,14 +393,16 @@ export const make = Effect.gen(function* () {
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
+    setEnvironmentLabel: (label) => Ref.set(environmentLabel, label),
     getDescriptor: Effect.gen(function* () {
+      const customLabel = yield* Ref.get(environmentLabel);
       const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
         yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
           concurrency: "unbounded",
         });
       return {
         ...baseDescriptor,
-        label: name || machineLabel,
+        label: customLabel || name || machineLabel,
         platform: {
           os: platformOs(hostPlatform),
           arch: platformArch(hostArchitecture),

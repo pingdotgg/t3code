@@ -78,7 +78,7 @@ export function SettingsEnvironmentsRouteScreen() {
   };
   const handleUpdateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: { readonly label?: string; readonly displayUrl: string },
   ) => {
     if (!SHOWCASE_ENABLED) return onUpdateEnvironment(environmentId, updates);
     const actualEnvironment = environmentSections.localEnvironments.find(
@@ -142,7 +142,7 @@ export function SettingsEnvironmentsRouteScreen() {
         {pinnedEnvironments.length > 0 ? (
           <View collapsable={false} className="mb-5 gap-3">
             <View className="px-1">
-              <Text className="text-sm font-t3-bold text-foreground-muted">
+              <Text className="text-sm font-t2-bold text-foreground-muted">
                 {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
               </Text>
             </View>
@@ -156,17 +156,20 @@ export function SettingsEnvironmentsRouteScreen() {
               onSetEnabled={onSetEnvironmentEnabled}
               onSetPinned={onSetEnvironmentPinned}
               onUpdate={handleUpdateEnvironment}
+              onRename={(environmentId) =>
+                navigation.navigate("EnvironmentRename", { environmentId })
+              }
             />
           </View>
         ) : null}
 
-        {/* Its empty state would claim nothing is connected while saved T3 Connect rows are listed below. */}
+        {/* Its empty state would claim nothing is connected while saved T2 Connect rows are listed below. */}
         {unpinnedLocalEnvironments.length > 0 ||
         (pinnedEnvironments.length === 0 && connectedCloudEnvironments.length === 0) ? (
           <View collapsable={false} className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}>
             {pinnedEnvironments.length > 0 ? (
               <View className="px-1">
-                <Text className="text-sm font-t3-bold text-foreground-muted">
+                <Text className="text-sm font-t2-bold text-foreground-muted">
                   {gt({
                     context: "section heading for unpinned environments",
                   })`Other environments`.toUpperCase()}
@@ -183,6 +186,9 @@ export function SettingsEnvironmentsRouteScreen() {
               onSetEnabled={onSetEnvironmentEnabled}
               onSetPinned={onSetEnvironmentPinned}
               onUpdate={handleUpdateEnvironment}
+              onRename={(environmentId) =>
+                navigation.navigate("EnvironmentRename", { environmentId })
+              }
             />
           </View>
         ) : null}
