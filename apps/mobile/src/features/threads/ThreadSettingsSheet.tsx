@@ -4,12 +4,12 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native"
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t2code/contracts";
 import { modelFavoriteChanges, modelPreferencesMigrationPatch, resolveModelFavoriteSlug, resolveModelPreferences } from "@t2code/shared/serverSettings";
 import type { EnvironmentId, ModelSelection, ProjectId, ProviderOptionDescriptor, ProviderOptionSelection, RuntimeMode, ServerSettings, ThreadId } from "@t2code/contracts";
@@ -38,7 +38,7 @@ import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { buildModelOptions, groupByProvider, serverConfigForCwd, type ModelOption, type ProviderGroup, withStoredThreadModelOptions } from "../../lib/modelOptions";
-import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
+import { groupModelsBySubProvider } from "@t2code/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import { rememberModelOptions, withRememberedModelOptions } from "../../state/use-model-option-memory";
@@ -99,17 +99,17 @@ function ProviderHeader(props: {
     <>
       {props.detail ? (
         <View className="min-w-0 flex-1 py-1">
-          <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
+          <Text className="text-sm font-t2-medium text-foreground-muted">{props.label}</Text>
           <Text className="text-xs text-foreground-muted">{props.detail}</Text>
         </View>
       ) : (
-        <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
+        <Text className="text-sm font-t2-medium text-foreground-muted">{props.label}</Text>
       )}
       {props.collapsible ? (
         <>
           <View className="flex-1" />
           {props.collapsed ? (
-            <Text className="text-2xs font-t3-medium text-foreground-muted">
+            <Text className="text-2xs font-t2-medium text-foreground-muted">
               {props.modelCount}
             </Text>
           ) : null}
@@ -775,7 +775,7 @@ function ThreadSettingsOptionsItem(props: {
     <View className="px-[10px] pt-[10px] pb-[12px]">
       <ChatGptSharingStatus provider={selectedProvider} />
       <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
-        <Text className="text-xs font-t3-semibold text-foreground-muted">
+        <Text className="text-xs font-t2-semibold text-foreground-muted">
           <T>Options</T>
         </Text>
         {props.showModel && session.currentModelLabel ? (
@@ -1068,7 +1068,7 @@ function ThreadSettingsMainContent(props: {
               type="monochrome"
             />
           )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+          <Text className="shrink text-xs font-t2-semibold text-foreground-muted" numberOfLines={1}>
             {item.group?.providerLabel ??
               gt({ context: "section heading for favorite models" })`Favorites`}
           </Text>
@@ -1127,7 +1127,7 @@ function ThreadSettingsMainContent(props: {
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
         <View className="flex-1">
           {
-            // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
+            // oxlint-disable-next-line t2code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
             <AnimatedLegendList
               alwaysBounceVertical
               automaticallyAdjustsScrollIndicatorInsets

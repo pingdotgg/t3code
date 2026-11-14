@@ -26,7 +26,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "../../textDirection";
 
 interface InheritanceLayer {
-  readonly key: "project" | "environment" | "t3.json" | "built-in";
+  readonly key: "project" | "environment" | "t2.json" | "built-in";
   readonly label: string;
   readonly value: string;
   readonly effective: boolean;
@@ -208,14 +208,14 @@ export function settingInheritanceLayers(
   });
   if (fileBacked && target.projectId !== null) {
     layers.push({
-      key: "t3.json",
-      label: "t3.json",
+      key: "t2.json",
+      label: "t2.json",
       value:
-        source === "t3.json"
+        source === "t2.json"
           ? formatValue(key, pick(target.settings[key]), resolve)
           : resolve(msg("Inherits")),
-      effective: source === "t3.json",
-      set: source === "t3.json",
+      effective: source === "t2.json",
+      set: source === "t2.json",
     });
   }
   // File-backed defaults come from the resolver, not the schema's decoded null.
