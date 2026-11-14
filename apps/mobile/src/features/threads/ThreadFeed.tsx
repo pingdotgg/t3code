@@ -61,7 +61,7 @@ import { encodeComposerContextFragment } from "@t2code/shared/composerContextCli
 import { hasThreadLinks, hostedThreadLink, parseThreadLinkHref, threadLinkRefs } from "@t2code/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t2code/shared/promptLinks";
 import { parseWorkflowRunHref } from "@t2code/shared/workflowRunLinks";
-import { parseComposerContextHref, collectComposerContextReferences, replaceComposerContextReferences, formatComposerContextReference } from "@t2code/shared/composerContextReferences";
+import { formatComposerContextHref, parseComposerContextHref, collectComposerContextReferences, replaceComposerContextReferences, formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";

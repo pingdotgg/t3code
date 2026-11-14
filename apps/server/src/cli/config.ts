@@ -28,7 +28,7 @@ import { resolveHostCliCommand } from "./invocation.ts";
 import { baseDirFlag, devUrlFlag } from "./serverFlags.ts";
 export { baseDirFlag, sharedServerCommandFlags } from "./serverFlags.ts";
 
-// Trace file location, shared by the server and `t3 trace summary`.
+// Trace file location, shared by the server and `t2 trace summary`.
 export const traceFileConfig = Config.String("T2CODE_TRACE_FILE").pipe(
   Config.option,
   Config.map(Option.getOrUndefined),
