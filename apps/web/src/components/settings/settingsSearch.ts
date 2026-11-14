@@ -605,6 +605,8 @@ const SETTINGS_SEARCH_ITEMS = [
         "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
       ),
     ],
+  },
+  {
     id: "spaces",
     title: "Spaces",
     to: "/settings/labs",

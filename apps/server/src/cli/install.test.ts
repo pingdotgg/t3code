@@ -1,16 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import { Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
-import { installCli, offerCliInstall } from "./install.ts";
+import { installCli, installCommand, isForegroundProcStat, isForegroundPs, offerCliInstall } from "./install.ts";
 
 const VERSION = packageJson.version;
 
@@ -18,8 +20,8 @@ const VERSION = packageJson.version;
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-install-" });
-  const runtimeDir = path.join(root, ".t3/runtime");
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-install-" });
+  const runtimeDir = path.join(root, ".t2/runtime");
   const executable = path.join(runtimeDir, "versions", VERSION, "t3");
   yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
   yield* fs.writeFileString(executable, "");
@@ -39,8 +41,8 @@ const setup = Effect.gen(function* () {
       Effect.provideService(HostProcess.Environment, {
         PATH: "/usr/bin",
         SHELL: "/bin/zsh",
-        T3CODE_INSTALL_BIN_DIR: binDir,
-        T3CODE_NPM_LAUNCHER_PATH: path.join(npmPackage, "bin/t3.mjs"),
+        T2CODE_INSTALL_BIN_DIR: binDir,
+        T2CODE_NPM_LAUNCHER_PATH: path.join(npmPackage, "bin/t3.mjs"),
         ...env,
       }),
     );
@@ -123,7 +125,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.include(sibling.message, "Another t3 is already at");
       // This home's desktop launcher is replaced, as install.sh does.
       yield* fs.remove(link);
-      yield* fs.symlink(path.join(root, ".t3/bin/t3"), link);
+      yield* fs.symlink(path.join(root, ".t2/bin/t3"), link);
       yield* provide(installCli());
       assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
@@ -163,7 +165,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       const windows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         provide(effect.pipe(Effect.provideService(HostProcess.Platform, "win32")));
       const desktopShim =
-        '@echo off\r\nrem Written by T3 Code\r\n"C:\\T3 Code\\T3 Code.exe" "x" %*\r\n';
+        '@echo off\r\nrem Written by T2 Code\r\n"C:\\T2 Code\\T2 Code.exe" "x" %*\r\n';
       yield* fs.writeFileString(shim, desktopShim);
       const foreignShim = yield* windows(installCli()).pipe(Effect.flip);
       assert.include(foreignShim.message, "Another t3 is already at");
@@ -338,6 +340,31 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       }),
   );
 
+  it.effect("prints a shell-ready launcher command when another t3 runs first", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, provide } = yield* setup;
+      const otherBin = path.join(root, "other-bin");
+      const newBin = path.join(root, "new bin");
+      yield* fs.makeDirectory(otherBin);
+      yield* fs.writeFileString(path.join(otherBin, "t3"), "", { mode: 0o755 });
+      const output: Array<string> = [];
+      yield* provide(Command.runWith(installCommand, { version: VERSION })([]), {
+        PATH: `${otherBin}:${newBin}`,
+        T2CODE_INSTALL_BIN_DIR: newBin,
+      }).pipe(
+        Effect.provideService(Console.Console, {
+          ...globalThis.console,
+          log: (...args: ReadonlyArray<unknown>) => {
+            output.push(args.join(" "));
+          },
+        }),
+      );
+      assert.include(output.join("\n"), `so run '${path.join(newBin, "t3")}' to use this one.`);
+    }),
+  );
+
   it.effect("asks npx users without a t3 command once per minor release and installs on yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -456,6 +483,22 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.isTrue(yield* Fiber.join(unanswered));
       assert.isTrue(yield* fs.exists(declined));
       assert.isFalse(yield* fs.exists(link));
+    }),
+  );
+
+  it.effect("reads the terminal's foreground group from /proc and ps", () =>
+    Effect.sync(() => {
+      // The command name can hold spaces and parentheses.
+      const stat = (pgrp: number, tpgid: number) =>
+        `4242 (t3 (serve) x) S 100 ${pgrp} 100 34816 ${tpgid} 4194560 0 0`;
+      assert.isTrue(isForegroundProcStat(stat(4242, 4242)));
+      assert.isFalse(isForegroundProcStat(stat(4242, 4300)));
+      assert.isFalse(isForegroundProcStat(stat(4242, -1)));
+      assert.isFalse(isForegroundProcStat(""));
+      assert.isTrue(isForegroundPs("  4242  4242\n"));
+      assert.isFalse(isForegroundPs(" 4300  4242\n"));
+      assert.isFalse(isForegroundPs("   -1  4242\n"));
+      assert.isFalse(isForegroundPs(""));
     }),
   );
 });

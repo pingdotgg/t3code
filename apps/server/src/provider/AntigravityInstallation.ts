@@ -45,7 +45,7 @@ import { lock } from "proper-lockfile";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ANTIGRAVITY_CLI_MANIFEST_BASE, antigravityCliTarget, parseAntigravityCliRelease, type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
-import { antigravityServesT3Code } from "./acp/AntigravityConfig.ts";
+import { antigravityServesT2Code } from "./acp/AntigravityConfig.ts";
 import { buildAntigravityAcpSpawnInput, prepareAntigravityProfile } from "./antigravityAuthSupport.ts";
 import { isLauncherExecutable, localBinaryFingerprint, makeLocalBinaryProbeCache } from "./localBinaryProbe.ts";
 
@@ -697,7 +697,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         legacyVersion: Option.getOrUndefined(decodeInstallVersion(record.version)),
         error: installationError(
           "resolve",
-          `Antigravity ${record.version} predates the Antigravity CLI and no longer works with this T3 Code release. Update it in Antigravity setup.`,
+          `Antigravity ${record.version} predates the Antigravity CLI and no longer works with this T2 Code release. Update it in Antigravity setup.`,
         ),
       };
     }
@@ -875,7 +875,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const isCompatiblePathVersion = Effect.fn("AntigravityInstallation.isCompatiblePathVersion")(
     function* (version: string) {
-      return !(yield* isWithdrawn(version)) && antigravityServesT3Code(version);
+      return !(yield* isWithdrawn(version)) && antigravityServesT2Code(version);
     },
   );
 
@@ -939,7 +939,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (yield* isWithdrawn(installed.version))
         return yield* installationError(
           "resolve",
-          `Antigravity ${installed.version} no longer works with this T3 Code release. Update it in Antigravity setup.`,
+          `Antigravity ${installed.version} no longer works with this T2 Code release. Update it in Antigravity setup.`,
         );
       return installed;
     },

@@ -1,12 +1,12 @@
-import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { AuthRelayReadScope, AuthRelayWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
 
 import { useManagedPolicy } from "../state/managedPolicy";
 import { useEnvironmentCanConfigureRelay, useEnvironmentScope } from "../state/session";
 import { useCloudLinkState } from "./cloudLinkState";
 import { hasCloudPublicConfig } from "./publicConfig";
-import { resolveT3ConnectTurnOn } from "@t3tools/client-runtime/t3-connect-state";
+import { resolveT3ConnectTurnOn } from "@t2code/client-runtime/t3-connect-state";
 
 /** Whether this client can turn on T3 Connect for `environmentId`, and if not, why. */
 export function useT3ConnectTurnOn(environmentId: EnvironmentId | null) {

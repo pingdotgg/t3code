@@ -37,8 +37,7 @@ export class EventLoopMonitor extends Context.Reference<{
    */
   readonly latestNoticeableStall: Effect.Effect<ServerEventLoopStall | undefined>;
 }>("@t2code/cli/observability/EventLoopMonitor", {
-  // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
-  defaultValue: () => ({ latestNoticeableStall: Effect.succeed(undefined) }),
+  defaultValue: () => ({ latestNoticeableStall: Effect.undefined }),
 }) {}
 
 /** Delay and active time in ms, CPU in µs. */

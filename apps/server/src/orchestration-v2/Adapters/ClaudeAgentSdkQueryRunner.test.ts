@@ -124,7 +124,7 @@ it.effect("forked Claude sessions keep their compaction chain", () =>
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-fork-compact-",
+        prefix: "t2-claude-fork-compact-",
       });
       const uuid = (n: number) => `bbbbbbbb-0000-4000-8000-00000000000${n}`;
       const turn = (id: number, parent: string | null, role: "user" | "assistant") => ({
@@ -211,7 +211,7 @@ it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-subagent-config-",
+        prefix: "t2-claude-subagent-config-",
       });
       const subagentsDir = path.join(
         yield* writeClaudeSession(configDir),
@@ -275,7 +275,7 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const configDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-claude-large-history-",
+      prefix: "t2-claude-large-history-",
     });
     yield* writeClaudeSession(configDir, [
       sessionEntry("aaaaaaaa-0000-4000-8000-000000000001", null, {

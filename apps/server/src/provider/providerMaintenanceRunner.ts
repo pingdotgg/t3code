@@ -749,7 +749,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             rechecked.advisory?.status === "unsupported"
                           ) {
                             postDrainFailure =
-                              "The latest provider version is incompatible with this T3 Code release. Review provider settings.";
+                              "The latest provider version is incompatible with this T2 Code release. Review provider settings.";
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }

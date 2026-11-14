@@ -1,15 +1,8 @@
-import { TextGenerationError } from "@t3tools/contracts/git";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  type ListTextGeneratorModelsInput,
-  type ListTextGeneratorModelsResult,
-  type TextGeneratorConfig,
-  type TextGeneratorModel,
-  TextGeneratorError,
-  textGeneratorForSelection,
-} from "@t3tools/contracts/settings";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { TextGenerationError } from "@t2code/contracts/git";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { type ListTextGeneratorModelsInput, type ListTextGeneratorModelsResult, type TextGeneratorConfig, type TextGeneratorModel, TextGeneratorError, textGeneratorForSelection } from "@t2code/contracts/settings";
+import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
+import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -21,11 +14,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
-import {
-  TEXT_GENERATOR_DRIVERS,
-  type TextGeneratorConnection,
-  TextGeneratorRequestError,
-} from "./textGeneratorDrivers.ts";
+import { TEXT_GENERATOR_DRIVERS, type TextGeneratorConnection, TextGeneratorRequestError } from "./textGeneratorDrivers.ts";
 
 /** Text generators configured in settings: model APIs that generate text but cannot run agents. */
 export class TextGenerators extends Context.Service<

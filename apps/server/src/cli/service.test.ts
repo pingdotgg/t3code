@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { afterEach, vi } from "vite-plus/test";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NetService from "@t2code/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -14,6 +15,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
+
+afterEach(() => vi.restoreAllMocks());
 
 const status = {
   supported: true,
@@ -73,28 +76,28 @@ it.layer(layerTest)("service commands", (it) => {
         error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t2" },
       },
     ]),
-  )(
-    "$command refuses $label before changing the service",
-    ({ command, status: serviceStatus, error: expected }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
-        const { service, installOptions } = makeTestService(serviceStatus);
+  )("$command refuses $label before changing the service", ({ command, status, error: expected }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
+      const { service, installOptions } = makeTestService(status);
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
 
-        const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-          command,
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.provideService(BootService.BootService, service),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-          Effect.flip,
-        );
+      const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        command,
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        Effect.flip,
+      );
 
-        expect(error).toMatchObject(expected);
-        expect(installOptions).toEqual([]);
-      }),
+      expect(error).toMatchObject(expected);
+      expect(installOptions).toEqual([]);
+    }),
   );
 
   it.effect.each([
@@ -123,6 +126,9 @@ it.layer(layerTest)("service commands", (it) => {
         installed: input.installed,
         current: false,
       });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
 
       const [lines, up] = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "install",
@@ -132,7 +138,6 @@ it.layer(layerTest)("service commands", (it) => {
         Effect.andThen(
           Effect.all([TestConsole.logLines, resolveHostCliCommand("up", ["--base-dir", baseDir])]),
         ),
-        Effect.provideService(BootService.BootService, service),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(

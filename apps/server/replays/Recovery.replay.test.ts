@@ -358,7 +358,7 @@ describe("orchestrator replay recovery", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempDir = yield* Effect.acquireRelease(
-        fs.makeTempDirectory({ prefix: "t3-orchestration-v2-claude-recovery-" }),
+        fs.makeTempDirectory({ prefix: "t2-orchestration-v2-claude-recovery-" }),
         (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
       );
       const materialized = yield* materializeFixtureInput({
@@ -470,7 +470,7 @@ describe("orchestrator replay recovery", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempDir = yield* Effect.acquireRelease(
-        fs.makeTempDirectory({ prefix: "t3-orchestration-v2-claude-recovery-" }),
+        fs.makeTempDirectory({ prefix: "t2-orchestration-v2-claude-recovery-" }),
         (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
       );
       const materialized = yield* materializeFixtureInput({

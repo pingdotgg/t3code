@@ -1,19 +1,6 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestDetailView,
-  PullRequestRef,
-  PullRequestReferenceCandidate,
-} from "@t3tools/contracts/pullRequest";
-import {
-  debouncedPullRequestCompletionSearch,
-  detectPullRequestComposerTrigger,
-  insertPullRequestCompletion,
-  pullRequestCompletionKey,
-  pullRequestCompletions,
-  type PullRequestCompletion,
-  type PullRequestCompletionSupport,
-  type PullRequestComposerTrigger,
-} from "@t3tools/shared/pullRequestComposerTrigger";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestDetailView, PullRequestRef, PullRequestReferenceCandidate } from "@t2code/contracts/pullRequest";
+import { debouncedPullRequestCompletionSearch, detectPullRequestComposerTrigger, insertPullRequestCompletion, pullRequestCompletionKey, pullRequestCompletions, type PullRequestCompletion, type PullRequestCompletionSupport, type PullRequestComposerTrigger } from "@t2code/shared/pullRequestComposerTrigger";
 import { msg, useMessages } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
 import { useId, useState, type Ref } from "react";

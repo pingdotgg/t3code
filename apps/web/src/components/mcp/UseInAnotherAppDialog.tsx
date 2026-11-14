@@ -1,20 +1,11 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  managedCapabilityDenial,
-  managedRuntimeModeDenial,
-} from "@t3tools/client-runtime/contract-labels";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import {
-  AuthAccessWriteScope,
-  AuthMcpClientAccess,
-  AuthRelayReadScope,
-  mcpClientScopes,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentConnectReachability } from "@t3tools/contracts/environmentHttp";
+import { managedCapabilityDenial, managedRuntimeModeDenial } from "@t2code/client-runtime/contract-labels";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { AuthAccessWriteScope, AuthMcpClientAccess, AuthRelayReadScope, mcpClientScopes, sessionGrantsScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentConnectReachability } from "@t2code/contracts/environmentHttp";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
@@ -23,25 +14,17 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
-import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state";
+import { isManagedTunnelActive } from "@t2code/client-runtime/t3-connect-state";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
-import {
-  namedClipboardTarget,
-  useCopyToClipboard,
-  writeTextToClipboard,
-} from "~/hooks/useCopyToClipboard";
+import { namedClipboardTarget, useCopyToClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { readLocalApi } from "~/localApi";
-import {
-  type EnvironmentPresentation,
-  useEnvironmentIdentities,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { type EnvironmentPresentation, useEnvironmentIdentities, usePrimaryEnvironmentId } from "~/state/environments";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { mintMcpApprovalCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment } from "~/state/peerLinks";
@@ -66,7 +49,7 @@ import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
-  const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
+  const title = `${gt`Use T2 Code in another app (MCP)`} · ${label ?? "T2 Code"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
@@ -80,7 +63,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
                 title={
                   environment === null
                     ? gt`Connect to an environment first.`
-                    : gt`T3 Connect is not available in this build.`
+                    : gt`T2 Connect is not available in this build.`
                 }
               />
             </WizardPanel>
@@ -295,7 +278,7 @@ function useGate(environment: EnvironmentPresentation) {
   );
   const runReachabilityCheck = async () => {
     setCheck("running");
-    // A saved machine's address comes from T3 Connect's list, which can be stale.
+    // A saved machine's address comes from T2 Connect's list, which can be stale.
     if (!thisMachine) void refreshDiscovery();
     const prior = readCachedCloudLinkState({ environmentId });
     const result = await runCheck({ target: { environmentId } });
@@ -327,11 +310,11 @@ function useGate(environment: EnvironmentPresentation) {
     // A tunnel that went away takes its check with it, so a new one is checked before it opens.
     else queueMicrotask(() => setCheck("idle"));
   }, [canCheck]);
-  // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
+  // T2 Connect lists machines only once something asks, and a saved machine's gate reads that list.
   const discoverIfUnasked = useEffectEvent(() => {
     if (!thisMachine && !discovery.listed && !discovery.refreshing) void refreshDiscovery();
   });
-  // oxlint-disable-next-line t2code/react-effect-budget -- asks T3 Connect for its machine list once the wizard opens signed in
+  // oxlint-disable-next-line t2code/react-effect-budget -- asks T2 Connect for its machine list once the wizard opens signed in
   useEffect(() => {
     if (isSignedIn) discoverIfUnasked();
   }, [isSignedIn]);
@@ -383,24 +366,24 @@ function GateScreen({
       <T>Check again</T>
     </Button>
   );
-  const offlineTitle = gt`${{ environment: name }}'s T3 Connect is offline`;
-  const cannotCheckTitle = gt`Can't check T3 Connect on ${{ environment: name }}`;
+  const offlineTitle = gt`${{ environment: name }}'s T2 Connect is offline`;
+  const cannotCheckTitle = gt`Can't check T2 Connect on ${{ environment: name }}`;
   const checkAgain = retry(() => void check());
   switch (gate.kind) {
     case "checking":
       return (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner size="sm" tone="muted" />
-          <T>Checking T3 Connect…</T>
+          <T>Checking T2 Connect…</T>
         </p>
       );
     case "sign-in":
       return (
         <GateMessage
-          title={gt`Sign in to T3 Connect`}
+          title={gt`Sign in to T2 Connect`}
           lines={[
             gt`Apps like Poke and Claude run in the cloud. They need a public address to reach ${{ environment: name }}.`,
-            gt`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
+            gt`T2 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
           ]}
         >
           {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
@@ -410,7 +393,7 @@ function GateScreen({
               openAuthPrompt();
             }}
           >
-            <T>Sign in to T3 Connect</T>
+            <T>Sign in to T2 Connect</T>
           </Button>
         </GateMessage>
       );
@@ -423,7 +406,7 @@ function GateScreen({
         </GateMessage>
       );
     case "update":
-      return <GateMessage title={gt`Update T3 Code on ${{ environment: name }}`} />;
+      return <GateMessage title={gt`Update T2 Code on ${{ environment: name }}`} />;
     case "no-relay-read":
       return (
         <GateMessage
@@ -452,7 +435,7 @@ function GateScreen({
       }
       return (
         <GateMessage
-          title={gt`Turn on T3 Connect for ${{ environment: name }}`}
+          title={gt`Turn on T2 Connect for ${{ environment: name }}`}
           lines={[
             gt`${{ environment: name }} gets a public https address, with no router setup.`,
             gt`Only apps you approve can use it. You can turn it off in Settings.`,
@@ -469,7 +452,7 @@ function GateScreen({
               {tunnelLimit !== null ? (
                 <>
                   <p className="text-sm text-destructive-foreground">
-                    <T>Your T3 Connect account is out of tunnels.</T>
+                    <T>Your T2 Connect account is out of tunnels.</T>
                   </p>
                   <ManageAccessButton environment={environment} label={gt`Manage tunnels`} />
                 </>
@@ -482,7 +465,7 @@ function GateScreen({
               <CommandBlock command="t3 connect link" />
               <p>
                 <T>
-                  Restart T3 Code on <Var>{name}</Var>.
+                  Restart T2 Code on <Var>{name}</Var>.
                 </T>
               </p>
               {checkAgain}
@@ -584,8 +567,8 @@ function ConnectStep({
     access === null ? (
       <p className="text-sm text-muted-foreground">
         {app === null
-          ? gt`When the app opens the sign-in page, choose what it may do and approve with your T3 Connect account.`
-          : gt`When ${{ app: app.name }} opens the sign-in page, choose what it may do and approve with your T3 Connect account.`}
+          ? gt`When the app opens the sign-in page, choose what it may do and approve with your T2 Connect account.`
+          : gt`When ${{ app: app.name }} opens the sign-in page, choose what it may do and approve with your T2 Connect account.`}
       </p>
     ) : (
       <ApprovalCode
@@ -872,7 +855,7 @@ function LinkedLine({
   );
 }
 
-/** Opens Sharing & access on this environment, where its clients and T3 Connect tunnels live. */
+/** Opens Sharing & access on this environment, where its clients and T2 Connect tunnels live. */
 function ManageAccessButton({
   environment,
   label,

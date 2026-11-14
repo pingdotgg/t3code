@@ -1,5 +1,5 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://t3.codes/sitemap.xml
-Sitemap: https://t3.codes/docs/sitemap.xml
+Sitemap: https://t2.codes/sitemap.xml
+Sitemap: https://t2.codes/docs/sitemap.xml

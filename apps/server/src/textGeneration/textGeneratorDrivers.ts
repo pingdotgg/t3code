@@ -1,4 +1,4 @@
-import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts/settings";
+import type { TextGeneratorKind, TextGeneratorModel } from "@t2code/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";

@@ -1,31 +1,8 @@
-import {
-  EnvironmentInternalError,
-  EnvironmentRequestInvalidError,
-} from "@t3tools/contracts/environmentHttp";
-import {
-  type SpeechSynthesisProvider,
-  type SpeechSynthesisRequest,
-  SPEECH_SYNTHESIS_AUDIO_PATH,
-  SpeechSynthesisError,
-} from "@t3tools/contracts/readAloud";
-import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import {
-  CloudSpeechError,
-  OpenRouterSignInError,
-  SPEECH_STREAM_PATH,
-  type CloudSpeechModelId,
-  type CloudSpeechProvider,
-  type EnvironmentSpeechModelDownload,
-  type SpeechAcceleration,
-  type SpeechModelUnloadTimeout,
-  type SpeechTranscriptionOptions,
-  type SpeechPostProcessingOptions,
-} from "@t3tools/contracts/speech";
-import {
-  encodeSpeechPcmRequest,
-  speechPcm16ToFloat32,
-  type SpeechUpload,
-} from "@t3tools/shared/speech";
+import { EnvironmentInternalError, EnvironmentRequestInvalidError } from "@t2code/contracts/environmentHttp";
+import { type SpeechSynthesisProvider, type SpeechSynthesisRequest, SPEECH_SYNTHESIS_AUDIO_PATH, SpeechSynthesisError } from "@t2code/contracts/readAloud";
+import type { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
+import { CloudSpeechError, OpenRouterSignInError, SPEECH_STREAM_PATH, type CloudSpeechModelId, type CloudSpeechProvider, type EnvironmentSpeechModelDownload, type SpeechAcceleration, type SpeechModelUnloadTimeout, type SpeechTranscriptionOptions, type SpeechPostProcessingOptions } from "@t2code/contracts/speech";
+import { encodeSpeechPcmRequest, speechPcm16ToFloat32, type SpeechUpload } from "@t2code/shared/speech";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -35,10 +12,7 @@ import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { translatableError } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import {
-  makeEnvironmentHttpApiGroupClient,
-  makeEnvironmentHttpApiUrlBuilder,
-} from "../rpc/http.ts";
+import { makeEnvironmentHttpApiGroupClient, makeEnvironmentHttpApiUrlBuilder } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
 

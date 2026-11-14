@@ -1,32 +1,11 @@
-import {
-  SpeechSynthesisError,
-  type CloudSpeechSynthesisProvider,
-  type SpeechSynthesisProvider,
-  type SpeechSynthesisRequest,
-  type SpeechSynthesisCatalog,
-  type SpeechSynthesisWord,
-} from "@t3tools/contracts/readAloud";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
-import type { ServerSettingsError } from "@t3tools/contracts/settings";
-import { SettingsSecretValue, isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import {
-  CloudSpeechApiKey,
-  CloudSpeechError,
-  CloudSpeechModel,
-  CloudSpeechModelId,
-  EnvironmentSpeechTranscriptionResult,
-  type CloudSpeechKeys,
-  type CloudSpeechProvider,
-  type SpeechAudioEncoding,
-  type SpeechTranscriptionOptions,
-} from "@t3tools/contracts/speech";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
-import {
-  cloudSpeechLanguages,
-  effectiveSpeechLanguage,
-  encodeSpeechWav,
-} from "@t3tools/shared/speech";
+import { SpeechSynthesisError, type CloudSpeechSynthesisProvider, type SpeechSynthesisProvider, type SpeechSynthesisRequest, type SpeechSynthesisCatalog, type SpeechSynthesisWord } from "@t2code/contracts/readAloud";
+import type { SecretReference } from "@t2code/contracts/secretReference";
+import type { ServerSettingsError } from "@t2code/contracts/settings";
+import { SettingsSecretValue, isSecretReference } from "@t2code/contracts/settingsSecretValue";
+import { CloudSpeechApiKey, CloudSpeechError, CloudSpeechModel, CloudSpeechModelId, EnvironmentSpeechTranscriptionResult, type CloudSpeechKeys, type CloudSpeechProvider, type SpeechAudioEncoding, type SpeechTranscriptionOptions } from "@t2code/contracts/speech";
+import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
+import { splitReadAloudSpans } from "@t2code/shared/read-aloud";
+import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t2code/shared/speech";
 import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -307,7 +286,7 @@ export class CloudSpeech extends Context.Service<
       encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
   }
->()("t3/speech/CloudSpeech") {}
+>()("@t2code/cli/speech/CloudSpeech") {}
 
 export const layer = Layer.effect(
   CloudSpeech,

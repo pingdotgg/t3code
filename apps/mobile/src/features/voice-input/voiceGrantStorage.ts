@@ -1,4 +1,4 @@
-import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
+import { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
 import * as Schema from "effect/Schema";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";

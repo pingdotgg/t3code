@@ -1,11 +1,7 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  MAX_TOOL_OUTPUT_IMAGES,
-  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-  toolOutputImages,
-} from "@t2code/shared/toolOutput";
+import { MAX_TOOL_OUTPUT_IMAGES, MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t2code/shared/toolOutput";
 
 import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 

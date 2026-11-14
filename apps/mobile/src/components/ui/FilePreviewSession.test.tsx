@@ -1,9 +1,9 @@
 import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
+import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
 import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";

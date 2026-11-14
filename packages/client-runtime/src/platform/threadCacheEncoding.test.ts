@@ -1,18 +1,7 @@
 import { describe, expect, it, vi } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointScopeId,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { CheckpointId, CheckpointScopeId, EnvironmentId, MessageId, NodeId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,16 +10,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
-import {
-  ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
-  StoredOrchestrationThreadSnapshot,
-} from "./orchestrationCache.ts";
-import {
-  decodeStoredThreadSnapshot,
-  makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
-  storedThreadIsOlderThan,
-} from "./threadCacheEncoding.ts";
+import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, StoredOrchestrationThreadSnapshot } from "./orchestrationCache.ts";
+import { decodeStoredThreadSnapshot, makeStoredThreadSnapshotEncoder, makeThreadCacheWriteOrder, storedThreadIsOlderThan } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
 const otherThreadId = ThreadId.make("thread-parent");

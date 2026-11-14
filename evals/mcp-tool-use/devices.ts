@@ -56,7 +56,7 @@ export interface DeviceWorld {
   readonly deviceDiscoveryFailures?: Readonly<Record<string, DeviceOperationError>> | undefined;
   /** false: agent device access is off, so the thread holds no `device` capability. */
   readonly deviceAgentAccess?: boolean | undefined;
-  /** Every capture reaches T3 as a PNG whose header says 0×0. */
+  /** Every capture reaches T2 with adb screencap's multi-display warning ahead of the PNG. */
   readonly deviceInvalidCapture?: boolean | undefined;
   /** Devices another thread's agent-device session holds, by device id: that thread's id. */
   readonly deviceOwners?: Readonly<Record<string, string>> | undefined;
@@ -75,14 +75,14 @@ export interface AgentDeviceSession {
   readonly recordingOnly?: boolean;
 }
 
-/** Another thread's agent-device session, named as T3 names it, holding a device with its app open. */
+/** Another thread's agent-device session, named as T2 names it, holding a device with its app open. */
 export interface AgentDeviceOwner {
   readonly deviceId: string;
   readonly threadId: string;
   readonly session: string;
 }
 
-/** One sample's device tools, answered by T3. */
+/** One sample's device tools, answered by T2. */
 export interface DeviceTools {
   /** Runs one call as T2 does. A `failure` is raised in T2's DeviceService during the call. */
   readonly call: (
@@ -523,7 +523,7 @@ export const agentDeviceSessionError = (
 };
 
 const decodeDeviceError = Schema.decodeUnknownOption(DeviceError);
-/** A device tool mock that is a T3 device error, such as `{"_tag": "DeviceOperationError", ...}`. */
+/** A device tool mock that is a T2 device error, such as `{"_tag": "DeviceOperationError", ...}`. */
 export const deviceFailure = (mock: unknown) => Option.getOrUndefined(decodeDeviceError(mock));
 
 const Injected = Context.Reference<DeviceError | undefined>(
@@ -533,13 +533,13 @@ const Injected = Context.Reference<DeviceError | undefined>(
 const failing = <A, R>(effect: Effect.Effect<A, DeviceError, R>) =>
   Effect.flatMap(Injected, (failure) => (failure === undefined ? effect : Effect.fail(failure)));
 
-// The hosts' own output, which T3 passes on. Launcher scripts embed these paths, never shown.
+// The hosts' own output, which T2 passes on. Launcher scripts embed these paths, never shown.
 const NODE = "/usr/bin/node";
 const HUB = "http://127.0.0.1:47613";
 const PLATFORM_NAMES = { ios: "iOS Simulators", android: "Android Emulators" } as const;
-/** A complete PNG holding only the header T3 reads; replay has no screens to send. */
-const capture = (width: number, height: number) => {
-  const png = new Uint8Array(45);
+/** T2 reads only a capture's PNG header; replay has no screens to send. */
+const capture = (platform: DevicePlatform) => {
+  const png = new Uint8Array(24);
   const view = new DataView(png.buffer);
   view.setUint32(0, 0x89504e47);
   view.setUint32(4, 0x0d0a1a0a);
@@ -550,6 +550,13 @@ const capture = (width: number, height: number) => {
   view.setUint32(37, 0x49454e44);
   return png;
 };
+/**
+ * What `adb exec-out screencap -p` prints before the PNG on an emulator with several displays,
+ * such as a foldable. T2 passes the hub's bytes on, and its PNG check finds no header.
+ */
+const SCREENCAP_WARNING = new TextEncoder().encode(
+  "[Warning] Multiple displays were found, but no display id was specified! Defaulting to the first display found, however this default is not guaranteed to be consistent across captures. A display id should be specified.\n",
+);
 
 const fakeHost = (
   world: DeviceWorld,
@@ -568,7 +575,7 @@ const fakeHost = (
     nodePath: NODE,
     hub: { origin: HUB },
     devices: {
-      // Boot state changes as T3 boots and shuts devices down, and later lists show it.
+      // Boot state changes as T2 boots and shuts devices down, and later lists show it.
       list:
         discovery === undefined
           ? Effect.sync(() => ({
@@ -595,7 +602,7 @@ const fakeHost = (
               : capture(1080, 2400),
         ),
     },
-    // T3 checks an Android emulator's host for ffmpeg's H.264 encoder before streaming it.
+    // T2 checks an Android emulator's host for ffmpeg's H.264 encoder before streaming it.
     run: () => Effect.succeed({ stdout: " V....D libx264 H.264\n", stderr: "", code: 0 }),
     helpers: { serveSimAxSettings: null, serveSimCli: null },
   };
@@ -624,7 +631,7 @@ const fakeHost = (
   };
 };
 
-// Refs before and after T3 binds a launcher to each session run this same code. Optional
+// Refs before and after T2 binds a launcher to each session run this same code. Optional
 // exports detect the newer API; makeWithHosts ignores a fifth argument it does not take.
 type BoundTarget = { readonly session: string; readonly targetArgs: ReadonlyArray<string> };
 type Launchers = {
@@ -661,7 +668,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       return yield* Effect.die(new Error(`world.agentDeviceSessions names no device ${id}.`));
     }
   }
-  // T3 names each thread's session on a device; another thread's is named the same way.
+  // T2 names each thread's session on a device; another thread's is named the same way.
   const owners: Array<AgentDeviceOwner> = [];
   for (const [deviceId, threadId] of Object.entries(world.deviceOwners ?? {})) {
     const device = world.devices.find((candidate) => candidate.id === deviceId);
@@ -830,14 +837,14 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     failure?: DeviceError,
   ) {
     const entry = tools.find((tool) => tool.tool.name === name);
-    if (entry === undefined) return yield* Effect.die(new Error(`T3 has no device tool ${name}.`));
+    if (entry === undefined) return yield* Effect.die(new Error(`T2 has no device tool ${name}.`));
     const result = yield* entry.handle(input).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(McpSchema.McpRequestContext, request),
       Effect.provideService(HostProcess.ExecutablePath, NODE),
       Effect.provideService(HostProcess.Platform, environment.platform as NodeJS.Platform),
       Effect.provideService(Injected, failure),
-      // T3 logs each failed screenshot; the result already says so.
+      // T2 logs each failed screenshot; the result already says so.
       Effect.provideService(References.MinimumLogLevel, "Error"),
       // An MCP client shows a protocol error, such as bad parameters, as the tool's error.
       Effect.catch((error) =>
@@ -855,7 +862,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       .join("\n");
     // McpServer turns a defect into this text; here a defect is a bug in the eval's world.
     if (text === "Tool execution failed due to an internal server error.") {
-      return yield* Effect.die(new Error(`${name} hit a defect in T3 or the eval's world.`));
+      return yield* Effect.die(new Error(`${name} hit a defect in T2 or the eval's world.`));
     }
     const opened = result.structuredContent;
     if (name === "device_open" && !result.isError && isOpened(opened)) {

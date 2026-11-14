@@ -15,17 +15,14 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import {
-  CURSOR_ORIGIN_GIT_HOST,
-  CURSOR_ORIGIN_REPOSITORY_PAGE_PATH,
-} from "../shared/definition.ts";
-import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
-import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
+import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
+import { parseGitRemoteHost } from "@t2code/source-control-core/shared/definition";
+import { CURSOR_ORIGIN_GIT_HOST, CURSOR_ORIGIN_REPOSITORY_PAGE_PATH } from "../shared/definition.ts";
+import { retryAtFromHeader } from "@t2code/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import type { SourceControlProviderContext } from "@t2code/source-control-core/server/SourceControlProvider";
+import { repositoryPathFromRemoteUrl } from "@t2code/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MISSING_TOKEN_TTL_MS = 10_000;
@@ -267,7 +264,7 @@ export class OriginCli extends Context.Service<
       readonly context?: SourceControlProviderContext;
     }) => Effect.Effect<string, OriginCliError>;
   }
->()("@t3tools/source-control-cursor-origin/server/OriginCli") {}
+>()("@t2code/source-control-cursor-origin/server/OriginCli") {}
 
 const make = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;

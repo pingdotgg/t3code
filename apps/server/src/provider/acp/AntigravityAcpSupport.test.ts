@@ -13,7 +13,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { applyAntigravityAcpModelSelection, antigravityAuthMethodId, antigravityPermissionDisposition, antigravityProfileMcpPollSchedule, antigravityServesT3Code, antigravitySessionMeta, antigravitySessionMode, buildAntigravityPrompt, makeAntigravityAcpRuntime, readAntigravityProfileMcpNames } from "./AntigravityAcpSupport.ts";
+import { applyAntigravityAcpModelSelection, antigravityAuthMethodId, antigravityPermissionDisposition, antigravityProfileMcpPollSchedule, antigravityServesT2Code, antigravitySessionMeta, antigravitySessionMode, buildAntigravityPrompt, makeAntigravityAcpRuntime, readAntigravityProfileMcpNames } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
   id: "model",
@@ -50,13 +50,13 @@ function makeModelRuntime(
   };
 }
 
-describe("antigravityServesT3Code", () => {
+describe("antigravityServesT2Code", () => {
   // The model manifest accepts the same `v` and `agy_acp_server_` prefixes.
   it.each([
     ["1.5.0", false],
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
-    expect(antigravityServesT3Code(version)).toBe(serves);
+    expect(antigravityServesT2Code(version)).toBe(serves);
   });
 });
 
@@ -574,7 +574,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   );
 
   // agy 1.6.0 rejects session/prompt with -32602 "total inline media exceeds 30MB limit" above
-  // 31,457,280 decoded bytes, and T3 Code then shows only "Provider turn failed."
+  // 31,457,280 decoded bytes, and T2 Code then shows only "Provider turn failed."
   it.effect("never sends agy more than its 30 MiB of inline media in one prompt", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();

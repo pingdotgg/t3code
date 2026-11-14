@@ -1,26 +1,17 @@
 #!/usr/bin/env node
 import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { CodexSettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { CodexSettings } from "@t2code/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as CodexTextGeneration from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
-import {
-  conventionalCommitsTextGenerationPolicy,
-  customTextGenerationPolicy,
-  repositoryConventionsTextGenerationPolicy,
-} from "../../apps/server/src/textGeneration/TextGenerationPresets.ts";
+import { conventionalCommitsTextGenerationPolicy, customTextGenerationPolicy, repositoryConventionsTextGenerationPolicy } from "../../apps/server/src/textGeneration/TextGenerationPresets.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
-import {
-  gradeEmptyBodyPrContent,
-  gradePrContent,
-  gradePrAttribution,
-  hasConventionalCommitPrefix,
-} from "./grade.ts";
+import { gradeEmptyBodyPrContent, gradePrContent, gradePrAttribution, hasConventionalCommitPrefix } from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {

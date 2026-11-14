@@ -18,6 +18,7 @@ export type ProviderOrchestrationAdapterInfrastructure =
   | CodexAdapterSupport.CodexAppServerClientFactory
   | CursorAgentSdk.CursorAgentSdkRunner
   | CursorSdk.CursorSdk
+  | CursorKeychain.CursorKeychain
   | IdAllocator.IdAllocatorV2;
 
 // Subagent threads created before short ids keep their stored id when an adapter resumes them.

@@ -1,16 +1,6 @@
-import {
-  SPEECH_STREAM_MAX_CHUNK_BYTES,
-  type EnvironmentSpeechModel,
-  type EnvironmentSpeechModelDownload,
-  type EnvironmentSpeechStatus,
-  type SpeechAcceleration,
-  type SpeechAudioEncoding,
-  type SpeechModelUnloadTimeout,
-  type SpeechTranscriptionOptions,
-} from "@t3tools/contracts/speech";
-import { makeVoiceDecoder } from "@t3tools/shared/m4a";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import { SPEECH_STREAM_MAX_CHUNK_BYTES, type EnvironmentSpeechModel, type EnvironmentSpeechModelDownload, type EnvironmentSpeechStatus, type SpeechAcceleration, type SpeechAudioEncoding, type SpeechModelUnloadTimeout, type SpeechTranscriptionOptions } from "@t2code/contracts/speech";
+import { makeVoiceDecoder } from "@t2code/shared/m4a";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -27,20 +17,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  makeSpeechTextCorrector,
-  normalizeSpeechCustomWords,
-  speechRecognitionWords,
-} from "./customWords.ts";
+import { makeSpeechTextCorrector, normalizeSpeechCustomWords, speechRecognitionWords } from "./customWords.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
-import {
-  DEFAULT_SPEECH_MODEL_ID,
-  effectiveSpeechLanguage,
-  getSpeechModel,
-  SPEECH_MODELS,
-  type SpeechModel,
-} from "./model.ts";
+import { DEFAULT_SPEECH_MODEL_ID, effectiveSpeechLanguage, getSpeechModel, SPEECH_MODELS, type SpeechModel } from "./model.ts";
 import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
 import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -211,7 +191,7 @@ export class SpeechService extends Context.Service<
       timeout: SpeechModelUnloadTimeout,
     ) => Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
   }
->()("t3/speech/SpeechService") {}
+>()("@t2code/cli/speech/SpeechService") {}
 
 const countCue = (text: string, cue: string) => {
   if (!cue) return 0;

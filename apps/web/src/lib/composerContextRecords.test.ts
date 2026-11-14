@@ -8,7 +8,7 @@ import { upgradeLegacyContextMessage } from "@t2code/shared/composerContextLegac
 import { formatInlineContextReference, removeInlineContextReference } from "./composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { asKnownContextRecord, buildMessageContext, composerContextImportLookupIds, isPullRequestSummaryContext, isSameComposerContextPayload, previewAnnotationContextLabel, previewAnnotationContextRecord, previewAnnotationFromRecord, pullRequestContextDisplayState, pullRequestContextKindLabel, resolveUserMessageContext, responseContextRecord, reviewCommentContextLabel, selectedMessageContextFragment, reviewCommentContextRecord, selectedMessageContextFragment, terminalContextRecord, terminalContextReference, terminalContextDraftFromRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
+import { asKnownContextRecord, buildMessageContext, composerContextImportLookupIds, isPullRequestSummaryContext, isSameComposerContextPayload, previewAnnotationContextLabel, previewAnnotationContextRecord, previewAnnotationFromRecord, pullRequestContextDisplayState, pullRequestContextKindLabel, resolveUserMessageContext, responseContextRecord, reviewCommentContextLabel, selectedMessageContextFragment, reviewCommentContextRecord, terminalContextRecord, terminalContextReference, terminalContextDraftFromRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
 import { mSource } from "gt-react";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);

@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import type { ToolCallVisibility } from "@t2code/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";
 

@@ -33,7 +33,7 @@ import * as AcpErrors from "effect-acp/errors";
 import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { antigravityExpandsSkillsConfigHome, antigravityModelOptions, AntigravityProviderCapabilities, antigravityServesT3Code, antigravitySessionMode, isAntigravityTextGenerationAvailable, legacyAntigravityFamily, OPEN_MODEL_ACCESS_RELEASE } from "../acp/AntigravityConfig.ts";
+import { antigravityExpandsSkillsConfigHome, antigravityModelOptions, AntigravityProviderCapabilities, antigravityServesT2Code, antigravitySessionMode, isAntigravityTextGenerationAvailable, legacyAntigravityFamily, OPEN_MODEL_ACCESS_RELEASE } from "../acp/AntigravityConfig.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
@@ -680,11 +680,11 @@ export const AntigravityDriver: ProviderDriver<
         action,
       });
       if (refused) return refused;
-      if (!antigravityServesT3Code(version)) {
+      if (!antigravityServesT2Code(version)) {
         return new ProviderSetupError({
           instanceId,
           operation: "runtime",
-          detail: `Antigravity ${version} only serves allowlisted editors, not T3 Code. ${action} to ${OPEN_MODEL_ACCESS_RELEASE.join(".")} or newer, then retry.`,
+          detail: `Antigravity ${version} only serves allowlisted editors, not T2 Code. ${action} to ${OPEN_MODEL_ACCESS_RELEASE.join(".")} or newer, then retry.`,
         });
       }
     });

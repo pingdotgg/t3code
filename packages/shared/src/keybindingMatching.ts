@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
+import type { KeybindingShortcut } from "@t2code/contracts/keybindings";
 
 // Matching only: the desktop preview guest bundles this file without the rest of the
 // keybindings module, so it stays free of parsing, defaults, and contracts runtime code.

@@ -481,13 +481,16 @@ const makeLazy = Effect.gen(function* () {
     }
     openedDatabase = database;
     try {
+      // foreign_keys is per-connection, so both pragmas run on every open.
+      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
       const schema = await database.getFirstAsync<{ readonly user_version: number }>(
         "PRAGMA user_version",
       );
       if ((schema?.user_version ?? 0) > DATABASE_SCHEMA_VERSION)
         throw new Error("The mobile database was created by a newer app");
-      await database.withExclusiveTransactionAsync(async (transaction) => {
-        await transaction.execAsync(`
+      if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          await transaction.execAsync(`
               CREATE TABLE IF NOT EXISTS client_cache (
                 environment_id TEXT NOT NULL,
                 kind TEXT NOT NULL,
@@ -538,8 +541,7 @@ const makeLazy = Effect.gen(function* () {
                 CHECK (LENGTH(CAST(payload AS BLOB)) = payload_bytes)
               ) WITHOUT ROWID;
             `);
-      });
-      if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
+        });
         const migrated =
           (schema?.user_version ?? 0) >= 1 || (await migrateLegacyFileCaches(database));
         if (migrated) await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
@@ -729,35 +731,13 @@ const makeLazy = Effect.gen(function* () {
   };
 });
 
-function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] {
-  const fail = Effect.fail(error);
-  return MobileDatabase.of({
-    loadSpaceMediaRecords: fail,
-    writeSpaceMediaRecord: () => fail,
-    removeSpaceMediaRecord: () => fail,
-    loadSpaceStructureJournal: () => fail,
-    writeSpaceStructureJournal: () => fail,
-    loadSpacePageDraft: () => fail,
-    writeSpacePageDraft: () => fail,
-    loadCache: Effect.fn("MobileDatabase.loadCache")(() => fail),
-    listCache: Effect.fn("MobileDatabase.listCache")(() => fail),
-    saveCache: Effect.fn("MobileDatabase.saveCache")(() => fail),
-    removeCache: Effect.fn("MobileDatabase.removeCache")(() => fail),
-    clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")(() => fail),
-    clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")(() => fail),
-    clearAllCaches: fail,
-    inspectCaches: fail,
-    loadPreferencesJson: fail,
-    savePreferencesJson: Effect.fn("MobileDatabase.savePreferencesJson")(() => fail),
-  });
-}
-
 export const make = makeLazy.pipe(
   Effect.flatMap(({ readyPromise, service }) =>
-    Effect.promise(() => readyPromise).pipe(
-      Effect.map((ready) => (ready._tag === "Success" ? service : makeUnavailable(ready.error))),
-    ),
+    Effect.promise(() => readyPromise).pipe(Effect.as(service)),
   ),
 );
 
-export const layer = Layer.effect(MobileDatabase, make);
+export const layer = Layer.effect(
+  MobileDatabase,
+  makeLazy.pipe(Effect.map(({ service }) => service)),
+);

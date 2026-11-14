@@ -1,8 +1,8 @@
 import "~/index.css";
-import { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
-import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
+import { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { CommandOutputView } from "@t2code/client-runtime/state/command-output";
+import { EMPTY_TERMINAL_OUTPUT } from "@t2code/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

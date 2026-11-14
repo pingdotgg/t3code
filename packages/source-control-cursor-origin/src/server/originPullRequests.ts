@@ -6,16 +6,9 @@
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type {
-  PullRequestActor,
-  PullRequestCheck,
-  PullRequestCheckStatus,
-  PullRequestChecksState,
-  PullRequestMergeability,
-  PullRequestState,
-} from "@t3tools/contracts/pullRequest";
-import { type ChangeRequest, SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import type { PullRequestActor, PullRequestCheck, PullRequestCheckStatus, PullRequestChecksState, PullRequestMergeability, PullRequestState } from "@t2code/contracts/pullRequest";
+import { type ChangeRequest, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { parseChangeRequestUrl } from "../shared/definition.ts";
 
 const Int64 = Schema.Union([Schema.Number, Schema.NumberFromString]);

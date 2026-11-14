@@ -1,13 +1,5 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  debouncedPullRequestCompletionSearch,
-  detectPullRequestComposerTrigger,
-  insertPullRequestCompletion,
-  pullRequestCompletionKey,
-  pullRequestCompletions,
-  type PullRequestCompletion,
-  type PullRequestCompletionSupport,
-} from "@t3tools/shared/pullRequestComposerTrigger";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { debouncedPullRequestCompletionSearch, detectPullRequestComposerTrigger, insertPullRequestCompletion, pullRequestCompletionKey, pullRequestCompletions, type PullRequestCompletion, type PullRequestCompletionSupport } from "@t2code/shared/pullRequestComposerTrigger";
 import { useState } from "react";
 import type { TextInputSelectionChangeEvent } from "react-native";
 

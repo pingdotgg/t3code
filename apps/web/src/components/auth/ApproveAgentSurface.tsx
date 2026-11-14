@@ -1,14 +1,11 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import {
-  type ConnectMcpApprovalCall,
-  ConnectMcpApprovalUnavailableError,
-} from "@t3tools/client-runtime/state/connectMcpApproval";
-import type { AuthMcpApprovalDetails } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ConnectionTransientError } from "@t2code/client-runtime/connection";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { managedRelaySessionAtom } from "@t2code/client-runtime/relay";
+import { type ConnectMcpApprovalCall, ConnectMcpApprovalUnavailableError } from "@t2code/client-runtime/state/connectMcpApproval";
+import type { AuthMcpApprovalDetails } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { getMessages, msg, T, useGT } from "gt-react";
@@ -21,12 +18,7 @@ import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
-import {
-  type McpApprovalAnswer,
-  type McpApprovalTransport,
-  McpConsent,
-  readAuthorizationRequest,
-} from "./ConnectAgentSurface";
+import { type McpApprovalAnswer, type McpApprovalTransport, McpConsent, readAuthorizationRequest } from "./ConnectAgentSurface";
 
 const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
 const isConnectionTransientError = Schema.is(ConnectionTransientError);

@@ -1,35 +1,14 @@
-import {
-  cloudSpeechLanguages,
-  effectiveSpeechLanguage,
-  encodeSpeechPcm16,
-} from "@t3tools/shared/speech";
-import {
-  requireCloudSpeechKey,
-  transcribeCloudPcm,
-  getEnvironmentSpeechStatus,
-  getEnvironmentSpeechStreamUrl,
-  openSpeechStream,
-  throwIfVoiceTranscriptionAborted,
-  transcribeEnvironmentPcm,
-  type VoiceInputFailure,
-  VoiceTranscriptionError,
-  type VoiceTranscriptionOptions,
-} from "@t3tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import type {
-  SpeechTranscriptionOptions,
-  SpeechStreamText,
-  EnvironmentSpeechStatus,
-  CloudSpeechModelId,
-  CloudSpeechProvider,
-} from "@t3tools/contracts/speech";
+import { cloudSpeechLanguages, effectiveSpeechLanguage, encodeSpeechPcm16 } from "@t2code/shared/speech";
+import { requireCloudSpeechKey, transcribeCloudPcm, getEnvironmentSpeechStatus, getEnvironmentSpeechStreamUrl, openSpeechStream, throwIfVoiceTranscriptionAborted, transcribeEnvironmentPcm, type VoiceInputFailure, VoiceTranscriptionError, type VoiceTranscriptionOptions } from "@t2code/client-runtime/voice-input";
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
+import type { SpeechTranscriptionOptions, SpeechStreamText, EnvironmentSpeechStatus, CloudSpeechModelId, CloudSpeechProvider } from "@t2code/contracts/speech";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
-import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
+import { messageFromError, translatableMessage } from "@t2code/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 

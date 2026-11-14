@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - npm publish probes run on plain Node streams and fetch APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- npm publish probes run on plain Node streams and fetch APIs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as Effect from "effect/Effect";
@@ -100,6 +100,7 @@ export interface NpmPackageVisibilityOptions {
   readonly now?: () => number;
 }
 
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain async helper throws before any Effect boundary.
 class NpmPackageVisibilityError extends Error {
   readonly packageName: string;
   readonly version: string;
@@ -123,6 +124,7 @@ class NpmPackageVisibilityError extends Error {
   }
 }
 
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain async helper throws before any Effect boundary.
 export class NpmPackageIntegrityError extends Error {
   readonly packageName: string;
   readonly version: string;

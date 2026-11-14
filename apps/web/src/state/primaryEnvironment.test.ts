@@ -1,10 +1,6 @@
 import { isClientHostEnvironment } from "./clientHostEnvironment";
-import {
-  PrimaryConnectionTarget,
-  SshConnectionTarget,
-  RelayConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PrimaryConnectionTarget, SshConnectionTarget, RelayConnectionTarget } from "@t2code/client-runtime/connection";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
@@ -29,10 +25,21 @@ function localEnvironmentId(input: {
 }
 
 describe("localEnvironmentIdAtom", () => {
-  it("uses the connected background service sharing the app's T3 home when there is no primary", () => {
+  it("prefers the primary environment over this machine's background service", () => {
+    expect(
+      localEnvironmentId({ primary: PRIMARY, host: "service", catalog: [PRIMARY, SERVICE] }),
+    ).toBe(PRIMARY);
+  });
+
+  it("uses the connected background service sharing the app's T2 home when there is no primary", () => {
     expect(localEnvironmentId({ primary: null, host: "service", catalog: [REMOTE, SERVICE] })).toBe(
       SERVICE,
     );
+  });
+
+  it("uses no environment when that service is not among the connections", () => {
+    expect(localEnvironmentId({ primary: null, host: "service", catalog: [REMOTE] })).toBeNull();
+    expect(localEnvironmentId({ primary: null, host: null, catalog: [REMOTE] })).toBeNull();
   });
 });
 

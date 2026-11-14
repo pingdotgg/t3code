@@ -1,18 +1,13 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search";
 import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
-import {
-  cancelEnvironmentSpeechModelDownload,
-  installEnvironmentSpeechModel,
-  selectEnvironmentSpeechModel,
-  unloadEnvironmentSpeechModel,
-} from "@t3tools/client-runtime/voice-input";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts/speech";
-import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
+import { cancelEnvironmentSpeechModelDownload, installEnvironmentSpeechModel, selectEnvironmentSpeechModel, unloadEnvironmentSpeechModel } from "@t2code/client-runtime/voice-input";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t2code/contracts/speech";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t2code/shared/speech";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
@@ -26,16 +21,10 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
-import { formatBytes } from "@t3tools/shared/formatBytes";
+import { formatBytes } from "@t2code/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  runSpeech,
-  voiceConnectionAtom,
-  voiceSpeechBenchmarksAtom,
-  voiceSpeechModelsAtom,
-  voiceSpeechStatusAtom,
-} from "../voice-input/voiceDestination";
+import { runSpeech, voiceConnectionAtom, voiceSpeechBenchmarksAtom, voiceSpeechModelsAtom, voiceSpeechStatusAtom } from "../voice-input/voiceDestination";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -153,7 +142,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             "score",
             <T key="score">
               <Var>{speechLanguageLabel(code, locale)}</Var>{" "}
-              <Text className="font-t3-medium text-foreground">
+              <Text className="font-t2-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
               (<Var>{decimal.format(score.errorPercent)}</Var>% error)
@@ -166,7 +155,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
           [
             "speed",
             <>
-              <Text className="font-t3-medium text-foreground">
+              <Text className="font-t2-medium text-foreground">
                 {decimal.format(data.secondsPer30s.accelerated)} s
               </Text>{" "}
               / 30 s
@@ -338,7 +327,7 @@ export function LocalModelChoice(props: {
             ? gt`Local model · ${{ size: formatBytes(active.size) }}`
             : voice.canManage
               ? gt`No model installed · Choose one to download`
-              : gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`
+              : gt`No model installed · Add one using ${{ product: "T2 Code" }} on ${{ environment: props.label }}`
       }
       selected={props.selected}
       onPress={() => {
@@ -449,7 +438,7 @@ export function EnvironmentVoiceStatus(props: {
     return (
       <VoiceStatusRow
         label={gt`Local model`}
-        description={gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`}
+        description={gt`No model installed · Add one using ${{ product: "T2 Code" }} on ${{ environment: props.label }}`}
       />
     );
   return (

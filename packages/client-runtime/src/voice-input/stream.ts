@@ -1,13 +1,8 @@
 // oxlint-disable effecttsgo/global-timers -- imperative WebSocket callbacks own and clear their response deadline.
 import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
-import {
-  SPEECH_STREAM_MAX_CHUNK_BYTES,
-  SpeechStreamEvent,
-  type SpeechAudioEncoding,
-  type SpeechStreamText,
-  type SpeechTranscriptionOptions,
-} from "@t3tools/contracts/speech";
+import { SPEECH_STREAM_MAX_CHUNK_BYTES, SpeechStreamEvent, type SpeechAudioEncoding, type SpeechStreamText, type SpeechTranscriptionOptions } from "@t3tools/contracts/speech";
+import { SPEECH_STREAM_MAX_CHUNK_BYTES, type SpeechAudioEncoding, SpeechStreamEvent, type SpeechStreamText, type SpeechTranscriptionOptions } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 

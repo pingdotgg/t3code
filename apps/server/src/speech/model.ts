@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
+import type { EnvironmentSpeechModel } from "@t2code/contracts/speech";
 import catalog from "./catalog.json" with { type: "json" };
 
 export type SpeechModel = {
@@ -42,4 +42,4 @@ export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
   SPEECH_MODELS.find((model) => model.id === modelId);
 
-export { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+export { effectiveSpeechLanguage } from "@t2code/shared/speech";

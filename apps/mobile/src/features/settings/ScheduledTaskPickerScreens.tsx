@@ -2,13 +2,10 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
-import {
-  scheduledTaskBaseBranches,
-  scheduledTaskWorktreeBaseRef,
-} from "@t3tools/client-runtime/scheduled-task-worktree";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
+import { scheduledTaskBaseBranches, scheduledTaskWorktreeBaseRef } from "@t2code/client-runtime/scheduled-task-worktree";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { sanitizeNewRefName } from "@t2code/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -18,11 +15,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
-import {
-  useDestinationThreadShells,
-  useEnvironmentServerConfig,
-  useProjects,
-} from "../../state/entities";
+import { useDestinationThreadShells, useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";

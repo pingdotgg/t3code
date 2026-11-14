@@ -250,6 +250,31 @@ describe("McpAppRequests", () => {
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
 
+  it.effect("reports a provider whose process has stopped as a stopped session", () =>
+    Effect.gen(function* () {
+      const requests = yield* McpAppRequests.McpAppRequests;
+      assert.equal(
+        yield* reason(requests.readResource({ threadId, itemId, uri: "ui://weather/app.html" })),
+        "session-stopped",
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          item: appItem({ t2McpApp: app }),
+          mcpApps: {
+            ...mcpApps,
+            readResource: () =>
+              Effect.fail(
+                new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                }),
+              ),
+          },
+        }),
+      ),
+    ),
+  );
+
   it.effect("keeps each app's latest model context, without a live session", () =>
     Effect.gen(function* () {
       yield* seedAppThread({ live: false });

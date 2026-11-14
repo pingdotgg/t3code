@@ -4,26 +4,14 @@ import { msg } from "gt-react-native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
-import {
-  type CloudSpeechModelId,
-  type CloudSpeechProvider,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-} from "@t3tools/contracts/speech";
-import {
-  getEnvironmentSpeechModels,
-  getCloudSpeechKeys,
-  getCloudSpeechModels,
-  requireCloudSpeechKey,
-  transcribeCloudPcm,
-  getEnvironmentSpeechStatus,
-  prewarmEnvironmentSpeech,
-  transcribeEnvironmentPcm,
-  VoiceTranscriptionError,
-} from "@t3tools/client-runtime/voice-input";
+import { type CloudSpeechModelId, type CloudSpeechProvider, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { voiceM4aMode } from "@t3tools/shared/speech";
+import { AuthOrchestrationOperateScope, type CloudSpeechModelId, type CloudSpeechProvider, type EnvironmentId, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type VoiceTranscriptionDestination } from "@t2code/contracts";
+import { getEnvironmentSpeechModels, getCloudSpeechKeys, getCloudSpeechModels, requireCloudSpeechKey, transcribeCloudPcm, getEnvironmentSpeechStatus, prewarmEnvironmentSpeech, transcribeEnvironmentPcm, VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
+import { effectiveSpeechLanguage } from "@t2code/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -95,7 +83,7 @@ export function pendingCloudVoiceChoice(
 
 const native = requireOptionalNativeModule<{
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
-}>("T3VoiceTranscription");
+}>("T2VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
 export function decodeRecording(uri: string) {

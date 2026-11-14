@@ -8,8 +8,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Keep the native socket path within the temporary directory.
 import * as NodePath from "node:path";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -366,7 +366,7 @@ describe("GitHubRest", () => {
             expect(request.headers).toMatchObject({
               host: apiHost,
               authorization: "Bearer placeholder",
-              "user-agent": "t3code",
+              "user-agent": "t2code",
               "x-github-api-version": "2022-11-28",
             });
           }

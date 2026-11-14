@@ -98,7 +98,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   }, [presented, identifier]);
 
   const images = props.source.kind === "image" ? props.source.images : undefined;
-  // oxlint-disable-next-line t2code/react-effect-budget -- hands image URLs that resolve after opening to the native viewer
+  // oxlint-disable-next-line t2code/react-effect-budget -- pushes changed image URIs to the native file preview controller once per image
   useEffect(() => {
     images?.forEach((image, index) => {
       const uri = nativeUri(image);

@@ -1,20 +1,11 @@
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import {
-  EnvironmentAuthenticatedPrincipal,
-  EnvironmentHttpApi,
-  EnvironmentVoiceBodyLimit,
-} from "@t3tools/contracts/environmentHttp";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t3tools/contracts/readAloud";
-import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
-import type { EnvironmentSpeechModels } from "@t3tools/contracts/speech";
-import { hasM4aHeader } from "@t3tools/shared/m4a";
-import { decodeSpeechUpload } from "@t3tools/shared/speech";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope, AuthSettingsWriteScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { EnvironmentAuthenticatedPrincipal, EnvironmentHttpApi, EnvironmentVoiceBodyLimit } from "@t2code/contracts/environmentHttp";
+import { TextGenerationError } from "@t2code/contracts/git";
+import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t2code/contracts/readAloud";
+import { requiredScopesForServerSettingsPatch } from "@t2code/contracts/settings";
+import type { EnvironmentSpeechModels } from "@t2code/contracts/speech";
+import { hasM4aHeader } from "@t2code/shared/m4a";
+import { decodeSpeechUpload, decodeSpeechPcmRequest } from "@t2code/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,12 +16,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import {
-  annotateEnvironmentRequest,
-  failEnvironmentInternal,
-  failEnvironmentInvalidRequest,
-  requireEnvironmentScope,
-} from "../auth/http.ts";
+import { annotateEnvironmentRequest, failEnvironmentInternal, failEnvironmentInvalidRequest, requireEnvironmentScope } from "../auth/http.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -343,7 +329,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           if (callbackUrl !== null && !isOpenRouterCallback(callbackUrl))
             return yield* failEnvironmentInvalidRequest("invalid_command");
           const { label } = yield* environment.getDescriptor;
-          return yield* openRouter.start({ callbackUrl, label: `T3 Code (${label})` });
+          return yield* openRouter.start({ callbackUrl, label: `T2 Code (${label})` });
         }),
       )
       .handle(
@@ -373,10 +359,10 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
             signInPage(
               signedIn ? "Signed in to OpenRouter" : "OpenRouter sign-in didn’t finish",
               signedIn
-                ? "Return to T3 Code. You can close this tab."
+                ? "Return to T2 Code. You can close this tab."
                 : outcome?._tag === "Failure"
                   ? outcome.failure.message
-                  : "OpenRouter didn’t send a sign-in. Return to T3 Code and sign in again.",
+                  : "OpenRouter didn’t send a sign-in. Return to T2 Code and sign in again.",
             ),
             {
               status: signedIn ? 200 : 400,

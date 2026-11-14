@@ -1,28 +1,19 @@
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search";
 import { useMessages, T, Var, msg, useGT, useLocale } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import {
-  listBrowserMicrophones,
-  updateMicrophoneOrder,
-  type BrowserMicrophone,
-} from "../../speech/browserMicrophones";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
+import { listBrowserMicrophones, updateMicrophoneOrder, type BrowserMicrophone } from "../../speech/browserMicrophones";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t2code/contracts/speech";
 import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import {
-  isSystemDefaultDeviceId,
-  microphoneOrder,
-  preferMicrophone,
-  preferredMicrophone,
-} from "../../speech/microphoneOrder";
+import { isSystemDefaultDeviceId, microphoneOrder, preferMicrophone, preferredMicrophone } from "../../speech/microphoneOrder";
 import { useEnvironmentLabel } from "../../state/environments";
-import { speechModelDownloadPercent } from "@t3tools/shared/speech";
+import { speechModelDownloadPercent } from "@t2code/shared/speech";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";

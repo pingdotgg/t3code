@@ -1,12 +1,8 @@
 import { expect, it } from "vite-plus/test";
-import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { AuthMcpClientAccess } from "@t2code/contracts/auth";
+import { RuntimeMode } from "@t2code/contracts/providerPolicy";
 
-import {
-  agentRedirectUrl,
-  resolveApprovalDecision,
-  resolveMcpAccess,
-} from "./ConnectAgentSurface.logic";
+import { agentRedirectUrl, resolveApprovalDecision, resolveMcpAccess } from "./ConnectAgentSurface.logic";
 
 it.each(RuntimeMode.literals)("keeps MCP access within the %s policy ceiling", (maxRuntimeMode) => {
   const ceiling = { organization: "Example", maxRuntimeMode };

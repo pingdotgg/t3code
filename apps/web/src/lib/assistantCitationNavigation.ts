@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@t2code/client-runtime/state/entities";
 import * as Function from "effect/Function";
 import * as Atom from "effect/reactivity/Atom";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import type { AssistantCitation, OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@t2code/contracts";
 import { useRouter, type AnyRouter, type ParsedLocation, type useNavigate } from "@tanstack/react-router";
 import { formatAssistantCitationHref, MAX_CITATION_HREF_LENGTH, parseAssistantCitationHref } from "@t2code/shared/assistantCitations";

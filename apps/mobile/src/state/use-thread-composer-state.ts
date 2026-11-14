@@ -45,7 +45,6 @@ import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import { composerAttachmentUploadBlockReason, composerAttachmentUploadsAtom, uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { appendComposerDraftAttachments, insertComposerDraftContext, clearComposerDraft, clearComposerDraftContent, composerContextImportsAtom, getComposerDraftSnapshot, isFreshSessionPending, mergeComposerDraftContent, sameComposerDraftState, removeComposerDraftAttachment, scheduleUnusedComposerAttachmentCleanup, setComposerDraftText, setFreshSessionPending, useComposerDraft, useComposerDraftSettings } from "./use-composer-drafts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
-import { orchestrationV2WorktreePending } from "@t2code/shared/orchestrationV2ThreadError";
 import { compactionBlocksSteering, resolveComposerDispatchMode, type ActiveTurnComposerAction } from "@t2code/client-runtime/state/composer-dispatch";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -171,31 +170,6 @@ function activeComposerDraftKey(thread: {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
-}
-
-async function enqueueComposerOutboxSend(
-  preparing: { current: boolean },
-  threadKey: string,
-  draft: ReturnType<typeof getComposerDraftSnapshot>,
-  messageId: MessageId,
-  enqueue: () => ReturnType<typeof enqueueThreadOutboxMessage>,
-): Promise<MessageId | null> {
-  preparing.current = true;
-  try {
-    await enqueue();
-  } catch (error) {
-    setThreadComposerError(
-      threadKey,
-      error instanceof Error ? error.message : "Failed to save the queued message.",
-    );
-    return null;
-  } finally {
-    preparing.current = false;
-  }
-  if (sameComposerDraftState(getComposerDraftSnapshot(threadKey), draft))
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-  scheduleUnusedComposerAttachmentCleanup(draft.attachments);
-  return messageId;
 }
 
 export function useThreadDraftForThread(input: {
@@ -675,7 +649,6 @@ export function useThreadComposerState(input: {
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => {
-    if (preparingSendRef.current) return null;
     if (
       selectedThreadShell &&
       selectedEnvironmentRuntime?.connectionState === "connected" &&

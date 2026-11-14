@@ -301,7 +301,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     [input.ownerKey, input.presented],
   );
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- probes the chosen environment's speech status once its connection is available
+  // oxlint-disable-next-line t2code/react-effect-budget -- publishes committed props and settings to the asynchronous recording controller
   useEffect(() => {
     if (rawAudio || !prepared || cloudProvider) return;
     let disposed = false;
@@ -319,7 +319,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- polls download progress while the setup dialog owns an active model download
+  // oxlint-disable-next-line t2code/react-effect-budget -- publishes committed props and settings to the asynchronous recording controller
   useEffect(() => {
     if (!(setup.open || setup.inline) || !setup.downloading || !prepared || !setupModelId) return;
     let disposed = false;

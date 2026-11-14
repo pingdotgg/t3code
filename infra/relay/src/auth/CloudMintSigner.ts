@@ -5,7 +5,7 @@ import {
   relayKeyId,
   signRelayJwt,
   verifyRelayJwt,
-} from "@t3tools/shared/relayJwt";
+} from "@t2code/shared/relayJwt";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Signature from "effect/crypto/Signature";
@@ -38,7 +38,7 @@ export class CloudMintSigner extends Context.Service<
     /** Signed key manifests for the cloud mint keys endpoint; none until the relay rotates. */
     readonly manifests: Effect.Effect<ReadonlyArray<string>>;
   }
->()("t3code-relay/auth/CloudMintSigner") {}
+>()("t2code-relay/auth/CloudMintSigner") {}
 
 // Parsed on first use and kept; a failed parse is retried so a bad key fails requests, not boot.
 const cacheSuccess = <A, E>(load: Effect.Effect<A, E>) => {

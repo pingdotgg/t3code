@@ -1,13 +1,7 @@
-import {
-  managedCapabilityDenial,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import {
-  resolveProjectProviderInstanceEnabled,
-  type ServerSettings,
-} from "@t3tools/contracts/settings";
+import { managedCapabilityDenial, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@t2code/contracts/server";
+import { resolveProjectProviderInstanceEnabled, type ServerSettings } from "@t2code/contracts/settings";
 
 import { getOnboardingProviderState } from "./providerReadiness.logic";
 

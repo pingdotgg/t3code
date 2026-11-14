@@ -1,11 +1,4 @@
-import type {
-  PullRequestActor,
-  PullRequestCapabilities,
-  PullRequestFilterOptions,
-  PullRequestListEntry,
-  PullRequestReferenceCandidate,
-  PullRequestReferenceSigil,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestActor, PullRequestCapabilities, PullRequestFilterOptions, PullRequestListEntry, PullRequestReferenceCandidate, PullRequestReferenceSigil } from "@t2code/contracts/pullRequest";
 
 import { replaceTextRange } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";

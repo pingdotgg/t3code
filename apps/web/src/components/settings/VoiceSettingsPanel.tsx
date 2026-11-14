@@ -1,64 +1,19 @@
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import {
-  cancelEnvironmentSpeechModelDownload,
-  downloadEnvironmentSpeechModel,
-  installEnvironmentSpeechModel,
-  getEnvironmentSpeechModels,
-  getEnvironmentSpeechStatus,
-  linkEnvironmentSpeechModels,
-  removeEnvironmentSpeechModel,
-  selectEnvironmentSpeechModel,
-  speechModelDownloadErrorDetail,
-  unloadEnvironmentSpeechModel,
-  updateEnvironmentSpeechAcceleration,
-  updateEnvironmentSpeechModelUnloadTimeout,
-} from "@t3tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
-import {
-  CLOUD_SPEECH_LABELS,
-  CloudSpeechProvider,
-  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-  DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentSpeechModel,
-  type EnvironmentSpeechStatus,
-  type SpeechAcceleration,
-  type SpeechBenchmarkTier,
-  type SpeechCustomWords,
-  type SpeechModelUnloadTimeout,
-} from "@t3tools/contracts/speech";
+import { CLOUD_SPEECH_LABELS, CloudSpeechProvider, DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL, DEFAULT_SPEECH_POST_PROCESSING_PROMPT, type EnvironmentSpeechModel, type EnvironmentSpeechStatus, type SpeechAcceleration, type SpeechBenchmarkTier, type SpeechCustomWords, type SpeechModelUnloadTimeout } from "@t3tools/contracts/speech";
+import { cancelEnvironmentSpeechModelDownload, downloadEnvironmentSpeechModel, installEnvironmentSpeechModel, getEnvironmentSpeechModels, getEnvironmentSpeechStatus, linkEnvironmentSpeechModels, removeEnvironmentSpeechModel, selectEnvironmentSpeechModel, speechModelDownloadErrorDetail, unloadEnvironmentSpeechModel, updateEnvironmentSpeechAcceleration, updateEnvironmentSpeechModelUnloadTimeout } from "@t2code/client-runtime/voice-input";
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope, CLOUD_SPEECH_LABELS, CloudSpeechProvider, DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL, DEFAULT_SPEECH_POST_PROCESSING_PROMPT, type EnvironmentId, type EnvironmentSpeechModel, type EnvironmentSpeechStatus, type ProjectId, type SpeechAcceleration, type SpeechBenchmarkTier, type SpeechCustomWords, type SpeechModelUnloadTimeout, type VoiceShortcutMode } from "@t2code/contracts";
 import * as Option from "effect/Option";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
-import {
-  cloudSpeechLanguages,
-  chooseSetupSpeechModel,
-  recommendSpeechModels,
-  speechModelDownloadPercent,
-  type SpeechRecommendationRole,
-} from "@t3tools/shared/speech";
-import {
-  AudioLinesIcon,
-  CheckIcon,
-  DownloadIcon,
-  LanguagesIcon,
-  KeyRoundIcon,
-  LaptopIcon,
-  MonitorIcon,
-  MicOffIcon,
-  MicIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  StarIcon,
-  Trash2Icon,
-  UnplugIcon,
-  XIcon,
-} from "lucide-react";
+import { createModelSelection, pickModelSelection } from "@t2code/shared/model";
+import { resolveSpeechPostProcessingModelSelection } from "@t2code/shared/serverSettings";
+import { cloudSpeechLanguages, chooseSetupSpeechModel, recommendSpeechModels, speechModelDownloadPercent, type SpeechRecommendationRole } from "@t2code/shared/speech";
+import { AudioLinesIcon, CheckIcon, DownloadIcon, LanguagesIcon, KeyRoundIcon, LaptopIcon, MonitorIcon, MicOffIcon, MicIcon, PlusIcon, RefreshCwIcon, StarIcon, Trash2Icon, UnplugIcon, XIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
@@ -66,41 +21,18 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import {
-  listAudioInputs,
-  updateMicrophoneOrder,
-  type BrowserMicrophone,
-} from "../../speech/browserMicrophones";
-import {
-  microphoneOrder,
-  preferredMicrophoneId,
-  rememberMicrophones,
-} from "../../speech/microphoneOrder";
+import { listAudioInputs, updateMicrophoneOrder, type BrowserMicrophone } from "../../speech/browserMicrophones";
+import { microphoneOrder, preferredMicrophoneId, rememberMicrophones } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
-import {
-  chooseAudioDestination,
-  chooseTranscriptCleanup,
-  useCleanupGrant,
-  useRawAudioChoice,
-} from "../../speech/voiceConsent";
+import { chooseAudioDestination, chooseTranscriptCleanup, useCleanupGrant, useRawAudioChoice } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
-import {
-  getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelectionState,
-} from "../../modelSelection";
+import { getTextGenerationModelOptionsByInstance, resolveAppModelSelectionState } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
-import {
-  useEnvironmentProvidersIgnoringCheckedAt,
-  useEnvironments,
-} from "../../state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt, useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
-import {
-  useEnvironmentSpeechInput,
-  APPLE_SPEECH_LABEL,
-  useVoiceTranscriptionDestination,
-} from "../../speech/useEnvironmentSpeechInput";
+import { useEnvironmentSpeechInput, APPLE_SPEECH_LABEL, useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
@@ -110,39 +42,19 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
-import {
-  Select,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
+import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import {
-  ModelBenchmarks,
-  orderSpeechLanguages,
-  useSpeechModelSizeFormatter,
-} from "./SpeechModelComparison";
+import { ModelBenchmarks, orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
-import {
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
-  SettingsInertControl,
-  SettingsPageContainer,
-  SettingsRow,
-  SettingsSearchTarget,
-  SettingsSection,
-  useSettingsControlLock,
-} from "./settingsLayout";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsInertControl, SettingsPageContainer, SettingsRow, SettingsSearchTarget, SettingsSection, useSettingsControlLock } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
@@ -830,7 +742,7 @@ function SpeechModelMemoryRow({
     Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"] | null
   >();
   const advancedOpen = useAdvancedSettingsOpen();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
   useEffect(() => {
     if (controlsDisabled || !advancedOpen) return;
     const controller = new AbortController();

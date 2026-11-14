@@ -18,7 +18,7 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
 );
 
 export const KernelRelease = Context.Reference<string>(
-  "@t3tools/shared/HostProcess/KernelRelease",
+  "@t2code/shared/HostProcess/KernelRelease",
   {
     defaultValue: () => NodeOS.release(),
   },

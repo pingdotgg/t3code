@@ -1,30 +1,18 @@
-import {
-  BearerConnectionTarget,
-  PrimaryConnectionTarget,
-  RelayConnectionTarget,
-  type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
+import { BearerConnectionTarget, PrimaryConnectionTarget, RelayConnectionTarget, type PreparedConnection } from "@t2code/client-runtime/connection";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t2code/contracts/speech";
 import { useState } from "react";
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputState } from "@t2code/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
-import {
-  useEnvironmentSpeechInput,
-  useVoiceTranscriptionDestination,
-} from "../../speech/useEnvironmentSpeechInput";
+import { useEnvironmentSpeechInput, useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
-import {
-  SettingsScopeProvider,
-  useOptionalSettingsScope,
-  useSettingsScope,
-} from "./SettingsScopeContext";
+import { SettingsScopeProvider, useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
@@ -35,9 +23,9 @@ vi.mock(import("./SettingsScopeContext"), { spy: true });
 vi.mock("../../connection/runtime", async () => {
   const [{ ManagedRelay }, rpc, { RemoteEnvironmentAuthorization }, { Atom }, Effect, Layer] =
     await Promise.all([
-      import("@t3tools/client-runtime/relay"),
-      import("@t3tools/client-runtime/rpc"),
-      import("@t3tools/client-runtime/authorization"),
+      import("@t2code/client-runtime/relay"),
+      import("@t2code/client-runtime/rpc"),
+      import("@t2code/client-runtime/authorization"),
       import("effect/reactivity"),
       import("effect/Effect"),
       import("effect/Layer"),

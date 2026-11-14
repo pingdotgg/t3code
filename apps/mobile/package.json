@@ -46,7 +46,7 @@
     "sync:pierre-icons": "node scripts/sync-pierre-file-icons.mjs",
     "generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-uniwind-themes.mts",
     "generate:highlights": "node scripts/generate-highlights.mts",
-    "generate:nitro": "cd modules/t3-highlights && nitrogen",
+    "generate:nitro": "cd modules/t2-highlights && nitrogen",
     "eas-build-on-success": "node scripts/upload-sourcemaps.mts build"
   },
   "dependencies": {

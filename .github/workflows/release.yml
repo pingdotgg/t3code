@@ -1495,9 +1495,9 @@ jobs:
 
   deploy_web:
     name: Deploy hosted web app
-  # The web deployment is staged early so the release build does not wait on
-  # Vercel, but it must not take the public domains until the release it links
-  # to exists, so the aliasing happens here.
+    # The web deployment is staged early so the release build does not wait on
+    # Vercel, but it must not take the public domains until the release it links
+    # to exists, so the aliasing happens here.
     needs: [preflight, build_web, release, publish_cli]
     if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.build_web.result == 'success' && needs.release.result == 'success' && needs.publish_cli.result == 'success' && needs.preflight.outputs.release_channel != 'preview' }}
     runs-on: ubuntu-24.04

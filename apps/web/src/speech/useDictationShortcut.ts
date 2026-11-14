@@ -1,12 +1,9 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { VoiceInputState } from "@t2code/client-runtime/voice-input";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import {
-  ESCAPE_LAYER_SELECTOR,
-  threadFindTakesEscape,
-} from "../components/chat/composerFocusRedirect";
+import { ESCAPE_LAYER_SELECTOR, threadFindTakesEscape } from "../components/chat/composerFocusRedirect";
 import { stashDrawerTakesEscape } from "../components/chat/ComposerStashMenu";
 import { useClientSettings } from "../hooks/useSettings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
@@ -191,7 +188,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     current.current = input;
   });
 
-  // oxlint-disable-next-line t2code/react-effect-budget -- owns the window keyboard listeners and dictation target registry entry
+  // oxlint-disable-next-line t2code/react-effect-budget -- publishes committed actions to the window keyboard listener and shortcut registry
   useEffect(() => {
     const targets = targetsByWindow.get(view) ?? new Map<symbol, () => ShortcutInput>();
     targetsByWindow.set(view, targets);
