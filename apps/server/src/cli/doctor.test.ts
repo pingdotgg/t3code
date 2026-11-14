@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -441,8 +442,6 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
     ).pipe(
       Effect.provide(
         Layer.mergeAll(
-          NodeServices.layer,
-          SpacesDatabaseTools.layer.pipe(Layer.provide(NodeServices.layer)),
           Layer.mock(BootService.BootService)({
             withStopped: (operation) =>
               Effect.sync(() => output.push("<pause>")).pipe(
@@ -450,7 +449,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
                 Effect.ensuring(Effect.sync(() => output.push("<resume>"))),
               ),
           }),
-          Layer.succeed(DatabaseMaintenance.DatabaseMaintenance, {
+          Layer.succeed(DatabaseMaintenance, {
             inspect: () =>
               Effect.succeed({
                 databaseBytes: 12.8 * 1024 ** 3,

@@ -64,7 +64,7 @@ interface ServerBrowserContextsFactory {
 }
 
 export const ServerBrowserContextsProvider = Context.Reference<ServerBrowserContextsFactory>(
-  "t3/preview/ServerBrowser/ServerBrowserContextsProvider",
+  "t2/preview/ServerBrowser/ServerBrowserContextsProvider",
   {
     defaultValue: () => ({
       create: (options) => new ServerBrowserContexts(options),
@@ -539,7 +539,7 @@ const editingCommand = (key: string, modifiers: number) => {
   return command ? { commands: [command] } : null;
 };
 
-const TITLE_WORLD = "t3-preview-title";
+const TITLE_WORLD = "t2-preview-title";
 const TITLE_BINDING = "__t2PreviewTitleChanged";
 const titleTemplate = rawAsset("preview/titleChange.raw.js");
 // Observe root replacement without subscribing to body subtree mutations.
@@ -3258,7 +3258,7 @@ const make = Effect.gen(function* () {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
             message:
-              "The desktop did not draw the page at the new size. Show or restore the T3 Code window and try again.",
+              "The desktop did not draw the page at the new size. Show or restore the T2 Code window and try again.",
           });
         }
         // Only a read after the draw, with no page resize or load during it, measures this resize.

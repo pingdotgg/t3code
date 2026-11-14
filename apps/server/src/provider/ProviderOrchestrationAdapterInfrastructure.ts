@@ -8,6 +8,7 @@ import * as CodexAdapterSupport from "../orchestration-v2/Adapters/CodexAdapterS
 import * as ProviderProcesses from "../process/providerProcesses.ts";
 import type * as CursorAgentSdk from "@t2code/provider-cursor/server/CursorAgentSdk";
 import * as CursorAgentSdkProcessRunner from "@t2code/provider-cursor/server/CursorAgentSdkProcessRunner";
+import * as CursorKeychain from "@t2code/provider-cursor/server/CursorKeychain";
 import * as CursorSdk from "@t2code/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
@@ -72,6 +73,7 @@ export const layer = Layer.mergeAll(
     }),
   ),
   CursorSdk.layer,
+  CursorKeychain.layer,
   layerIdAllocator,
   ProviderContinuationRequests.layer,
 );

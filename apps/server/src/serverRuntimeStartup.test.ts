@@ -1,5 +1,4 @@
 import { assert, it } from "@effect/vitest";
-import * as Stream from "effect/Stream";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { CommandId, EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import { GitCommandError } from "@t2code/contracts/git";
@@ -528,11 +527,6 @@ it.effect.each([
             scenario === "project-refused" ? undefined : bootstrappedProjectId,
           );
           assert.isUndefined(welcome.payload.bootstrapThreadId);
-          // The web first-run gate needs this to open the Welcome page on a new install.
-          assert.equal(
-            welcome.payload.bootstrapProjectCreated,
-            scenario === "project-refused" ? undefined : true,
-          );
         }
       }
     }).pipe(

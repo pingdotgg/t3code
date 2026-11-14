@@ -2264,8 +2264,8 @@ export interface LauncherOptions {
 }
 
 export async function main(options: LauncherOptions = {}): Promise<void> {
-  const baseDir = (options.baseDir ?? process.env.T2CODE_HOME)?.trim();
-  if (baseDir === undefined || baseDir === "") {
+  const baseDir = options.baseDir ?? process.env.T2CODE_HOME;
+  if (baseDir === undefined || baseDir.trim() === "") {
     throw new Error("T2CODE_HOME is required by the T2 Code service launcher.");
   }
   const output =

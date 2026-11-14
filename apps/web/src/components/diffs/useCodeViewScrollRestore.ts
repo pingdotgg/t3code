@@ -158,10 +158,10 @@ export function useCodeViewScrollRestore(
 ) {
   const [restore] = useState(createCodeViewScrollRestore);
   restore.update(scopeKey, settled, loadMore);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a loaded batch can leave the viewer's rendered items alone, so no ref or post-render call re-checks the pending position
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a loaded batch can leave the viewer's rendered items alone, so no ref or post-render call re-checks the pending position
   useEffect(() => restore.flush());
   // A layout cleanup runs before the DOM is removed and before the child viewer tears down.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the line on screen as the viewer unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reads the line on screen as the viewer unmounts
   useLayoutEffect(() => () => restore.leave(), [restore]);
   return restore;
 }
