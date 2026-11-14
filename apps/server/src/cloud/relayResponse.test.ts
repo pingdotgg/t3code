@@ -6,11 +6,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  filterRelayResponse,
-  relayRequestError,
-  shouldRetryRelayRequest,
-} from "./relayResponse.ts";
+import { filterRelayResponse, relayRequestError, shouldRetryRelayRequest } from "./relayResponse.ts";
 
 const response = (
   status: number,

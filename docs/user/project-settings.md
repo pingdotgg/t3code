@@ -72,3 +72,16 @@ Choose **On webhook** as a task's schedule to trigger runs from external service
 - **Deduplication & coalescing**: Set a **Duplicate request key** (e.g. `{{headers.delivery-id}}`; ignores repeats for 7 days) or a **Coalesce key** with a 10–3600s window (default 120s; runs once with the latest payload when the window closes). Coalesced updates are rate-limited to 60/min (`HTTP 429`).
 - **Offline delivery**: By default, offline environments return an error. Enable **Settings → Sharing & access → Hold webhooks while offline** to buffer T2 Connect webhooks for up to 24 hours, and optionally set **Skip requests older than** on the task.
 - **Debugging**: Open **Deliveries** from a task's menu (web/desktop) to inspect recent payloads and rendered prompts.
+
+## Import chat history
+
+Conversations started outside T2 Code can be brought in later. **Settings → Providers → Import
+chats** finds Claude Code and Codex conversations on the machine, creates a project per working
+directory, and imports the conversation history as threads. Pick how far back to look — the last
+30 days, a specific date, or all time. Run import again to pick up conversations that were out of
+range or added since; completed conversations are never imported twice.
+
+Sending a message in an imported conversation continues it with the original agent, so the
+provider's own session history stays intact. Import keeps the visible conversation text (the most
+recent 200 messages per conversation) and omits tool activity and attachments. The same import
+runs during the welcome wizard on a new installation.

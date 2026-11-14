@@ -1341,6 +1341,15 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "agent-history-import",
+    title: "Import chat history",
+    to: "/settings/providers",
+    searchTerms: [
+      "import chats conversations history claude codex sessions projects backfill onboarding date range",
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -1440,7 +1449,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T3 Code"),
+    title: msg("Open pull requests in T2 Code"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
