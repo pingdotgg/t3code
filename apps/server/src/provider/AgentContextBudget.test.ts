@@ -82,6 +82,7 @@ import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClie
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
+import * as SpacesService from "../spaces/SpacesService.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
@@ -170,6 +171,8 @@ const layerRoot = Layer.mergeAll(
   ProviderRegistry.layerEmpty,
   layerEmptyProviderInstanceRegistry,
   ProviderInstallationGate.layer,
+  // Registration only stores tool definitions, so the Spaces handlers' service is never called.
+  Layer.mock(SpacesService.SpacesService)({}),
   ThreadViewers.layer,
   MilestoneHub.layer,
   WorktreeSetupTracker.layer,

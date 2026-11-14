@@ -1,8 +1,9 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
-import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
+import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment as ContractChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { KeybindingShortcut } from "@t2code/contracts/keybindings";
+import { parseGoalCommand } from "@t2code/contracts/orchestrationV2";
+import { ComposerBanner } from "./ComposerBanner";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -14,7 +15,7 @@ import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineToken
 import { parseGoalCommand, type ChatAttachment as ContractChatAttachment, type EnvironmentId, type KeybindingShortcut, type MessageId, type RunId, type ThreadId } from "@t2code/contracts";
 import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpIcon, CalendarClockIcon, ChevronDownIcon, ChevronUpIcon, Clock3Icon, MessagesSquareIcon, PencilIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CalendarClockIcon, ChevronDownIcon, ChevronUpIcon, Clock3Icon, GripVerticalIcon, MessagesSquareIcon, PencilIcon, XIcon } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
@@ -24,12 +25,12 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
-import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
+import { messageSenderReference, threadReferenceRef } from "@t2code/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import { trimMessageText } from "@t3tools/shared/model";
+import { trimMessageText } from "@t2code/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
@@ -118,6 +119,12 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [dragState, setDragState] = useState<{
+    readonly runId: RunId;
+    readonly insertIndex: number | null;
+  } | null>(null);
+  // Arm from the grip to prevent accidental text drags from reordering queued runs.
+  const dragArmedRunIdRef = useRef<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
@@ -129,6 +136,7 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
+  const canReorder = workflow?.canReorder === true;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
@@ -182,6 +190,25 @@ export function QueuedRunsControl({
       pending: true,
     })),
   ];
+
+  const move = async (runId: RunId, beforeRunId: RunId | null) => {
+    setBusyRunId(runId);
+    await reorder({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, runId, beforeRunId },
+    });
+    setBusyRunId(null);
+  };
+
+  const completeDrag = (runId: RunId, insertIndex: number | null) => {
+    setDragState(null);
+    dragArmedRunIdRef.current = null;
+    if (insertIndex === null || busyRunId !== null) return;
+    const draggedIndex = queued.findIndex(({ run }) => run.id === runId);
+    if (draggedIndex === -1) return;
+    if (insertIndex === draggedIndex || insertIndex === draggedIndex + 1) return;
+    void move(runId, queued[insertIndex]?.run.id ?? null);
+  };
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
     const startsOwnTurn = queued.some(
@@ -322,6 +349,12 @@ export function QueuedRunsControl({
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+
+          const rowRunId = item.runId;
+          const rowServerIndex = item.serverIndex;
+          const isEditing = rowRunId !== null && rowRunId === props.editingRunId;
+          const rowDraggable =
+            rowRunId !== null && rowServerIndex !== null && canReorder && busyRunId === null;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -332,8 +365,56 @@ export function QueuedRunsControl({
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
-              className="group/queued flex w-full flex-col items-end gap-1"
+              className={cn(
+                "group/queued relative flex w-full flex-col items-end gap-1 transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
+                dragState !== null && dragState.runId === item.runId && "opacity-50",
+              )}
+              draggable={rowDraggable}
+              onDragStart={(event) => {
+                if (item.runId === null || dragArmedRunIdRef.current !== item.runId) {
+                  event.preventDefault();
+                  return;
+                }
+                event.dataTransfer.setData(QUEUED_RUN_DRAG_TYPE, item.runId);
+                event.dataTransfer.effectAllowed = "move";
+                setDragState({ runId: item.runId, insertIndex: null });
+              }}
+              onDragEnd={() => {
+                dragArmedRunIdRef.current = null;
+                setDragState(null);
+              }}
+              onDragOver={(event) => {
+                if (dragState === null || item.serverIndex === null) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                const rect = event.currentTarget.getBoundingClientRect();
+                const insertIndex =
+                  event.clientY < rect.top + rect.height / 2
+                    ? item.serverIndex
+                    : item.serverIndex + 1;
+                if (dragState.insertIndex !== insertIndex) {
+                  setDragState({ runId: dragState.runId, insertIndex });
+                }
+              }}
+              onDrop={(event) => {
+                if (dragState === null) return;
+                event.preventDefault();
+                completeDrag(dragState.runId, dragState.insertIndex);
+              }}
             >
+              {item.serverIndex !== null && dragState?.insertIndex === item.serverIndex ? (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 -top-1.5 h-0.5 rounded bg-primary/70"
+                />
+              ) : null}
+              {item.serverIndex === queued.length - 1 &&
+              dragState?.insertIndex === queued.length ? (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 -bottom-1.5 h-0.5 rounded bg-primary/70"
+                />
+              ) : null}
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
@@ -636,9 +717,9 @@ function QueuedMessage(props: {
 
   return (
     <>
-      {attribution === "t3code" ? (
+      {attribution === "t2code" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
-          <T>Sent by T3 Code</T>
+          <T>Sent by T2 Code</T>
         </p>
       ) : null}
       {presentation?.guestName === undefined ? null : (
@@ -740,5 +821,29 @@ function QueuedMessage(props: {
         {props.children}
       </div>
     </>
+  );
+}
+
+export function QueuedEditRecoveryBanner(props: {
+  busy: boolean;
+  onRecover: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <ComposerBanner.Root role="status">
+      <ComposerBanner.Row>
+        <ComposerBanner.Content>
+          This run left the queue. Your unsaved edit stays open until recovery is saved.
+        </ComposerBanner.Content>
+        <ComposerBanner.Actions>
+          <Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onRecover}>
+            Save recovery
+          </Button>
+          <Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onDiscard}>
+            Discard edit
+          </Button>
+        </ComposerBanner.Actions>
+      </ComposerBanner.Row>
+    </ComposerBanner.Root>
   );
 }

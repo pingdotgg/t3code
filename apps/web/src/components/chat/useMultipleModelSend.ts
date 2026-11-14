@@ -1,29 +1,39 @@
 import { useMessages, msg, plural, part } from "gt-react";
-import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts";
+import { wasBootstrapThreadDeleted, wasBootstrapThreadNotCreated } from "@t2code/client-runtime/errors";
+import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { newMessageId } from "~/lib/utils";
-import { collapseExpandedComposerCursor } from "../../composer-logic";
-import { type ComposerThreadTarget, composerDraftHasUserContent, type DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { type ComposerThreadTarget, type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
+import { FanoutRecovery, assertFanoutRetry, fanoutSelectionKey, validateFanoutSelections } from "../../lib/composerFanout";
+import { reserveComposerSendRecovery, assertFanoutRecoveryAdmission } from "../../lib/composerSendRecovery";
+import { usePromptStashStore } from "../../promptStashStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentProjects } from "../../state/projects";
+import { composerDraftSendGuard } from "../../lib/prepareComposerSendContext";
+import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { boundAttachmentIds, type ComposerSendSnapshot, deriveComposerSendTitle, type makeThreadErrorSetter, withMessageContext } from "../ChatView.logic";
-import { draftFanoutSelectionsAtom, draftSendState, type MultipleModelTarget, type prepareTurnAttachments, restoreComposerDraft, startFanoutThread } from "./chatViewSend";
+import { boundAttachmentIds, type ComposerSendSnapshot, type makeThreadErrorSetter, withMessageContext } from "../ChatView.logic";
+import { draftSendState, type MultipleModelTarget, type prepareTurnAttachments } from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
+import * as Schema from "effect/Schema";
+
+const decodeFanoutRecovery = Schema.decodeSync(FanoutRecovery);
 
 interface MultipleModelSendInput {
   readonly environmentId: EnvironmentId;
@@ -36,17 +46,32 @@ interface MultipleModelSendInput {
   readonly runtimeMode: RuntimeMode;
   readonly startFromOrigin: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
+  readonly beginLocalDispatch: ReturnType<typeof useLocalDispatchState>["beginLocalDispatch"];
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
 
-/**
- * Starts one background thread per selected model, each in its own worktree. Failed models
- * stay selected and the prompt comes back, either straight into this composer or, when the
- * user has moved on, through a "Restore prompt" toast.
- */
+function useMultipleModelSendPorts(routeThreadKey: string) {
+  const navigate = useNavigate();
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+
+  return { navigate, startThreadTurn, sendInFlightRef };
+}
+
 export function useMultipleModelSend(input: MultipleModelSendInput) {
   const m = useMessages();
+  const ports = useMultipleModelSendPorts(input.routeThreadKey);
+  return createMultipleModelSend(input, ports, m);
+}
+
+function createMultipleModelSend(
+  input: MultipleModelSendInput,
+  ports: ReturnType<typeof useMultipleModelSendPorts>,
+  m: ReturnType<typeof useMessages>,
+) {
   const {
     environmentId,
     routeThreadKey,
@@ -58,39 +83,20 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     runtimeMode,
     startFromOrigin,
     worktreeRepositories,
+    beginLocalDispatch,
     resetLocalDispatch,
     setThreadError,
   } = input;
-  const navigate = useNavigate();
-  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
-    reportFailure: false,
-  });
-  const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
-  const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-  const { sendInFlight: sendInFlightRef, uncertainSubmissions: uncertainSubmissionsRef } =
-    draftSendState(routeThreadKey);
+  const { navigate, startThreadTurn, sendInFlightRef } = ports;
 
-  return async ({
-    threadId,
-    project,
-    branch,
-    selections,
-    targets,
-    sendSnapshot,
-    createdAt,
-    attachmentsPromise,
-    usesAttachmentUploads,
-    readFileBlockReason,
-    buildOutgoingMessageContext,
-    isCurrentSend,
-    draftChangedDuringPreparation,
-  }: {
+  return async (send: {
     readonly threadId: ThreadId;
-    readonly project: EnvironmentProject;
+    readonly project: Pick<EnvironmentProject, "id" | "environmentId" | "workspaceRoot">;
     readonly branch: string;
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
     readonly sendSnapshot: ComposerSendSnapshot;
+    readonly recoveryContents: Parameters<typeof reserveComposerSendRecovery>[0]["contents"];
     readonly createdAt: string;
     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
     readonly usesAttachmentUploads: boolean;
@@ -98,210 +104,316 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly buildOutgoingMessageContext: (
       attachmentIds: ReadonlyArray<string>,
     ) => ReturnType<typeof buildMessageContext>;
-    /** False once a newer send from this composer started. */
+    readonly assertContextCurrent: () => void;
+    readonly isCurrentDraft: () => boolean;
     readonly isCurrentSend: () => boolean;
-    readonly draftChangedDuringPreparation: () => boolean;
-  }) => {
-    const { attachments: attachmentsSnapshot } = sendSnapshot;
-    const failedSelections: ModelSelection[] = [];
-    let clearedDraft = false;
-    let releasedComposer = false;
-    let canRestoreDraft = () => false;
-    let startedCount = 0;
-    // Anything thrown here (an attachment the server can no longer take)
-    // fails every selection; the draft restore below still runs.
-    const sendResult = await settlePromise(async () => {
-      const attachments = await attachmentsPromise;
-      if (draftChangedDuringPreparation())
-        throw new Error(
-          m(msg("Draft changed while preparing this message. Review it and send again.")),
-        );
-      const fileBlockReason = readFileBlockReason();
-      if (fileBlockReason !== null) throw new Error(fileBlockReason);
-      const context = buildOutgoingMessageContext(
-        boundAttachmentIds(attachments, attachmentsSnapshot),
+      }) => {
+    const entryId = `fanout:${randomUUID()}`;
+    const session = readPreparedConnection(environmentId);
+    const workspaceStillCurrent = composerDraftSendGuard(composerDraftTarget);
+    const initialDraftSession = draftId
+      ? useComposerDraftStore.getState().getDraftSession(draftId)
+      : null;
+    const retryAtSend = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.fanoutRetry;
+    let reserved = false;
+    let cleared = false;
+    let released = false;
+    let outcomeWriteFailed = false;
+    let invoked = 0;
+    const requests: Promise<void>[] = [];
+    const assertReady = (beforeClear: boolean) => {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+        throw new Error("This connection cannot change threads.");
+      if (!session || readPreparedConnection(environmentId) !== session)
+        throw new Error("The connection changed before fanout dispatch.");
+      send.assertContextCurrent();
+      const liveSession = draftId
+        ? useComposerDraftStore.getState().getDraftSession(draftId)
+        : null;
+      const liveProject = appAtomRegistry.get(
+        environmentProjects.projectAtom(scopeProjectRef(environmentId, send.project.id)),
       );
-      const title = deriveComposerSendTitle(sendSnapshot, m);
-      clearComposerDraftContent(composerDraftTarget);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
+      if (
+        !liveSession ||
+        !liveProject ||
+        liveSession !== initialDraftSession ||
+        liveSession.threadId !== send.threadId ||
+        liveSession.environmentId !== environmentId ||
+        liveSession.projectId !== send.project.id ||
+        liveSession.branch !== send.branch ||
+        liveSession.startFromOrigin !== startFromOrigin ||
+        liveProject.workspaceRoot !== send.project.workspaceRoot ||
+        (beforeClear && !workspaceStillCurrent())
+      )
+        throw new Error(
+          "The draft workspace changed before sending. Review the current workspace and send again.",
+        );
+      if (beforeClear)
+        assertFanoutRecoveryAdmission({
+          environmentId,
+          target: composerDraftTarget,
+          prompt: send.recoveryContents.prompt,
+          retry: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+            ?.fanoutRetry,
+          ownEntryId: entryId,
+        });
+      if (beforeClear) {
+        const store = useComposerDraftStore.getState();
+        assertFanoutRetry({
+          retry: store.getComposerDraft(composerDraftTarget)?.fanoutRetry,
+          selections: send.selections,
+          projectId: liveSession?.projectId,
+          branch: liveSession?.branch ?? null,
+          runtimeMode: store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? runtimeMode,
+          startFromOrigin: liveSession?.startFromOrigin ?? false,
+        });
       }
-      clearedDraft = true;
-      const clearedDraftSnapshot = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      const submittedSelections = appAtomRegistry.get(fanoutSelectionsAtom);
-      canRestoreDraft = () =>
-        currentRouteThreadKeyRef.current === routeThreadKey &&
-        isCurrentSend() &&
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
-          clearedDraftSnapshot &&
-        appAtomRegistry.get(fanoutSelectionsAtom) === submittedSelections;
-      setThreadError(threadId, null);
+      const fileBlock = send.readFileBlockReason();
+      if (fileBlock) throw new Error(fileBlock);
+      if (
+        !send.isCurrentSend() ||
+        (beforeClear &&
+          (!send.isCurrentDraft() || currentRouteThreadKeyRef.current !== routeThreadKey))
+      )
+        throw new Error(
+          "The draft changed before sending. Send again to include your latest draft.",
+        );
+    };
+    const record = (id: string, outcome: "uncertain" | "accepted" | "failed" | "not-sent") => {
+      const result = usePromptStashStore.getState().recordFanoutOutcome(entryId, id, outcome);
+      if (!result.durable) outcomeWriteFailed = true;
+      return result.durable;
+    };
+    const errorMessage = (error: unknown) =>
+      (error instanceof Error ? error.message : "Could not send this model.").slice(0, 1000);
+    try {
+      validateFanoutSelections(send.selections);
+      if (send.project.environmentId !== environmentId)
+        throw new Error("The fanout project belongs to another environment.");
+      if (
+        send.targets.length !== send.selections.length ||
+        send.targets.some(
+          (target, index) =>
+            fanoutSelectionKey(target.selection) !== fanoutSelectionKey(send.selections[index]!),
+        )
+      )
+        throw new Error("The intended fanout targets changed. Select the models again.");
       // Every thread a group draft starts joins the draft's group.
       const group = draftSendGroup(
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
       );
-      const starts = Promise.all(
-        targets.map(async (target) => {
-          const started = await startFanoutThread({
-            retryKey: JSON.stringify([
-              routeThreadKey,
-              target.selection.instanceId,
-              target.selection.model,
-              sendSnapshot.messageText,
-              // Context IDs survive draft restoration and attachment re-uploads.
-              context?.records.map((record) => record.contextId) ?? [],
-            ]),
-            model: target.selection.model,
-            uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              return startThreadTurn({
-                environmentId,
-                input: {
-                  threadId: targetThreadId,
-                  message: {
-                    messageId: newMessageId(),
-                    role: "user",
-                    attachments,
-                    ...withMessageContext({
-                      text: target.text,
-                      context,
-                    }),
-                  },
-                  modelSelection: target.selection,
-                  titleSeed: title,
+      const fanout: FanoutRecovery = {
+        version: 1,
+        routeKey: routeThreadKey,
+        projectId: send.project.id,
+        branch: send.branch,
+        runtimeMode,
+        startFromOrigin,
+        attempts: send.selections.map((selection) => ({
+          id: randomUUID(),
+          selection: structuredClone(selection),
+          threadId: newThreadId(),
+          messageId: newMessageId(),
+          outcome: "not-sent",
+        })),
+      };
+      decodeFanoutRecovery(fanout);
+      const attachments = await send.attachmentsPromise;
+      assertReady(true);
+      await reserveComposerSendRecovery({
+        id: entryId,
+        environmentId,
+        threadId: send.threadId,
+        draftId,
+        target: composerDraftTarget,
+        contents: send.recoveryContents,
+        assertCurrent: () => assertReady(true),
+        fanout,
+      });
+      reserved = true;
+      assertReady(true);
+      const context = send.buildOutgoingMessageContext(
+        boundAttachmentIds(attachments, send.sendSnapshot.attachments),
+      );
+      const title = deriveThreadTitleSeed({
+        text: send.sendSnapshot.messageText,
+        attachments: send.sendSnapshot.attachments,
+      });
+      beginLocalDispatch({ preparingWorktree: true });
+      promptRef.current = "";
+      useComposerDraftStore.getState().clearComposerContent(composerDraftTarget);
+      composerRef.current?.resetCursorState();
+      cleared = true;
+      setThreadError(send.threadId, null);
+      for (const [index, attempt] of fanout.attempts.entries()) {
+        let mayHaveInvoked = false;
+        try {
+          assertReady(false);
+          if (!record(attempt.id, "uncertain"))
+            throw new Error(
+              "Could not persist fanout dispatch status. Remaining models were not sent.",
+            );
+          assertReady(false);
+          const target = send.targets[index]!;
+          mayHaveInvoked = true;
+          invoked += 1;
+          const result = startThreadTurn({
+            environmentId,
+            input: {
+              threadId: attempt.threadId,
+              message: {
+                messageId: attempt.messageId,
+                role: "user",
+                attachments,
+                ...withMessageContext({
+                  text: target.text,
+                  context,
+                  supportsInlineMessageContext:
+                    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
+                      ?.environment.capabilities.inlineMessageContext === true,
+                }),
+              },
+              modelSelection: attempt.selection,
+              titleSeed: title,
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              bootstrap: {
+                createThread: {
+                  projectId: send.project.id,
+                  title,
+                  modelSelection: attempt.selection,
                   runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
-                  bootstrap: {
-                    createThread: {
-                      projectId: project.id,
-                      title,
-                      modelSelection: target.selection,
-                      runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
-                      branch,
-                      worktreePath: null,
-                      createdAt: createdAt,
-                      ...(group ? { group } : {}),
-                    },
-                    prepareWorktree: {
-                      projectCwd: project.workspaceRoot,
-                      baseBranch: branch,
-                      requireWorktree: true,
-                      ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-                    },
-                    runSetupScript: true,
-                  },
-                  createdAt: createdAt,
+                  branch: send.branch,
+                  worktreePath: null,
+                  createdAt: send.createdAt,
+                  ...(group ? { group } : {}),
                 },
-              });
+                prepareWorktree: {
+                  projectCwd: send.project.workspaceRoot,
+                  baseBranch: send.branch,
+                  requireWorktree: true,
+                  ...(startFromOrigin ? { startFromOrigin: true } : {}),
+                  ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                },
+                runSetupScript: true,
+              },
+              createdAt: send.createdAt,
             },
-            openThread: (threadId) =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
-              }),
           });
-          if (started) startedCount += 1;
-          else failedSelections.push(target.selection);
-        }),
-      );
-      sendInFlightRef.current = false;
-      resetLocalDispatch();
-      releasedComposer = true;
-      await starts;
-      if (startedCount > 0) {
+          requests.push(
+            result.then(
+              (reply) => {
+                if (reply._tag === "Success") record(attempt.id, "accepted");
+                else {
+                  const error = squashAtomCommandFailure(reply);
+                  const definite =
+                    wasBootstrapThreadDeleted(error) || wasBootstrapThreadNotCreated(error);
+                  if (definite) record(attempt.id, "failed");
+                  toastManager.add(
+                    stackedThreadToast({
+                      type: "error",
+                      title: definite
+                        ? `Model send failed: ${attempt.selection.model}`
+                        : `Outcome uncertain: ${attempt.selection.model}`,
+                      description: errorMessage(error),
+                    }),
+                  );
+                }
+              },
+              (error) => {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: `Outcome uncertain: ${attempt.selection.model}`,
+                    description: errorMessage(error),
+                  }),
+                );
+              },
+            ),
+          );
+        } catch (error) {
+          if (!mayHaveInvoked) {
+            const current = usePromptStashStore
+              .getState()
+              .entries.find((entry) => entry.id === entryId)
+              ?.recovery?.fanout?.attempts.find((value) => value.id === attempt.id);
+            if (current?.outcome === "uncertain") record(attempt.id, "not-sent");
+          }
+          setThreadError(send.threadId, errorMessage(error));
+          break;
+        }
+      }
+      if (send.isCurrentSend()) {
+        sendInFlightRef.current = false;
+        resetLocalDispatch();
+      }
+      released = true;
+      await Promise.all(requests);
+      const attempts =
+        usePromptStashStore.getState().entries.find((entry) => entry.id === entryId)?.recovery
+          ?.fanout?.attempts ?? [];
+      const accepted = attempts.filter((attempt) => attempt.outcome === "accepted").length;
+      const allAccepted =
+        attempts.length === fanout.attempts.length && accepted === attempts.length;
+      const cleanup = usePromptStashStore
+        .getState()
+        .settleSendRecovery(entryId, allAccepted && !retryAtSend);
+      reserved = false;
+      if (allAccepted && send.usesAttachmentUploads)
+        releaseDraftAttachments(send.sendSnapshot.attachments);
+      if (!allAccepted || !cleanup.durable || (retryAtSend && outcomeWriteFailed))
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Fanout recovery saved in the prompt stash",
+            timeout: 0,
+            description: `${accepted} accepted; ${attempts.filter((attempt) => attempt.outcome === "failed" || attempt.outcome === "not-sent").length} failed or not sent; ${attempts.filter((attempt) => attempt.outcome === "uncertain").length} uncertain. Restore failed models from the stash. Check uncertain threads before explicitly retrying.${outcomeWriteFailed ? " Some outcomes could not be saved; after reload treat them as uncertain and check their threads." : ""}`,
+            ...(draftId
+              ? {
+                  actionProps: {
+                    children: "Open recovery draft",
+                    onClick: () => {
+                      void navigate({ to: "/draft/$draftId", params: { draftId } });
+                    },
+                  },
+                }
+              : {}),
+          }),
+        );
+      else
         toastManager.add(
           stackedThreadToast({
             type: "success",
             title: m(
               msg`${plural(
-                { count: startedCount },
+                { count: accepted },
                 {
-                  one: part`Started ${{ count: startedCount }} thread in background`,
-                  other: part`Started ${{ count: startedCount }} threads in background`,
+                  one: part`Started ${{ count: accepted }} thread in background`,
+                  other: part`Started ${{ count: accepted }} threads in background`,
                 },
               )}`,
             ),
           }),
         );
+    } catch (error) {
+      setThreadError(send.threadId, errorMessage(error));
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: invoked ? "Fanout could not finish" : "Fanout was not sent",
+          description: `${errorMessage(error)} ${cleared ? "The recovery copy remains in the prompt stash." : "Your draft is unchanged."}`,
+        }),
+      );
+    } finally {
+      if (reserved) usePromptStashStore.getState().settleSendRecovery(entryId, !cleared);
+      if (!released && send.isCurrentSend()) {
+        sendInFlightRef.current = false;
+        resetLocalDispatch();
       }
-      if (failedSelections.length === 0 && usesAttachmentUploads) {
-        releaseDraftAttachments(attachmentsSnapshot);
-      }
-    });
-    if (sendResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(sendResult);
-      failedSelections.push(...selections);
-      setThreadError(threadId, thrownErrorMessage(error, m) ?? m(msg("Failed to send messages.")));
-    }
-    const restoreFailedDraft = () => {
-      appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);
-      if (clearedDraft) {
-        restoreComposerDraft(composerDraftTarget, sendSnapshot);
-        if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = sendSnapshot.draftText;
-          composerRef.current.resetCursorState({
-            cursor: collapseExpandedComposerCursor(
-              sendSnapshot.draftText,
-              sendSnapshot.draftText.length,
-            ),
-            prompt: sendSnapshot.draftText,
-            detectTrigger: true,
-          });
-        }
-      }
-    };
-    if (failedSelections.length > 0) {
-      if (canRestoreDraft() && composerRef.current) {
-        restoreFailedDraft();
-      } else if (clearedDraft) {
-        const recoveryToastId = toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("A background prompt could not be sent")),
-            description: m(
-              msg(
-                "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
-              ),
-            ),
-            timeout: 0,
-            actionProps: {
-              children: m(msg("Restore prompt")),
-              onClick: () => {
-                if (
-                  !draftId ||
-                  !useComposerDraftStore.getState().getDraftSession(draftId) ||
-                  sendInFlightRef.current ||
-                  composerDraftHasUserContent(
-                    useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-                  )
-                ) {
-                  toastManager.update(recoveryToastId, {
-                    description: m(
-                      msg(
-                        "Return to the original draft and send or clear its current prompt before restoring.",
-                      ),
-                    ),
-                  });
-                  return;
-                }
-                restoreFailedDraft();
-                void navigate({ to: "/draft/$draftId", params: { draftId } });
-                toastManager.close(recoveryToastId);
-              },
-            },
-          }),
-        );
-      }
-    }
-    if (!releasedComposer) {
-      sendInFlightRef.current = false;
-      resetLocalDispatch();
     }
   };
 }

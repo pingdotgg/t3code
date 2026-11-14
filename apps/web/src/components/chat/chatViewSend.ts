@@ -3,23 +3,22 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttac
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
+export { draftFanoutSelectionsAtom } from "../../lib/composerFanout";
 import { CommandId, type EnvironmentId, type ModelSelection, type ScopedThreadRef, type ThreadId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
 import { wasBootstrapThreadDeleted, wasBootstrapThreadNotCreated } from "@t2code/client-runtime/errors";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { getUploadedAttachments, refreshExpiredAttachmentUploads } from "../../lib/attachmentUploadQueue";
+import { awaitAttachmentUploads, getUploadedAttachments, refreshExpiredAttachmentUploads } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
-import { stackedThreadToast, toastManager } from "../ui/toast";
-import { newThreadId } from "~/lib/utils";
 import { type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget, terminalContextDedupKey, useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t2code/shared/composerContextReferences";
 import { createModelSelection } from "@t2code/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
-import { formatOutgoingPrompt, getAntigravitySendBlockReason, cloneComposerImageForRetry, type ComposerSendSnapshot, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
+import { formatOutgoingPrompt, getAntigravitySendBlockReason, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import { asKnownContextRecord, fileContextReference, imageContextReference, reviewCommentContextId, reviewCommentContextReference, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextReference } from "../../lib/composerContextRecords";
@@ -29,20 +28,16 @@ import { formatInlineContextReference } from "@t3tools/client-runtime/composer-e
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
-export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
-  Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
-);
 const draftSendStateByRouteKey = new Map<
   string,
   {
     readonly sendInFlight: { current: boolean };
-    readonly uncertainSubmissions: { current: Map<string, ThreadId> };
   }
 >();
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
+    state = { sendInFlight: { current: false } };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;

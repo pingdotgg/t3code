@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
+import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { T2ConnectUserProfilePage } from "./T2ConnectUserProfilePage";
 
 export const T2_CONNECT_ACCOUNT_PAGES = [
@@ -19,6 +20,12 @@ export const T2_CONNECT_ACCOUNT_PAGES = [
     url: "t2-connect",
     icon: <ServerIcon className="size-4" />,
     content: <T2ConnectUserProfilePage />,
+  },
+  {
+    label: "T3 Chat",
+    url: "t3-chat",
+    icon: <MessageSquareIcon className="size-4" />,
+    content: <T3ChatUserProfilePage />,
   },
 ] as const;
 

@@ -55,6 +55,11 @@ export function readPastedComposerClipboard(
     version: 1,
     source,
     records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
+    ...(decodedFragment?.selectors
+      ? {
+          selectors: decodedFragment.selectors.filter((record) => pastedIds.has(record.contextId)),
+        }
+      : {}),
   };
   const hasCopiedContext =
     copied?.records.some((record) => pastedIds.has(record.contextId)) ?? false;
@@ -70,7 +75,9 @@ export function importPastedComposerText(
   ) => ReadonlyMap<string, string>,
 ): string {
   const rewrittenIds =
-    fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
+    fragment && (fragment.records.length > 0 || (fragment.selectors?.length ?? 0) > 0)
+      ? importContextFragment?.(fragment) ?? null
+      : null;
   if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);

@@ -1,6 +1,13 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { readLocalApi } from "../../localApi";
+import { isQueuedEditDraftOwned } from "./queuedRunEditState";
+import { restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
+import { useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import type { SpaceContextSelector } from "@t2code/contracts";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -23,7 +30,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
-import { asKnownContextRecord, isResponseContextRecord, previewAnnotationContextRecord, reviewCommentContextRecord, terminalContextRecord } from "~/lib/composerContextRecords";
+import { asKnownContextRecord, previewAnnotationContextRecord, reviewCommentContextRecord, terminalContextRecord } from "~/lib/composerContextRecords";
 import { randomUUID } from "~/lib/utils";
 import { readAttachmentUpload, releaseAttachmentUpload, releasePersistedAttachmentUpload, verifyStashedAttachmentUpload } from "../../lib/attachmentUploadQueue";
 import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";
@@ -85,6 +92,7 @@ export function useComposerStash(input: {
     records: ReadonlyArray<ComposerContextRecord>,
     sourceEnvironmentId: EnvironmentId | null,
     threadDraftTarget?: ChatComposerProps["composerDraftTarget"],
+    selectors?: ReadonlyArray<SpaceContextSelector>,
   ) => ReadonlyMap<string, string>;
   readonly expandMobileComposer: () => void;
   /** Set while the composer edits a queued message: stashing moves that message to the stash. */
@@ -127,6 +135,7 @@ export function useComposerStash(input: {
     expandMobileComposer,
     editingQueuedMessage,
   } = input;
+  const navigate = useNavigate();
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
@@ -273,6 +282,7 @@ export function useComposerStash(input: {
     // prompt with this invocation's captured target. Nothing was taken yet,
     // so abort and leave the entry restorable where the user now is.
     if (
+      refuseOwnedEditMutation() ||
       isRevertingCheckpoint() ||
       currentEnvironment() !== environmentId ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
@@ -296,20 +306,10 @@ export function useComposerStash(input: {
       });
     }
 
-    const rewrittenContextIds = entry.records
-      ? importContextRecords(entry.records, null, composerDraftTarget)
-      : new Map<string, string>();
-    // A reply only makes sense in the thread that holds the response, and one already pending wins.
-    const stashedReply = entry.records?.find(isResponseContextRecord);
-    if (
-      stashedReply &&
-      !getComposerDraft(composerDraftTarget)?.replyTo &&
-      typeof composerDraftTarget !== "string" &&
-      stashedReply.citation.threadId === composerDraftTarget.threadId &&
-      stashedReply.citation.environmentId === composerDraftTarget.environmentId
-    ) {
-      setComposerDraftReplyTo(composerDraftTarget, stashedReply);
-    }
+    const rewrittenContextIds =
+      entry.records || entry.selectors
+        ? importContextRecords(entry.records ?? [], null, composerDraftTarget, entry.selectors)
+        : new Map<string, string>();
     const restoredPrompt = replaceComposerContextReferences(entry.prompt, (reference) => {
       const contextId = rewrittenContextIds.get(reference.contextId);
       return contextId
@@ -573,6 +573,14 @@ export function useComposerStash(input: {
   const restoreStashEntryStable = useStableCallback(restoreStashEntry);
 
   const deleteStashEntry = (entry: PromptStashEntry) => {
+    if (usePromptStashStore.getState().activeRecoveryIds.includes(entry.id)) {
+      toastManager.add({
+        type: "info",
+        title: "Wait for this send to finish",
+        description: "Its recovery copy can be deleted after the send finishes.",
+      });
+      return;
+    }
     const { entry: removed, durable } = takeStashEntry(entry.id);
     if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
       closeStashMenu();
@@ -618,6 +626,15 @@ export function useComposerStash(input: {
       });
       return;
     }
+    if (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.fanoutRetry) {
+      toastManager.add({
+        type: "info",
+        title: "Keep the recovered fanout in this composer",
+        description:
+          "Its original recovery is in the stash. Send this retry, or open a fresh draft to choose different models; manual stashing cannot discard its exact retry choices.",
+      });
+      return;
+    }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
@@ -626,8 +643,12 @@ export function useComposerStash(input: {
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
     const files = [...attachmentDraft.files];
+    const storedContextDraft = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.contextDraft;
+    const stashedSelectors = storedContextDraft?.selectors;
     const stashedRecords: ComposerContextRecord[] = [
-      ...(replyTo ? [replyTo] : []),
+      ...(storedContextDraft?.records ?? []),
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
       ...readTerminalContexts().map(terminalContextRecord),
@@ -729,6 +750,7 @@ export function useComposerStash(input: {
         droppedImageNames: [],
         unreadableImageNames: [],
         pendingImageCount: images.length,
+        ...(stashedSelectors?.length ? { selectors: stashedSelectors } : {}),
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
       });
 
@@ -780,6 +802,7 @@ export function useComposerStash(input: {
         setComposerDraftThreadContexts(stashTarget, []);
         setComposerDraftEnvironmentContexts(stashTarget, []);
         setComposerDraftReplyTo(stashTarget, null);
+        useComposerDraftStore.getState().setContextDraft(stashTarget, undefined);
         for (const comment of composerReviewComments) {
           removeComposerDraftReviewComment(stashTarget, comment.id);
         }

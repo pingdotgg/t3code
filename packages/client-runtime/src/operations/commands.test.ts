@@ -3,6 +3,9 @@ import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2Command, type Orchestr
 import type { ProjectMutation } from "@t2code/contracts/project";
 import { ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { WS_METHODS } from "@t2code/contracts/rpc";
+import { SpacePageId, SpaceId } from "@t2code/contracts/spaces";
+import * as Schema from "effect/Schema";
+import { prepareSpaceContextSend } from "../spaces/sendContext.ts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,7 +28,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
-import { confirmSideChatTurn, forkSideChat, interruptThreadTurn, promoteQueuedRun, revertThreadCheckpoint, resumeThreadQueue, startThreadTurn, stopThreadSession } from "./commands.ts";
+import { confirmSideChatTurn, forkSideChat, interruptThreadTurn, promoteQueuedRun, revertThreadCheckpoint, resumeThreadQueue, startThreadTurn, archiveThread, editQueuedRun } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
   SecureRandom.SecureRandom,
@@ -53,7 +56,6 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly launches?: OrchestrationV2ThreadLaunchInput[];
   readonly projection?: OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
-  readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
 }) {
   const client = {
@@ -62,12 +64,11 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         input.commands.push(command);
         return { sequence: input.commands.length };
       }),
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (
-      requestInput: OrchestrationV2GetThreadProjectionInput,
-    ) =>
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: {
+      readonly threadId: ThreadId;
+    }) =>
       Effect.sync(() => {
         input.projectionRequests?.push(requestInput.threadId);
-        input.projectionInputs?.push(requestInput);
         return input.projection ?? v2Projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
@@ -144,6 +145,22 @@ describe("V2 environment commands", () => {
       expect(commands).toEqual([
         { type: "queued-run.start", commandId: "send-selected", threadId, runId: "selected" },
         { type: "queue.resume", commandId: "resume-queue", threadId },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("preserves caller command ids for idempotent V2 commands", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+
+      yield* archiveThread({
+        commandId: CommandId.make("queued-command"),
+        threadId: ThreadId.make("thread-1"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        { type: "thread.archive", commandId: "queued-command", threadId: "thread-1" },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
@@ -252,7 +269,6 @@ describe("V2 environment commands", () => {
             branch: "feature",
             worktreePath: "/workspace/project-worktrees/feature",
             createdAt: "2026-06-20T00:00:00.000Z",
-            group: { id: "group-1", name: "Launch" },
           },
         },
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
@@ -261,8 +277,6 @@ describe("V2 environment commands", () => {
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,
-        // A group draft's thread starts in its group.
-        group: { id: "group-1", name: "Launch" },
         workspaceStrategy: {
           type: "existing_worktree",
           worktreePath: "/workspace/project-worktrees/feature",
@@ -1053,7 +1067,6 @@ describe("V2 environment commands", () => {
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
-
   it.effect(
     "uses targeted projection field reads for stop, interrupt, revert, and worktree launch",
     () =>
@@ -1303,4 +1316,129 @@ describe("V2 environment commands", () => {
         expect(launches[1]?.reuseExistingThread).toBe(true);
       }).pipe(Effect.provide(layerTestRandom)),
   );
+
 });
+
+it.effect(
+  "carries one captured snapshot through delivery modes and fanout, recaptures queued edits, and never captures queue start",
+  () =>
+    Effect.gen(function* () {
+      const environmentId = TARGET.environmentId;
+      const contextId = ComposerContextId.make("space-context");
+      const pageId = SpacePageId.make("source-page");
+      const spaceId = SpaceId.make("source-space");
+      const text = "[Page](t2-context://v1/terminal/space-context)";
+      const session = {};
+      let captures = 0;
+      const capture = async () => {
+        captures++;
+        const record: PageContextRecord = {
+          version: 1,
+          kind: "page",
+          contextId,
+          environmentId,
+          spaceId,
+          pageId,
+          title: "Page",
+          label: "Page",
+          snapshot: {
+            version: 1,
+            includeChildPages: false,
+            truncated: false,
+            text: `source revision ${captures}`,
+            contentHash: `sha256:${"a".repeat(64)}`,
+            sources: [{ environmentId, spaceId, pageId, revision: captures, blockIds: [] }],
+          },
+        };
+        return { status: "captured" as const, record };
+      };
+      const options = {
+        environmentId,
+        text,
+        access: () => ({ session, canRead: true, supportsCapture: true }),
+        isCurrentDraft: () => true,
+        capture,
+      };
+      const context = yield* Effect.promise(() =>
+        prepareSpaceContextSend({
+          ...options,
+          selectors: [
+            {
+              version: 1,
+              selection: "current",
+              kind: "page",
+              contextId,
+              label: "Page",
+              environmentId,
+              pageId,
+              includeChildPages: false,
+            },
+          ],
+        }),
+      );
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      for (const mode of ["auto", "queue", "steer", "restart"] as const) {
+        yield* startThreadTurn({
+          commandId: CommandId.make(`captured-${mode}`),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(`captured-${mode}`),
+            role: "user",
+            text,
+            attachments: [],
+            ...(context ? { context } : {}),
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: mode,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      }
+      for (const threadId of [ThreadId.make("fanout-a"), ThreadId.make("fanout-b")]) {
+        yield* startThreadTurn({
+          commandId: CommandId.make(`captured-${threadId}`),
+          threadId,
+          message: {
+            messageId: MessageId.make(`captured-${threadId}`),
+            role: "user",
+            text,
+            attachments: [],
+            ...(context ? { context } : {}),
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      }
+      expect(captures).toBe(1);
+      const decode = Schema.decodeUnknownEffect(CommandSchema);
+      for (const command of commands)
+        expect(yield* decode(JSON.parse(JSON.stringify(command)))).toMatchObject({
+          type: "message.dispatch",
+          context,
+        });
+      const edited = yield* Effect.promise(() => prepareSpaceContextSend({ ...options, context }));
+      yield* editQueuedRun({
+        commandId: CommandId.make("edit-captured"),
+        threadId: v2ThreadId,
+        runId: RunId.make("queued"),
+        text,
+        edit: {
+          messageId: MessageId.make("queued-message"),
+          attachments: [],
+          ...(edited ? { context: edited } : {}),
+        },
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(yield* decode(JSON.parse(JSON.stringify(commands.at(-1))))).toMatchObject({
+        type: "queued-run.edit",
+        context: { records: [{ snapshot: { text: "source revision 2" } }] },
+      });
+      expect(context?.records[0]).toMatchObject({ snapshot: { text: "source revision 1" } });
+      yield* resumeThreadQueue({
+        commandId: CommandId.make("start-captured"),
+        threadId: v2ThreadId,
+        runId: RunId.make("queued"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(captures).toBe(2);
+      expect(commands.at(-1)).toMatchObject({ type: "queued-run.start" });
+    }).pipe(Effect.provide(layerTestCrypto)),
+);

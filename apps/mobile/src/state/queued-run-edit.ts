@@ -104,12 +104,15 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       modelChanged ||
       editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
+      (editDraft.contextDraft?.selectors.length ?? 0) > 0 ||
+      (editDraft.contextDraft?.records.length ?? 0) > 0 ||
       edit.removedExistingAttachment === true,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       editRestorable &&
       threadDraft.text.trim().length === 0 &&
-      threadDraft.attachments.length === 0,
+      threadDraft.attachments.length === 0 &&
+      !(threadDraft.contextDraft?.selectors.length || threadDraft.contextDraft?.records.length),
   });
   if (recovery === "kept") {
     if (modelChanged)
@@ -119,6 +122,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       text: recoveredText,
       attachments: editDraft.attachments,
       ...(editDraft.context ? { context: editDraft.context } : {}),
+      ...(editDraft.contextDraft ? { contextDraft: editDraft.contextDraft } : {}),
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });

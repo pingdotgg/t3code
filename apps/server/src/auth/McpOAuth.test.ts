@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthStandardClientScopes, MCP_PEER_LINK_SOFTWARE_ID, type AuthCreatePairingCredentialInput } from "@t2code/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
+import { AuthMcpClientAccess, mcpClientScopes } from "@t2code/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -486,6 +487,43 @@ it.effect("signs in a hosted agent with an https callback that asked for a clien
   ),
 );
 
+it.effect("signs in Gemini, which registers six user-bound redirect URIs for one client", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const redirectUris = Array.from(
+        { length: 6 },
+        (_, index) =>
+          `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test${index}`,
+      );
+      const registered = yield* handler(
+        at("/oauth/mcp/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: encodeJson({
+            client_name: "Google",
+            redirect_uris: redirectUris,
+            token_endpoint_auth_method: "client_secret_basic",
+          }),
+        }),
+      );
+      const client = (yield* json<unknown>(registered)) as { client_id: string };
+      expect(client).toMatchObject({ redirect_uris: redirectUris });
+      expect(registered.status).toBe(201);
+
+      const callbackUrl = redirectUris[5]!;
+      const params = authorizeParams(client.client_id, callbackUrl);
+      const pairing = yield* auth.issuePairingCredential();
+      const approved = yield* decide(handler, params, {
+        _tag: "pairing-code",
+        access: "approval-required",
+        code: pairing.credential,
+      });
+      const callback = new URL(approved.redirectTo!);
+      expect(`${callback.origin}${callback.pathname}`).toBe(callbackUrl);
+    }),
+  ),
+);
+
 it.effect("issues no session for a sign-in approved before all other sessions were revoked", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
@@ -632,6 +670,23 @@ it.effect(
         expect(readOnlyClient.access).toBe("read-only");
       }),
     ),
+);
+
+it.effect("a code minted with an access level's scopes approves that access", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const params = authorizeParams(yield* registeredClientId(handler));
+      for (const access of AuthMcpClientAccess.literals) {
+        const code = yield* auth.issuePairingCredential({ scopes: [...mcpClientScopes(access)] });
+        const approval = yield* decide(handler, params, {
+          _tag: "pairing-code",
+          access,
+          code: code.credential,
+        });
+        expect(approval.status, access).toBe(200);
+      }
+    }),
+  ),
 );
 
 it.effect("an app approval code approves only an app sign-in, at its own level", () =>

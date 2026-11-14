@@ -3,6 +3,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import { matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
+import { useSpaceContextSearch } from "../../spaces/useSpaceReferences";
 import { useState } from "react";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -69,6 +70,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  spacesContextEnabled = true,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -95,11 +97,13 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  readonly spacesContextEnabled?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
+  const [includeChildPages, setIncludeChildPages] = useState(false);
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
@@ -114,6 +118,13 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
+  const debouncedSpaceQuery = useDebouncedValue(isPathTrigger ? pathTriggerQuery : null, 180);
+  const spaceSearch = useSpaceContextSearch(
+    environmentId,
+    spacesContextEnabled && isPathTrigger && debouncedSpaceQuery === pathTriggerQuery
+      ? pathTriggerQuery
+      : null,
+  );
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -202,6 +213,69 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const spaces: ComposerCommandItem[] = [];
+      const window = spaceSearch.window;
+      if (window?.status === "ready" && window.current()) {
+        spaces.push(
+          ...window.result.items.map((hit, index) => ({
+            id: `space:${hit.page.id}:${hit.blockId ?? "page"}`,
+            type: "space-context" as const,
+            label: hit.page.title || "Untitled page",
+            description: `${hit.blockId ? "Block" : "Page"}${includeChildPages ? " + child pages" : ""} · ${hit.snippet}`,
+            query: window.query,
+            select: (id: import("@t2code/contracts").ComposerContextId) => {
+              const selector = window.select(index, id, includeChildPages);
+              setIncludeChildPages(false);
+              return selector;
+            },
+          })),
+        );
+        if (window.result.items.length)
+          spaces.push({
+            id: "space:include-children",
+            type: "space-action",
+            query: window.query,
+            label: `Include child pages: ${includeChildPages ? "on" : "off"}`,
+            description: "For the next Spaces selection; capture limits still apply",
+            perform: () => setIncludeChildPages(!includeChildPages),
+          });
+        if (window.result.nextCursor)
+          spaces.push({
+            id: "space:next",
+            type: "space-action",
+            query: composerTrigger.query,
+            label: "More Spaces results",
+            description: window.result.items.length
+              ? "Continue search"
+              : "No hits in this window; continue search",
+            perform: () => {
+              void spaceSearch.next();
+            },
+          });
+      } else if (window && window.status !== "idle" && !spaceSearch.loading) {
+        spaces.push({
+          id: "space:status",
+          type: "space-notice",
+          label:
+            window.status === "building"
+              ? "Spaces search is building"
+              : window.status === "invalid-query"
+                ? "Spaces query exceeds search limits"
+                : "Spaces search unavailable",
+          description: "Files and threads can still be searched",
+        });
+        if (window.status === "building" || window.status === "unavailable")
+          spaces.push({
+            id: "space:retry",
+            type: "space-action",
+            query: composerTrigger.query,
+            label: "Retry Spaces search",
+            description: "Request one search window",
+            perform: () => {
+              void spaceSearch.retry();
+            },
+          });
+      }
       return [
         ...matchComposerThreadItems(
           {
@@ -252,6 +326,7 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
+        ...spaces,
       ];
     }
     if (composerTrigger.kind === "slash-command") {
@@ -442,7 +517,9 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" &&
+      pathTriggerQuery.length > 0 &&
+      (workspaceEntries.isPending || spaceSearch.loading)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

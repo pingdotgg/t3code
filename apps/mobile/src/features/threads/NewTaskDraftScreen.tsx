@@ -13,11 +13,11 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t2code/contracts/providerPolicy";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { ThreadId } from "@t2code/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -47,7 +47,7 @@ import { threadContextsOutsideEnvironment } from "@t2code/shared/composerContext
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
-import { clearComposerDraftContent, getComposerDraftSnapshot, updateComposerDraftSettings, scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
+import { clearComposerDraftContent, getComposerDraftSnapshot, sameComposerDraftState, updateComposerDraftSettings, scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { useProjectClone } from "../../state/projectClones";
@@ -585,7 +585,7 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
+  async function handleStart(): Promise<import("@t2code/contracts/baseSchemas").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
     if (
@@ -684,7 +684,12 @@ export function NewTaskDraftScreen(props: {
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+    const queued = await settlePromise(() =>
+      enqueueThreadOutboxMessage(message, {
+        contextDraft: draft.contextDraft,
+        isCurrentDraft: () => sameComposerDraftState(getComposerDraftSnapshot(draftKey), draft),
+      }),
+    );
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
@@ -694,6 +699,8 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
+    if (!sameComposerDraftState(getComposerDraftSnapshot(draftKey), draft))
+      return message.messageId;
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(

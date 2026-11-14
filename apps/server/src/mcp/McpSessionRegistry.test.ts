@@ -55,7 +55,7 @@ it.effect("stores only a token hash, resolves the bearer token, and revokes by t
     const resolved = yield* registry.resolve(token);
     expect(resolved?.thread.threadId).toBe(threadId);
     expect(resolved?.capabilities).toEqual(
-      new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
+      new Set(["preview", "orchestration", "worktree", "pull-requests", "issues", "spaces"]),
     );
 
     yield* registry.revokeThread(threadId);
@@ -93,12 +93,14 @@ it.effect("always grants pull-requests and gates browser and device access indep
       "orchestration",
       "preview",
       "pull-requests",
+      "spaces",
       "worktree",
     ]);
     expect(yield* capabilitiesOf(withoutPreview)).toEqual([
       "issues",
       "orchestration",
       "pull-requests",
+      "spaces",
       "worktree",
     ]);
     expect(yield* capabilitiesOf(withDevice)).toEqual([
@@ -106,6 +108,7 @@ it.effect("always grants pull-requests and gates browser and device access indep
       "issues",
       "orchestration",
       "pull-requests",
+      "spaces",
       "worktree",
     ]);
   }),

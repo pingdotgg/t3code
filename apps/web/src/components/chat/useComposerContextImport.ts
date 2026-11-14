@@ -5,13 +5,14 @@ import { EnvironmentRpcUnavailableError } from "@t2code/client-runtime/rpc";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
+import { type ChatAttachment, type ComposerContextClipboardFragment, ComposerContextId, type ComposerContextRecord, type EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, SpaceContextSelector } from "@t2code/contracts";
+
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
-import { type ChatAttachment, type ComposerContextClipboardFragment, type ComposerContextRecord, type EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
 import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, composerFileDedupKey, composerFileMatchesReattachMarker, composerFileNeedsReattach, terminalContextDedupKey, useComposerDraftStore } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
 import { asKnownContextRecord, composerContextImportLookupIds, isSameComposerContextPayload, previewAnnotationContextId, previewAnnotationContextRecord, previewAnnotationFromRecord, reviewCommentContextId, reviewCommentContextRecord, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextRecord, terminalContextReference } from "~/lib/composerContextRecords";
@@ -28,7 +29,7 @@ import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { replaceComposerContextReferences, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
-import { toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
+
 import { toastManager } from "../ui/toast";
 import { type ComposerDraftContextRecords, uploadedContextRecordFromDraft } from "../composerContextPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -43,6 +44,7 @@ import { environmentThreadDetails } from "~/state/threads";
 const isUnreachable = Schema.is(
   Schema.Union([ConnectionTransientError, ConnectionBlockedError, EnvironmentRpcUnavailableError]),
 );
+const isSpaceContextSelector = Schema.is(SpaceContextSelector);
 
 async function downloadAttachmentBlob(url: string): Promise<Blob | null> {
   try {
@@ -347,8 +349,30 @@ export function useComposerContextImport(input: {
     records: ReadonlyArray<ComposerContextRecord>,
     sourceEnvironmentId: EnvironmentId | null,
     threadDraftTarget = attachmentDraftTarget,
+    selectors: ReadonlyArray<SpaceContextSelector> = [],
   ): ReadonlyMap<string, string> => {
     const rewritten = new Map<string, string>();
+    const store = useComposerDraftStore.getState();
+    const previousDraft = store.getComposerDraft(threadDraftTarget)?.contextDraft;
+    const contextDraft = {
+      selectors: [...(previousDraft?.selectors ?? [])],
+      records: [...(previousDraft?.records ?? [])],
+    };
+    const occupied = new Set([
+      ...composerContextRecords.keys(),
+      ...contextDraft.records.map((record) => record.contextId),
+      ...contextDraft.selectors.map((record) => record.contextId),
+    ]);
+    const importStored = (record: ComposerContextRecord | SpaceContextSelector) => {
+      const contextId = occupied.has(record.contextId)
+        ? ComposerContextId.make(randomUUID())
+        : record.contextId;
+      occupied.add(contextId);
+      rewritten.set(record.contextId, contextId);
+      if (isSpaceContextSelector(record)) contextDraft.selectors.push({ ...record, contextId });
+      else contextDraft.records.push({ ...record, contextId } as ComposerContextRecord);
+    };
+    for (const selector of selectors) importStored(selector);
     const dependentAttachmentLocalIds = new Map<string, string>();
     const skippedDependentAttachmentIds = new Set<string>();
     // Resolve annotations before their dependent screenshot records even if a foreign
@@ -365,7 +389,10 @@ export function useComposerContextImport(input: {
       // when the draft already holds the same payload; a colliding but different record is
       // re-minted under a fresh id so both survive the paste. Threads resolve below.
       const record = asKnownContextRecord(candidate);
-      if (!record) continue;
+      if (!record || record.kind === "page" || record.kind === "block") {
+        importStored(candidate);
+        continue;
+      }
       // A reminted annotation needs its screenshot under the new annotation id.
       const existing = dependentAttachmentLocalIds.has(record.contextId)
         ? undefined
@@ -534,12 +561,19 @@ export function useComposerContextImport(input: {
           break;
       }
     }
+    if (contextDraft.selectors.length || contextDraft.records.length)
+      store.setContextDraft(threadDraftTarget, contextDraft);
     return rewritten;
   };
   const importContextFragment = (
     fragment: ComposerContextClipboardFragment,
   ): ReadonlyMap<string, string> =>
-    importContextRecords(fragment.records, fragment.source.environmentId);
+    importContextRecords(
+      fragment.records,
+      fragment.source.environmentId,
+      attachmentDraftTarget,
+      fragment.selectors,
+    );
   const importContextFragmentStable = useStableCallback(importContextFragment);
 
   return {

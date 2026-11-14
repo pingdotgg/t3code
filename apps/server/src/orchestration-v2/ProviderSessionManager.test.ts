@@ -2395,7 +2395,7 @@ it.effect(
         assert.equal(resolved?.thread.threadId, threadId);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["preview", "orchestration", "worktree", "pull-requests", "issues", "spaces"]),
         );
 
         assert.isFalse(yield* captured!.hasPendingWake!);
@@ -2501,7 +2501,7 @@ it.effect(
         const resolved = yield* registry.resolve(token!);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["orchestration", "worktree", "pull-requests", "issues", "spaces"]),
         );
 
         yield* manager.close(providerSessionId);
