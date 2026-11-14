@@ -154,6 +154,8 @@ describe("t3 server command safety", () => {
       }),
     ),
   );
+
+
 });
 
 describe("t2code app", () => {
@@ -259,7 +261,7 @@ describe("t2code app", () => {
     ),
   );
 
-  it.effect("uses T3CODE_HOME or --base-dir and sends the default or explicit path", () =>
+  it.effect("uses T2CODE_HOME or --base-dir and sends the default or explicit path", () =>
     withTempDirectory("t3-app-command-test-", (root) =>
       Effect.gen(function* () {
         const baseDir = NodePath.join(root, "t3-home");
@@ -268,7 +270,7 @@ describe("t2code app", () => {
         const workingDirectory = yield* HostProcess.WorkingDirectory;
         const desktop = yield* fakeDesktop({ baseDir });
 
-        yield* runCli(["app"], { T3CODE_HOME: baseDir });
+        yield* runCli(["app"], { T2CODE_HOME: baseDir });
         yield* runCli(["app", explicitPath, "--base-dir", baseDir]);
 
         expect(desktop.received.map((request) => request.workspaceRoot)).toEqual([
@@ -278,5 +280,56 @@ describe("t2code app", () => {
         expect(desktop.received.every((request) => request.platform === platform)).toBe(true);
       }).pipe(Effect.scoped),
     ),
+  );
+
+
+
+
+  it.effect.each(["failure", "invalid"] as const)(
+    "never falls back after the default desktop sends a %s response",
+    (responseKind) =>
+      withTempDirectory("t3-app-response-test-", (root) =>
+        Effect.gen(function* () {
+          const baseDir = NodePath.join(root, ".t3");
+          const desktop = yield* fakeDesktop({
+            baseDir,
+            reply: (request) =>
+              responseKind === "failure"
+                ? {
+                    version: 1,
+                    requestId: request.requestId,
+                    ok: false,
+                    code: "project-create-failed",
+                    message: "The project path is not available.",
+                  }
+                : { invalid: true },
+          });
+          const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
+
+          const error = yield* runCli(["app"]).pipe(Effect.flip);
+
+          expect(desktop.received).toHaveLength(1);
+          expect(development.received).toHaveLength(0);
+          if (responseKind === "failure") {
+            expect(error).toMatchObject({
+              _tag: "DesktopAppRequestFailedError",
+              code: "project-create-failed",
+              requestId: desktop.received[0]?.requestId,
+              workspaceRoot: yield* HostProcess.WorkingDirectory,
+              message: expect.stringContaining("project-create-failed"),
+              cause: {
+                ok: false,
+                code: "project-create-failed",
+                message: "The project path is not available.",
+              },
+            });
+          } else {
+            expect(error).toMatchObject({
+              _tag: "DesktopAppUnreachableError",
+              cause: { message: "The desktop app response is invalid." },
+            });
+          }
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
+      ),
   );
 });

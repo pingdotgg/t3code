@@ -109,12 +109,12 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("resolveOffset", () => {
-    it.effect("uses explicit T3CODE_PORT_OFFSET when provided", () =>
+    it.effect("uses explicit T2CODE_PORT_OFFSET when provided", () =>
       Effect.gen(function* () {
         const result = yield* resolveOffset({ portOffset: 12, devInstance: undefined });
         assert.deepStrictEqual(result, {
           offset: 12,
-          source: "T3CODE_PORT_OFFSET=12",
+          source: "T2CODE_PORT_OFFSET=12",
         });
       }),
     );
@@ -137,12 +137,102 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         );
 
         assert.equal(error._tag, "DevRunnerInvalidPortOffsetError");
-        assert.equal(error.configKey, "T3CODE_PORT_OFFSET");
+        assert.equal(error.configKey, "T2CODE_PORT_OFFSET");
         assert.equal(error.portOffset, -1);
         assert.equal(error.minimum, 0);
         assert.ok(!("cause" in error));
       }),
     );
+    it.effect("leaves the shared home implicit and disables browser auto-open", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: {},
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_HOME, undefined);
+        assert.equal(env.T2CODE_NO_BROWSER, "1");
+      }),
+    );
+
+    it.effect("allows browser auto-open to be explicitly enabled", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: {},
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: true,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_NO_BROWSER, "0");
+      }),
+    );
+
+    it.effect("requires the browser flag even when the environment enables auto-open", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: { T2CODE_NO_BROWSER: "0" },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: false,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_NO_BROWSER, "1");
+      }),
+    );
+
+    it.effect("supports explicit typed overrides", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const env = yield* createDevRunnerEnv({
+          mode: "dev:server",
+          baseEnv: {},
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: "/tmp/custom-t3",
+          browser: false,
+          autoBootstrapProjectFromCwd: false,
+          logWebSocketEvents: true,
+          host: "0.0.0.0",
+          port: 4222,
+          devUrl: new URL("http://localhost:7331"),
+        });
+
+        assert.equal(env.T2CODE_HOME, path.resolve("/tmp/custom-t3"));
+        assert.equal(env.T2CODE_PORT, "4222");
+        assert.equal(env.VITE_HTTP_URL, "http://localhost:4222");
+        assert.equal(env.VITE_WS_URL, "ws://localhost:4222");
+        assert.equal(env.T2CODE_NO_BROWSER, "1");
+        assert.equal(env.T2CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD, "0");
+        assert.equal(env.T2CODE_LOG_WS_EVENTS, "1");
+        assert.equal(env.T2CODE_HOST, "0.0.0.0");
+        assert.equal(env.VITE_DEV_SERVER_URL, "http://localhost:7331/");
+      }),
+    );
+
   });
 
   describe("createDevRunnerEnv", () => {
@@ -153,7 +243,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           // An inherited value, like one from .env, must not move Vite's bind.
           const env = yield* createDevRunnerEnv({
             mode,
-            baseEnv: { T3CODE_DEV_WEB_HOST: "::1" },
+            baseEnv: { T2CODE_DEV_WEB_HOST: "::1" },
             serverOffset: 0,
             webOffset: 0,
             t3Home: undefined,
@@ -164,7 +254,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             port: undefined,
             devUrl: undefined,
           });
-          assert.equal(env.T3CODE_DEV_WEB_HOST, "127.0.0.1");
+          assert.equal(env.T2CODE_DEV_WEB_HOST, "127.0.0.1");
           assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
         }),
     );
@@ -186,13 +276,276 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         const byDefault = yield* createDevRunnerEnv({ ...input, baseEnv: {} });
         const optedIn = yield* createDevRunnerEnv({
           ...input,
-          baseEnv: { T3CODE_TELEMETRY_ENABLED: "true" },
+          baseEnv: { T2CODE_TELEMETRY_ENABLED: "true" },
         });
 
-        assert.equal(byDefault.T3CODE_TELEMETRY_ENABLED, "false");
-        assert.equal(optedIn.T3CODE_TELEMETRY_ENABLED, "true");
+        assert.equal(byDefault.T2CODE_TELEMETRY_ENABLED, "false");
+        assert.equal(optedIn.T2CODE_TELEMETRY_ENABLED, "true");
       }),
     );
+    it.effect("does not force websocket logging on in dev mode when unset", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: {
+            T2CODE_LOG_WS_EVENTS: "keep-me-out",
+          },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_MODE, "web");
+        assert.equal(env.T2CODE_LOG_WS_EVENTS, undefined);
+      }),
+    );
+
+    it.effect("forwards explicit websocket logging false without coercing it away", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: {
+            T2CODE_LOG_WS_EVENTS: "1",
+          },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: false,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_LOG_WS_EVENTS, "0");
+      }),
+    );
+
+    it.effect("uses custom t3Home when provided", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: {},
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: "/tmp/my-t3",
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_HOME, path.resolve("/tmp/my-t3"));
+      }),
+    );
+
+    it.effect("pins desktop dev to a stable backend port and websocket url", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const env = yield* createDevRunnerEnv({
+          mode: "dev:desktop",
+          baseEnv: {
+            T2CODE_PORT: "13772",
+            T2CODE_MODE: "web",
+            T2CODE_NO_BROWSER: "0",
+            T2CODE_HOST: "0.0.0.0",
+            VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",
+            VITE_WS_URL: "ws://localhost:13772",
+          },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: "/tmp/my-t3",
+          browser: true,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: "127.0.0.1",
+          port: 4222,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_HOME, path.resolve("/tmp/my-t3"));
+        assert.equal(env.PORT, "5733");
+        assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
+        assert.equal(env.HOST, "127.0.0.1");
+        assert.equal(env.T2CODE_PORT, "4222");
+        assert.equal(env.VITE_HTTP_URL, "http://127.0.0.1:4222");
+        assert.equal(env.T2CODE_MODE, undefined);
+        assert.equal(env.T2CODE_NO_BROWSER, undefined);
+        assert.equal(env.T2CODE_HOST, undefined);
+        assert.equal(env.VITE_WS_URL, "ws://127.0.0.1:4222");
+      }),
+    );
+
+    it.effect("defaults dev server mode to the higher backend port range", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: {},
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_PORT, "13772");
+        assert.equal(env.PORT, "5733");
+      }),
+    );
+
+    it.effect("clears the single-origin marker in dev:desktop mode", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev:desktop",
+          baseEnv: { T2CODE_SINGLE_ORIGIN_DEV: "1" },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_SINGLE_ORIGIN_DEV, undefined);
+        assert.equal(env.VITE_HTTP_URL, "http://127.0.0.1:13772");
+      }),
+    );
+
+    it.effect("clears the single-origin marker in dev:server mode", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev:server",
+          baseEnv: { T2CODE_SINGLE_ORIGIN_DEV: "1" },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_SINGLE_ORIGIN_DEV, undefined);
+        assert.equal(env.VITE_HTTP_URL, "http://localhost:13772");
+      }),
+    );
+
+    it.effect("drops an inherited HOST even when --host is given", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: { HOST: "0.0.0.0" },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: "0.0.0.0",
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.HOST, undefined);
+        assert.equal(env.T2CODE_HOST, "0.0.0.0");
+      }),
+    );
+
+    it.effect("still pins HOST for dev:desktop", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev:desktop",
+          baseEnv: { HOST: "0.0.0.0" },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.HOST, "127.0.0.1");
+      }),
+    );
+
+    it.effect("keeps explicit backend URLs for the desktop renderer", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev:desktop",
+          baseEnv: {},
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.VITE_HTTP_URL, "http://127.0.0.1:13772");
+        assert.equal(env.VITE_WS_URL, "ws://127.0.0.1:13772");
+      }),
+    );
+
+    it.effect("allows offsets where the non-required server port exceeds max", () =>
+      Effect.gen(function* () {
+        const offset = yield* findFirstAvailableOffset({
+          startOffset: 59_802,
+          requireServerPort: false,
+          requireWebPort: true,
+          checkPortAvailability: () => Effect.succeed(true),
+        });
+
+        assert.equal(offset, 59_802);
+      }),
+    );
+
+    it.effect("reports the exhausted range and required port set", () =>
+      Effect.gen(function* () {
+        const error = yield* findFirstAvailableOffset({
+          startOffset: 51_764,
+          requireServerPort: true,
+          requireWebPort: false,
+          checkPortAvailability: () => Effect.succeed(true),
+        }).pipe(Effect.flip);
+
+        if (error._tag !== "DevRunnerPortExhaustedError") {
+          assert.fail(`Unexpected error: ${error._tag}`);
+        }
+        assert.equal(error.startOffset, 51_764);
+        assert.equal(error.requireServerPort, true);
+        assert.equal(error.requireWebPort, false);
+        assert.equal(error.baseServerPort, 13_772);
+        assert.equal(error.baseWebPort, 5_733);
+        assert.equal(error.maximumPort, 65_535);
+        assert.ok(!("cause" in error));
+      }),
+    );
+
 
     it.effect.each(["dev"] as const)("leaves the client backend URLs unset in %s mode", (mode) =>
       Effect.gen(function* () {
@@ -215,20 +568,20 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
         assert.equal(env.VITE_HTTP_URL, undefined);
         assert.equal(env.VITE_WS_URL, undefined);
-        assert.equal(env.T3CODE_PORT, "13772");
+        assert.equal(env.T2CODE_PORT, "13772");
         // Vite binds 127.0.0.1; a `localhost` pairing link could open another account's ::1.
         assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
         // Vite binds this even when a HOST from .env would point it elsewhere.
-        assert.equal(env.T3CODE_DEV_WEB_HOST, "127.0.0.1");
-        assert.equal(env.T3CODE_SINGLE_ORIGIN_DEV, "1");
+        assert.equal(env.T2CODE_DEV_WEB_HOST, "127.0.0.1");
+        assert.equal(env.T2CODE_SINGLE_ORIGIN_DEV, "1");
       }),
     );
 
-    it.effect("drops an inherited T3CODE_HOST and T3CODE_LAN from a parent T3 server", () =>
+    it.effect("drops an inherited T2CODE_HOST and T2CODE_LAN from a parent T3 server", () =>
       Effect.gen(function* () {
         const env = yield* createDevRunnerEnv({
           mode: "dev",
-          baseEnv: { T3CODE_PORT: "3772", T3CODE_HOST: "0.0.0.0", T3CODE_LAN: "true" },
+          baseEnv: { T2CODE_PORT: "3772", T2CODE_HOST: "0.0.0.0", T2CODE_LAN: "true" },
           serverOffset: 0,
           webOffset: 0,
           t3Home: undefined,
@@ -240,9 +593,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           devUrl: undefined,
         });
 
-        assert.equal(env.T3CODE_PORT, "13772");
-        assert.equal(env.T3CODE_HOST, undefined);
-        assert.equal(env.T3CODE_LAN, undefined);
+        assert.equal(env.T2CODE_PORT, "13772");
+        assert.equal(env.T2CODE_HOST, undefined);
+        assert.equal(env.T2CODE_LAN, undefined);
       }),
     );
   });
@@ -262,6 +615,26 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.deepStrictEqual(offsets, { serverOffset: 1, webOffset: 1 });
       }),
     );
+    it.effect("ignores an ambient T2CODE_HOME when no home is resolved", () =>
+      Effect.gen(function* () {
+        const env = yield* createDevRunnerEnv({
+          mode: "dev",
+          baseEnv: { T2CODE_HOME: "/home/user/.t3" },
+          serverOffset: 0,
+          webOffset: 0,
+          t3Home: undefined,
+          browser: undefined,
+          autoBootstrapProjectFromCwd: undefined,
+          logWebSocketEvents: undefined,
+          host: undefined,
+          port: undefined,
+          devUrl: undefined,
+        });
+
+        assert.equal(env.T2CODE_HOME, undefined);
+      }),
+    );
+
   });
 
   describe("runDevRunnerWithInput", () => {
@@ -283,7 +656,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             devUrl: undefined,
           }).pipe(
             Effect.provideService(HostProcess.HomeDirectory, "/home/dev"),
-            Effect.map((env) => env.T3CODE_HOME),
+            Effect.map((env) => env.T2CODE_HOME),
           );
 
         assert.equal(yield* homeFor("~/t3-dev"), path.join("/home/dev", "t3-dev"));
@@ -302,7 +675,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     // A shared origin means a remote browser, where unbundled dev's
     // per-module waterfall pays a tailnet round trip per import level. The
     // runner defaults bundled dev on for the spawned stack, but only
-    // defaults: an explicit T3CODE_BUNDLED_DEV (even "0") must pass through.
+    // defaults: an explicit T2CODE_BUNDLED_DEV (even "0") must pass through.
     describe("--share spawn wiring", () => {
       const shareSpawned = (input: {
         readonly ambientBundledDev?: string | undefined;
@@ -369,7 +742,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               HostProcess.Environment,
               input.ambientBundledDev === undefined
                 ? {}
-                : { T3CODE_BUNDLED_DEV: input.ambientBundledDev },
+                : { T2CODE_BUNDLED_DEV: input.ambientBundledDev },
             ),
           );
 
@@ -380,7 +753,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://[::1]:${env?.T3CODE_PORT}`);
+          assert.equal(serve?.at(-1), `http://[::1]:${env?.T2CODE_PORT}`);
         }),
       );
 
@@ -389,7 +762,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T3CODE_PORT}`);
+          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T2CODE_PORT}`);
+        }),
+      );
+
+      it.effect("keeps an explicit T2CODE_BUNDLED_DEV=0 opt-out", () =>
+        Effect.gen(function* () {
+          const { env } = yield* shareSpawned({ ambientBundledDev: "0" });
+          assert.equal(env?.T2CODE_BUNDLED_DEV, "0");
         }),
       );
     });
@@ -434,14 +814,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             Effect.provideService(HostProcess.HomeDirectory, NodePath.join(input.cwd, "home")),
             Effect.provideService(
               HostProcess.Environment,
-              input.ambientHome === undefined ? {} : { T3CODE_HOME: input.ambientHome },
+              input.ambientHome === undefined ? {} : { T2CODE_HOME: input.ambientHome },
             ),
           );
 
-          return captured?.T3CODE_HOME;
+          return captured?.T2CODE_HOME;
         });
 
-      it.effect("prefers the worktree .t3 over an ambient T3CODE_HOME", () =>
+      it.effect("prefers the worktree .t3 over an ambient T2CODE_HOME", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
@@ -502,6 +882,20 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           }
         }).pipe(Effect.scoped),
       );
+      it.effect("falls back to an ambient T2CODE_HOME outside a worktree", () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const root = yield* makeWorktree;
+          const ambientHome = path.join(root, "ambient-home");
+          const home = yield* spawnedHome({
+            t3Home: undefined,
+            cwd: NodeOS.tmpdir(),
+            ambientHome,
+          });
+          assert.equal(home, path.resolve(ambientHome));
+        }).pipe(Effect.scoped),
+      );
+
     });
   });
 });

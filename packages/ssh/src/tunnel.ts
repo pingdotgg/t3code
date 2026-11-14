@@ -372,12 +372,12 @@ const REMOTE_NODE_ENV_SCRIPT = `prepend_path_if_dir() {
 }
 
 remote_node_satisfies_engine() {
-  T3_NODE_ENGINE_RANGE=@@T3_NODE_ENGINE_RANGE@@
-  if [ -z "$T3_NODE_ENGINE_RANGE" ]; then
+  T2_NODE_ENGINE_RANGE=@@T2_NODE_ENGINE_RANGE@@
+  if [ -z "$T2_NODE_ENGINE_RANGE" ]; then
     return 0
   fi
-  node - "$T3_NODE_ENGINE_RANGE" <<'NODE'
-@@T3_NODE_ENGINE_CHECK_SCRIPT@@
+  node - "$T2_NODE_ENGINE_RANGE" <<'NODE'
+@@T2_NODE_ENGINE_CHECK_SCRIPT@@
 NODE
 }
 
@@ -444,9 +444,9 @@ ensure_remote_node_path() {
   fi
 
   if ! command -v node >/dev/null 2>&1 && [ -d "$NVM_DIR/versions/node" ]; then
-    for T3_NODE_BIN in "$NVM_DIR"/versions/node/*/bin; do
-      if [ -x "$T3_NODE_BIN/node" ]; then
-        PATH="$T3_NODE_BIN:$PATH"
+    for T2_NODE_BIN in "$NVM_DIR"/versions/node/*/bin; do
+      if [ -x "$T2_NODE_BIN/node" ]; then
+        PATH="$T2_NODE_BIN:$PATH"
         export PATH
       fi
     done
@@ -466,14 +466,14 @@ const REMOTE_LOCK_SCRIPT = `t3_claim_guard() {
       die "Failed to lock $ARGV[0]: $!\\n";
     }' "$1" >&9
   else
-    T3_GUARDED=0
+    T2_GUARDED=0
   fi
 }
-T3_LOCK_HELD=0
-T3_BREAK_HELD=0
+T2_LOCK_HELD=0
+T2_BREAK_HELD=0
 t3_release_lock() {
-  if [ "$T3_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
-    if [ "$T3_GUARDED" = 1 ]; then
+  if [ "$T2_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
+    if [ "$T2_GUARDED" = 1 ]; then
       rm -f "$1"
     else
       # A waiter with a different PATH may have flock. Keep it from
@@ -483,10 +483,10 @@ t3_release_lock() {
       rm -f "$1.releasing.$$"
     fi
   fi
-  T3_LOCK_HELD=0
-  if [ "$T3_BREAK_HELD" = 1 ]; then
+  T2_LOCK_HELD=0
+  if [ "$T2_BREAK_HELD" = 1 ]; then
     rm -f "$1.break"
-    T3_BREAK_HELD=0
+    T2_BREAK_HELD=0
   fi
   exec 9>&-
 }
@@ -498,136 +498,136 @@ t3_acquire_lock() {
   # Keep the guard inode in place. Even if the shell dies mid-release, its
   # rm inherits fd 9 and excludes the next owner until the unlink completes.
   exec 9>>"$1.guard"
-  T3_GUARDED=1
-  T3_LOCK_WAITED=0
-  T3_LOCK_UNOWNED=0
-  T3_BREAK_UNOWNED=0
-  T3_WRITE_FAILURES=0
+  T2_GUARDED=1
+  T2_LOCK_WAITED=0
+  T2_LOCK_UNOWNED=0
+  T2_BREAK_UNOWNED=0
+  T2_WRITE_FAILURES=0
   while true; do
-    T3_RC=0
-    t3_claim_guard "$1" || T3_RC=$?
-    if [ "$T3_RC" -gt 1 ]; then exit 1; fi
+    T2_RC=0
+    t3_claim_guard "$1" || T2_RC=$?
+    if [ "$T2_RC" -gt 1 ]; then exit 1; fi
     # Older launchers serialize stale removal only on .break. Claim it
     # before reading the PID, or leave an abandoned marker in place.
-    if [ "$T3_RC" = 0 ] && [ "$T3_BREAK_HELD" = 0 ]; then
+    if [ "$T2_RC" = 0 ] && [ "$T2_BREAK_HELD" = 0 ]; then
       if (umask 077; set -C; { printf '%s\\n' "$$" || { rm -f "$1.break"; exit 3; }; } >"$1.break") 2>/dev/null; then
-        T3_BREAK_HELD=1
-      elif [ "$?" = 3 ] || ! T3_BREAK_OWNER="$(cat "$1.break" 2>/dev/null)"; then
-        T3_RC=3
-        T3_WRITE_PATH="$1.break"
-      elif [ -z "$T3_BREAK_OWNER" ]; then
-        T3_BREAK_UNOWNED=$((T3_BREAK_UNOWNED + 1))
-        if [ "$T3_BREAK_UNOWNED" -lt 5 ]; then T3_RC=1; fi
+        T2_BREAK_HELD=1
+      elif [ "$?" = 3 ] || ! T2_BREAK_OWNER="$(cat "$1.break" 2>/dev/null)"; then
+        T2_RC=3
+        T2_WRITE_PATH="$1.break"
+      elif [ -z "$T2_BREAK_OWNER" ]; then
+        T2_BREAK_UNOWNED=$((T2_BREAK_UNOWNED + 1))
+        if [ "$T2_BREAK_UNOWNED" -lt 5 ]; then T2_RC=1; fi
       else
-        T3_BREAK_UNOWNED=0
-        if t3_pid_alive "$T3_BREAK_OWNER"; then T3_RC=1; fi
+        T2_BREAK_UNOWNED=0
+        if t3_pid_alive "$T2_BREAK_OWNER"; then T2_RC=1; fi
       fi
     fi
-    if [ "$T3_RC" = 0 ]; then
-      if [ "$T3_GUARDED" = 0 ] && [ "$T3_BREAK_HELD" = 0 ]; then
+    if [ "$T2_RC" = 0 ]; then
+      if [ "$T2_GUARDED" = 0 ] && [ "$T2_BREAK_HELD" = 0 ]; then
         printf 'Cannot safely recover %s.break. If no %s is running, remove %s.break and retry.\\n' "$1" "$4" "$1" >&2
         exit 1
       fi
-      T3_UNSAFE=0
+      T2_UNSAFE=0
       if [ -d "$1" ] && [ ! -L "$1" ] && [ "$4" = installation ]; then
         # Older installers rename pid.tmp to pid and never take the guard.
-        T3_ENTRY=
-        if [ -e "$1/pid" ]; then T3_ENTRY=pid
-        elif [ -e "$1/pid.tmp" ]; then T3_ENTRY=pid.tmp
+        T2_ENTRY=
+        if [ -e "$1/pid" ]; then T2_ENTRY=pid
+        elif [ -e "$1/pid.tmp" ]; then T2_ENTRY=pid.tmp
         fi
-        T3_OWNER=
-        T3_STALE=0
-        if [ -n "$T3_ENTRY" ] && { [ ! -f "$1/$T3_ENTRY" ] ||
-          ! T3_OWNER="$(cat "$1/$T3_ENTRY" 2>/dev/null)" || t3_pid_alive "$T3_OWNER"; }; then
-          T3_LOCK_UNOWNED=0
-        elif [ "$T3_ENTRY" != pid ]; then
-          T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
-          if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then T3_STALE=1; fi
+        T2_OWNER=
+        T2_STALE=0
+        if [ -n "$T2_ENTRY" ] && { [ ! -f "$1/$T2_ENTRY" ] ||
+          ! T2_OWNER="$(cat "$1/$T2_ENTRY" 2>/dev/null)" || t3_pid_alive "$T2_OWNER"; }; then
+          T2_LOCK_UNOWNED=0
+        elif [ "$T2_ENTRY" != pid ]; then
+          T2_LOCK_UNOWNED=$((T2_LOCK_UNOWNED + 1))
+          if [ "$T2_LOCK_UNOWNED" -ge 5 ]; then T2_STALE=1; fi
         else
-          T3_LOCK_UNOWNED=0
-          case "$T3_OWNER" in "" | 0* | *[!0-9]*) ;; *) T3_STALE=1 ;; esac
+          T2_LOCK_UNOWNED=0
+          case "$T2_OWNER" in "" | 0* | *[!0-9]*) ;; *) T2_STALE=1 ;; esac
         fi
-        if [ "$T3_STALE" = 1 ]; then
-          if [ "$T3_GUARDED" = 0 ]; then
-            T3_UNSAFE=1
+        if [ "$T2_STALE" = 1 ]; then
+          if [ "$T2_GUARDED" = 0 ]; then
+            T2_UNSAFE=1
           else
             # Pin the directory across the reread and unlink. A replacement
             # directory keeps its own pid, and rmdir refuses a late publication.
             (
               cd "$1" 2>/dev/null || exit 0
-              if [ "$T3_ENTRY" != pid ] && [ -e pid ]; then exit 0; fi
-              if [ -f "$T3_ENTRY" ] && T3_CURRENT_OWNER="$(cat "$T3_ENTRY" 2>/dev/null)" &&
-                [ "$T3_CURRENT_OWNER" = "$T3_OWNER" ] && ! t3_pid_alive "$T3_CURRENT_OWNER"; then
-                rm -f "$T3_ENTRY"
+              if [ "$T2_ENTRY" != pid ] && [ -e pid ]; then exit 0; fi
+              if [ -f "$T2_ENTRY" ] && T2_CURRENT_OWNER="$(cat "$T2_ENTRY" 2>/dev/null)" &&
+                [ "$T2_CURRENT_OWNER" = "$T2_OWNER" ] && ! t3_pid_alive "$T2_CURRENT_OWNER"; then
+                rm -f "$T2_ENTRY"
               fi
               if [ . -ef "$1" ]; then rmdir "$1" 2>/dev/null || true; fi
             )
           fi
         fi
-      elif [ -f "$1" ] && T3_OWNER="$(cat "$1" 2>/dev/null)"; then
-        if [ -z "$T3_OWNER" ]; then
-          T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
+      elif [ -f "$1" ] && T2_OWNER="$(cat "$1" 2>/dev/null)"; then
+        if [ -z "$T2_OWNER" ]; then
+          T2_LOCK_UNOWNED=$((T2_LOCK_UNOWNED + 1))
         else
-          T3_LOCK_UNOWNED=0
+          T2_LOCK_UNOWNED=0
         fi
-        if { [ -n "$T3_OWNER" ] || [ "$T3_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T3_OWNER"; then
-          if [ "$T3_GUARDED" = 0 ] || [ -e "$1.releasing.$T3_OWNER" ]; then T3_UNSAFE=1; fi
-          if ! T3_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$T3_CURRENT_OWNER" != "$T3_OWNER" ]; then
-            T3_UNSAFE=0
-          elif [ "$T3_UNSAFE" = 0 ] && [ "$4" = installation ]; then
+        if { [ -n "$T2_OWNER" ] || [ "$T2_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T2_OWNER"; then
+          if [ "$T2_GUARDED" = 0 ] || [ -e "$1.releasing.$T2_OWNER" ]; then T2_UNSAFE=1; fi
+          if ! T2_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$T2_CURRENT_OWNER" != "$T2_OWNER" ]; then
+            T2_UNSAFE=0
+          elif [ "$T2_UNSAFE" = 0 ] && [ "$4" = installation ]; then
             # Old installers can replace the file without taking either guard.
             # Update the opened inode only. Trailing newlines cover a longer old PID.
             if [ ! -L "$1" ] && (
-              [ "$(cat "$1" 2>/dev/null)" = "$T3_OWNER" ] || exit 1
+              [ "$(cat "$1" 2>/dev/null)" = "$T2_OWNER" ] || exit 1
               printf '%s\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n' "$$" >&8 || exit 3
             ) 8<>"$1"; then
               if [ "$(cat "$1" 2>/dev/null)" = "$$" ]; then
-                T3_LOCK_HELD=1
+                T2_LOCK_HELD=1
                 return 0
               fi
             elif [ "$?" = 3 ]; then
-              T3_RC=3
-              T3_WRITE_PATH="$1"
+              T2_RC=3
+              T2_WRITE_PATH="$1"
             fi
-          elif [ "$T3_UNSAFE" = 0 ]; then
+          elif [ "$T2_UNSAFE" = 0 ]; then
             rm -f "$1"
           fi
         fi
       else
-        T3_LOCK_UNOWNED=0
+        T2_LOCK_UNOWNED=0
       fi
-      if [ "$T3_UNSAFE" = 1 ]; then
+      if [ "$T2_UNSAFE" = 1 ]; then
         printf 'Cannot safely recover %s. If no %s is running, remove %s and retry.\\n' "$1" "$4" "$1" >&2
         exit 1
       fi
       # Desktop also claims the PID file with exclusive create.
       if [ ! -e "$1" ]; then
         if (umask 077; set -C; { printf '%s\\n' "$$" || exit 3; } >"$1") 2>/dev/null; then
-          T3_LOCK_HELD=1
+          T2_LOCK_HELD=1
           return 0
         elif [ "$?" = 3 ]; then
-          if [ "$T3_GUARDED" = 0 ]; then
+          if [ "$T2_GUARDED" = 0 ]; then
             printf 'Failed to write lock %s. If no %s is running, remove %s and retry.\\n' "$1" "$4" "$1" >&2
             exit 1
           fi
           rm -f "$1"
-          T3_RC=3
+          T2_RC=3
         elif [ ! -e "$1" ]; then
-          T3_RC=3
+          T2_RC=3
         fi
-        T3_WRITE_PATH="$1"
+        T2_WRITE_PATH="$1"
       fi
     fi
-    if [ "$T3_RC" = 3 ]; then
-      T3_WRITE_FAILURES=$((T3_WRITE_FAILURES + 1))
-      if [ "$T3_WRITE_FAILURES" -gt 5 ] || [ "$T3_LOCK_WAITED" -ge "$2" ]; then
-        printf 'Failed to write lock %s.\\n' "$T3_WRITE_PATH" >&2
+    if [ "$T2_RC" = 3 ]; then
+      T2_WRITE_FAILURES=$((T2_WRITE_FAILURES + 1))
+      if [ "$T2_WRITE_FAILURES" -gt 5 ] || [ "$T2_LOCK_WAITED" -ge "$2" ]; then
+        printf 'Failed to write lock %s.\\n' "$T2_WRITE_PATH" >&2
         exit 1
       fi
     fi
-    if [ "$T3_LOCK_WAITED" -ge "$2" ]; then break; fi
+    if [ "$T2_LOCK_WAITED" -ge "$2" ]; then break; fi
     sleep 1
-    T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))
+    T2_LOCK_WAITED=$((T2_LOCK_WAITED + 1))
   done
   printf 'Another %s %s has held %s for too long.\\n' "$3" "$4" "$1" >&2
   exit 1
@@ -635,9 +635,9 @@ t3_acquire_lock() {
 
 const REMOTE_RUNNER_SCRIPT = `#!/bin/sh
 set -eu
-@@T3_NODE_ENV_SCRIPT@@
-T3_NODE_SCRIPT_PATH=@@T3_NODE_SCRIPT_PATH@@
-if [ -n "$T3_NODE_SCRIPT_PATH" ]; then
+@@T2_NODE_ENV_SCRIPT@@
+T2_NODE_SCRIPT_PATH=@@T2_NODE_SCRIPT_PATH@@
+if [ -n "$T2_NODE_SCRIPT_PATH" ]; then
   # Dev mode: a source checkout on the remote. This is the only path that
   # needs Node, so Node discovery runs here and nowhere else.
   ensure_remote_node_path || true
@@ -645,102 +645,102 @@ if [ -n "$T3_NODE_SCRIPT_PATH" ]; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
     exit 1
   fi
-  exec node "$T3_NODE_SCRIPT_PATH" "$@"
+  exec node "$T2_NODE_SCRIPT_PATH" "$@"
 fi
-T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
-if [ -z "$T3_ARCHIVE_VERSION" ]; then
+T2_ARCHIVE_VERSION=@@T2_ARCHIVE_VERSION@@
+if [ -z "$T2_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
-T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+T2_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
+if [ -n "$T2_SYSTEM_EXECUTABLE" ] && T2_SYSTEM_VERSION="$("$T2_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T2_SYSTEM_VERSION" = "t3 v$T2_ARCHIVE_VERSION" ]; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
-  exec "$T3_SYSTEM_EXECUTABLE" "$@"
+  exec "$T2_SYSTEM_EXECUTABLE" "$@"
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
-T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
-T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
-T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
+T2_RELEASE_BASE_URL=@@T2_RELEASE_BASE_URL@@
+T2_RELEASE_BASE_URL_SHOWN=@@T2_RELEASE_BASE_URL_SHOWN@@
+T2_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T2_ARCHIVE_VERSION"
 t3_runtime_ready() {
-  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
+  [ -x "$T2_RUNTIME_DIR/t3" ] && [ "$(cat "$T2_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T2_ARCHIVE_VERSION" ]
 }
-if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/t3" "$@"; fi
+if t3_runtime_ready; then exec "$T2_RUNTIME_DIR/t3" "$@"; fi
 mkdir -p "$HOME/.t3/runtime/versions"
-T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
-T3_STAGING=
+T2_LOCK="$HOME/.t3/runtime/versions/.$T2_ARCHIVE_VERSION.install.lock"
+T2_STAGING=
 ${REMOTE_LOCK_SCRIPT}
 t3_cleanup_install() {
-  if [ -n "$T3_STAGING" ]; then rm -rf "$T3_STAGING"; fi
-  t3_release_lock "$T3_LOCK"
+  if [ -n "$T2_STAGING" ]; then rm -rf "$T2_STAGING"; fi
+  t3_release_lock "$T2_LOCK"
 }
 trap t3_cleanup_install EXIT
 trap 'exit 1' HUP INT PIPE TERM
-t3_acquire_lock "$T3_LOCK" @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ "t3 $T3_ARCHIVE_VERSION" installation
+t3_acquire_lock "$T2_LOCK" @@T2_ARCHIVE_LOCK_WAIT_SECONDS@@ "t3 $T2_ARCHIVE_VERSION" installation
 if ! t3_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
   case "$(uname -s) $(uname -m)" in
-    "Darwin arm64") T3_PLATFORM_KEY="darwin-arm64" ;;
-    "Linux arm64" | "Linux aarch64") T3_PLATFORM_KEY="linux-arm64" ;;
-    "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY="linux-x64" ;;
+    "Darwin arm64") T2_PLATFORM_KEY="darwin-arm64" ;;
+    "Linux arm64" | "Linux aarch64") T2_PLATFORM_KEY="linux-arm64" ;;
+    "Linux x86_64" | "Linux amd64") T2_PLATFORM_KEY="linux-x64" ;;
     *) printf 'Remote host %s has no t3 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
-  T3_ARCHIVE="t2-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
-  T3_LEGACY_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
+  T2_ARCHIVE="t2-$T2_ARCHIVE_VERSION-$T2_PLATFORM_KEY.tar.gz"
+  T2_LEGACY_ARCHIVE="t3-$T2_ARCHIVE_VERSION-$T2_PLATFORM_KEY.tar.gz"
   if ! command -v tar >/dev/null 2>&1; then
-    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
+    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T2_ARCHIVE" >&2
     exit 1
   fi
-  T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+  T2_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
-    else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
+    else printf 'Remote host needs curl or wget to download %s.\\n' "$T2_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T2CODE_VERSION=%s; T2CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T2_ARCHIVE_VERSION" "$T2_RELEASE_BASE_URL_SHOWN" "$T2_ARCHIVE_VERSION" "$T2_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
-  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
-  if ! grep -q " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS"; then
-    if grep -q " \\*\\{0,1\\}$T3_LEGACY_ARCHIVE$" "$T3_STAGING/SHA256SUMS"; then
-      T3_ARCHIVE="$T3_LEGACY_ARCHIVE"
+  t3_fetch "$T2_RELEASE_BASE_URL/v$T2_ARCHIVE_VERSION/SHA256SUMS" "$T2_STAGING/SHA256SUMS" @@T2_ARCHIVE_CHECKSUMS_SECONDS@@
+  if ! grep -q " \\*\\{0,1\\}$T2_ARCHIVE$" "$T2_STAGING/SHA256SUMS"; then
+    if grep -q " \\*\\{0,1\\}$T2_LEGACY_ARCHIVE$" "$T2_STAGING/SHA256SUMS"; then
+      T2_ARCHIVE="$T2_LEGACY_ARCHIVE"
     else
-      printf 'Neither %s nor %s is listed in SHA256SUMS.\\n' "$T3_ARCHIVE" "$T3_LEGACY_ARCHIVE" >&2
+      printf 'Neither %s nor %s is listed in SHA256SUMS.\\n' "$T2_ARCHIVE" "$T2_LEGACY_ARCHIVE" >&2
       exit 1
     fi
   fi
-  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
-  T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
+  t3_fetch "$T2_RELEASE_BASE_URL/v$T2_ARCHIVE_VERSION/$T2_ARCHIVE" "$T2_STAGING/$T2_ARCHIVE" @@T2_ARCHIVE_DOWNLOAD_SECONDS@@
+  T2_EXPECTED="$(grep " \\*\\{0,1\\}$T2_ARCHIVE$" "$T2_STAGING/SHA256SUMS" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
-    T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+    T2_ACTUAL="$(sha256sum < "$T2_STAGING/$T2_ARCHIVE" | cut -d' ' -f1)"
   else
-    T3_ACTUAL="$(shasum -a 256 < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+    T2_ACTUAL="$(shasum -a 256 < "$T2_STAGING/$T2_ARCHIVE" | cut -d' ' -f1)"
   fi
-  if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
-    printf 'Checksum mismatch for %s.\\n' "$T3_ARCHIVE" >&2; exit 1
+  if [ -z "$T2_EXPECTED" ] || [ "$T2_ACTUAL" != "$T2_EXPECTED" ]; then
+    printf 'Checksum mismatch for %s.\\n' "$T2_ARCHIVE" >&2; exit 1
   fi
-  if ! T3_TAR_ERROR="$(tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1 2>&1)"; then
+  if ! T2_TAR_ERROR="$(tar -xzf "$T2_STAGING/$T2_ARCHIVE" -C "$T2_STAGING" --strip-components=1 2>&1)"; then
     # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.
-    if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T3_TAR_ERROR" >&2
-    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T3_ARCHIVE" >&2
+    if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T2_TAR_ERROR" >&2
+    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T2_ARCHIVE" >&2
     fi
     exit 1
   fi
-  rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
+  rm -f "$T2_STAGING/$T2_ARCHIVE" "$T2_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
-    printf 'The t3 %s executable does not run on this host.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
+  if ! "$T2_STAGING/t3" --version >/dev/null 2>&1; then
+    printf 'The t3 %s executable does not run on this host.\\n' "$T2_ARCHIVE_VERSION" >&2; exit 1
   fi
-  printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
-  rm -rf "$T3_RUNTIME_DIR"
-  mv "$T3_STAGING" "$T3_RUNTIME_DIR"
+  printf '%s\\n' "$T2_ARCHIVE_VERSION" > "$T2_STAGING/.install-complete"
+  rm -rf "$T2_RUNTIME_DIR"
+  mv "$T2_STAGING" "$T2_RUNTIME_DIR"
 fi
-t3_release_lock "$T3_LOCK"
+t3_release_lock "$T2_LOCK"
 trap - EXIT HUP INT PIPE TERM
-exec "$T3_RUNTIME_DIR/t3" "$@"
+exec "$T2_RUNTIME_DIR/t3" "$@"
 `;
 
 // kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID
@@ -781,7 +781,7 @@ managed_server_running() {
 
 // NFS-shared homes can link ~/.t3 to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
-const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3" ]; then
+const REMOTE_ENSURE_T2_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3" ]; then
   (cd "$HOME" && mkdir -p "$(readlink .t3)")
 fi`;
 
@@ -790,7 +790,7 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 # sh -s executes complete commands as they arrive. Parse the entire launch before
 # taking the lock, then exit without waiting for SSH to deliver EOF.
 {
-@@T3_NODE_ENV_SCRIPT@@
+@@T2_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
 STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
@@ -804,7 +804,7 @@ RUNNER_FILE="$STATE_DIR/run-t3.sh"
 RUNNER_NEXT="$STATE_DIR/run-t3.next.$$"
 LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"
 ${REMOTE_LOCK_SCRIPT}
-@@T3_ENSURE_T3_HOME_SCRIPT@@
+@@T2_ENSURE_T2_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
 # The state directory and log are for their owner only. A umask set here would reach the server.
 chmod 700 "$STATE_DIR"
@@ -817,11 +817,11 @@ trap cleanup_launch EXIT
 # the lock is released.
 trap 'exit 1' HUP INT PIPE TERM
 cat >"$RUNNER_NEXT" <<'SH'
-@@T3_RUNNER_SCRIPT@@
+@@T2_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_NEXT"
-T3_ARCHIVE_MODE=@@T3_ARCHIVE_MODE@@
-if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+T2_ARCHIVE_MODE=@@T2_ARCHIVE_MODE@@
+if [ "$T2_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
   # needs no Node at all. Resolving the runner once here also downloads the
   # archive before the port and readiness probes rely on it.
@@ -833,7 +833,7 @@ elif ! ensure_remote_node_path; then
   exit 1
 fi
 # Hold the home lock until the server is recorded and ready for other launches to reuse.
-t3_acquire_lock "$LAUNCH_LOCK" @@T3_LAUNCH_LOCK_WAIT_SECONDS@@ "T3 server" launch
+t3_acquire_lock "$LAUNCH_LOCK" @@T2_LAUNCH_LOCK_WAIT_SECONDS@@ "T3 server" launch
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
@@ -850,27 +850,27 @@ elif [ -n "$LAUNCHER_ID" ]; then
   printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
 fi
 pick_port() {
-  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@"
+  if [ "$T2_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T2_DEFAULT_REMOTE_PORT@@" "@@T2_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
-  node - "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
-@@T3_PICK_PORT_SCRIPT@@
+  node - "$PORT_FILE" "@@T2_DEFAULT_REMOTE_PORT@@" "@@T2_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
+@@T2_PICK_PORT_SCRIPT@@
 NODE
 }
 wait_ready() {
-  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
+  if [ "$T2_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T2_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
     return
   fi
-  node - "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
-@@T3_WAIT_READY_SCRIPT@@
+  node - "$REMOTE_PORT" "$1" "@@T2_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
+@@T2_WAIT_READY_SCRIPT@@
 NODE
 }
 wait_for_pid_exit() {
   PID_TO_WAIT="$1"
   WAIT_COUNT=0
-  while kill -0 "$PID_TO_WAIT" 2>/dev/null && [ "$WAIT_COUNT" -lt @@T3_PID_EXIT_WAIT_TICKS@@ ]; do
+  while kill -0 "$PID_TO_WAIT" 2>/dev/null && [ "$WAIT_COUNT" -lt @@T2_PID_EXIT_WAIT_TICKS@@ ]; do
     WAIT_COUNT=$((WAIT_COUNT + 1))
     sleep 0.1
   done
@@ -890,15 +890,15 @@ server_migrating() {
     ! grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
 }
 wait_for_new_server() {
-  wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0
-  server_migrating && wait_ready "@@T3_MIGRATION_GRACE_MS@@"
+  wait_ready "@@T2_READY_TIMEOUT_MS@@" && return 0
+  server_migrating && wait_ready "@@T2_MIGRATION_GRACE_MS@@"
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
-  [ "$T3_ARCHIVE_MODE" = "1" ] &&
+  [ "$T2_ARCHIVE_MODE" = "1" ] &&
     "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
 }
-@@T3_MANAGED_SERVER_RUNNING_SCRIPT@@
+@@T2_MANAGED_SERVER_RUNNING_SCRIPT@@
 # The server publishes its runtime record only after it answers, so one that
 # has published and now refuses every connection has closed its listener to
 # shut down; a starting server has not published yet. Exit 2 means refused.
@@ -907,7 +907,7 @@ managed_server_stopping() {
   READY_STATUS=1
   [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ] || return 1
   READY_STATUS=0
-  wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@" || READY_STATUS=$?
+  wait_ready "@@T2_REUSE_READY_TIMEOUT_MS@@" || READY_STATUS=$?
   [ "$READY_STATUS" -eq 2 ]
 }
 # Both are SQLite locks the OS drops with their holder: a server holds
@@ -915,7 +915,7 @@ managed_server_stopping() {
 # before it starts a server, between two of them during its own update, until
 # it stops or idles behind another server.
 home_owned() {
-  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+  if [ "$T2_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
   fi
@@ -948,7 +948,7 @@ NODE
 # so one held under another machine's name is a server that no PID or loopback
 # port here reaches. Prints that hostname. Linux only.
 owner_elsewhere() {
-  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+  if [ "$T2_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper owner-elsewhere "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
   fi
@@ -981,7 +981,7 @@ for (const entry of fs.readdirSync(dir)) {
 NODE
 }
 resolve_default_runtime_port() {
-  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+  if [ "$T2_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
@@ -1014,11 +1014,11 @@ NODE
 }
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
-  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@"
+  if [ "$T2_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T2_UPDATE_MARKER_FILE@@"
     return
   fi
-  node - "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@" <<'NODE'
+  node - "$DEFAULT_SERVER_HOME/runtime/@@T2_UPDATE_MARKER_FILE@@" <<'NODE'
 const fs = require("node:fs");
 const path = process.argv[2];
 try {
@@ -1026,7 +1026,7 @@ try {
   const now = Date.now();
   if (Number.isFinite(startedAt) && Number.isFinite(expiresAt) &&
       startedAt <= now && expiresAt > now && expiresAt > startedAt) {
-    process.stdout.write(String(Math.min(expiresAt - now, @@T3_UPDATE_TTL_MS@@)));
+    process.stdout.write(String(Math.min(expiresAt - now, @@T2_UPDATE_TTL_MS@@)));
   }
 } catch {}
 NODE
@@ -1066,7 +1066,7 @@ if [ -n "$DEFAULT_REMOTE_PORT" ] && [ "$REMOTE_MANAGED" = "managed" ] && [ "$DEF
   return 0
 elif [ -n "$DEFAULT_REMOTE_PORT" ]; then
   REMOTE_PORT="$DEFAULT_REMOTE_PORT"
-  if wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
+  if wait_ready "@@T2_REUSE_READY_TIMEOUT_MS@@"; then
     ADOPTED_PID="$DEFAULT_RUNTIME_PID"
     if [ "$REMOTE_MANAGED" = "managed" ]; then
       if managed_server_running "$REMOTE_PID"; then
@@ -1155,7 +1155,7 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""
-  elif [ "$READY_STATUS" -ne 0 ] && ! wait_ready "@@T3_READY_TIMEOUT_MS@@"; then
+  elif [ "$READY_STATUS" -ne 0 ] && ! wait_ready "@@T2_READY_TIMEOUT_MS@@"; then
     printf 'Remote T3 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
     exit 1
   elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
@@ -1175,7 +1175,7 @@ if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ]; then
     managed_server_running "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" || continue
     REMOTE_PORT="$(cat "$SIBLING_DIR/port" 2>/dev/null || true)"
     REMOTE_HOST="127.0.0.1"
-    if [ -n "$REMOTE_PORT" ] && wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
+    if [ -n "$REMOTE_PORT" ] && wait_ready "@@T2_REUSE_READY_TIMEOUT_MS@@"; then
       REMOTE_MANAGED="external"
       rm -f "$PID_FILE"
       printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
@@ -1190,11 +1190,11 @@ if [ -z "$REMOTE_PORT" ]; then
   # The sleep count bounds a host clock that stops advancing.
   UPDATE_WAITED=0
   UPDATE_SAW_MARKER=0
-  while [ "$UPDATE_WAITED" -le @@T3_UPDATE_TTL_SECONDS@@ ]; do
+  while [ "$UPDATE_WAITED" -le @@T2_UPDATE_TTL_SECONDS@@ ]; do
     UPDATE_REMAINING="$(update_remaining 2>/dev/null || true)"
     [ -n "$UPDATE_REMAINING" ] || break
     UPDATE_SAW_MARKER=1
-    [ "$UPDATE_WAITED" -lt @@T3_UPDATE_TTL_SECONDS@@ ] || break
+    [ "$UPDATE_WAITED" -lt @@T2_UPDATE_TTL_SECONDS@@ ] || break
     if adopt_default_server; then break; fi
     REMOTE_PID=""
     REMOTE_PORT=""
@@ -1216,7 +1216,7 @@ fi
 # held and start one only once it is free. The managed server an update just
 # stopped may still be exiting. The sleep count bounds a host clock that stops.
 OWNER_WAITED=0
-OWNER_DEADLINE=$(($(date +%s) + @@T3_READY_TIMEOUT_SECONDS@@))
+OWNER_DEADLINE=$(($(date +%s) + @@T2_READY_TIMEOUT_SECONDS@@))
 while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/dev/null || true)" && home_owned; do
   if adopt_default_server; then break; fi
   REMOTE_PID=""
@@ -1227,7 +1227,7 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
     printf 'The T3 server that holds %s runs on %s, which shares this home directory, so no server was started here. To use T3 on both machines, stop that server and replace %s with a symlink to a directory on a disk the machines do not share. Each machine then has its own T3 home.\\n' "$DEFAULT_SERVER_HOME" "$OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
-  if [ "$OWNER_WAITED" -ge @@T3_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
+  if [ "$OWNER_WAITED" -ge @@T2_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
     printf 'A T3 server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
@@ -1238,7 +1238,7 @@ if [ -z "$REMOTE_PORT" ]; then
   REMOTE_HOST="127.0.0.1"
   REMOTE_PORT="$(pick_port)" || true
   if [ -z "$REMOTE_PORT" ]; then
-    if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    if [ "$T2_ARCHIVE_MODE" = "1" ]; then
       printf 'Failed to find an available port on the remote host.\\n' >&2
     else
       printf 'Failed to find an available port on the remote host. Ensure node is available on PATH.\\n' >&2
@@ -1249,7 +1249,7 @@ if [ -z "$REMOTE_PORT" ]; then
   # earlier launch can still hold the old log open and keep writing to it.
   rm -f "$LOG_FILE"
   (umask 077 && : >"$LOG_FILE")
-  nohup env T3CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" 9>&- >>"$LOG_FILE" 2>&1 < /dev/null &
+  nohup env T2CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" 9>&- >>"$LOG_FILE" 2>&1 < /dev/null &
   REMOTE_PID="$!"
   printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
   printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
@@ -1278,7 +1278,7 @@ if [ -z "$REMOTE_PORT" ]; then
   fi
   # Keep the lock until another alias's launch can find this server, or it
   # would start a second one that loses the home's owner lock.
-  RECORD_DEADLINE=$(($(date +%s) + @@T3_RUNTIME_RECORD_WAIT_SECONDS@@))
+  RECORD_DEADLINE=$(($(date +%s) + @@T2_RUNTIME_RECORD_WAIT_SECONDS@@))
   while [ "$(date +%s)" -lt "$RECORD_DEADLINE" ]; do
     DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
     [ "\${DEFAULT_RUNTIME_INFO%% *}" = "$REMOTE_PID" ] && break
@@ -1309,13 +1309,13 @@ exit 0
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_DIR="$HOME/.t3/ssh-launch/@@T2_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/.t3"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
-@@T3_ENSURE_T3_HOME_SCRIPT@@
+@@T2_ENSURE_T2_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
 cat >"$RUNNER_FILE" <<'SH'
-@@T3_RUNNER_SCRIPT@@
+@@T2_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_FILE"
 PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
@@ -1323,11 +1323,11 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_DIR="$HOME/.t3/ssh-launch/@@T2_STATE_KEY@@"
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
-LAUNCHER_ID="@@T3_LAUNCHER_ID@@"
+LAUNCHER_ID="@@T2_LAUNCHER_ID@@"
 RECORDED_LAUNCHER="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
 # Another desktop with the same connection details launched this server.
 if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER" != "$LAUNCHER_ID" ]; then
@@ -1336,7 +1336,7 @@ if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER
 fi
 REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
 REMOTE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-@@T3_MANAGED_SERVER_RUNNING_SCRIPT@@
+@@T2_MANAGED_SERVER_RUNNING_SCRIPT@@
 if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; then
   kill "$REMOTE_PID" 2>/dev/null || true
   WAIT_COUNT=0
@@ -1355,7 +1355,7 @@ printf '{"stopped":true}\\n'
 `;
 
 const REMOTE_LOG_TAIL_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_DIR="$HOME/.t3/ssh-launch/@@T2_STATE_KEY@@"
 LOG_FILE="$STATE_DIR/server.log"
 if [ -f "$LOG_FILE" ]; then
   tail -n 80 "$LOG_FILE" 2>/dev/null || true
@@ -1401,16 +1401,16 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
   );
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
-      T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
-      T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
+      T2_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
+      T2_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      T2_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
-      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
-      T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
-      T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
-      T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
-      T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
+      T2_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
+      T2_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
+      T2_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
+      T2_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
+      T2_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     }),
   );
 }
@@ -1418,42 +1418,42 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
 export function buildRemoteNodeEnvScript(input?: RemoteT3RunnerOptions): string {
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_NODE_ENV_SCRIPT, {
-      T3_NODE_ENGINE_RANGE: shellSingleQuote(input?.nodeEngineRange?.trim() || ""),
-      T3_NODE_ENGINE_CHECK_SCRIPT: stripTrailingNewlines(buildRemoteNodeEngineCheckScript()),
+      T2_NODE_ENGINE_RANGE: shellSingleQuote(input?.nodeEngineRange?.trim() || ""),
+      T2_NODE_ENGINE_CHECK_SCRIPT: stripTrailingNewlines(buildRemoteNodeEngineCheckScript()),
     }),
   );
 }
 
 export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
-    T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-    T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
-    T3_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
-    T3_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
-    T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
-    T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
-    T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
-    T3_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
-    T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
-    T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
-    T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
-    T3_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
-    T3_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
-    T3_MIGRATION_GRACE_MS: String(REMOTE_MIGRATION_GRACE_MS),
-    T3_READY_TIMEOUT_SECONDS: String(REMOTE_READY_TIMEOUT_MS / 1000),
-    T3_REUSE_READY_TIMEOUT_MS: String(REMOTE_REUSE_READY_TIMEOUT_MS),
-    T3_READY_PROBE_TIMEOUT_MS: String(SSH_READY_PROBE_TIMEOUT_MS),
-    T3_PID_EXIT_WAIT_TICKS: String(REMOTE_PID_EXIT_WAIT_MS / 100),
-    T3_LAUNCH_LOCK_WAIT_SECONDS: String(REMOTE_LAUNCH_LOCK_WAIT_SECONDS),
-    T3_RUNTIME_RECORD_WAIT_SECONDS: String(REMOTE_RUNTIME_RECORD_WAIT_SECONDS),
+    T2_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+    T2_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
+    T2_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
+    T2_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
+    T2_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
+    T2_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
+    T2_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
+    T2_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
+    T2_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    T2_ENSURE_T2_HOME_SCRIPT: REMOTE_ENSURE_T2_HOME_SCRIPT,
+    T2_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
+    T2_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
+    T2_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
+    T2_MIGRATION_GRACE_MS: String(REMOTE_MIGRATION_GRACE_MS),
+    T2_READY_TIMEOUT_SECONDS: String(REMOTE_READY_TIMEOUT_MS / 1000),
+    T2_REUSE_READY_TIMEOUT_MS: String(REMOTE_REUSE_READY_TIMEOUT_MS),
+    T2_READY_PROBE_TIMEOUT_MS: String(SSH_READY_PROBE_TIMEOUT_MS),
+    T2_PID_EXIT_WAIT_TICKS: String(REMOTE_PID_EXIT_WAIT_MS / 100),
+    T2_LAUNCH_LOCK_WAIT_SECONDS: String(REMOTE_LAUNCH_LOCK_WAIT_SECONDS),
+    T2_RUNTIME_RECORD_WAIT_SECONDS: String(REMOTE_RUNTIME_RECORD_WAIT_SECONDS),
   });
 }
 
 function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
-    T3_STATE_KEY: stateKey,
-    T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
-    T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
+    T2_STATE_KEY: stateKey,
+    T2_ENSURE_T2_HOME_SCRIPT: REMOTE_ENSURE_T2_HOME_SCRIPT,
+    T2_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
   });
 }
 
@@ -1463,15 +1463,15 @@ const validLauncherId = (launcherId: string | null | undefined) =>
 
 function buildRemoteStopScript(stateKey: string, launcherId: string | null): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
-    T3_STATE_KEY: stateKey,
-    T3_LAUNCHER_ID: launcherId ?? "",
-    T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    T2_STATE_KEY: stateKey,
+    T2_LAUNCHER_ID: launcherId ?? "",
+    T2_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
   });
 }
 
 function buildRemoteLogTailScript(stateKey: string): string {
   return applyScriptPlaceholders(REMOTE_LOG_TAIL_SCRIPT, {
-    T3_STATE_KEY: stateKey,
+    T2_STATE_KEY: stateKey,
   });
 }
 

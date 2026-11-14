@@ -51,12 +51,12 @@ describe("readEnvironmentFromLoginShell", () => {
       const probe = vi.fn<PosixProbe>(() =>
         Effect.succeed(
           [
-            "__T3CODE_ENV_PATH_START__",
+            "__T2CODE_ENV_PATH_START__",
             "/a:/b",
-            "__T3CODE_ENV_PATH_END__",
-            "__T3CODE_ENV_SSH_AUTH_SOCK_START__",
+            "__T2CODE_ENV_PATH_END__",
+            "__T2CODE_ENV_SSH_AUTH_SOCK_START__",
             "/tmp/secretive.sock",
-            "__T3CODE_ENV_SSH_AUTH_SOCK_END__",
+            "__T2CODE_ENV_SSH_AUTH_SOCK_END__",
           ].join("\n"),
         ),
       );
@@ -105,7 +105,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T3CODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__T3CODE_ENV_PATH_END__\n",
+          "__T2CODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__T2CODE_ENV_PATH_END__\n",
       );
 
       expect(
@@ -136,7 +136,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T3CODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__T3CODE_ENV_FNM_DIR_END__\r\n",
+          "__T2CODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__T2CODE_ENV_FNM_DIR_END__\r\n",
       );
 
       expect(
@@ -153,7 +153,7 @@ describe("readEnvironmentFromWindowsShell", () => {
     "reads a non-ASCII value from the real shell",
     () =>
       Effect.gen(function* () {
-        const name = "T3CODE_TEST_NON_ASCII_PATH";
+        const name = "T2CODE_TEST_NON_ASCII_PATH";
         const value = "C:\\Users\\Jürgen\\Grüße";
         vi.stubEnv(name, value);
         try {
@@ -162,6 +162,32 @@ describe("readEnvironmentFromWindowsShell", () => {
           vi.unstubAllEnvs();
         }
       }),
+  );
+
+  effectIt.effect("omits -NoProfile when loadProfile is enabled", () =>
+    Effect.gen(function* () {
+      const execFile = vi.fn<
+        (
+          file: string,
+          args: ReadonlyArray<string>,
+          options: { encoding: "utf8"; timeout: number },
+        ) => string
+      >(() => "__T2CODE_ENV_PATH_START__\nC:\\Tools\n__T2CODE_ENV_PATH_END__\n");
+
+      expect(
+        yield* readEnvironmentFromWindowsShell(["PATH"], { loadProfile: true }, (...args) =>
+          Effect.sync(() => Option.liftThrowable(execFile)(...args)),
+        ),
+      ).toEqual({
+        PATH: "C:\\Tools",
+      });
+      expect(execFile).toHaveBeenCalledWith(
+        "pwsh.exe",
+        expect.arrayContaining(["-NoLogo", "-NonInteractive", "-Command"]),
+        { encoding: "utf8", timeout: 5000 },
+      );
+      expect(execFile.mock.calls[0]?.[1]).not.toContain("-NoProfile");
+    }),
   );
 
   effectIt.effect("falls back to Windows PowerShell when pwsh.exe is unavailable", () =>
@@ -176,7 +202,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         if (file === "pwsh.exe") {
           throw new Error("spawn pwsh.exe ENOENT");
         }
-        return "__T3CODE_ENV_PATH_START__\nC:\\Tools\n__T3CODE_ENV_PATH_END__\n";
+        return "__T2CODE_ENV_PATH_START__\nC:\\Tools\n__T2CODE_ENV_PATH_END__\n";
       });
 
       expect(

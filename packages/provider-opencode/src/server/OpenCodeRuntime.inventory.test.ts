@@ -5,7 +5,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createOpencodeClient } from "@opencode-ai/sdk/v2";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
@@ -65,6 +68,61 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
           decodeURIComponent(commandRequest.headers.get("x-opencode-directory") ?? ""),
         "/workspace/project",
       );
+    }),
+  );
+
+  it.effect("drops oversized CLI skill output without losing the model inventory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const hostEnvironment = yield* HostProcess.Environment;
+      const executablePath = yield* HostProcess.ExecutablePath;
+      const hostPlatform = yield* HostProcess.Platform;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-inventory-" });
+      const isWindows = hostPlatform === "win32";
+      const binaryPath = path.join(tempDir, isWindows ? "opencode.cmd" : "opencode");
+      const scriptPath = path.join(tempDir, "opencode.mjs");
+      const oversizedContentBytes = 8 * 1024 * 1024 + 1;
+
+      yield* fs.writeFileString(
+        scriptPath,
+        [
+          'if (process.argv[2] === "models") {',
+          '  process.stdout.write(`openai/gpt-test\\n{"id":"gpt-test","providerID":"openai","name":"GPT Test"}\\n`);',
+          '} else if (process.argv[2] === "debug") {',
+          `  const content = "x".repeat(${oversizedContentBytes});`,
+          '  process.stdout.write(`[{"name":"oversized","content":"${content}"}]`);',
+          "}",
+          "",
+        ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        binaryPath,
+        [
+          ...(isWindows ? ["@echo off"] : ["#!/bin/sh"]),
+          isWindows
+            ? '"%T2_TEST_NODE_BINARY%" "%T2_TEST_OPENCODE_SCRIPT%" %*'
+            : 'exec "$T2_TEST_NODE_BINARY" "$T2_TEST_OPENCODE_SCRIPT" "$@"',
+          "",
+        ].join("\n"),
+      );
+      if (!isWindows) {
+        yield* fs.chmod(binaryPath, 0o755);
+      }
+
+      const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+      const inventory = yield* runtime.loadInventoryFromCli({
+        binaryPath,
+        cwd: tempDir,
+        environment: {
+          ...hostEnvironment,
+          T2_TEST_NODE_BINARY: executablePath,
+          T2_TEST_OPENCODE_SCRIPT: scriptPath,
+        },
+      });
+
+      NodeAssert.deepEqual(inventory.providerList.connected, ["openai"]);
+      NodeAssert.equal(inventory.skills.length, 0);
     }),
   );
 });

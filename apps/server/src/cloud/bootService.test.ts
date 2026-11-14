@@ -340,7 +340,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   : { PATH: environmentPath }),
                 ...(insideService
                   ? {
-                      T3_BOOT_SERVICE_UNIT:
+                      T2_BOOT_SERVICE_UNIT:
                         platform === "win32"
                           ? "t2code-task.xml"
                           : platform === "darwin"
@@ -515,6 +515,69 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           problem: "user-manager-unavailable",
         });
         expect(yield* fs.exists(statePath)).toBe(false);
+      }),
+  );
+
+  it.effect.each(["linux", "darwin"] as const)(
+    "preserves the custom install bin directory in the installed service on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const installBinDir = '/custom/T3\t& <100%>/"quoted"\\bin';
+        const { service, makeService, fs } = yield* makeHarness(
+          platform,
+          "",
+          undefined,
+          undefined,
+          installBinDir,
+        );
+        const plan = yield* service.install();
+        const unit = yield* fs.readFileString(plan.unitPath);
+        expect(unit).toContain(
+          platform === "linux"
+            ? 'Environment=T2CODE_INSTALL_BIN_DIR="/custom/T3\t& <100%%>/\\"quoted\\"\\\\bin"'
+            : '<key>T2CODE_INSTALL_BIN_DIR</key>\n    <string>/custom/T3\t&amp; &lt;100%&gt;/"quoted"\\bin</string>',
+        );
+        expect((yield* service.status).current).toBe(true);
+
+        const ordinaryCli = yield* makeService(
+          "",
+          "1.2.3",
+          undefined,
+          false,
+          undefined,
+          false,
+          null,
+        );
+        expect((yield* ordinaryCli.status).current).toBe(true);
+        expect((yield* ordinaryCli.install()).installBinDir).toBe(installBinDir);
+        expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+
+        const updatedCli = yield* makeService(
+          "",
+          "1.2.4",
+          undefined,
+          false,
+          undefined,
+          false,
+          null,
+        );
+        expect((yield* updatedCli.install({ start: false })).installBinDir).toBe(installBinDir);
+        expect(yield* fs.readFileString(plan.unitPath)).toBe(unit.replaceAll("1.2.3", "1.2.4"));
+
+        const replacementCli = yield* makeService(
+          "",
+          "1.2.4",
+          undefined,
+          false,
+          undefined,
+          false,
+          "/replacement/bin",
+        );
+        expect((yield* replacementCli.status).current).toBe(false);
+        expect((yield* replacementCli.install()).installBinDir).toBe("/replacement/bin");
+        const laterCli = yield* makeService("", "1.2.4", undefined, false, undefined, false, "");
+        expect((yield* laterCli.status).current).toBe(true);
+        expect((yield* laterCli.install()).installBinDir).toBe("/replacement/bin");
       }),
   );
 
@@ -919,7 +982,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         "--quiet",
         `--property=StandardOutput=append:${plan.logPath}`,
         `--property=StandardError=append:${plan.logPath}`,
-        "--setenv=T3_BOOT_SERVICE_UNIT=",
+        "--setenv=T2_BOOT_SERVICE_UNIT=",
         pinnedRuntimePaths(path, baseDir, "1.2.4", "linux").entryPath,
         "service",
         "install",

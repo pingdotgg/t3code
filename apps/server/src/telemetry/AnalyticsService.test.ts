@@ -79,7 +79,7 @@ const sentBy = <E>(
               ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
               ConfigProvider.layer(
                 ConfigProvider.fromUnknown({
-                  T3CODE_TELEMETRY_HOST: "http://localhost",
+                  T2CODE_TELEMETRY_HOST: "http://localhost",
                   // A name its user chose; only the family may leave the machine.
                   WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
                 }),
@@ -387,8 +387,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     (cached) =>
       Effect.gen(function* () {
         const env: NodeJS.ProcessEnv = {
-          T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
-          ...(cached === undefined ? {} : { T3CODE_TELEMETRY_ENABLED: cached }),
+          T2CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+          ...(cached === undefined ? {} : { T2CODE_TELEMETRY_ENABLED: cached }),
         };
         const feature = (name: string) => ({ feature: name });
         const batches = yield* sentBy(
@@ -398,11 +398,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
               assert.equal(sendingTelemetryTier(yield* analytics.status), "off");
               yield* analytics.record("feature.used", feature("before_discovery"));
               yield* analytics.flush;
-              env.T3CODE_TELEMETRY_ENABLED = "false";
-              delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+              env.T2CODE_TELEMETRY_ENABLED = "false";
+              delete env.T2CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
               yield* analytics.record("feature.used", feature("opted_out"));
               yield* analytics.flush;
-              delete env.T3CODE_TELEMETRY_ENABLED;
+              delete env.T2CODE_TELEMETRY_ENABLED;
               yield* analytics.record("feature.used", feature("allowed"));
               yield* analytics.flush;
             }),
@@ -458,7 +458,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           .record("feature.used", { feature: "terminal.open" })
           .pipe(Effect.andThen(analytics.flush));
       const denied = yield* sentBy(record, {
-        env: { T3CODE_TELEMETRY_ENABLED: "true" },
+        env: { T2CODE_TELEMETRY_ENABLED: "true" },
         policy: { schemaVersion: 1, organization: "Example Corp", limits: { telemetry: false } },
       });
       assert.deepEqual(denied, []);

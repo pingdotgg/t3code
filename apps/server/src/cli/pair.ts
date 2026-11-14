@@ -1,7 +1,7 @@
 import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t2code/contracts/auth";
 import { PortSchema } from "@t2code/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
-import { resolveWorktreeT3Home } from "@t2code/shared/devHome";
+import { resolveWorktreeT2Home } from "@t2code/shared/devHome";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t2code/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
@@ -275,7 +275,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
       bases.push(worktreeHome);
       inLinkedWorktree = true;
     } else {
-      const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
+      const envHome = yield* Config.String("T2CODE_HOME").pipe(Config.option);
       bases.push(yield* resolveBaseDir(Option.getOrUndefined(envHome)));
     }
   }

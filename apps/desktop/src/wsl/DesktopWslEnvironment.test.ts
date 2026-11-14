@@ -184,6 +184,25 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(provider.stdout).toBe("linux-node-provider\n");
   });
 
+  it("stages the runtime under the login shell's T2CODE_HOME and reports it to the launcher", () => {
+    const fixture = createFixture();
+    const t3Home = `${fixture.work}/home/.config/t3 home`;
+    const install = fixture.install(undefined, undefined, t3Home);
+    expect(install.status, install.stderr).toBe(0);
+    expect(parseWslRuntimeRoot(install.stdout)).toBe(`${t3Home}/wsl-runtime/${fixture.runtimeId}`);
+    expect(runShell(`test ! -e ${sh(`${fixture.work}/home/.t3`)}`).status).toBe(0);
+
+    const probe = runShell(
+      [
+        `bash() { ( export T2CODE_HOME=${sh(t3Home)}; eval "$2" ); }`,
+        buildWslRuntimeProbeScript(),
+      ].join("\n"),
+    );
+    expect(probe.status, probe.stderr).toBe(0);
+    expect(parseT3Home(probe.stdout)).toBe(t3Home);
+  });
+
+
   it("reuses a warm cache without touching the archive", () => {
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
@@ -211,6 +230,10 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(restored.stdout).toBe(SERVER_ENTRY_SOURCE);
   });
 
+
+
+
+
   it("refuses an archive whose bytes do not match the digest recorded for it", () => {
     const fixture = createFixture();
 
@@ -223,6 +246,98 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       `set -eu\nfind ${sh(fixture.runtimeParent)} -mindepth 1 -maxdepth 1 -type d`,
     );
     expect(leftovers.stdout.trim()).toBe("");
+  });
+
+
+  // Runs the distro side on the local bash, so a Windows dev box using the wsl.exe runner skips it.
+  describe.skipIf(posixShellRunner?.file !== "bash")("prepareRuntime through wsl.exe", () => {
+    // Emulates `wsl.exe [-d <distro>] [--cd <dir>] [--|--exec] <argv>` in a distro with automount off.
+    const layerFakeWslExe = (home: string) =>
+      Layer.effect(
+        ChildProcessSpawner.ChildProcessSpawner,
+        Effect.map(ChildProcessSpawner.ChildProcessSpawner, (local) =>
+          ChildProcessSpawner.make((command) => {
+            if (!ChildProcess.isStandardCommand(command) || command.command !== "wsl.exe") {
+              return local.spawn(command);
+            }
+            const args = command.args.map((word) =>
+              Redacted.isRedacted(word) ? Redacted.value(word) : word,
+            );
+            while (args.length > 0) {
+              const flag = args[0];
+              if (flag === "-d" || flag === "--distribution" || flag === "--cd") {
+                args.splice(0, 2);
+              } else if (flag === "--" || flag === "--exec" || flag === "-e") {
+                args.shift();
+                break;
+              } else {
+                break;
+              }
+            }
+            const [file = "sh", ...rest] =
+              args[0] === "wslpath"
+                ? [
+                    "sh",
+                    "-c",
+                    'printf "wslpath: %s\\n" "$1" >&2; exit 1',
+                    "wslpath",
+                    args.at(-1) ?? "",
+                  ]
+                : args;
+            return local.spawn(
+              ChildProcess.make(file, rest, {
+                ...command.options,
+                env: { ...command.options.env, HOME: home },
+                extendEnv: true,
+              }),
+            );
+          }),
+        ),
+      );
+
+    const layerWslEnvironment = (home: string) =>
+      layerDesktopWslEnvironment.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerFakeWslExe(home),
+            DesktopManagedPolicy.layerTest(),
+            Layer.effect(
+              DesktopEnvironment.DesktopEnvironment,
+              Effect.map(
+                Path.Path,
+                (path) =>
+                  ({ platform: "win32", path }) as DesktopEnvironment.DesktopEnvironment["Service"],
+              ),
+            ),
+          ),
+        ),
+        Layer.provide(NodeServices.layer),
+      );
+
+    it.live("installs the runtime when wslpath cannot translate the archive's Windows path", () => {
+      const fixture = createFixture();
+      return Effect.gen(function* () {
+        const wsl = yield* DesktopWslEnvironment;
+        // The archive's Windows path; with no drives mounted, wslpath cannot map it into the distro.
+        const translated = yield* wsl.windowsToWslPath("Ubuntu", fixture.archivePath);
+        expect(translated._tag).toBe("None");
+
+        const prepared = yield* wsl.prepareRuntime(
+          "Ubuntu",
+          {
+            windowsPath: fixture.archivePath,
+            runtimeId: fixture.runtimeId,
+            sha256: fixture.archiveSha,
+          },
+          null,
+        );
+
+        expect(prepared).toEqual({ ok: true, linuxAppRoot: fixture.runtimeRoot });
+        const version = runShell(`${sh(fixture.serverEntry)} --version`);
+        expect(version.status, version.stderr).toBe(0);
+        expect(version.stdout).toBe("t3code wsl runtime test server 0.0.0\n");
+      }).pipe(Effect.provide(layerWslEnvironment(`${fixture.work}/home`)));
+    });
   });
 
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {

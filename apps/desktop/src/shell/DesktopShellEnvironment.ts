@@ -117,11 +117,11 @@ const LOGIN_SHELL_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
-  "T3CODE_TELEMETRY_ENABLED",
+  "T2CODE_TELEMETRY_ENABLED",
   "T2CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
-  "T3CODE_FEATURE_FLAGS",
-  "T3CODE_RELEASE_BASE_URL",
+  "T2CODE_FEATURE_FLAGS",
+  "T2CODE_RELEASE_BASE_URL",
   "__MISE_DIFF",
   "JAVA_HOME",
   "PNPM_HOME",
@@ -133,7 +133,7 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "PATH",
   "FNM_DIR",
   "FNM_MULTISHELL_PATH",
-  "T3CODE_TELEMETRY_ENABLED",
+  "T2CODE_TELEMETRY_ENABLED",
   "T2CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
 ] as const;
@@ -223,8 +223,8 @@ const knownWindowsCliDirs = (env: NodeJS.ProcessEnv): ReadonlyArray<string> => [
   ),
 ];
 
-const startMarker = (name: string) => `__T3CODE_ENV_${name}_START__`;
-const endMarker = (name: string) => `__T3CODE_ENV_${name}_END__`;
+const startMarker = (name: string) => `__T2CODE_ENV_${name}_START__`;
+const endMarker = (name: string) => `__T2CODE_ENV_${name}_END__`;
 
 const executableName = (command: string): string => command.split(/[\\/]/u).at(-1) ?? command;
 
@@ -506,7 +506,7 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
       config.env.FNM_MULTISHELL_PATH = profile.FNM_MULTISHELL_PATH;
     }
     for (const name of [
-      "T3CODE_TELEMETRY_ENABLED",
+      "T2CODE_TELEMETRY_ENABLED",
       "T2CODE_TELEMETRY_TIER",
       "DO_NOT_TRACK",
     ] as const) {
@@ -617,11 +617,11 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "AZURE_CONFIG_DIR",
       "GH_CONFIG_DIR",
       "GLAB_CONFIG_DIR",
-      "T3CODE_TELEMETRY_ENABLED",
+      "T2CODE_TELEMETRY_ENABLED",
       "T2CODE_TELEMETRY_TIER",
       "DO_NOT_TRACK",
-      "T3CODE_FEATURE_FLAGS",
-      "T3CODE_RELEASE_BASE_URL",
+      "T2CODE_FEATURE_FLAGS",
+      "T2CODE_RELEASE_BASE_URL",
     ] as const) {
       if (!config.env[name] && shellEnvironment[name]) {
         config.env[name] = shellEnvironment[name];
@@ -736,11 +736,11 @@ const CACHED_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
-  "T3CODE_TELEMETRY_ENABLED",
+  "T2CODE_TELEMETRY_ENABLED",
   "T2CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
   // The server reads its flags once at start, before discovery can finish.
-  "T3CODE_FEATURE_FLAGS",
+  "T2CODE_FEATURE_FLAGS",
 ] as const;
 
 // A fallback's PATH replaces an untrusted cached PATH together with the mise metadata describing it.

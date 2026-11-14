@@ -35,7 +35,7 @@ T2CODE_PORT=3773
 T2CODE_HOST=127.0.0.1
 ```
 
-- `PATH`, `T2CODE_HOME`, `T3_BOOT_SERVICE_UNIT`, and `T3_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- `PATH`, `T2CODE_HOME`, `T2_BOOT_SERVICE_UNIT`, and `T2_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
 - Run `t2code service restart` after editing (and `chmod 600 ~/.t3/service.env` if it holds secrets).
 
 ## Platform support
