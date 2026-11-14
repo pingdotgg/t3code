@@ -735,6 +735,8 @@ it.layer(layer)("migrate-dev-db", (it) => {
               { migration_id: 16, name: "PageBodyRevision" },
               { migration_id: 17, name: "Databases" },
               { migration_id: 18, name: "ComputedProperties" },
+              { migration_id: 19, name: "DatabaseOrphans" },
+              { migration_id: 20, name: "DatabaseQueryIndexes" },
             ],
           );
         }),

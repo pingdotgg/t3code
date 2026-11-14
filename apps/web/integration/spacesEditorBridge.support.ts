@@ -55,6 +55,7 @@ export const fixture = Effect.fn("SpaceEditorServiceTest.fixture")(function* <A,
     | FileSystem.FileSystem
     | Path.Path
   >,
+  options?: { readonly backgroundDrain?: boolean },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -63,7 +64,7 @@ export const fixture = Effect.fn("SpaceEditorServiceTest.fixture")(function* <A,
     Effect.flatMap((service) => use(service, path.join(directory, "spaces.sqlite"))),
     Effect.provide(
       Layer.mergeAll(
-        SpacesService.layerFromPath(path.join(directory, "spaces.sqlite")).pipe(
+        SpacesService.layerFromPath(path.join(directory, "spaces.sqlite"), undefined, options).pipe(
           Layer.provide(
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(environmentId),
@@ -111,12 +112,14 @@ export const boot = Effect.fn("SpaceEditorServiceTest.boot")(function* (
         ),
       );
     });
-  const ports: SpaceServicePorts = {
-    getPage: (input) => run(service.getPage(input)),
+  // Backed by the real service, so callers may use the whole getPage result;
+  // the adapter contract only needs the mutation admission.
+  const ports = {
+    getPage: (input: C.SpacePageGetInput) => run(service.getPage(input)),
     applyBlockBatch: (input) => run(service.applyBlockBatch(input)),
     lookupMutationReceipt: (input) => run(service.lookupMutationReceipt(input)),
     limits: () => capability.limits,
-  };
+  } satisfies SpaceServicePorts;
   return { key, ports, run, capability };
 });
 
@@ -131,10 +134,10 @@ export const queryRuntime = Effect.fn("SpaceEditorServiceTest.queryRuntime")(fun
   let holdNext = false;
   const client = {
     [WS_METHODS.spacesPagesGet]: (input: C.SpacePageGetInput) =>
-      Effect.tryPromise(() => ports.getPage(input)),
+      Effect.promise(() => ports.getPage(input)),
     [WS_METHODS.spacesBlocksRead]: (input: C.SpaceReadBlocksInput) =>
       Effect.gen(function* () {
-        const value = yield* Effect.tryPromise(() => readBlocks(input));
+        const value = yield* Effect.promise(() => readBlocks(input));
         if (holdNext) {
           holdNext = false;
           const reply = yield* Deferred.make<void>();
@@ -155,6 +158,7 @@ export const queryRuntime = Effect.fn("SpaceEditorServiceTest.queryRuntime")(fun
     probe: Effect.void,
     closed: Effect.never,
     inboundFrames: Effect.never,
+    awaitingReply: Effect.succeed(false),
   });
   const sessions = yield* SubscriptionRef.make(Option.some(makeSession()));
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>({
