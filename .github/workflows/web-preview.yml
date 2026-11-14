@@ -7,7 +7,7 @@ name: Web Preview
 #
 # The build intentionally omits the T3 Connect cloud config (Clerk keys, relay
 # URL): previews boot as the hosted-static app with manual pairing only. Pair a
-# server into a preview with `t3 pair --tailscale` (or any reachable HTTPS
+# server into a preview with `t2code pair --tailscale` (or any reachable HTTPS
 # backend) and open the pairing URL against the preview origin.
 #
 # The preview must be opened at the exact deployment URL from the PR comment.
@@ -116,7 +116,7 @@ jobs:
               `${process.env.DEPLOYMENT_URL} (for ${process.env.HEAD_SHA.slice(0, 7)})`,
               "",
               "Open this exact URL — the hosted-app origin is baked in at build time.",
-              "Pair a server into it with `t3 pair --tailscale`, or paste a host + pairing",
+              "Pair a server into it with `t2code pair --tailscale`, or paste a host + pairing",
               "code under Settings → Connections.",
             ].join("\n");
 

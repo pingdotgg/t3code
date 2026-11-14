@@ -291,7 +291,7 @@ export class AzureDevOpsCli extends Context.Service<
       readonly remoteUrl?: string;
     }) => Effect.Effect<string | null, AzureDevOpsCliError>;
   }
->()("@t3tools/source-control-azure-devops/server/AzureDevOpsCli") {}
+>()("@t2code/source-control-azure-devops/server/AzureDevOpsCli") {}
 
 /** The pull request number in `42`, `#42` or a pull request URL. */
 function normalizeChangeRequestId(reference: string): string | null {

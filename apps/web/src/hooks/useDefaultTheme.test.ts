@@ -74,6 +74,34 @@ describe("default theme adoption", () => {
     const generation = defaultThemeGeneration(BASE.defaultTheme, BASE.defaultThemeSetAt);
     expect(defaultThemeToApply({ ...BASE, appliedGeneration: generation })).toBe(null);
   });
+
+  // `t2code theme set` of a theme this client already wears must still act, which
+  // is why the generation carries the set time and not just the value.
+  it("applies the same theme again when the environment re-sets it", () => {
+    const applied = defaultThemeGeneration(BASE.defaultTheme, "2026-08-28T00:00:00.000Z");
+    const next = defaultThemeToApply({
+      ...BASE,
+      defaultThemeSetAt: "2026-08-29T00:00:00.000Z",
+      appliedGeneration: applied,
+    });
+    expect(next).not.toBe(null);
+    expect(next).not.toBe(applied);
+  });
+
+  it("applies the stock theme only when the environment set it", () => {
+    expect(defaultThemeToApply({ ...BASE, defaultTheme: "", defaultThemeSetAt: "" })).toBe(null);
+    expect(defaultThemeToApply({ ...BASE, defaultTheme: "" })).not.toBe(null);
+  });
+});
+
+it("lets a theme set its own mode only when no mode was set with it or after it", () => {
+  const theme = "2026-11-13T10:00:00.000Z";
+  const set = (defaultAppearance: string, defaultAppearanceSetAt: string) =>
+    themeSetsOwnMode({ defaultThemeSetAt: theme, defaultAppearance, defaultAppearanceSetAt });
+  expect(set("", "")).toBe(true);
+  expect(set("dark", "2026-11-13T09:00:00.000Z")).toBe(true);
+  expect(set("dark", theme)).toBe(false);
+  expect(set("light", "2026-11-13T11:00:00.000Z")).toBe(false);
 });
 
 describe("adopting both defaults together", () => {

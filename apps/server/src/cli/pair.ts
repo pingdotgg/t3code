@@ -1,22 +1,13 @@
 import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { PortSchema } from "@t3tools/contracts/baseSchemas";
-import {
-  ExecutionEnvironmentDescriptor,
-  ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts/environment";
+import { ExecutionEnvironmentDescriptor, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import {
-  buildTailscaleHttpsBaseUrl,
-  DEFAULT_TAILSCALE_SERVE_PORT,
-  ensureTailscaleServe,
-  readTailscaleServeRootHolder,
-  readTailscaleStatus,
-} from "@t3tools/tailscale";
+import { buildTailscaleHttpsBaseUrl, DEFAULT_TAILSCALE_SERVE_PORT, ensureTailscaleServe, readTailscaleServeRootHolder, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -38,17 +29,8 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
-import {
-  type PersistedServerRuntimeState,
-  isProcessAlive,
-  readPersistedServerRuntimeState,
-} from "../serverRuntimeState.ts";
-import {
-  buildPairingUrl,
-  isLoopbackHost,
-  renderTerminalQrCode,
-  resolveHeadlessConnectionString,
-} from "../startupAccess.ts";
+import { type PersistedServerRuntimeState, isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { buildPairingUrl, isLoopbackHost, renderTerminalQrCode, resolveHeadlessConnectionString } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
@@ -80,7 +62,7 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
       ...(this.inLinkedWorktree
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
         : []),
-      `Start one with \`${this.serveCommand}\`, or connect this machine with T3 Connect: \`${this.connectCommand}\`.`,
+      `Start one with \`${this.serveCommand}\`, or connect this machine with T2 Connect: \`${this.connectCommand}\`.`,
     ].join("\n");
   }
 }
@@ -252,7 +234,10 @@ const probeEnvironmentDescriptor: (
       Effect.timeout(PAIR_PROBE_TIMEOUT),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
-    // Gateway errors identify stale proxy mappings that pairing may repair.
+    // Bad-gateway family means a proxy (Tailscale Serve) answered for a
+    // backend that is gone — a stale mapping, not a live occupant. Treating
+    // it as unreachable lets `t2code pair --tailscale` repair its own mapping
+    // after the server's port changed.
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       return { _tag: "unreachable" } as const;
     }
@@ -282,10 +267,10 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
     bases.push(yield* resolveBaseDir(explicitBaseDir));
   } else {
     // Same precedence as dev-runner: inside a linked worktree only its own
-    // `.t3` counts. Minting opens the target database with this checkout's
+    // `.t2` counts. Minting opens the target database with this checkout's
     // migrations, so falling back to the shared home could migrate the live
     // install with unreleased schema.
-    const worktreeHome = yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
+    const worktreeHome = yield* resolveWorktreeT2Home(yield* HostProcess.WorkingDirectory);
     if (worktreeHome !== undefined) {
       bases.push(worktreeHome);
       inLinkedWorktree = true;
@@ -492,7 +477,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
     return yield* environmentAuth.createPairingLink({
       scopes: input.scopes,
       subject: "one-time-token",
-      label: Option.getOrElse(input.label, () => "t3 pair"),
+      label: Option.getOrElse(input.label, () => "t2code pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
   }).pipe(

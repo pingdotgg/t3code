@@ -13,7 +13,7 @@ Default trace paths (`server.trace.ndjson`):
 Summarize counts, rates, and latency percentiles offline (even while a server is stalled or stopped):
 
 ```sh
-t3 trace summary --since 30m --limit 40
+t2code trace summary --since 30m --limit 40
 # Set T3CODE_TRACE_FILE=/path/to/server.trace.ndjson for dev or copied traces
 ```
 

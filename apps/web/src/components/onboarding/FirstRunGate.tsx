@@ -149,7 +149,10 @@ export function FirstRunGate({
   }));
   const { decision, stalled } = gateState;
   const settingsReadFailed = hydrationStatus === "failed" || hydrationStatus === "retrying";
-  // The server's sole cwd-bootstrap project/thread still counts as fresh so npx t3 users see onboarding.
+  // A workspace still counts as fresh when its only content is the server's own
+  // cwd auto-bootstrap: web mode creates a project + thread from cwd at startup
+  // (`autoBootstrapProjectFromCwd` defaults on there), so "no projects at all"
+  // would mean `npx t2` users never see the wizard.
   const serverCwd = serverConfig?.cwd ?? null;
   const primaryEnvironmentId = serverConfig?.environment.environmentId ?? null;
   const workspaceFresh =

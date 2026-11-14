@@ -1057,7 +1057,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly body: string;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
   }
->()("@t3tools/source-control-github/server/GitHubPullRequestApi") {}
+>()("@t2code/source-control-github/server/GitHubPullRequestApi") {}
 
 const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
 const NOT_A_JOB = "This check is not a GitHub Actions job, so GitHub cannot re-run it.";
