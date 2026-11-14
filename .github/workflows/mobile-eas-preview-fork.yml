@@ -402,7 +402,7 @@ jobs:
     name: iOS preview client
     needs: [request, preview]
     if: needs.preview.outputs.ios_build == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     environment:
       name: mobile-preview-fork

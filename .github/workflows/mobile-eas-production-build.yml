@@ -114,7 +114,7 @@ jobs:
   ios:
     name: Build
     if: ${{ !cancelled() && inputs.platform == 'ios' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: read

@@ -18,13 +18,13 @@ concurrency:
 jobs:
   mirror:
     name: Mirror beta APK
-    if: github.repository == 'pingdotgg/t3code'
-    runs-on: ubuntu-24.04
+    if: github.repository == 'ashutoshpw/t2code'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
       contents: write
     env:
-      PACKAGE_NAME: com.t2tools.t2code
+      PACKAGE_NAME: codes.t2.mobile
     steps:
       - id: credentials
         name: Check for Play credentials
