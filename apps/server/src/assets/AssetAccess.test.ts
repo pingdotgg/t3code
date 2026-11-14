@@ -1,3 +1,7 @@
+import * as SpacesService from "../spaces/SpacesService.ts";
+import * as Settings from "../serverSettings.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { EnvironmentId } from "@t2code/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -197,6 +201,20 @@ const layerNoRepositoryIdentities = Layer.succeed(
 );
 
 const layerTest = Layer.mergeAll(
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      return SpacesService.layerFromPath(config.spacesDbPath);
+    }),
+  ).pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(Settings.layerTest({ spacesEnabled: false })),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("assets-test")),
+      }),
+    ),
+  ),
   TestClock.layer(),
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
@@ -1677,6 +1695,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url },
         }).pipe(Effect.flip);
         expect(error._tag).toBe("AssetGitHubMediaUrlValidationError");
+        if (error._tag !== "AssetGitHubMediaUrlValidationError")
+          return yield* Effect.die("Expected source-control media denial");
         const encoded = yield* encodeAssetAccessError(error);
         expect(encoded).not.toContain(url);
       }

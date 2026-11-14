@@ -627,7 +627,10 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 const layerSpaces = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    return SpacesService.layerFromPath(config.spacesDbPath);
+    return SpacesService.layerFromPath(config.spacesDbPath, {
+      assetsDir: config.spacesAssetsDir,
+      stagingDir: config.spacesStagingDir,
+    });
   }),
 ).pipe(Layer.provide(layerServerSettings), Layer.provide(ServerEnvironment.layerIdentity));
 
@@ -799,6 +802,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
   ),
   DatabaseStorage.layer.pipe(
+    Layer.provide(layerSpaces),
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
   ),
@@ -1027,6 +1031,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    ServerHttp.layerSpacesUploadRoute,
     ServerHttp.projectFileUploadRouteLayer,
     GuestHttp.layer,
     LinkThreadHttp.layer,

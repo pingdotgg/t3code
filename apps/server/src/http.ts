@@ -1,6 +1,8 @@
 import * as NodeZlib from "node:zlib";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import * as SpacesService from "./spaces/SpacesService.ts";
+import { UPLOAD_ROUTE_PREFIX as SPACES_UPLOAD_ROUTE_PREFIX } from "./spaces/assets/Tokens.ts";
 import * as Mime from "effect/http/Mime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
@@ -928,6 +930,46 @@ export const layerAssetRoute = HttpRouter.add(
     ).pipe(
       Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
     );
+  }),
+  SIGNED_URL_ROUTE_OPTIONS,
+);
+
+export const layerSpacesUploadRoute = HttpRouter.add(
+  "POST",
+  `${SPACES_UPLOAD_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = HttpServerRequest.toURL(request);
+    if (Option.isNone(url)) return HttpServerResponse.empty({ status: 400 });
+    const token = url.value.pathname.slice(`${SPACES_UPLOAD_ROUTE_PREFIX}/`.length);
+    const service = yield* SpacesService.SpacesService;
+    const pull = yield* Stream.toPull(request.stream);
+    return yield* service
+      .receiveAssetUpload(
+        token,
+        request.headers["content-length"],
+        Stream.fromPull(Effect.succeed(pull)),
+      )
+      .pipe(
+        Effect.as(HttpServerResponse.empty({ status: 204 })),
+        Effect.catchTags({
+          SpaceAssetError: (error) =>
+            Effect.succeed(
+              HttpServerResponse.text(error.message, {
+                status:
+                  error.reason === "invalid_token" || error.reason === "expired"
+                    ? 404
+                    : error.reason === "already_claimed"
+                      ? 409
+                      : 400,
+              }),
+            ),
+          SpacesDisabledError: () => Effect.succeed(HttpServerResponse.empty({ status: 404 })),
+          SpaceEnvironmentMismatchError: () =>
+            Effect.succeed(HttpServerResponse.empty({ status: 404 })),
+        }),
+        Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 503 })),
+      );
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );

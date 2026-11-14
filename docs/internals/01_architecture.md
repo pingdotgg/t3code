@@ -82,3 +82,10 @@ workers with deadlines, never as top-level imports in main.
 
 See the [glossary](./00_glossary.md) for shared terms and the
 [development runbook](../operations/00_development.md) for setup and checks.
+
+Spaces is a separate durable authority, not an orchestration projection. Its
+[database tag](../../apps/server/src/spaces/SpacesSql.ts) and migration ledger must stay separate
+from chat persistence; a chat receipt cannot certify a Spaces write. Asset publication also spans
+SQLite and the filesystem without a shared commit. Preserve the
+[service's](../../apps/server/src/spaces/SpacesService.ts) durable upload and generation checks
+during recovery rather than treating file presence as proof of readiness.

@@ -173,3 +173,10 @@ also serves the files that page loads (styles, scripts, images, media, fonts and
 the page's own folder and the folders below it. It serves no hidden file, and no file that a link
 in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
 issued URL remains valid until it expires even if the session or grant is revoked.
+
+Spaces media uses the same session-independent bearer URLs, but
+[resolution](../../apps/server/src/assets/AssetAccess.ts) also checks the current enabled state
+and catalog generation on each network request. Disabling Spaces or collecting the generation
+therefore rejects later requests, including requests through an old URL after identical bytes are
+uploaded again. This cannot withdraw bytes already downloaded or held in an immutable client cache;
+revoking the minting session still does not revoke its unexpired bearer URL.

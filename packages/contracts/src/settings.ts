@@ -1364,6 +1364,20 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
 /** Free bytes from which a database is worth reclaiming, offline or by faster automatic shrinking. */
 export const DATABASE_COMPACTION_RECOMMENDED_BYTES = 1024 ** 3;
 
+export const SpacesStorageStatus = Schema.Struct({
+  reclaimableBytes: Schema.optionalKey(Schema.Number),
+  incrementalVacuumEnabled: Schema.optionalKey(Schema.Boolean),
+  databaseBytes: Schema.Number,
+  walBytes: Schema.Number,
+  sharedMemoryBytes: Schema.Number,
+  registeredAssetBytes: Schema.Number,
+  reservedBytes: Schema.Number,
+  observedAssetFileBytes: Schema.Number,
+  observedStagingFileBytes: Schema.Number,
+  observedAt: Schema.Number,
+  reconciliation: SpacesAssetReconciliationStatus,
+});
+export type SpacesStorageStatus = typeof SpacesStorageStatus.Type;
 export const DatabaseStorageStatus = Schema.Struct({
   databaseBytes: Schema.Number,
   /** Free pages inside the file that an offline VACUUM (or incremental auto_vacuum) returns to disk. */
@@ -1378,6 +1392,7 @@ export const DatabaseStorageStatus = Schema.Struct({
   canReclaimIncremental: Schema.optionalKey(Schema.Boolean),
   /** Why the last repair started from Settings failed. */
   reclaimFailure: Schema.optionalKey(Schema.String),
+  spaces: Schema.optionalKey(Schema.NullOr(SpacesStorageStatus)),
 });
 export type DatabaseStorageStatus = typeof DatabaseStorageStatus.Type;
 
