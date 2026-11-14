@@ -46,14 +46,14 @@ Our repository’s CI explicitly installs the Vite+ hook. Same-repository PRs ta
 ```sh
 node infra/task-cache/scripts/smoke.ts
 vp run --filter @t2code/task-cache test
-vp run --filter @t2code/task-cache typecheck
+vp run check
 ```
 
 The smoke check uploads a unique fixture, restores its output into a cold second directory, changes its input, and confirms recomputation. It also checks that anonymous reads and uploads are rejected. Cacheable commands must run through `vp run`; direct `vp test` or `vp check` invocations do not use this cache.
 
 ## Native clients
 
-`/projects/t3code/native-clients/<platform>/<variant>/<fingerprint>` stores simulator and emulator development clients for `scripts/mobile-native-client.ts` in a separate `-native-clients` R2 bucket with 30-day retention. `apps/mobile` clients are keyed by the Expo fingerprint under `development[-<abi>]`, `apps/mobile-nitro` clients by `apps/mobile-nitro/scripts/native-fingerprint.ts` under `nitro-development[-<abi>]`. Unlike Vite Task entries, both fingerprints are portable, so a client built on any Mac or Linux machine serves every other one. The `Mobile Dev Client` workflow builds them on Blacksmith and uploads as the writer `ci-native-clients` (`node infra/task-cache/scripts/manage.ts add-writer ci-native-clients`, then put the printed token in the repository secret `T3_NATIVE_CLIENT_WRITE_TOKEN`); without that secret the workflow builds nothing. Readers download; writers upload through R2 multipart in 64 MB parts, because Workers cap request bodies. The uploader's bundle digest is stored as object metadata and checked by the client before it installs anything.
+`/projects/t2code/native-clients/<platform>/<variant>/<fingerprint>` stores simulator and emulator development clients for `scripts/mobile-native-client.ts` in a separate `-native-clients` R2 bucket with 30-day retention. `apps/mobile` clients are keyed by the Expo fingerprint under `development[-<abi>]`, `apps/mobile-nitro` clients by `apps/mobile-nitro/scripts/native-fingerprint.ts` under `nitro-development[-<abi>]`. Unlike Vite Task entries, both fingerprints are portable, so a client built on any Mac or Linux machine serves every other one. The `Mobile Dev Client` workflow builds them on Blacksmith and uploads as the writer `ci-native-clients` (`node infra/task-cache/scripts/manage.ts add-writer ci-native-clients`, then put the printed token in the repository secret `T2_NATIVE_CLIENT_WRITE_TOKEN`); without that secret the workflow builds nothing. Readers download; writers upload through R2 multipart in 64 MB parts, because Workers cap request bodies. The uploader's bundle digest is stored as object metadata and checked by the client before it installs anything.
 
 ## Current limits
 

@@ -22,7 +22,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
-// oxlint-disable-next-line t3code/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
+// oxlint-disable-next-line t2code/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
 import * as McpServer from "effect/ai/McpServer";
 
 import * as ServerConfig from "../../apps/server/src/config.ts";

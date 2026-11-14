@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-global-process-runtime -- This bootstrap runs before dependencies are installed. */
+/* oxlint-disable t2code/no-global-process-runtime -- This bootstrap runs before dependencies are installed. */
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch -- bootstrap has no Effect dependencies.
 // oxlint-disable effecttsgo/node-builtin-import -- standalone collector installed outside the checkout.
 import * as NodeCrypto from "node:crypto";

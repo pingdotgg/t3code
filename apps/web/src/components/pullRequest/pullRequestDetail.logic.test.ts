@@ -827,12 +827,89 @@ describe("pull request panel context beside a thread", () => {
     }
   });
 
+  it("does not let the legacy field decide when the thread holds a link list", () => {
+    const thread = {
+      projectId: "proj-a",
+      pullRequests: [link(11101, { source: "created" }), link(11105, { source: "stack" })],
+      linkedPullRequest: {
+        projectId: "proj-a",
+        repository: "pingdotgg/t2code",
+        number: 11105,
+        url: "https://github.com/pingdotgg/t2code/pull/11105",
+      },
+    };
+    expect(pullRequestPanelContext(thread, surface(11101))).toBe("thread");
+    expect(pullRequestPanelContext(thread, surface(11105))).toBe("thread");
+    expect(pullRequestPanelContext({ ...thread, linkedPullRequest: null }, surface(11101))).toBe(
+      "thread",
+    );
+  });
+
   // regression: #12320 PR panel actions escaped the current thread
   it("is the page for a pull request the thread is not linked to", () => {
     expect(pullRequestPanelContext(stackThread, surface(12320))).toBe("page");
     expect(pullRequestPanelContext(stackThread, surface(10856, { repository: "acme/web" }))).toBe(
       "page",
     );
+  });
+
+  // regression: #12320 PR panel actions escaped the current thread
+  it("is the page under another project's checkout of the same repository", () => {
+    expect(pullRequestPanelContext(stackThread, surface(10856, { projectId: "proj-b" }))).toBe(
+      "page",
+    );
+  });
+
+  it("recognizes an unsynced manual link, and matches host and repository case-insensitively", () => {
+    const thread = { projectId: "proj-a", pullRequests: [link(7, { host: "GitHub.com" })] };
+    expect(pullRequestPanelContext(thread, surface(7, { repository: "PingDotGG/T3Code" }))).toBe(
+      "thread",
+    );
+    expect(pullRequestPanelContext(thread, surface(7, { host: undefined }))).toBe("thread");
+    expect(pullRequestPanelContext(thread, surface(7, { host: "gitlab.com" }))).toBe("page");
+  });
+
+  it("ignores a dismissed stack member the reader chose not to see", () => {
+    const thread = {
+      projectId: "proj-a",
+      pullRequests: [link(1), link(2, { source: "stack-dismissed" })],
+    };
+    expect(pullRequestPanelContext(thread, surface(2))).toBe("page");
+  });
+
+  it("falls back to the legacy fields only for a thread with no link list and matches the repository case-insensitively", () => {
+    const legacy = {
+      projectId: "proj-a",
+      repository: "pingdotgg/t2code",
+      number: 3,
+      url: "https://github.com/pingdotgg/t2code/pull/3",
+    };
+    const mixedCaseLegacy = {
+      ...legacy,
+      repository: "PingDotGG/T2Code",
+    };
+    expect(
+      pullRequestPanelContext({ projectId: "proj-a", linkedPullRequest: legacy }, surface(3)),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext({ projectId: "proj-a", branchPullRequest: legacy }, surface(3)),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext(
+        { projectId: "proj-a", linkedPullRequest: legacy },
+        surface(3, { repository: "PingDotGG/T2Code" }),
+      ),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext(
+        { projectId: "proj-a", branchPullRequest: mixedCaseLegacy },
+        surface(3),
+      ),
+    ).toBe("thread");
+    expect(pullRequestPanelContext({ projectId: "proj-a", pullRequests: [] }, surface(3))).toBe(
+      "page",
+    );
+    expect(pullRequestPanelContext({ projectId: null }, surface(3))).toBe("page");
   });
 
   describe("the Pull request entry's target", () => {

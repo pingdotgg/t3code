@@ -203,6 +203,10 @@ export default function FileBrowserPanel({
   const [query, setQuery] = useState("");
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
+  const [isFileDragActive, setIsFileDragActive] = useState(false);
+  const [fileUploadProgress, setFileUploadProgress] = useState<WorkspaceFileUploadProgress | null>(
+    null,
+  );
   const pathSearch = useProjectPathSearch(
     { environmentId, cwd: hostFolder ? null : cwd, query: query.trim().slice(0, 256) },
     200,

@@ -8,7 +8,7 @@ const digest = "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984
 const keys = { get: async (key: string) => (key === "writer/julius" ? digest : null) };
 const empty = { get: async () => null };
 const request = (credentials: string) =>
-  new Request("https://cache.example/projects/t3code/store", {
+  new Request("https://cache.example/projects/t2code/store", {
     headers: { authorization: `Basic ${btoa(credentials)}` },
   });
 

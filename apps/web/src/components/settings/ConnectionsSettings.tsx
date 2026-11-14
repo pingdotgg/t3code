@@ -14,7 +14,7 @@ import type { DesktopServerExposureState, DesktopWslState } from "@t3tools/contr
 import { allowsPreviewTunnel, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, allowsPreviewTunnel, isManagedSettingPath, type AuthClientSession, type AuthPairingLink, type AuthPairingCredentialResult, type AdvertisedEndpoint, type DesktopServerExposureState, type DesktopWslState, EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
+import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, allowsPreviewTunnel, isManagedSettingPath, type AuthClientSession, type AuthPairingLink, type AuthPairingCredentialResult, type AdvertisedEndpoint, type DesktopServerExposureState, type DesktopWslState, EnvironmentId, resolveEnvironmentMachineKind, AuthDiagnosticsReadScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts";
 import { orderPinnedEnvironmentsFirst } from "@t2code/client-runtime/state/presentation";
 import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";

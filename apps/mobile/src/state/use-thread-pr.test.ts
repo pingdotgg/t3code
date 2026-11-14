@@ -1,11 +1,10 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { linkedPullRequestMenuTitle, openFirstPullRequestListLines, selectInlineLinkedPullRequests } from "@t2code/client-runtime/thread-pull-requests";
+import { type PullRequestSummary, SourceControlProviderKind } from "@t2code/contracts";
+import { reconcileThreadPullRequestSnapshots } from "@t2code/client-runtime/state/pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
-import { PullRequestGlyph } from "../features/pull-requests/pullRequestGlyphs";
-import { linkedPullRequestMenuIcon, linkedPullRequestMenuSubtitle } from "../features/threads/ThreadGitControls.logic";
-import { resolveThreadPrSource } from "./thread-pr-presentation";
+import { knownPullRequestSummary, presentThreadLinkedPullRequests, rememberBounded, resolveThreadPrSource } from "./thread-pr-presentation";
 
 function linkedPr(
   number: number,
@@ -32,6 +31,65 @@ function linkedPr(
   };
 }
 
+describe("presentThreadLinkedPullRequests", () => {
+  it("uses the top of a derived stack even when its bottom was linked later", () => {
+    const bottom = linkedPr(1, { linkedAt: "2026-09-09T00:00:00.000Z" });
+    const top = linkedPr(2);
+    expect(
+      presentThreadLinkedPullRequests([
+        bottom,
+        {
+          ...top,
+          snapshot: { ...top.snapshot!, baseBranch: "change-1" },
+        },
+      ]),
+    ).toMatchObject({ kind: "stack", label: "2", number: 2, url: top.url });
+  });
+
+  it("names a single link with its host's term", () => {
+    expect(presentThreadLinkedPullRequests([linkedPr(7)])?.accessibilityLabel).toBe(
+      "#7 pull request open",
+    );
+    expect(
+      presentThreadLinkedPullRequests([
+        linkedPr(7, {
+          host: "gitlab.com",
+          repository: "t3tools/t3code",
+          url: "https://gitlab.com/t3tools/t2code/-/merge_requests/7",
+        }),
+      ])?.accessibilityLabel,
+    ).toBe("#7 merge request open");
+  });
+});
+
+describe("linked pull requests reconciled with host answers", () => {
+  it("shows a merge answered after the link was saved, and never reopens a saved merge", () => {
+    const saved = [linkedPr(3)];
+    const merged = {
+      state: "merged" as const,
+      isDraft: false,
+      title: "Change 3",
+      updatedAt: "2026-09-10T00:00:00.000Z",
+    };
+    const reconciled = reconcileThreadPullRequestSnapshots(saved, () => merged);
+    expect(
+      resolveThreadPrSource(
+        { pullRequests: reconciled, linkedPullRequest: null, branchPullRequest: null },
+        true,
+      ),
+    ).toMatchObject({
+      linkedPresentation: { number: 3, state: "merged" },
+    });
+    expect(
+      reconcileThreadPullRequestSnapshots(reconciled, () => ({
+        ...merged,
+        state: "open",
+        updatedAt: "2026-09-11T00:00:00.000Z",
+      })),
+    ).toBe(reconciled);
+  });
+});
+
 describe("resolveThreadPrSource compatibility", () => {
   const legacyRef = {
     projectId: ProjectId.make("project"),
@@ -40,6 +98,15 @@ describe("resolveThreadPrSource compatibility", () => {
     url: "https://github.com/ashutoshpw/t2code/pull/1",
   };
   const branchRef = { ...legacyRef, number: 2, url: "https://github.com/ashutoshpw/t2code/pull/2" };
+
+  it("polls the stored reference before the server config loads", () => {
+    expect(
+      resolveThreadPrSource(
+        { pullRequests: [], linkedPullRequest: legacyRef, branchPullRequest: branchRef },
+        false,
+      ),
+    ).toEqual({ linkedPresentation: null, pullRequestRef: legacyRef });
+  });
 
   it("uses snapshots without polling once the server config loads", () => {
     expect(
@@ -58,8 +125,20 @@ describe("resolveThreadPrSource compatibility", () => {
       ),
     ).toEqual({ linkedPresentation: null, pullRequestRef: branchRef });
   });
-});
 
+  it("does not poll when a modern link is waiting for its first snapshot", () => {
+    expect(
+      resolveThreadPrSource(
+        {
+          pullRequests: [linkedPr(3, { snapshot: null })],
+          linkedPullRequest: legacyRef,
+          branchPullRequest: branchRef,
+        },
+        true,
+      ),
+    ).toMatchObject({ linkedPresentation: { number: 3, state: null }, pullRequestRef: null });
+  });
+});
 describe("git menu linked pull requests", () => {
   it("caps inline items at three, counts open PRs, and suppresses a duplicate open_pr quick action", () => {
     const links = [
@@ -101,7 +180,7 @@ describe("git menu linked pull requests", () => {
 
     const plan = selectInlineLinkedPullRequests(
       links,
-      "https://github.com/t3tools/t3code/pull/10/",
+      "https://github.com/t2tools/t2code/pull/10/",
       "open_pr",
     );
     expect(plan.inline.map((line) => line.link.number)).toEqual([10, 11, 12]);
@@ -112,7 +191,7 @@ describe("git menu linked pull requests", () => {
 
     const dirtyPlan = selectInlineLinkedPullRequests(
       links,
-      "https://github.com/t3tools/t3code/pull/10",
+      "https://github.com/t2tools/t2code/pull/10",
       "run_action",
     );
     expect(dirtyPlan.quickActionDuplicatesLinkedPr).toBe(false);
@@ -146,9 +225,9 @@ describe("git menu linked pull requests", () => {
       selectInlineLinkedPullRequests(links, link.url, "open_pr").quickActionDuplicatesLinkedPr,
     ).toBe(true);
     for (const url of [
-      "https://github.example.com/t3tools/t3code/pull/10",
+      "https://github.example.com/t2tools/t2code/pull/10",
       "https://github.com/other/repo/pull/10",
-      "https://github.com/t3tools/t3code/pull/11",
+      "https://github.com/t2tools/t2code/pull/11",
     ]) {
       expect(
         selectInlineLinkedPullRequests(links, url, "open_pr").quickActionDuplicatesLinkedPr,
@@ -204,5 +283,63 @@ describe("git menu linked pull requests", () => {
     const truncated = linkedPullRequestMenuSubtitle(longTitle);
     expect(truncated.length).toBeLessThanOrEqual(44);
     expect(truncated.endsWith("…")).toBe(true);
+  });
+});
+
+
+describe("knownPullRequestSummary", () => {
+  it("seeds from the newest summary of the same pull request, never another's", () => {
+    const projectId = ProjectId.make("project");
+    const link = linkedPr(7);
+    const threads = [
+      {
+        projectId,
+        pullRequests: [
+          { ...link, snapshot: { ...link.snapshot!, updatedAt: "2026-09-08T00:00:00.000Z" } },
+        ],
+      },
+    ];
+    const listed: PullRequestSummary = {
+      provider: SourceControlProviderKind.make("github"),
+      projectId,
+      repository: "t3tools/t3code",
+      number: 7,
+      title: "Listed title",
+      url: "https://github.com/t3tools/t3code/pull/7",
+      state: "open",
+      headBranch: "change-7",
+      baseBranch: "main",
+      updatedAt: "2026-09-09T00:00:00.000Z",
+    };
+    const lookup = (host: string, number: number, summaries = [listed]) =>
+      knownPullRequestSummary({ host, repository: "t3tools/t3code", number }, threads, summaries);
+
+    expect(lookup("github.com", 7, [])?.title).toBe("Change 7");
+    expect(lookup("github.com", 7)?.title).toBe("Listed title");
+    expect(lookup("github.com", 8)).toBeUndefined();
+    expect(lookup("gitlab.com", 7)).toBeUndefined();
+
+    const sameVersion = { ...listed, updatedAt: "2026-09-08T00:00:00.000Z" };
+    const syncedAt = Date.parse(link.snapshot!.syncedAt);
+    expect(lookup("github.com", 7, [{ ...sameVersion, observedAt: syncedAt - 1 }])?.title).toBe(
+      "Change 7",
+    );
+    expect(lookup("github.com", 7, [{ ...sameVersion, observedAt: syncedAt + 1 }])?.title).toBe(
+      "Listed title",
+    );
+  });
+});
+
+describe("rememberBounded", () => {
+  it("moves a re-answered entry to the newest slot and evicts the oldest past the limit", () => {
+    let snapshots: ReadonlyMap<string, number> = new Map();
+    snapshots = rememberBounded(snapshots, "a", 1, 2);
+    snapshots = rememberBounded(snapshots, "b", 2, 2);
+    snapshots = rememberBounded(snapshots, "a", 3, 2);
+    snapshots = rememberBounded(snapshots, "c", 4, 2);
+    expect([...snapshots]).toEqual([
+      ["a", 3],
+      ["c", 4],
+    ]);
   });
 });

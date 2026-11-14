@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-global-process-runtime -- Standalone setup must run before workspace dependencies are installed. */
+/* oxlint-disable t2code/no-global-process-runtime -- Standalone setup must run before workspace dependencies are installed. */
 // oxlint-disable effecttsgo/node-builtin-import -- standalone bootstrap also runs before dependencies are installed.
 // oxlint-disable effecttsgo/global-console, effecttsgo/global-fetch, effecttsgo/global-date -- interactive setup and endpoint verification.
 import * as NodeCrypto from "node:crypto";

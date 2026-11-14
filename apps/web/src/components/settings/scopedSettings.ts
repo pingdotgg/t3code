@@ -1,8 +1,8 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ClientSettingsSchema, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, PROJECT_SCOPED_SERVER_SETTING_KEYS, ServerSettings, type ClientSettingsPatch, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, type ServerSettingsPatch } from "@t3tools/contracts/settings";
-import type { T2ProjectFile } from "@t3tools/contracts/t2ProjectFile";
-import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { ClientSettingsSchema, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, PROJECT_SCOPED_SERVER_SETTING_KEYS, ServerSettings, type ClientSettingsPatch, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import type { T2ProjectFile } from "@t2code/contracts/t2ProjectFile";
+import { isSettingsConfigPending } from "@t2code/client-runtime/state/shared-settings";
 import { ClientSettingsSchema, type ClientSettingsPatch, type EnvironmentId, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, readsIdleCompactionModes, PROJECT_SCOPED_SERVER_SETTING_KEYS, type ProjectId, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, ServerSettings, type T2ProjectFile, type ServerSettingsPatch } from "@t2code/contracts";
 import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
@@ -784,10 +784,10 @@ async function persistScopedSettingsPlan(
             resolveVersionMismatch(environment.serverVersion) === null
               ? m(
                   msg(
-                    "This setting no longer exists in the T3 Code version this environment runs.",
+                    "This setting no longer exists in the T2 Code version this environment runs.",
                   ),
                 )
-              : m(msg("This environment does not support this setting. Update T3 Code on it.")),
+              : m(msg("This environment does not support this setting. Update T2 Code on it.")),
         },
       ];
     }
