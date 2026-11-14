@@ -814,7 +814,111 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect("retains a bounded diagnostic tail when the tunnel exits before readiness", () =>
+    Effect.gen(function* () {
+      const diagnostic = "Connection refused: café";
+      const output = new TextEncoder().encode(
+        "old diagnostics\n" + "x".repeat(32_768) + "\n" + diagnostic,
+      );
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.succeed(
+          commandArgs(command).includes("-N")
+            ? {
+                ...makeSuccessfulProcess(""),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                stderr: Stream.make(output.subarray(0, output.length - 1), output.subarray(-1)),
+              }
+            : makeSuccessfulProcess('{"remotePort":3772}\n'),
+        ),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const result = yield* Effect.result(
+          manager.ensureEnvironment({
+            alias: "devbox",
+            hostname: "devbox",
+            username: null,
+            port: null,
+          }),
+        );
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.instanceOf(result.failure, SshCommandError);
+          if (isSshCommandError(result.failure)) {
+            assert.equal(result.failure.exitCode, 1);
+            assert.equal(result.failure.stderr.length, 16_384);
+            assert.isTrue(result.failure.stderr.endsWith(diagnostic));
+            assert.equal(result.failure.message, result.failure.stderr.trim());
+          }
+        }
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
 
+  it.effect("reports the real exit when reading tunnel diagnostics fails", () =>
+    Effect.gen(function* () {
+      const diagnostic = "Permission denied (publickey)";
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.succeed(
+          commandArgs(command).includes("-N")
+            ? {
+                ...makeSuccessfulProcess(""),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+                stderr: Stream.make(new TextEncoder().encode(diagnostic)).pipe(
+                  Stream.concat(
+                    Stream.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "Stream",
+                        method: "read",
+                        description: "stderr read failed",
+                      }),
+                    ),
+                  ),
+                ),
+              }
+            : makeSuccessfulProcess('{"remotePort":3772}\n'),
+        ),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const result = yield* Effect.result(
+          manager.ensureEnvironment({
+            alias: "devbox",
+            hostname: "devbox",
+            username: null,
+            port: null,
+          }),
+        );
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.instanceOf(result.failure, SshCommandError);
+          if (isSshCommandError(result.failure)) {
+            assert.equal(result.failure.exitCode, 255);
+            assert.equal(result.failure.stderr, diagnostic);
+          }
+        }
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
 
   it.effect("waits for a tunnel whose ssh connection outlasts the readiness timeout", () =>
     Effect.gen(function* () {

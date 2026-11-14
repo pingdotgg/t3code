@@ -212,7 +212,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
-  it.effect("refuses a manual web launch while a lock-aware server owns the T3 home", () =>
+  it.effect("refuses a manual web launch while a lock-aware server owns the T2 home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -223,8 +223,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       yield* owner.publish({
         version: 1,
         pid: child.pid,
-        port: 3773,
-        origin: "http://127.0.0.1:3773",
+        port: 3772,
+        origin: "http://127.0.0.1:3772",
         startedAt: "2026-10-01T00:00:00.000Z",
       });
       const cwd = path.join(baseDir, "project");
@@ -250,8 +250,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         yield* encodeUnknownJson({
           version: 1,
           pid: child.pid,
-          port: 3773,
-          origin: "http://127.0.0.1:3773",
+          port: 3772,
+          origin: "http://127.0.0.1:3772",
           startedAt: "2026-10-01T00:00:00.000Z",
         }),
       );
@@ -280,8 +280,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
             version: 1,
             pid: child.pid,
             ownerId: "4ec9f94a-0000-4000-8000-000000000000",
-            port: 3773,
-            origin: "http://127.0.0.1:3773",
+            port: 3772,
+            origin: "http://127.0.0.1:3772",
             startedAt: "2026-10-01T00:00:00.000Z",
           }),
         );
@@ -299,7 +299,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert(child.pid !== undefined);
       for (const source of ["flag", "T2CODE_HOME", "default"] as const) {
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cli-preflight-pair-" });
-        const baseDir = source === "default" ? path.join(home, ".t3") : home;
+        const baseDir = source === "default" ? path.join(home, ".t2") : home;
         const stateDir = path.join(baseDir, "userdata");
         yield* fs.makeDirectory(stateDir, { recursive: true });
         yield* fs.writeFileString(
@@ -307,8 +307,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           yield* encodeUnknownJson({
             version: 1,
             pid: child.pid,
-            port: 3773,
-            origin: "http://127.0.0.1:3773",
+            port: 3772,
+            origin: "http://127.0.0.1:3772",
             startedAt: "2026-10-01T00:00:00.000Z",
           }),
         );
@@ -948,13 +948,13 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         50_123,
       );
       expect(selected).toEqual([
-        [3773, undefined],
-        [3773, "100.64.0.7"],
+        [3772, undefined],
+        [3772, "100.64.0.7"],
       ]);
       expect(yield* resolvePort({ port: Option.some(8788) })).toBe(8788);
       expect(
         yield* resolvePort({ mode: Option.some("desktop" as const), port: Option.none() }),
-      ).toBe(3773);
+      ).toBe(3772);
       expect(selected).toHaveLength(2);
     }),
   );
@@ -1139,7 +1139,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         loopbackByDefault: undefined,
       });
       // Without the launcher's IPC channel the context was inherited, e.g. by
-      // `t3 serve` started from an agent inside the service.
+      // `t2 serve` started from an agent inside the service.
       expect(yield* resolveHost({ connected: false })).toEqual({
         host: undefined,
         privateNetworkOnly: undefined,
