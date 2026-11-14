@@ -728,7 +728,7 @@ function toV2InitializeRequest(
     capabilities?.session?.promptSuggestions == null ? {} : { session: { promptSuggestions: {} } };
   return {
     protocolVersion: 2,
-    info: request.clientInfo ?? { name: "t3-code", version: "unknown" },
+    info: request.clientInfo ?? { name: "t2-code", version: "unknown" },
     capabilities: {
       ...promptSuggestions,
       ...(capabilities?.auth?.terminal === true ? { auth: { terminal: {} } } : {}),

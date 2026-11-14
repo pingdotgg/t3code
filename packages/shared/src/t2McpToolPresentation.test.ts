@@ -13,17 +13,14 @@ describe("resolveT2McpToolPresentation", () => {
       const presentation = resolveT2McpToolPresentation(tool);
       for (const prefix of [
         "mcp__t2-code__",
-        "mcp__t3_code__",
-        "mcp__t3code__",
-        "T3-code.",
-        "t3code.",
-        "t3-code-direct.",
-        "mcp__t3_code_direct__",
+        "mcp__t2_code__",
+        "mcp__t2code__",
+        "T2-code.",
         "t2_code/",
-        "t3code:",
-        "mcp_t3-code_",
-        "T3 Code ",
-        "t3-code · ",
+        "t2code:",
+        "mcp_t2-code_",
+        "T2 Code ",
+        "t2-code · ",
       ]) {
         expect(resolveT2McpToolPresentation(`${prefix}${tool} completed`), tool).toEqual(
           presentation,
@@ -57,7 +54,7 @@ describe("resolveT2McpToolDefinition", () => {
 
 describe("resolveT2McpSummaryAction", () => {
   it("summarizes an action tool by the action each call ran", () => {
-    expect(resolveT2McpSummaryAction("mcp__t2-code__t3_queue", { action: "list" })).toBe(
+    expect(resolveT2McpSummaryAction("mcp__t2-code__t2_queue", { action: "list" })).toBe(
       "queue-list",
     );
     expect(resolveT2McpSummaryAction("t2_queue", { action: "edit" })).toBe("queue-edit");
