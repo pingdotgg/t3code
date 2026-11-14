@@ -9,7 +9,7 @@ import { rawAsset } from "../rawAsset.ts";
 const SHIM_DIR = "device/bin";
 const TARGETS_DIR = "device/targets";
 const STALE_RUNTIME =
-  "This agent-device command is out of date because T3 Code moved or updated its runtime. Call device_open again for a fresh one.";
+  "This agent-device command is out of date because T2 Code moved or updated its runtime. Call device_open again for a fresh one.";
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
@@ -171,7 +171,7 @@ const launcherTemplate = rawAsset("device/agentDeviceLauncher.raw.mjs");
 
 // Help gets no bound flags (agent-device reads --config even for help); only args before `--` are flags.
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
-// replace T3's connection; device status reads this machine's claims. It reports a sandboxed shell and a
+// replace T2's connection; device status reads this machine's claims. It reports a sandboxed shell and a
 // dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
 const launcherSource = (
   node: string,

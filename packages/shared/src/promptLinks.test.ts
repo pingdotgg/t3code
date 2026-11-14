@@ -69,14 +69,14 @@ describe("parseNewThreadLink", () => {
   it("reads a pull request link, whose prompt is optional", () => {
     for (const pr of [
       "pingdotgg/t2code/42",
-      "pingdotgg/t3code%2342",
+      "pingdotgg/t2code%2342",
       "https://github.com/pingdotgg/t2code/pull/42/files",
     ]) {
       expect(parseNewThreadLink(`?pr=${pr}`)).toEqual({
         ok: true,
         value: {
           kind: "pull-request",
-          pullRequest: { owner: "pingdotgg", name: "t3code", number: 42 },
+          pullRequest: { owner: "pingdotgg", name: "t2code", number: 42 },
           prompt: null,
         },
       });

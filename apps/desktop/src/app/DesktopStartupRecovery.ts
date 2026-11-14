@@ -22,7 +22,7 @@ import * as DesktopState from "./DesktopState.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import recoveryTemplate from "./startupRecovery.html?raw";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t2code/releases";
+const RELEASES_URL = "https://github.com/ashutoshpw/t2code/releases";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -92,9 +92,11 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text:
           offer.percent === null
-            ? m(msg`Downloading ${{ version: offer.version }}.`)
+            ? m(
+                msg`Downloading ${{ version: offer.version }}. T2 Code restarts when the download is done.`,
+              )
             : m(
-                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%).`,
+                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%). T2 Code restarts when the download is done.`,
               ),
         action: "",
       };
@@ -107,7 +109,7 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text: m(
           msg(
-            "Your organization's managed policy stopped T3 Code from starting. Send the details below to your IT administrator.",
+            "Your organization's managed policy stopped T2 Code from starting. Send the details below to your IT administrator.",
           ),
         ),
         action: "",
@@ -127,9 +129,9 @@ function buildStartupRecoveryHtml(input: {
     input.failure.kind === "incompatible-database"
       ? m(msg`Version ${{ version: input.appVersion }}. Logs: ${{ logDir: input.logDir }}`)
       : m(
-          msg`Version ${{ version: input.appVersion }}. T3 Code tries again in the background. Logs: ${{ logDir: input.logDir }}`,
+          msg`Version ${{ version: input.appVersion }}. T2 Code tries again in the background. Logs: ${{ logDir: input.logDir }}`,
         );
-  const title = escapeHtml(m(msg("T3 Code could not start")));
+  const title = escapeHtml(m(msg("T2 Code could not start")));
   return renderHtml(recoveryTemplate, {
     title,
     reason: escapeHtml(input.failure.reason),
@@ -219,7 +221,7 @@ export const listen: Effect.Effect<
         const failure = yield* Ref.get(failureRef);
         if (Option.isNone(failure)) return;
         yield* electronShell.copyText(
-          `T3 Code ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
+          `T2 Code ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
         );
         return;
       }
@@ -259,7 +261,7 @@ export const listen: Effect.Effect<
           minWidth: 420,
           minHeight: 320,
           show: false,
-          title: m(msg("T3 Code could not start")),
+          title: m(msg("T2 Code could not start")),
           autoHideMenuBar: true,
           backgroundColor: shouldUseDarkColors ? "#000000" : "#ffffff",
           webPreferences: {

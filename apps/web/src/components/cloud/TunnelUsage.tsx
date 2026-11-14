@@ -71,7 +71,7 @@ export function TunnelUsageMeter({
       </div>
       <div
         role="meter"
-        aria-label={gt`T3 Connect tunnels in use`}
+        aria-label={gt`T2 Connect tunnels in use`}
         aria-valuemin={0}
         aria-valuemax={limit}
         aria-valuenow={used}
@@ -99,12 +99,8 @@ export function TunnelUsageMeter({
 
 /** Shown when the relay refuses a new tunnel because the account is at its cap. */
 export function TunnelLimitAlert({
-  upgrade,
-  onLinkT3Chat,
   onManageTunnels,
 }: {
-  readonly upgrade: ManagedTunnelUpgrade;
-  readonly onLinkT3Chat: (() => void) | null;
   readonly onManageTunnels: (() => void) | null;
 }) {
   const gt = useGT();
@@ -138,7 +134,13 @@ export function TunnelLimitAlert({
             ? gt`Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)`
             : gt`Switch to Tailscale or deregister an environment you no longer use (sorry!)`}
       </AlertDescription>
-      {action ? <AlertAction>{action}</AlertAction> : null}
+      {onManageTunnels ? (
+        <AlertAction>
+          <Button size="sm" variant="outline" onClick={onManageTunnels}>
+            Manage tunnels
+          </Button>
+        </AlertAction>
+      ) : null}
     </Alert>
   );
 }

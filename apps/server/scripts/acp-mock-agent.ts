@@ -64,23 +64,12 @@ function writeJsonRpcNotification(method: string, params: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
 }
 
-function logResidualCallbackResponse(kind: string): void {
-  if (!residualCallbackResponseLogPath) return;
-  NodeFS.appendFileSync(residualCallbackResponseLogPath, `${kind}\n`, "utf8");
-}
-
 process.once("SIGTERM", () => {
-  logExit("SIGTERM");
   process.exit(0);
 });
 
 process.once("SIGINT", () => {
-  logExit("SIGINT");
   process.exit(0);
-});
-
-process.once("exit", (code) => {
-  logExit(`exit:${code}`);
 });
 
 function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
@@ -209,7 +198,7 @@ const grokAcpModels: ReadonlyArray<AcpCompat.ModelInfo> = [
       totalContextTokens: Number(process.env.T2_ACP_GROK_CONTEXT_TOKENS ?? 500_000),
       contextWindows: [256_000, 500_000],
       supportsReasoningEffort: true,
-      reasoningEffort: initialGrokReasoningEffort ?? "high",
+      reasoningEffort: "high",
       reasoningEfforts: [
         { id: "xhigh", value: "xhigh", label: "Extra High Effort", default: false },
         { id: "high", value: "high", label: "High Effort", default: true },
@@ -235,7 +224,6 @@ function modelState(): AcpCompat.SessionModelState {
 
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
-  const resumeRelease = yield* Deferred.make<void>();
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const publishAntigravityCommands = (targetSessionId: string) =>
@@ -375,9 +363,6 @@ const program = Effect.gen(function* () {
           content: { type: "text", text: "native-resume-started" },
         },
       });
-      if (waitForResumeRelease) {
-        yield* Deferred.await(resumeRelease);
-      }
       if (antigravityProfile) {
         if (antigravityResumeThoughtLevel) {
           currentAntigravityThoughtLevel = antigravityResumeThoughtLevel;
@@ -551,46 +536,6 @@ const program = Effect.gen(function* () {
             content: { type: "text", text: "native-cancel-received" },
           },
         });
-      }
-      if (emitLateUpdateAfterCancel) {
-        yield* Effect.sleep("50 millis");
-        yield* Effect.sync(() => {
-          writeJsonRpcNotification("session/update", {
-            sessionId: cancelledSessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: "mock-agent-message",
-              content: { type: "text", text: "late after cancel" },
-            },
-          });
-        });
-      }
-      if (emitTaskBackgroundedAfterCancel) {
-        yield* Effect.sync(() => {
-          writeJsonRpcNotification("_x.ai/task_backgrounded", {
-            sessionId: cancelledSessionId,
-            update: {
-              sessionUpdate: "task_backgrounded",
-              tool_call_id: "task-bg-1",
-              task_id: "task-bg-1",
-              command: "sleep 30",
-            },
-          });
-        });
-        yield* Effect.sleep("1200 millis").pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              writeJsonRpcNotification("_x.ai/task_completed", {
-                sessionId: cancelledSessionId,
-                update: {
-                  sessionUpdate: "task_completed",
-                  task_snapshot: { task_id: "task-bg-1", command: "sleep 30" },
-                },
-              });
-            }),
-          ),
-          Effect.forkDetach,
-        );
       }
     }),
   );

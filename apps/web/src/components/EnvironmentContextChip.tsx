@@ -32,7 +32,7 @@ export function EnvironmentContextChip(props: {
           <ContextChipLabel>{label}</ContextChipLabel>
         </ContextChip>
       }
-      label={knownLabel !== null ? gt`T3 Code environment` : gt`Machine not in this app`}
+      label={knownLabel !== null ? gt`T2 Code environment` : gt`Machine not in this app`}
     />
   );
 }

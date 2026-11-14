@@ -1,7 +1,7 @@
 import type { ContextMenuItem } from "@t2code/contracts/ipc";
 import { type M, getMessages, msg } from "gt-react";
 
-type ExternalLinkContextMenuAction =
+export type ExternalLinkContextMenuAction =
   | "open-in-preview"
   | "open-external"
   | "copy-link"

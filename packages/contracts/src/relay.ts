@@ -1026,9 +1026,6 @@ export const RelayOkResponse = Schema.Struct({
 });
 export type RelayOkResponse = typeof RelayOkResponse.Type;
 
-export const RelayT3ChatPlan = Schema.Literals(["free", "pro", "premier"]);
-export type RelayT3ChatPlan = typeof RelayT3ChatPlan.Type;
-
 export const DEFAULT_MANAGED_TUNNEL_LIMIT = 3;
 
 // A linked paid T3 Chat plan raises the default managed tunnel cap.
@@ -1268,17 +1265,17 @@ const RelayClientGroup = HttpApiGroup.make("client")
       success: RelayHostRequest,
       error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Reject a host request"),
-    HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
+    HttpApiEndpoint.get("getT2ChatLink", "/v1/client/t2chat-link", {
       headers: RelayBearerRequestHeaders,
-      success: RelayT3ChatLinkResponse,
+      success: RelayT2ChatLinkResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Get the linked T3 Chat account"),
-    HttpApiEndpoint.post("createT3ChatLinkRequest", "/v1/client/t3chat-link-requests", {
+    HttpApiEndpoint.post("createT2ChatLinkRequest", "/v1/client/t2chat-link-requests", {
       headers: RelayBearerRequestHeaders,
-      success: RelayT3ChatLinkRequestResponse,
+      success: RelayT2ChatLinkRequestResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Start linking a T3 Chat account"),
-    HttpApiEndpoint.delete("unlinkT3Chat", "/v1/client/t3chat-link", {
+    HttpApiEndpoint.delete("unlinkT2Chat", "/v1/client/t2chat-link", {
       headers: RelayBearerRequestHeaders,
       success: RelayOkResponse,
       error: RelayAuthAndInternalErrors,

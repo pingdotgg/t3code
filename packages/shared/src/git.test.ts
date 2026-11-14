@@ -36,13 +36,13 @@ describe("normalizeGitRemoteUrl", () => {
 
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
     expect(normalizeGitRemoteUrl("git@github.com:T2Tools/T2Code.git")).toBe(
-      "github.com/ashutoshpw/t2code",
+      "github.com/t2tools/t2code",
     );
     expect(normalizeGitRemoteUrl("https://github.com/T2Tools/T2Code.git")).toBe(
-      "github.com/ashutoshpw/t2code",
+      "github.com/t2tools/t2code",
     );
     expect(normalizeGitRemoteUrl("ssh://git@github.com/T2Tools/T2Code")).toBe(
-      "github.com/ashutoshpw/t2code",
+      "github.com/t2tools/t2code",
     );
     expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git?view=compact")).toBe(
       "github.com/t3tools/t3code",

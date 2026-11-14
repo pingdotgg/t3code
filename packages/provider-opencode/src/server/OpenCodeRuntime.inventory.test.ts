@@ -2,13 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { createOpencodeClient } from "@opencode-ai/sdk/v2";
+import { createOpencodeClient, type OpencodeClient } from "@opencode-ai/sdk/v2";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import * as HostProcess from "@t2code/shared/HostProcess";
+import * as Queue from "effect/Queue";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
@@ -19,6 +18,45 @@ const layerTest = OpenCodeRuntime.layer.pipe(
 );
 
 it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
+  it.effect("aborts pending SDK requests when inventory loading is interrupted", () =>
+    Effect.gen(function* () {
+      const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+      const started = yield* Queue.make<void>();
+      const aborted = yield* Queue.make<string>();
+      const client = createOpencodeClient({
+        baseUrl: "http://opencode.test",
+        fetch: Object.assign(
+          (input: string | Request | URL) => {
+            const request = input instanceof Request ? input : new Request(input.toString());
+            return new Promise<Response>((_resolve, reject) => {
+              request.signal.addEventListener(
+                "abort",
+                () => {
+                  Queue.offerUnsafe(aborted, new URL(request.url).pathname);
+                  reject(request.signal.reason);
+                },
+                { once: true },
+              );
+              Queue.offerUnsafe(started, undefined);
+            });
+          },
+          { preconnect: () => undefined },
+        ),
+      });
+
+      const inventoryFiber = yield* runtime.loadOpenCodeInventory(client).pipe(Effect.forkChild);
+      yield* Queue.takeN(started, 4);
+      yield* Fiber.interrupt(inventoryFiber);
+
+      NodeAssert.deepEqual((yield* Queue.takeAll(aborted)).toSorted(), [
+        "/agent",
+        "/command",
+        "/provider",
+        "/skill",
+      ]);
+    }),
+  );
+
   it.effect("discovers directory-scoped commands without retaining prompt templates", () =>
     Effect.gen(function* () {
       const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
@@ -71,58 +109,31 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
     }),
   );
 
-  it.effect("drops oversized CLI skill output without losing the model inventory", () =>
+  it.effect("keeps provider inventory when agent discovery fails", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const hostEnvironment = yield* HostProcess.Environment;
-      const executablePath = yield* HostProcess.ExecutablePath;
-      const hostPlatform = yield* HostProcess.Platform;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-opencode-inventory-" });
-      const isWindows = hostPlatform === "win32";
-      const binaryPath = path.join(tempDir, isWindows ? "opencode.cmd" : "opencode");
-      const scriptPath = path.join(tempDir, "opencode.mjs");
-      const oversizedContentBytes = 8 * 1024 * 1024 + 1;
-
-      yield* fs.writeFileString(
-        scriptPath,
-        [
-          'if (process.argv[2] === "models") {',
-          '  process.stdout.write(`openai/gpt-test\\n{"id":"gpt-test","providerID":"openai","name":"GPT Test"}\\n`);',
-          '} else if (process.argv[2] === "debug") {',
-          `  const content = "x".repeat(${oversizedContentBytes});`,
-          '  process.stdout.write(`[{"name":"oversized","content":"${content}"}]`);',
-          "}",
-          "",
-        ].join("\n"),
-      );
-      yield* fs.writeFileString(
-        binaryPath,
-        [
-          ...(isWindows ? ["@echo off"] : ["#!/bin/sh"]),
-          isWindows
-            ? '"%T2_TEST_NODE_BINARY%" "%T2_TEST_OPENCODE_SCRIPT%" %*'
-            : 'exec "$T2_TEST_NODE_BINARY" "$T2_TEST_OPENCODE_SCRIPT" "$@"',
-          "",
-        ].join("\n"),
-      );
-      if (!isWindows) {
-        yield* fs.chmod(binaryPath, 0o755);
-      }
-
       const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
-      const inventory = yield* runtime.loadInventoryFromCli({
-        binaryPath,
-        cwd: tempDir,
-        environment: {
-          ...hostEnvironment,
-          T2_TEST_NODE_BINARY: executablePath,
-          T2_TEST_OPENCODE_SCRIPT: scriptPath,
+      const client = {
+        provider: {
+          list: () =>
+            Promise.resolve({
+              data: {
+                connected: ["openai"],
+                all: [],
+                default: {},
+              },
+            }),
         },
-      });
+        app: {
+          agents: () => Promise.reject(new Error("agents endpoint unavailable")),
+          skills: () => Promise.resolve({ data: [] }),
+        },
+      } as unknown as OpencodeClient;
+
+      const inventory = yield* runtime.loadOpenCodeInventory(client);
 
       NodeAssert.deepEqual(inventory.providerList.connected, ["openai"]);
-      NodeAssert.equal(inventory.skills.length, 0);
+      NodeAssert.deepEqual(inventory.agents, []);
+      NodeAssert.deepEqual(inventory.skills, []);
     }),
   );
 });

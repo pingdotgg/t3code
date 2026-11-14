@@ -8,17 +8,24 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
-import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { DEFAULT_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS, readCaller, unavailable, validateThreadWaitTimeoutMs } from "../mcp/threadAccess.ts";
+import { readCaller, unavailable, validateThreadWaitTimeoutMs } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+
+/**
+ * A peer's `/mcp` holds a wait open for its whole timeout without sending
+ * anything, and T2 Connect's edge drops a request idle for about 100 s, so a
+ * forwarded wait goes out in pieces no longer than this.
+ */
+export const FORWARDED_WAIT_CHUNK_MS = 50_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
+const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
@@ -65,7 +72,7 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
     ) => Effect.Effect<OrchestratorMcpEnvironmentLinksResult, OrchestratorMcpFailure>;
   }
->()("t3/peer/PeerForwarding") {}
+>()("@t2code/cli/peer/PeerForwarding") {}
 
 /** What an agent hears when it names another machine while a managed policy turns links off. */
 export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
@@ -73,11 +80,6 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
   message:
     "Linked environments is turned off on this machine by its organization's policy, so no tool can act on another machine. Leave out environmentId to work here.",
 });
-
-const isRuntimeMode = Schema.is(RuntimeMode);
-
-const linkStorageFailure = (error: PeerLinkError) =>
-  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
 /** The linked environment a call names, or nothing when it names this one. */
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
@@ -128,28 +130,6 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  /**
-   * The linked environment refuses a mode above the link's access too, but as
-   * "broader than parent mode", which misleads when the parent here is broader.
-   * A read-only link refuses the launch there with its own capability error,
-   * and an expired one is left to say it expired.
-   */
-  const assertWithinLinkAccess = Effect.fn("PeerForwarding.assertWithinLinkAccess")(function* (
-    environmentId: EnvironmentId,
-    requested: unknown,
-  ) {
-    if (!isRuntimeMode(requested)) return;
-    const link = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
-    if (Option.isNone(link)) return;
-    if (DateTime.isLessThanOrEqualTo(link.value.expiresAt, yield* DateTime.now)) return;
-    const { label, access } = link.value;
-    if (access === "read-only" || runtimeModeRank(requested) <= runtimeModeRank(access)) return;
-    return yield* new OrchestratorMcpFailure({
-      code: "runtime_mode_escalation_denied",
-      message: `Linked environment "${label}" was linked with ${access} access, so work there cannot run in ${requested}. Omit runtimeMode to run it at a mode up to ${access}, or link it again with broader access.`,
-    });
-  });
-
   /** Tool and contract schemas are plain data: they encode and decode without services. */
   const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
     scope: Scope,
@@ -165,7 +145,6 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
-    yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
       return yield* new OrchestratorMcpFailure({
@@ -291,7 +270,12 @@ const make = Effect.gen(function* () {
     function* (scope) {
       yield* forwardingCaller(scope);
       yield* requireEnabled;
-      const listed = yield* links.list.pipe(Effect.mapError(linkStorageFailure));
+      const listed = yield* links.list.pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+      );
       return {
         environmentId: scope.environmentId,
         links: listed.map((link) => ({

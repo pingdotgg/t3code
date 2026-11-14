@@ -787,10 +787,10 @@ it.effect("an agent below full access may not ask, and no card is shown", () =>
 it.effect("work another environment's link started may not ask, and no card is shown", () =>
   Effect.gen(function* () {
     const a = yield* makeLaptop;
-    yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "T3 Code · Desk" });
+    yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "T2 Code · Desk" });
     const refused = yield* a.call({ url: "https://box.example" });
     expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
-    expect(errorOf(refused).message).toContain("T3 Code · Desk");
+    expect(errorOf(refused).message).toContain("T2 Code · Desk");
     expect(yield* cardOf(a)).toBeUndefined();
   }),
 );

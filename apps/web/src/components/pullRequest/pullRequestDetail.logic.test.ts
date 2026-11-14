@@ -2,6 +2,8 @@ import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestCheck, PullRequestComment, PullRequestDetail, PullRequestDetailView, PullRequestReviewThread } from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
+import { serializeLegacyContextMessage } from "@t2code/shared/composerContextLegacySend";
 import { ProjectId, type PullRequestCheck, type PullRequestComment, type PullRequestDetail, type PullRequestDetailView, type PullRequestReviewThread, type ThreadPullRequestLink } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

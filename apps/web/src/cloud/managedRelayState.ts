@@ -1,5 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { createManagedRelayQueryManager, deregisterManagedRelayEnvironment, HOST_REQUEST_MUTE_MS, hostRequestNotice, hostRequestPollMs, type HostRequestNoticeState, ManagedRelay, managedRelaySessionAtom, readManagedRelaySnapshotState } from "@t2code/client-runtime/relay";
+import { createManagedRelayQueryManager, createManagedRelayT3ChatLinkRequest, deregisterManagedRelayEnvironment, HOST_REQUEST_MUTE_MS, hostRequestNotice, hostRequestPollMs, type HostRequestNoticeState, ManagedRelay, managedRelaySessionAtom, readManagedRelaySnapshotState, unlinkManagedRelayT3Chat } from "@t2code/client-runtime/relay";
 import { createAtomCommandScheduler, createRuntimeCommand, revalidateOnMount, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { DEFAULT_MANAGED_TUNNEL_LIMIT, T3CHAT_PLAN_TUNNEL_LIMITS, type RelayClientDeviceRecord, type RelayClientEnvironmentRecord, type RelayHostRequest, type RelayT3ChatLinkResponse } from "@t2code/contracts/relay";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -55,23 +55,23 @@ const accountSerial = {
   key: (input: { readonly accountId: string }) => input.accountId,
 } as const;
 
-export const createManagedRelayT2ChatLinkRequestCommand = createRuntimeCommand(
+export const createManagedRelayT3ChatLinkRequestCommand = createRuntimeCommand(
   managedRelayAtomRuntime,
   {
-    label: "web:managed-relay:create-t2chat-link-request",
+    label: "web:managed-relay:create-t3chat-link-request",
     scheduler: managedRelayMutationScheduler,
     concurrency: accountSerial,
     execute: (input: { readonly accountId: string }, registry) =>
-      createManagedRelayT2ChatLinkRequest(registry, input),
+      createManagedRelayT3ChatLinkRequest(registry, input),
   },
 );
 
-export const unlinkManagedRelayT2ChatCommand = createRuntimeCommand(managedRelayAtomRuntime, {
-  label: "web:managed-relay:unlink-t2chat",
+export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelayAtomRuntime, {
+  label: "web:managed-relay:unlink-t3chat",
   scheduler: managedRelayMutationScheduler,
   concurrency: accountSerial,
   execute: (input: { readonly accountId: string }, registry) =>
-    unlinkManagedRelayT2Chat(registry, input),
+    unlinkManagedRelayT3Chat(registry, input),
 });
 
 const muteKey = (accountId: string) => `t3code:host-request-mute-until:${accountId}`;
@@ -167,7 +167,7 @@ const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
   AsyncResult.success<RelayT3ChatLinkResponse>({ available: false, link: null }),
 ).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:t3chat-link:null"));
 
-function useManagedRelayT3ChatLink() {
+export function useManagedRelayT3ChatLink() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
   const atom = accountId

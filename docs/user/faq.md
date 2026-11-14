@@ -39,7 +39,7 @@ Your agents run wherever the T2 Code server runs (desktop, server, or VPS). Run 
 
 ## How do I use T2 Code on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/t2-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t3tools.t2code) app and connect it to your computer with T2 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the [iOS](https://apps.apple.com/us/app/t2-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=codes.t2.mobile) app and connect it to your computer with T2 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
 ## Why does T2 Connect keep disconnecting?
 
@@ -61,7 +61,7 @@ Yes. Add another provider instance in **Settings → Providers** with its own en
 
 No. T2 Code focuses on frontier coding agents.
 
-## Does my code go to T2 servers?
+## Does my code go to T3 servers?
 
 No. Code and prompts go directly from your machine to your chosen provider. With T2 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); the T2 relay coordinates the link without proxying your HTTP/WebSocket sessions.
 

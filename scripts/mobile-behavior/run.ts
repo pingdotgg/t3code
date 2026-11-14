@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- writes result files.
 /**
- * Drives the T3 Code iOS dev client on one simulator against an isolated server with scripted
+ * Drives the T2 Code iOS dev client on one simulator against an isolated server with scripted
  * replies, and grades app behavior from the dev-only probe and server state. See README.md.
  */
 import * as NodeFS from "node:fs";

@@ -105,8 +105,7 @@ export async function importComposerContextClipboard(
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-  if (!source) return null;
-  const fragment = source ? { source, records: [...(copied?.records ?? []), ...threads.records], selectors: copied?.selectors } : null;
+  const fragment = source ? { source, records: [...(copied?.records ?? []).filter((record) => threads.records.every((thread) => thread.contextId !== record.contextId)), ...threads.records], selectors: copied?.selectors } : null;
   const references = collectComposerContextReferences(threads.text);
   const spaceReferences = references.filter((ref) => ref.kind === "page" || ref.kind === "block");
   if (!fragment) {
@@ -114,9 +113,9 @@ export async function importComposerContextClipboard(
       throw new Error("Spaces context cannot be hydrated. Copy the reference again.");
     return null;
   }
-  if (input.text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
+  if (threads.text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
     throw new Error("Context text is too large to paste.");
-  const selectors = fragment.selectors ?? [];
+  const selectors = copied.selectors ?? [];
   if (
     new TextEncoder().encode(JSON.stringify(selectors)).byteLength >
     SPACE_CONTEXT_LIMITS.maxEnvelopeBytes
@@ -153,7 +152,7 @@ export async function importComposerContextClipboard(
     if (Object.keys(selector).some((key) => !keys.has(key)))
       throw new Error("This selector shape is not supported. Copy its completed context instead.");
   }
-  const entries = [...fragment.records, ...selectors];
+  const entries = [...copied.records, ...selectors];
   for (const ref of spaceReferences) {
     if (
       entries.filter((entry) => entry.contextId === ref.contextId && entry.kind === ref.kind)
