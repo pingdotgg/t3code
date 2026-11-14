@@ -20,6 +20,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
+import { uploadBytes } from "./uploadBytes";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
 

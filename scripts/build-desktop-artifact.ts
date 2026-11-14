@@ -1304,12 +1304,16 @@ export function resolveMacPasskeySigningConfiguration(
     throw new MissingMacPasskeyProvisioningProfileError();
   }
 
-  const configuredRpDomains = env.T2CODE_CLERK_PASSKEY_RP_DOMAINS?.trim();
+  const configuredRpDomains = (
+    env.T2CODE_CLERK_PASSKEY_RP_DOMAINS ?? env.T3CODE_CLERK_PASSKEY_RP_DOMAINS
+  )?.trim();
   let rpDomains: readonly string[];
   if (configuredRpDomains) {
     rpDomains = configuredRpDomains.split(",").map(normalizePasskeyRpDomain);
   } else {
-    const publishableKey = env.T2CODE_CLERK_PUBLISHABLE_KEY?.trim();
+    const publishableKey = (
+      env.T2CODE_CLERK_PUBLISHABLE_KEY ?? env.T3CODE_CLERK_PUBLISHABLE_KEY
+    )?.trim();
     if (!publishableKey) {
       throw new MissingMacPasskeyDomainConfigurationError();
     }

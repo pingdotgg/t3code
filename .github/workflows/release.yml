@@ -1569,9 +1569,9 @@ jobs:
               --token "$VERCEL_TOKEN" \
               "${vercel_scope_args[@]}" \
               --build-env "APP_VERSION=${{ needs.preflight.outputs.version }}" \
-              --build-env "T3CODE_CLERK_PUBLISHABLE_KEY=${T3CODE_CLERK_PUBLISHABLE_KEY:-}" \
-              --build-env "T3CODE_CLERK_JWT_TEMPLATE=${T3CODE_CLERK_JWT_TEMPLATE:-}" \
-              --build-env "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=${T3CODE_CLERK_CLI_OAUTH_CLIENT_ID:-}" \
+              --build-env "T2CODE_CLERK_PUBLISHABLE_KEY=${T2CODE_CLERK_PUBLISHABLE_KEY:-}" \
+              --build-env "T2CODE_CLERK_JWT_TEMPLATE=${T2CODE_CLERK_JWT_TEMPLATE:-}" \
+              --build-env "T2CODE_CLERK_CLI_OAUTH_CLIENT_ID=${T2CODE_CLERK_CLI_OAUTH_CLIENT_ID:-}" \
               --build-env "T2CODE_RELAY_URL=${T2CODE_RELAY_URL:-}" \
               --build-env "T2CODE_RELAY_CLIENT_OTLP_TRACES_URL=${T2CODE_RELAY_CLIENT_OTLP_TRACES_URL:-}" \
               --build-env "T2CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=${T2CODE_RELAY_CLIENT_OTLP_TRACES_DATASET:-}" \

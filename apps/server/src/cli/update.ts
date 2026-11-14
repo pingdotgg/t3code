@@ -9,6 +9,8 @@ import {
   updateFeedFileName,
   type CliReleaseChannel,
 } from "@t2code/shared/cliRelease";
+import { fromYaml } from "@t2code/shared/schemaYaml";
+import { envWithLegacyFallback } from "@t2code/shared/legacyEnv";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -303,7 +305,9 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const candidates = [
-    ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
+    ...(envWithLegacyFallback(environment, "T2CODE_INSTALL_BIN_DIR")
+      ? [envWithLegacyFallback(environment, "T2CODE_INSTALL_BIN_DIR") as string]
+      : []),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)

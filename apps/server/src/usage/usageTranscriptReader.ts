@@ -203,7 +203,7 @@ export async function readDirectoryVolumeId(path: string): Promise<string> {
  * the WSL server it manages, so both can name one Windows directory alike
  * without merging separate machines that share a hostname and path.
  */
-export const DESKTOP_HOST_SCOPE_ENV = "T3CODE_DESKTOP_HOST_SCOPE";
+export const DESKTOP_HOST_SCOPE_ENV = "T2CODE_DESKTOP_HOST_SCOPE";
 
 /**
  * drvfs keeps the casing a path was typed with, while Windows reports the

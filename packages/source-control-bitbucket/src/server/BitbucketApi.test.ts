@@ -147,10 +147,9 @@ function makeLayer(input: {
       ConfigProvider.layer(
         ConfigProvider.fromEnv({
           env: input.env ?? {
-            T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0",
-            T3CODE_BITBUCKET_EMAIL: "user@example.com",
-            T3CODE_BITBUCKET_API_TOKEN: "token",
-          },
+            T2CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0",
+            T2CODE_BITBUCKET_EMAIL: "user@example.com",
+            T2CODE_BITBUCKET_API_TOKEN: "token",          },
         }),
       ),
     ),
