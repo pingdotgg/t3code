@@ -1,4 +1,5 @@
 import type { DesktopBridge, DesktopPreviewAnnotationVoiceEvent, DesktopPreviewFindResultEvent, DesktopPreviewOpenLinkEvent, DesktopPreviewPointerEvent, DesktopPreviewRecordingInputEvent, DesktopPreviewTabState, DesktopSnapShotEvent } from "@t2code/contracts/ipc";
+import type { DesktopPreviewHostState, DesktopPreviewRecordingFrame } from "@t2code/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
@@ -436,6 +437,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         serverTab: defaults?.serverTab,
         colorScheme: defaults?.colorScheme,
       }),
+    startBrowserHost: (input) => ipcRenderer.invoke(IpcChannels.PREVIEW_HOST_START_CHANNEL, input),
+    stopBrowserHost: (environmentId) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_HOST_STOP_CHANNEL, { environmentId }),
+    onBrowserHostState: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+        if (typeof state !== "object" || state === null) return;
+        listener(state as DesktopPreviewHostState);
+      };
+      ipcRenderer.on(IpcChannels.PREVIEW_HOST_STATE_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.PREVIEW_HOST_STATE_CHANNEL, wrappedListener);
+    },
     closeTab: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_CLOSE_TAB_CHANNEL, { tabId }),
     registerWebview: (tabId, webContentsId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_REGISTER_WEBVIEW_CHANNEL, { tabId, webContentsId }),

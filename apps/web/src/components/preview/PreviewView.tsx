@@ -62,6 +62,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
 import { Badge } from "~/components/ui/badge";
+import { PreviewHostBadge } from "~/browser/previewHostBadge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
 import { alternatePreviewRuntime, rendersServerTabNatively, useDesktopLoadsLoopback, useRendersServerTabNatively } from "~/browser/previewRuntime";

@@ -8,6 +8,7 @@ import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { useEnvironmentIds } from "~/state/environments";
 
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
@@ -23,6 +24,7 @@ import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
+import { usePreviewBrowserHost, usePreviewHostConnected, usePreviewHostStore } from "./previewHost";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
@@ -124,15 +126,30 @@ export function startElectronBrowserHost(): () => void {
   };
 }
 
+function HostedEnvironmentPreviewSessions({ environmentId }: { environmentId: EnvironmentId }) {
+  const connected = usePreviewHostConnected(environmentId);
+  useDesktopHostedPreviewSessions(connected ? environmentId : null);
+  return null;
+}
+
 export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const environmentIds = useEnvironmentIds();
+  // Re-render when any hosted environment connects or drops.
+  usePreviewHostStore((state) => state.statusByEnvironmentId);
+  usePreviewBrowserHost(environmentIds);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
 
   if (!isElectron) return null;
   return (
     <div className="contents" data-electron-browser-host>
+      {environmentIds
+        .filter((environmentId) => environmentId !== primaryEnvironmentId)
+        .map((environmentId) => (
+          <HostedEnvironmentPreviewSessions key={environmentId} environmentId={environmentId} />
+        ))}
       {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {
         const url = snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
         return (

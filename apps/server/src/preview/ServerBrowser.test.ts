@@ -937,7 +937,7 @@ it.effect("saves a large recording as a binary download and removes its staged f
       let stagedPath: string | undefined;
       const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
       const sandbox = NodeVM.createContext({
-        __t3Recorder: {
+        __t2Recorder: {
           frame: async () => true,
           stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
           chunk: async () => {

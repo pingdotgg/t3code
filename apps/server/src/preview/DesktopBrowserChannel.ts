@@ -4,7 +4,9 @@ import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { DesktopBrowserCommand, DesktopBrowserEvent, type DesktopBrowserCommand as DesktopBrowserCommandType } from "@t2code/contracts/desktopBrowser";
 import type { PreviewAutomationLoadError } from "@t2code/contracts/previewAutomation";
+import { type DesktopBrowserEvent as DesktopBrowserEventType } from "@t2code/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,16 +27,53 @@ import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryR
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
 
+/** One NDJSON browser-host protocol, whatever carries it: bootstrap fds or a WebSocket. */
+export interface DesktopBrowserTransport {
+  readonly events: Stream.Stream<DesktopBrowserEventType, unknown>;
+  readonly send: (command: DesktopBrowserCommandType) => Effect.Effect<void>;
+  /** Signals the host that its connection is being shut down. Safe to run more than once. */
+  readonly close: Effect.Effect<void>;
+}
+
 export interface DesktopTabKey {
   readonly threadId: string;
   readonly tabId: string;
 }
 
+export interface DesktopBrowserHostSession {
+  /** Completes when the attached host went away, whether it closed or was replaced. */
+  readonly closed: Effect.Effect<void>;
+}
+
 const keyOf = ({ threadId, tabId }: DesktopTabKey) => `${threadId}\u0000${tabId}`;
+
+/** Decodes host NDJSON frames; invalid lines are dropped so one bad frame cannot end a session. */
+export const decodeEvents = (
+  bytes: Stream.Stream<Uint8Array, unknown>,
+): Stream.Stream<DesktopBrowserEventType, unknown> =>
+  bytes.pipe(
+    Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
+    Stream.mapEffect((value) => decodeEvent(value).pipe(Effect.option)),
+    Stream.flatMap((decoded) =>
+      Option.isSome(decoded) ? Stream.make(decoded.value) : Stream.empty,
+    ),
+  );
+
+export const encodeCommandLine = (command: DesktopBrowserCommandType) => encodeCommand(command);
+
+export class DesktopBrowserHostUnavailableError extends Schema.TaggedError<DesktopBrowserHostUnavailableError>()(
+  "DesktopBrowserHostUnavailableError",
+  { reason: Schema.Literal("bundled-host") },
+) {
+  override get message(): string {
+    return "This server runs inside its own desktop app, so another computer cannot host its browser.";
+  }
+}
 
 export class DesktopBrowserChannel extends Context.Service<
   DesktopBrowserChannel,
   {
+    /** True while a desktop app, local or remote, holds the browser-host connection. */
     readonly available: boolean;
     /** Subscribe before checking so concurrent attaches cannot be missed. */
     readonly awaitAttached: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
@@ -60,32 +99,34 @@ export class DesktopBrowserChannel extends Context.Service<
     ) => Effect.Effect<void>;
     /** Never fails. A failed write means a broken channel; the next backend starts with no turns. */
     readonly turn: (threadId: string, active: boolean) => Effect.Effect<void>;
+    /**
+     * Attaches a remote browser host for the scope's lifetime. A new host replaces the old
+     * one, whose tabs detach; servers bundled with a desktop app refuse remote hosts.
+     */
+    readonly attachHost: (
+      transport: DesktopBrowserTransport,
+    ) => Effect.Effect<DesktopBrowserHostSession, DesktopBrowserHostUnavailableError, Scope.Scope>;
   }
 >()("@t2code/cli/preview/DesktopBrowserChannel") {}
 
-export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(function* <E = never>(
-  input: Stream.Stream<Uint8Array, Error>,
-  writeLine: (line: string) => Effect.Effect<void, E>,
-) {
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const inputFd = config.desktopBrowserFd;
+  const controlFd = config.desktopBrowserControlFd;
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
-  const attachedTabs = new Set<string>();
+  const attachedTabs = new Map<string, DesktopTabKey>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
   const recordingTabs = new Set<string>();
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
-  const writeLock = yield* Semaphore.make(1);
+  let active: { readonly transport: DesktopBrowserTransport; readonly generation: number } | null =
+    null;
+  let generation = 0;
 
-  const command = (message: DesktopBrowserCommandType) =>
-    writeLock.withPermits(1)(
-      encodeCommand(message).pipe(
-        Effect.flatMap((line) => writeLine(`${line}\n`)),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("desktop browser command failed", { cause }),
-        ),
-      ),
-    );
+  const send = (message: DesktopBrowserCommandType) =>
+    active === null ? Effect.void : active.transport.send(message);
 
   yield* input.pipe(
     Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
@@ -159,7 +200,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       Effect.gen(function* () {
         if (inbound.get(id) === queue) inbound.delete(id);
         yield* Queue.shutdown(queue);
-        yield* command({ type: "release", ...key });
+        yield* send({ type: "release", ...key });
       }),
     );
     // The relay serves one Playwright connection; a second would see the first's sessions.
@@ -183,7 +224,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
               Effect.forEach(
                 frames,
                 (frame) =>
-                  command({
+                  send({
                     type: "cdp",
                     ...key,
                     message: typeof frame === "string" ? frame : decoder.decode(frame),
@@ -205,9 +246,11 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const isShown = (key: DesktopTabKey, ifUnknown = true) => shownTabs.get(keyOf(key)) ?? ifUnknown;
 
   return DesktopBrowserChannel.of({
-    available: true,
-    awaitAttached: Effect.fn("DesktopBrowserChannel.awaitAttached")(function (key, timeout) {
-      return Effect.scoped(
+    get available() {
+      return active !== null;
+    },
+    awaitAttached: Effect.fn("DesktopBrowserChannel.awaitAttached")(function* (key, timeout) {
+      return yield* Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(changes);
           if (attachedTabs.has(keyOf(key))) return true;
@@ -251,14 +294,20 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     }),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
+    pointer: Effect.fn("DesktopBrowserChannel.pointer")((key, pointer) =>
+      send({ type: "pointer", ...key, ...pointer }),
+    ),
+    viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")((key, size) =>
+      send({ type: "viewerSize", ...key, size }),
+    ),
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
-      return command({ type: "turn", threadId, active });
+      return send({ type: "turn", threadId, active });
     }),
-    pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
-      return command({ type: "pointer", ...key, ...pointer });
-    }),
-    viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function (key, size) {
-      return command({ type: "viewerSize", ...key, size });
+    attachHost: Effect.fn("DesktopBrowserChannel.attachHost")(function* (transport) {
+      if (fds !== null) {
+        return yield* new DesktopBrowserHostUnavailableError({ reason: "bundled-host" });
+      }
+      return yield* register(transport);
     }),
   });
 });
