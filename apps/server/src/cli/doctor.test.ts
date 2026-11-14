@@ -202,7 +202,7 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-" });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-doctor-" });
       const serverRuntimeStatePath = path.join(stateDir, "server-runtime.json");
       const dbPath = path.join(stateDir, "statev2.sqlite");
       yield* fs.writeFileString(dbPath, "");
@@ -270,7 +270,7 @@ it.effect(
       calls.length = 0;
       const state = yield* makePersistedServerRuntimeState({
         config: { host: undefined, devUrl: undefined },
-        port: 3773,
+        port: 3772,
       });
       const refused = yield* Effect.scoped(
         acquireServerOwnership(serverRuntimeStatePath).pipe(
@@ -280,7 +280,7 @@ it.effect(
       ).pipe(Effect.flip);
       assert.equal(
         refused.message,
-        `Stop T3 Code server process ${state.pid}, which the background service did not start, before repairing the database.`,
+        `Stop T2 Code server process ${state.pid}, which the background service did not start, before repairing the database.`,
       );
       assert.deepEqual(calls, ["pause", "resume"]);
     }).pipe(Effect.provide(layerHost)),

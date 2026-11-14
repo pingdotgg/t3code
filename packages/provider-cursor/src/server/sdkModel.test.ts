@@ -1,11 +1,7 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  cursorContextWindowTokens,
-  cursorSdkModelSelection,
-  cursorSdkReasoningEffort,
-} from "./sdkModel.ts";
+import { cursorContextWindowTokens, cursorSdkModelSelection, cursorSdkReasoningEffort } from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 
 const instanceId = ProviderInstanceId.make("cursor");
@@ -71,6 +67,7 @@ describe("cursorSdkModelSelection", () => {
 
   it.each([
     { context: undefined, maxMode: true },
+    { context: "1m", maxMode: true },
     { context: "300k", maxMode: undefined },
   ])("sets Max Mode from the catalog for context $context", ({ context, maxMode }) => {
     const sdkModels = [

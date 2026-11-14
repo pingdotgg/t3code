@@ -1,16 +1,9 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
-} from "@t3tools/client-runtime/connect-device-notices";
+import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { mergeUnseenConnectDevices, unseenConnectDevices } from "@t2code/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -71,7 +64,7 @@ const connectedManagedHostsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("web-connect-device-managed-hosts"));
 
 /**
- * Asks whoever can approve to look at T3 Connect devices waiting on an environment, and tells
+ * Asks whoever can approve to look at T2 Connect devices waiting on an environment, and tells
  * them about devices that got in without approval.
  */
 export function ConnectDeviceApprovalCoordinator() {
@@ -94,7 +87,7 @@ export function ConnectDeviceApprovalCoordinator() {
   );
 }
 
-const CONNECT_DEVICES_SEEN_KEY = "t3code:connect-devices-seen-through";
+const CONNECT_DEVICES_SEEN_KEY = "t2code:connect-devices-seen-through";
 const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
 
 /**
@@ -109,7 +102,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
   );
   const shown = useRef<{ toastId: string; renderedKey: string } | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
   useEffect(() => {
     const seen = readLocalStorageValue(CONNECT_DEVICES_SEEN_KEY, {}, ConnectDevicesSeenThrough);
     const watched = hosts.flatMap((host, index) => {
@@ -173,7 +166,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       description:
         notice.devices.length === 1
           ? m(
-              msg`${{ device }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
+              msg`${{ device }} connected through ${{ product: "T2 Connect" }}. Not you? Review it.`,
             )
           : m(
               msg`${plural(
@@ -182,7 +175,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
+              )} connected through ${{ product: "T2 Connect" }}. Not you? Review them.`,
             ),
       timeout: 0,
       actionProps: {
@@ -213,7 +206,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the imperative toast when the coordinator goes away
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- closes the imperative toast when the coordinator goes away
   useEffect(
     () => () => {
       if (shown.current) toastManager.close(shown.current.toastId);
@@ -275,7 +268,7 @@ function ConnectDeviceRequestToasts({
         )
       : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes imperative toastManager toasts to match the pending requests
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- opens, updates and closes imperative toastManager toasts to match the pending requests
   useEffect(() => {
     if (requests === null) return;
     // The server publishes no event when a request expires, so the toast ends itself then.
@@ -353,7 +346,7 @@ function ConnectDeviceRequestToasts({
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes this environment's imperative toasts when it stops needing approval
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- closes this environment's imperative toasts when it stops needing approval
   useEffect(() => {
     const tracked = toasts.current;
     return () => {

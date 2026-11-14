@@ -1,31 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
 import * as Option from "effect/Option";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts/git";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { VcsListRefsInput, VcsRef } from "@t2code/contracts/git";
+import type { ProjectReadFileResult } from "@t2code/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../../state/environments";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { createModelSelection } from "@t2code/shared/model";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t2code/contracts/settings";
+import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { readProjects } from "../../state/entities";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -218,7 +215,6 @@ function setup() {
           label: id,
           displayUrl: null,
           relayManaged: false,
-          pinned: false,
           entry: {
             target: new PrimaryConnectionTarget({
               environmentId: id,
@@ -578,6 +574,218 @@ it.each([
   });
 });
 
+
+it("does not reuse a stored choice when refreshed resources have no winner", async () => {
+  const { a, input } = setup();
+  resources.refreshSelection.mockResolvedValue(null);
+  const onPrepared = vi.fn();
+  await using screen = await render(<Harness input={input} onPrepared={onPrepared} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByText(a)).toBeInTheDocument();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+});
+
+it("abandons a refresh when the draft changes while resources are in flight", async () => {
+  const { a, b, draftId, input, store } = setup();
+  let resolve!: (environmentId: EnvironmentId) => void;
+  resources.refreshSelection.mockReturnValue(
+    new Promise<EnvironmentId>((done) => {
+      resolve = done;
+    }),
+  );
+  await using screen = await render(<Harness input={input} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await act(async () => {
+    store.setPrompt(draftId, "Edited while checking");
+    resolve(b);
+  });
+  await expect.element(screen.getByText(a)).toBeInTheDocument();
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("Edited while checking");
+});
+
+function fanoutSetup() {
+  const routing = setup();
+  const { a, b, draftId, input, store } = routing;
+  resources.projects = [a, b].map((environmentId) => ({
+    environmentId,
+    id: input.draftThread!.projectId,
+    title: "Project",
+    workspaceRoot: "/workspace/project",
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-11-10T01:00:00.000Z",
+    updatedAt: "2026-11-10T01:00:00.000Z",
+  }));
+  const threadId = input.draftThread!.threadId;
+  const selectionsOn = (environmentId: EnvironmentId) =>
+    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
+  const models = (...names: string[]) =>
+    names.map((model) => createModelSelection(ProviderInstanceId.make("codex"), model));
+  appAtomRegistry.set(selectionsOn(b), null);
+  appAtomRegistry.set(selectionsOn(a), models("gpt-6.1-sol", "gpt-6.1-luna"));
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "manual",
+    loadBalancedEnvironmentId: null,
+    branch: "main",
+    envMode: "worktree",
+  });
+  return { ...routing, selectionsOn, models };
+}
+
+it.each([false, true])(
+  "settles a cold destination workspace default after an automatic pick (explicit=%s)",
+  async (explicit) => {
+    const { b, draftId, input, store } = fanoutSetup();
+    store.setDraftThreadContext(draftId, { envMode: "local", environmentSelection: "auto" });
+    resources.pickedEnvironmentId = b;
+    const resolveFile = holdProjectFile();
+    await using screen = await render(
+      <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+    );
+    await expect.element(screen.getByText(b)).toBeInTheDocument();
+    const pending = readPendingWorkspaceDefault(draftId);
+    expect(pending).not.toBeNull();
+    await act(async () => {
+      if (explicit) store.setDraftThreadContext(draftId, { workspaceExplicit: true });
+      resolveFile('{"defaultThreadEnvMode":"worktree"}');
+      await pending;
+    });
+    expect(store.getDraftSession(draftId)?.envMode).toBe(explicit ? "local" : "worktree");
+  },
+);
+
+it.each([
+  { branch: null, expected: "remote-base" },
+  { branch: "source-only", expected: "remote-base" },
+  { branch: "shared", expected: "shared" },
+  { branch: "origin/release", expected: "origin/release" },
+])("sends on a usable destination worktree base from $branch", async ({ branch, expected }) => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, {
+    envMode: "local",
+    branch,
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  resources.refs = [
+    { name: "remote-base", current: true, isDefault: true, worktreePath: null },
+    { name: "shared", current: false, isDefault: false, worktreePath: null },
+    { name: "release", current: false, isDefault: false, worktreePath: null },
+    {
+      name: "origin/release",
+      isRemote: true,
+      current: false,
+      isDefault: false,
+      worktreePath: null,
+    },
+  ];
+  const resolveFile = holdProjectFile();
+  const onPrepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={onPrepared}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
+  expect(onPrepared).not.toHaveBeenCalled();
+  await act(async () => resolveFile('{"defaultThreadEnvMode":"worktree"}'));
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    envMode: "worktree",
+    branch: expected,
+  });
+});
+
+it.each([
+  { selection: "auto", ready: true },
+  { selection: "manual", ready: false },
+] as const)(
+  "handles a $selection branch pick during the base lookup",
+  async ({ selection, ready }) => {
+    const { a, draftId, input, store } = fanoutSetup();
+    const branch = selection === "auto" ? "main" : "feature";
+    store.setDraftThreadContext(draftId, {
+      branch: null,
+      envMode: "worktree",
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: a,
+    });
+    resources.refreshSelection.mockResolvedValue(a);
+    resources.refsEnvironment = a;
+    resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
+    const gate = Promise.withResolvers<void>();
+    resources.beforeRefs.mockReturnValue(gate.promise);
+    const onPrepared = vi.fn();
+    await using screen = await render(
+      <Harness
+        input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+        onPrepared={onPrepared}
+      />,
+    );
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
+    await act(async () => {
+      store.setDraftThreadContext(draftId, { branch, environmentSelection: selection });
+      gate.resolve();
+    });
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(ready));
+    expect(store.getDraftSession(draftId)).toMatchObject({ environmentId: a, branch });
+  },
+);
+
+it("abandons Send when the draft closes during the destination workspace read", async () => {
+  const { a, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  const resolveFile = holdProjectFile();
+  const onPrepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
+  await screen.rerender(<p>Another thread</p>);
+  await act(async () => resolveFile('{"defaultThreadEnvMode":"local"}'));
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
+it("drops the source branch when Send moves to a current checkout", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, {
+    envMode: "worktree",
+    branch: "source-only",
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  resources.getProjectFileQueryAtom.mockReturnValue(
+    projectFileAtom('{"defaultThreadEnvMode":"local"}'),
+  );
+  const onPrepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    envMode: "local",
+    branch: null,
+  });
+});
+
 it("keeps the selected models when the draft switches machine by hand", async () => {
   const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
   await using screen = await render(
@@ -598,9 +806,26 @@ it("keeps the selected models when the draft switches machine by hand", async ()
   await expect.element(screen.getByText("gpt-6.1-sol", { exact: true })).toBeInTheDocument();
 });
 
+it("keeps the selected models when automatic routing picks another machine", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, { environmentSelection: "auto" });
+  resources.pickedEnvironmentId = b;
+  await using screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  await expect.element(screen.getByText("gpt-6.1-sol, gpt-6.1-luna")).toBeInTheDocument();
+});
+
 it.each([
   { name: "takes the destination default", explicit: false, remoteDefault: true, model: "luna" },
   { name: "keeps a model the user picked", explicit: true, remoteDefault: true, model: "sol" },
+  {
+    name: "keeps the last-used model without a default",
+    explicit: false,
+    remoteDefault: false,
+    model: "sol",
+  },
 ])("$name when the draft switches machine by hand", async ({ explicit, remoteDefault, model }) => {
   const { b, draftId, input, store } = fanoutSetup();
   const codex = ProviderInstanceId.make("codex");
@@ -622,6 +847,30 @@ it.each([
   expect(draft?.activeProvider).toBe(codex);
   expect(draft?.modelSelectionByProvider[codex]?.model).toBe(model);
   expect(draft?.modelSelectionExplicit === true).toBe(explicit);
+});
+
+it("keeps the shown model when the draft is moved by hand to the machine it is already on", async () => {
+  const { a, draftId, input, store } = fanoutSetup();
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const codex = ProviderInstanceId.make("codex");
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  resources.pickedEnvironmentId = a;
+  // The last model used in this browser was Codex; this draft shows Claude, carried from a thread.
+  store.setStickyModelSelection(createModelSelection(codex, "gpt-6.2-sol"));
+  store.setModelSelection(draftId, createModelSelection(claude, "claude-haiku-5-5"));
+  await using screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  await screen.getByRole("button", { name: `Switch to ${a}` }).click();
+  // Send is disabled while the switch is in flight.
+  await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(store.getDraftSession(draftId)?.environmentSelection).toBe("manual");
+  const draft = store.getComposerDraft(draftId);
+  expect(draft?.activeProvider).toBe(claude);
+  expect(draft?.modelSelectionByProvider[claude]?.model).toBe("claude-haiku-5-5");
 });
 
 it("takes the destination's default workspace when the draft switches machine by hand", async () => {

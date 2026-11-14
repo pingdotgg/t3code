@@ -1,8 +1,8 @@
-import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts/server";
+import { loadProviderModule } from "@t2code/provider-core/server/lazyAdapter";
+import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
+import type { ModelCapabilities, ProviderOptionDescriptor } from "@t2code/contracts/model";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProviderAuth, ServerProviderModel } from "@t2code/contracts/server";
 import { type ModelCapabilities, ProviderDriverKind, type ProviderOptionDescriptor, type ServerProviderAuth, type ServerProviderModel } from "@t2code/contracts";
 import type { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";

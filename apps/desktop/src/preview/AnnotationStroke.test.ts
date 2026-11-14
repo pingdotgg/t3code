@@ -1,13 +1,7 @@
-import type { PreviewAnnotationPoint } from "@t3tools/contracts/ipc";
+import type { PreviewAnnotationPoint } from "@t2code/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  addStrokePoint,
-  openStrokePath,
-  startStroke,
-  strokeBounds,
-  STROKE_SEGMENTS_PER_PATH,
-} from "./AnnotationStroke.ts";
+import { addStrokePoint, openStrokePath, startStroke, strokeBounds, STROKE_SEGMENTS_PER_PATH } from "./AnnotationStroke.ts";
 
 // The Draw tool used to rebuild the whole path and rescan every point on each move.
 const fullPath = (points: ReadonlyArray<PreviewAnnotationPoint>): string => {
@@ -60,5 +54,14 @@ describe("stroke geometry", () => {
     }
     expect(closedPaths).toHaveLength(2);
     expect(geometry.points).toEqual(points);
+  });
+
+  it("keeps the rewritten path short for a stroke past the engine's argument limit", () => {
+    const geometry = startStroke({ x: 0, y: 0 });
+    for (let index = 1; index < 250_000; index += 1) {
+      addStrokePoint(geometry, { x: index % 800, y: index % 600 });
+    }
+    expect(strokeBounds(geometry, 4)).toEqual({ x: -7, y: -7, width: 813, height: 613 });
+    expect(openStrokePath(geometry).length).toBeLessThan(STROKE_SEGMENTS_PER_PATH * 40);
   });
 });

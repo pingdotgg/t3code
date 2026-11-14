@@ -1579,5 +1579,3 @@ describe("pullRequestLinkSubject", () => {
     expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
   });
 });
-
-

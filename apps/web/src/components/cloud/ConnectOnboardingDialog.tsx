@@ -363,7 +363,7 @@ function PublishStep({
         {requireDeviceApproval !== null ? (
           <OnboardingToggleRow
             title={gt`Require approval for new devices`}
-            description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
+            description={gt`Devices that sign in to your T2 Connect account wait until someone already connected here approves them.`}
             checked={requireDeviceApproval}
             disabled={disabled || requireDeviceApprovalLocked}
             onCheckedChange={onRequireDeviceApprovalChange}

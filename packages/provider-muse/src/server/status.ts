@@ -112,7 +112,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       // T3 runs Muse with MUSE_NO_AUTO_UPDATE=1, so a launcher whose runtime was never fetched
       // (common after a mise upgrade) refuses to install it; a manual run completes setup.
       message: versionOutput.stderr.includes("installed binary is missing")
-        ? "Muse Code has not finished installing. Run `muse --version` on this T3 server host, then refresh its status."
+        ? "Muse Code has not finished installing. Run `muse --version` on this T2 server host, then refresh its status."
         : "Muse Code CLI is installed but failed to run.",
     });
   }

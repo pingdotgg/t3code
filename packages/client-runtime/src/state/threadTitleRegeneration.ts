@@ -1,6 +1,6 @@
-import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
+import type { CommandId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
+import type { ThreadTitleRegenerationOutcome } from "@t2code/contracts/threadTitle";
 import * as Effect from "effect/Effect";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";

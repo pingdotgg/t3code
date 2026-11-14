@@ -1,6 +1,6 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
-import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
 import { matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
 import { useSpaceContextSearch } from "../../spaces/useSpaceReferences";

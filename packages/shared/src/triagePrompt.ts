@@ -1,4 +1,4 @@
-import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts/server";
+import { TRIAGE_PROMPT_FILE_NAME } from "@t2code/contracts/server";
 
 const PLAYBOOK_LINK_START = `[${TRIAGE_PROMPT_FILE_NAME}](`;
 

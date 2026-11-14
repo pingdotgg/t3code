@@ -1,7 +1,4 @@
-import {
-  DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-  DesktopAppActivationPlatform,
-} from "@t3tools/contracts/desktopAppActivation";
+import { DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION, DesktopAppActivationPlatform } from "@t2code/contracts/desktopAppActivation";
 import * as Schema from "effect/Schema";
 import { FolderPlusIcon } from "lucide-react";
 import { useGT } from "gt-react";
@@ -78,8 +75,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         stackedThreadToast({
           type: "error",
           title: gt`Could not add "${{ name: folder.name }}"`,
-          description: response?.message ?? gt`T3 Code could not read the folder's path.`,
-        }),
+          description: response?.message ?? gt`T2 Code could not read the folder's path.`,        }),
       );
     }
   };

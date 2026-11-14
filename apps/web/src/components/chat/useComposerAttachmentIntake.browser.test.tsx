@@ -1,31 +1,27 @@
-import { useEffect } from "react";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
-import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
+import { useEffect, useState } from "react";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import { scopeThreadRef, scopeProjectRef } from "@t2code/client-runtime/environment";
+import { ProjectId } from "@t2code/contracts";
+import { makeThreadRequestsResolvedAnnouncer } from "@t2code/client-runtime/state/thread-requests";
+import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t2code/client-runtime/text-paste";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { AsyncResult } from "effect/reactivity";
+
+import { resetConfirmDialogForTests } from "~/confirmDialog";
+import { imageContextReference } from "~/lib/composerContextRecords";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { act, render } from "../../../test/render";
-import {
-  type ComposerImageAttachment,
-  DraftId,
-  composerTargetKey,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
+import { type ComposerImageAttachment, DraftId, composerTargetKey, hydrateImagesFromPersisted, useComposerDraftStore } from "../../composerDraftStore";
+import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
+import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { questionAttachmentDraftId } from "../../questionAttachments";
+import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
-import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
-import {
-  getPreparingComposerImages,
-  useSubmitAfterPreparingImages,
-} from "./preparingComposerImages";
-import {
-  type LocalFilePathFallbackEntry,
-  useComposerAttachmentIntake,
-} from "./useComposerAttachmentIntake";
+import { getPreparingComposerImages, useSubmitAfterPreparingImages } from "./preparingComposerImages";
+import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({
@@ -209,6 +205,33 @@ it.each(["available", "full", "duplicate"] as const)(
     }
   },
 );
+
+it("saves recovered image records alongside existing records and drops stale results", async () => {
+  const target = DraftId.make("intake-recovery-persisted-records");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const saved = {
+    id: "saved",
+    name: "saved.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    dataUrl: "data:image/png;base64,AQ==",
+  };
+  const recovered = { ...saved, id: "recovered", dataUrl: "data:image/png;base64,Ag==" };
+  const stale = { ...saved, id: "replaced", dataUrl: "data:image/png;base64,Aw==" };
+  const images = hydrateImagesFromPersisted([saved, recovered, stale]);
+  store.addImages(target, images);
+  await store.syncPersistedAttachments(target, [saved]);
+  store.removeImage(target, stale.id);
+  const replacement = hydrateImagesFromPersisted([
+    { ...stale, dataUrl: "data:image/png;base64,BA==" },
+  ]);
+  expect(store.addImages(target, replacement)).toEqual([stale.id]);
+
+  await store.appendPersistedAttachments(target, images, [recovered, stale]);
+
+  expect(store.getComposerDraft(target)?.persistedAttachments).toEqual([saved, recovered]);
+});
 
 it("prepares a repeated paste without a tile, and still keeps a different image", async () => {
   const target = DraftId.make("intake-repeat-paste");

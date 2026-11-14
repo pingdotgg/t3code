@@ -1,16 +1,13 @@
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { PullRequestRef, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { canonicalizeGitCafePullRequestUrl } from "@t2code/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import {
-  normalizeThreadPullRequestKey,
-  threadPullRequestsOf,
-} from "../sourceControl/threadPullRequests.ts";
+import { normalizeThreadPullRequestKey, threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestTarget {

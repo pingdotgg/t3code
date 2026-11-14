@@ -1,9 +1,11 @@
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
-import * as NetService from "@t3tools/shared/Net";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t2code/contracts/desktopBootstrap";
+import * as NetService from "@t2code/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -16,7 +18,6 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { vi } from "vite-plus/test";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -32,11 +33,6 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
-
-// These backends use synthetic PIDs; never spawn the native recovery worker against them.
-vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
-  make: () => ({ track: async () => undefined }),
-}));
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.
 const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function* () {
@@ -150,7 +146,7 @@ function layerPool(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T2CODE_HOME: "/test-home" })),
           ),
           Layer.orDie,
         ),
@@ -195,7 +191,6 @@ function layerPool(
           updateCancellations: Stream.empty,
         }),
         DesktopBrowserHost.layer,
-        Layer.mock(NetService.NetService, {}),
         Layer.succeed(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary:
             options.resolvePrimary ??
@@ -388,7 +383,7 @@ describe("DesktopBackendPool", () => {
       }),
   );
 
-  it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>
+  it.effect("names the WSL distro's T2 home when a WSL primary finds it owned", () =>
     Effect.gen(function* () {
       const errorBox = yield* Deferred.make<string>();
       yield* Effect.gen(function* () {
@@ -457,5 +452,75 @@ describe("DesktopBackendPool", () => {
       assert.equal(stopped.restartScheduled, false);
       assert.equal(Option.isNone(yield* pool.get(id)), true);
     }).pipe(Effect.provide(layerPool(Ref.makeUnsafe("Windows")))),
+  );
+
+  it.effect("reloads a main window that read the WSL endpoint before the Windows fallback", () =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      let resolves = 0;
+      const resolvePrimary = Effect.sync(() =>
+        resolves++ === 0
+          ? {
+              ...runningConfig,
+              preflightFailure: Option.some({
+                reason: "WSL still unavailable",
+                fatal: false,
+                retryLimit: 1,
+              }),
+            }
+          : runningConfig,
+      );
+      const ready = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* Deferred.await(ready);
+
+        assert.deepEqual(events, ["reload", "ready"]);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL"), {
+            resolvePrimary,
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+                const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+                  Effect.asVoid,
+                );
+                yield* Effect.addFinalizer(() => exit);
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Deferred.await(exited),
+                  exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+                    _tag: "Exited",
+                    code,
+                  })),
+                  isRunning: Effect.succeed(true),
+                  kill: () => exit,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                });
+              }),
+            ),
+            httpClient: HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+              ),
+            ),
+            onMainContentsCommand: (command) => Effect.sync(() => void events.push(command)),
+            onReady: Effect.sync(() => void events.push("ready")).pipe(
+              Effect.andThen(Deferred.succeed(ready, undefined)),
+              Effect.asVoid,
+            ),
+          }),
+        ),
+      );
+    }),
   );
 });

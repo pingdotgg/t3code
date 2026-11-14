@@ -1,11 +1,7 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import {
-  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-  SIDEBAR_ROW_LAYOUT_GUIDE,
-  sidebarRowLayoutProblem,
-} from "@t3tools/shared/sidebarRowLayout";
-import { THEME_GUIDE } from "@t3tools/shared/themeCss";
-import { MOBILE_THEME_IDS } from "@t3tools/shared/themePalettes";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, SIDEBAR_ROW_LAYOUT_GUIDE, sidebarRowLayoutProblem } from "@t2code/shared/sidebarRowLayout";
+import { THEME_GUIDE } from "@t2code/shared/themeCss";
+import { MOBILE_THEME_IDS } from "@t2code/shared/themePalettes";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";

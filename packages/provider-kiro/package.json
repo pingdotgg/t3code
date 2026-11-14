@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@t2code/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"

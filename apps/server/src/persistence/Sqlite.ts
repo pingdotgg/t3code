@@ -60,7 +60,7 @@ const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
     reason: new SqlError.UnknownError({
       cause,
       operation: "open",
-      message: `The T3 Code database at ${dbPath} is damaged or is not a SQLite database, so T3 Code cannot start. To recover, quit T3 Code, then move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. T3 Code creates a new database on the next start.`,
+      message: `The T2 Code database at ${dbPath} is damaged or is not a SQLite database, so T2 Code cannot start. To recover, quit T2 Code, then move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. T2 Code creates a new database on the next start.`,
     }),
   });
 

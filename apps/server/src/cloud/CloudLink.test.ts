@@ -28,7 +28,7 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
-import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_HOST_REQUEST_SECRET, CLOUD_LINKED_USER_ID, CLOUD_MINT_PUBLIC_KEY, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "./config.ts";
+import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, CLOUD_LINKED_USER_ID, CLOUD_MINT_PUBLIC_KEY, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "./config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -287,6 +287,44 @@ it.effect("tells the relay before saving the hold setting locally", () =>
   ),
 );
 
+it.effect("puts the relay back when the local save fails", () =>
+  withService({ failHoldWrite: true }, ({ preferences, stored, relayCalls }) =>
+    Effect.gen(function* () {
+      const error = yield* preferences
+        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "CloudLinkInternalError",
+        operation: "persist-preferences",
+      });
+      assert.deepEqual(relayCalls, [true, false]);
+      assert.equal(
+        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
+        "false",
+      );
+    }),
+  ),
+);
+
+it.effect("leaves the relay untouched when the activity setting can't be saved", () =>
+  withService({ failActivityWrite: true }, ({ preferences, stored, relayCalls }) =>
+    Effect.gen(function* () {
+      const error = yield* preferences
+        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "CloudLinkInternalError",
+        operation: "persist-preferences",
+      });
+      assert.deepEqual(relayCalls, []);
+      assert.equal(
+        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
+        "false",
+      );
+    }),
+  ),
+);
+
 it.effect("keeps both settings unchanged when the relay refuses the hold change", () =>
   withService({ relayFails: true }, ({ link, secrets }) =>
     Effect.gen(function* () {
@@ -308,7 +346,7 @@ it.effect("mints a T2 Connect credential under the host's device approval settin
         typ: RELAY_MINT_REQUEST_TYP,
         payload: {
           iss: "https://relay.test",
-          aud: "t3-env:environment-1",
+          aud: "t2-env:environment-1",
           sub: "cloud-user-1",
           // Longer than a file name can be, and not one: the marker is named by a digest.
           jti: "../mint-jti-1".padEnd(300, "x"),
@@ -363,7 +401,6 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       }),
   ),
 );
-
 it.effect("clears and cancels pending host enrollment on unlink and skips stale host links", () => {
   const seenUrls: Array<string> = [];
   return withService(
@@ -447,7 +484,6 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
       }),
   );
 });
-
 it.effect("keeps a new link retryable when the tunnel config cannot be saved", () =>
   withService({ seed: [], failWriteOf: CLOUD_ENDPOINT_RUNTIME_CONFIG }, ({ link, secrets }) =>
     Effect.gen(function* () {
@@ -455,7 +491,7 @@ it.effect("keeps a new link retryable when the tunnel config cannot be saved", (
         .applyRelayConfig({
           relayUrl: "https://relay.test",
           cloudUserId: "cloud-user-2",
-          environmentCredential: "t3env_new_credential",
+          environmentCredential: "t2env_new_credential",
           cloudMintPublicKey: cloudMintKeys.publicKey,
           endpointRuntime: { providerKind: "cloudflare_tunnel", connectorToken: "test-token" },
         })
@@ -466,3 +502,5 @@ it.effect("keeps a new link retryable when the tunnel config cannot be saved", (
     }),
   ),
 );
+
+

@@ -1,6 +1,6 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
-import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
+import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import type { AcpAdapterFlavor } from "@t2code/provider-acp/server/adapter";
 import * as Schema from "effect/Schema";
 
 const isForm = Schema.is(

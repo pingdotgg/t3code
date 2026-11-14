@@ -286,7 +286,7 @@ it.layer(
       status: { current: false, otherBaseDir: "/srv/t3 home" },
       reportStatus: true,
       json: {
-        service: { otherBaseDir: "/srv/t3 home" },
+        service: { otherBaseDir: "/srv/t2 home" },
         lan: { enabled: false, inheritedDefault: false },
       },
       env: "",
