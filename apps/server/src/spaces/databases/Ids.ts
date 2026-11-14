@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ids use the platform cryptographic generator.
+// oxlint-disable effecttsgo/node-builtin-import -- ids use the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
 
 import * as C from "@t2code/contracts/spaces";
@@ -18,6 +18,9 @@ export const register = Effect.fn("SpacesDatabases.registerId")(function* (
   yield* sql`INSERT INTO spaces_ids (id, kind) VALUES (${id}, ${kind})`;
   return id;
 });
+
+/** A fresh block id; `BlockStore.apply` registers it with the insert. */
+export const newBlockId = () => NodeCrypto.randomUUID();
 
 export const retire = Effect.fn("SpacesDatabases.retireId")(function* (id: string) {
   const sql = yield* SpacesSql.SpacesSql;

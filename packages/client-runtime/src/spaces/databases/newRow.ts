@@ -1,5 +1,7 @@
 import type {
   SpaceCellValue,
+  SpaceDataSource,
+  SpacePageId,
   SpaceDatabaseProperty,
   SpaceFilter,
   SpaceKnownDatabaseProperty,
@@ -62,7 +64,7 @@ export function cellForGroupKey(
 }
 
 const shiftDay = (day: string, delta: number): string => {
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date -- Day shifts run on UTC calendar boundaries.
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + delta);
   return date.toISOString().slice(0, 10);
@@ -151,4 +153,19 @@ export function newRowCells(input: {
     }
   }
   return cells;
+}
+
+/**
+ * The template a new row starts from. `undefined` choice means "the default" (when it still
+ * exists), `null` means a blank page, an id means that template.
+ */
+export function templateForNewRow(
+  dataSource: Pick<SpaceDataSource, "defaultTemplateId" | "templates">,
+  choice: SpacePageId | null | undefined,
+): SpacePageId | undefined {
+  if (choice === null) return undefined;
+  const id = choice ?? dataSource.defaultTemplateId;
+  return id !== undefined && dataSource.templates.some((template) => template.pageId === id)
+    ? id
+    : undefined;
 }
