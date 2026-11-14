@@ -20,7 +20,7 @@ import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./src/
 import * as RelayWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
-  "T3CodeRelay",
+  "T2CodeRelay",
   {
     providers: Layer.mergeAll(
       Axiom.providers(),

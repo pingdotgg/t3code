@@ -84,7 +84,7 @@ export class Devices extends Context.Service<
     /** Deletes devices left with no way to reach them; returns how many were removed. */
     readonly pruneTokenless: Effect.Effect<number, DevicePrunePersistenceError>;
   }
->()("t3code-relay/agentActivity/Devices") {}
+>()("t2code-relay/agentActivity/Devices") {}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;

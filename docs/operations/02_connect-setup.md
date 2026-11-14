@@ -28,7 +28,7 @@ Create a public OAuth application in Clerk (authorization code + PKCE):
 
 ### JWT template
 
-Create a Clerk JWT template named `t3-relay` with `{ "aud": "t3-code-relay" }`. Set `T2CODE_CLERK_JWT_TEMPLATE=t3-relay` on clients and `CLERK_JWT_AUDIENCE=t3-code-relay` on the relay.
+Create a Clerk JWT template named `t2-relay` with `{ "aud": "t2-code-relay" }`. Set `T2CODE_CLERK_JWT_TEMPLATE=t2-relay` on clients and `CLERK_JWT_AUDIENCE=t2-code-relay` on the relay.
 
 ### Desktop OAuth redirects
 

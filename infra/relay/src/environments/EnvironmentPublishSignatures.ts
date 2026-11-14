@@ -62,7 +62,7 @@ export class EnvironmentPublishSignatures extends Context.Service<
       readonly request: RelayAgentActivityPublishRequest;
     }) => Effect.Effect<{ readonly jti: string }, EnvironmentPublishSignatureError>;
   }
->()("t3code-relay/environments/EnvironmentPublishSignatures") {}
+>()("t2code-relay/environments/EnvironmentPublishSignatures") {}
 
 // The activity row stores each recent `jti`; hosts send UUIDs.
 const MAX_PROOF_JTI_LENGTH = 255;

@@ -188,7 +188,7 @@ export class LiveActivities extends Context.Service<
       LiveActivityAggregatePrunePersistenceError
     >;
   }
->()("t3code-relay/agentActivity/LiveActivities") {}
+>()("t2code-relay/agentActivity/LiveActivities") {}
 
 const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonValue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));

@@ -97,7 +97,7 @@ export class EnvironmentCredentials extends Context.Service<
     /** Deletes credentials revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentCredentialPrunePersistenceError>;
   }
->()("t3code-relay/environments/EnvironmentCredentials") {}
+>()("t2code-relay/environments/EnvironmentCredentials") {}
 
 /** Per-isolate TTL cache keyed by credential hash; Maps iterate in insertion order, so a full cache drops its oldest entry. */
 function makeIsolateCache<A>(ttlMs: number, limit: number) {

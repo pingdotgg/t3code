@@ -97,7 +97,7 @@ The relay deploys with the Alchemy CLI (`vp run --filter t3code-relay deploy` is
 in this directory):
 
 ```sh
-vp run --filter t3code-relay deploy
+vp run --filter t2code-relay deploy
 ```
 
 The stack provisions the Cloudflare Worker and queues, managed endpoint resources, database
@@ -119,8 +119,8 @@ PlanetScale branch and runtime role for local development, so deploy `prod` befo
 developer stages:
 
 ```sh
-vp run --filter t3code-relay deploy -- --stage prod
-vp run --filter t3code-relay deploy -- --env-file .env.local
+vp run --filter t2code-relay deploy -- --stage prod
+vp run --filter t2code-relay deploy -- --env-file .env.local
 ```
 
 Alchemy defaults personal deployments to the `dev_$USER` stage. Relay custom domains apply the same

@@ -77,7 +77,7 @@ export class RelayConfiguration extends Context.Service<
     readonly managedEndpointConnectorTokenKey: Redacted.Redacted<string>;
     readonly t3Chat?: T3ChatSettings;
   }
->()("t3code-relay/Config/RelayConfiguration") {}
+>()("t2code-relay/Config/RelayConfiguration") {}
 
 export const layer = (configuration: RelayConfiguration["Service"]) =>
   Layer.succeed(RelayConfiguration, RelayConfiguration.of(configuration));
