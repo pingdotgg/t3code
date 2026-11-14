@@ -56,11 +56,11 @@ function group(
   };
 }
 
-const groups = [group("t3code", [first, second, third]), group("other", [other])];
+const groups = [group("t2code", [first, second, third]), group("other", [other])];
 
 describe("settings scope resolution", () => {
   it("keeps all physical members in a project aggregate, including several on one environment", () => {
-    expect(resolveSettingsScope({ project: "t3code" }, groups, environments)).toMatchObject({
+    expect(resolveSettingsScope({ project: "t2code" }, groups, environments)).toMatchObject({
       kind: "project",
       environmentId: null,
       members: [first, second, third],
@@ -71,7 +71,7 @@ describe("settings scope resolution", () => {
   it("narrows a checkout target to exactly one member, deriving its environment when omitted", () => {
     expect(
       resolveSettingsScope(
-        { project: "t3code", checkout: second.physicalProjectKey },
+        { project: "t2code", checkout: second.physicalProjectKey },
         groups,
         environments,
       ),
@@ -79,7 +79,7 @@ describe("settings scope resolution", () => {
       kind: "checkout",
       checkout: second,
       environmentId: laptopId,
-      label: "t3code / Laptop · /repos/second",
+      label: "t2code / Laptop · /repos/second",
       members: [second],
       environmentIds: [laptopId],
     });
@@ -88,7 +88,7 @@ describe("settings scope resolution", () => {
   it.each([
     { project: "missing" },
     { machine: "removed" },
-    { project: "t3code", checkout: "deleted" },
+    { project: "t2code", checkout: "deleted" },
     { project: "other", machine: laptopId },
   ])("never widens an invalid or stale target: %j", (search) => {
     expect(resolveSettingsScope(search, groups, environments)).toMatchObject({

@@ -62,7 +62,7 @@ describe("mobile DPoP", () => {
       secureStore.clear();
       Dpop.prewarmDpopProofKeyPair();
       const created = yield* loadOrCreateDpopProofKeyPair();
-      expect(secureStore.has("t3code.cloud.dpop-proof-key")).toBe(true);
+      expect(secureStore.has("t2code.cloud.dpop-proof-key")).toBe(true);
 
       Dpop.prewarmDpopProofKeyPair();
       yield* Effect.promise(() => Promise.resolve());

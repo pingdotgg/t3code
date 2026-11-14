@@ -520,7 +520,7 @@ test("resolves wire and client wire artifacts without selecting unused server ba
       },
     },
     context: {
-      repo: { owner: "pingdotgg", repo: "t3code" },
+      repo: { owner: "pingdotgg", repo: "t2code" },
       payload: {
         workflow_run: {
           id: 2,
@@ -579,7 +579,7 @@ test("preserves a fuller same-SHA comment when a partial rerun produces fewer or
           },
         },
       },
-      { repo: { owner: "pingdotgg", repo: "t3code" } },
+      { repo: { owner: "pingdotgg", repo: "t2code" } },
       { info: () => {} },
       5350,
       sha,

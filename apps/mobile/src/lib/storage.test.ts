@@ -118,7 +118,7 @@ describe("mobile connection storage", () => {
     () =>
       Effect.gen(function* () {
         mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
-        yield* setSecureItem("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
+        yield* setSecureItem("t2code.preferences", JSON.stringify({ baseFontSize: 19 }));
 
         const launch = yield* Effect.all(
           Array.from({ length: 5 }, () => loadPreferences),

@@ -8,7 +8,7 @@ import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 
 const checkoutSearch = {
-  project: "repository:t3code",
+  project: "repository:t2code",
   machine: "remote-server",
   checkout: "remote-server:/home/user/T2 Code",
 };
@@ -133,7 +133,7 @@ describe("settings scope navigation", () => {
       const router = createSettingsRouter();
       await router.navigate({ to, search: checkoutSearch });
 
-      const regroupedCheckout = { ...checkoutSearch, project: "separate:t3code" };
+      const regroupedCheckout = { ...checkoutSearch, project: "separate:t2code" };
       await router.navigate({
         from: "/settings",
         to: router.state.location.pathname,

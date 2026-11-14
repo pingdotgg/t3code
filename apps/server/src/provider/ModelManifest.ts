@@ -22,7 +22,7 @@ import { ProviderCompatibilityPolicy, resolveProviderCompatibility } from "./pro
 import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";
 
 const MODEL_MANIFEST_URL =
-  "https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json";
+  "https://raw.githubusercontent.com/ashutoshpw/t2code/main/apps/server/src/provider/model-manifest.json";
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 

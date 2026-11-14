@@ -11,7 +11,7 @@ export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldSh
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
-  instanceId: ProviderInstanceId.make("t3code_no_provider"),
+  instanceId: ProviderInstanceId.make("t2code_no_provider"),
   model: "",
 };
 

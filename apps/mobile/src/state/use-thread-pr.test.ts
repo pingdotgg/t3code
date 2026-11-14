@@ -13,9 +13,9 @@ function linkedPr(
 ): ThreadPullRequestLink {
   return {
     host: "github.com",
-    repository: "t3tools/t3code",
+    repository: "t2tools/t2code",
     number,
-    url: `https://github.com/t3tools/t2code/pull/${number}`,
+    url: `https://github.com/t2tools/t2code/pull/${number}`,
     source: "manual",
     linkedAt: "2026-09-08T00:00:00.000Z",
     stack: null,
@@ -35,11 +35,11 @@ function linkedPr(
 describe("resolveThreadPrSource compatibility", () => {
   const legacyRef = {
     projectId: ProjectId.make("project"),
-    repository: "t3tools/t3code",
+    repository: "t2tools/t2code",
     number: 1,
-    url: "https://github.com/t3tools/t2code/pull/1",
+    url: "https://github.com/t2tools/t2code/pull/1",
   };
-  const branchRef = { ...legacyRef, number: 2, url: "https://github.com/t3tools/t2code/pull/2" };
+  const branchRef = { ...legacyRef, number: 2, url: "https://github.com/t2tools/t2code/pull/2" };
 
   it("uses snapshots without polling once the server config loads", () => {
     expect(

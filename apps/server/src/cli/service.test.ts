@@ -19,7 +19,7 @@ const status = {
   supported: true,
   installed: true,
   current: true,
-  unitPath: "/home/me/.config/systemd/user/t3code.service",
+  unitPath: "/home/me/.config/systemd/user/t2code.service",
   logPath: "/home/me/.t2/userdata/logs/boot-service.log",
 } as const;
 
@@ -29,7 +29,7 @@ it("reports the installed service version and host paths", () => {
     [
       "T2 Code service",
       "  Status: installed · @t2code/cli@0.0.29",
-      "  Unit: /home/me/.config/systemd/user/t3code.service",
+      "  Unit: /home/me/.config/systemd/user/t2code.service",
       "  Logs: /home/me/.t2/userdata/logs/boot-service.log",
     ].join("\n"),
   );

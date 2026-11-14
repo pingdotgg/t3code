@@ -63,7 +63,7 @@ const remoteStatusWithPr: VcsStatusRemoteResult = {
   pr: {
     number: 2978,
     title: "[codex] Rewrite client connection architecture",
-    url: "https://github.com/pingdotgg/t3code/pull/2978",
+    url: "https://github.com/pingdotgg/t2code/pull/2978",
     baseRef: "main",
     headRef: "upstream-topic",
     state: "open",
