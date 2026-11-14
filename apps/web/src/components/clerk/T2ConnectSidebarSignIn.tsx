@@ -61,7 +61,7 @@ function ConfiguredT2ConnectSidebarSignIn() {
           <SidebarMenuButton onClick={retryClerkLoad}>
             <RotateCwIcon />
             <span>
-              <T>Retry T3 Connect</T>
+              <T>Retry T2 Connect</T>
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>

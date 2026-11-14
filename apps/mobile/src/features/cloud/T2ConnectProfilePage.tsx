@@ -109,7 +109,7 @@ export function T2ConnectProfilePage() {
         ? (errorDisplayMessage(cause, m) ?? cause.message)
         : gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
-    console.error("[t3-connect] Could not deregister environment", {
+    console.error("[t2-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
       message,
       traceId,

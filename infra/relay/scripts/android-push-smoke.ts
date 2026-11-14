@@ -103,7 +103,7 @@ const main = Effect.gen(function* () {
         packageName: device.packageName,
         alert: title !== null,
         data: {
-          t3_kind: "agent_activity",
+          t2_kind: "agent_activity",
           ...androidRecipientData(device.userId, device.deviceId, null),
           updated_at: String(now),
           active: String(active),
