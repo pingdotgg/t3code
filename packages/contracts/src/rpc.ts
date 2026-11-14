@@ -48,6 +48,7 @@ import {
   ChatGptHandoffInput,
   ChatGptHandoffState,
 } from "./providerSetup.ts";
+import * as Spaces from "./spaces.ts";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -827,6 +828,126 @@ export const WS_METHODS = {
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 } as const;
+
+export const WsSpacesListRpc = Rpc.make(WS_METHODS.spacesList, {
+  payload: Spaces.SpaceListInput,
+  success: Spaces.SpaceListResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesCreateRpc = Rpc.make(WS_METHODS.spacesCreate, {
+  payload: Spaces.SpaceCreateInput,
+  success: Spaces.SpaceCreateResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesRenameRpc = Rpc.make(WS_METHODS.spacesRename, {
+  payload: Spaces.SpaceRenameInput,
+  success: Spaces.SpaceRenameResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesSetDefaultRpc = Rpc.make(WS_METHODS.spacesSetDefault, {
+  payload: Spaces.SpaceSetDefaultInput,
+  success: Spaces.SpaceSetDefaultResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesListRpc = Rpc.make(WS_METHODS.spacesPagesList, {
+  payload: Spaces.SpacePageListInput,
+  success: Spaces.SpacePageListResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesGetRpc = Rpc.make(WS_METHODS.spacesPagesGet, {
+  payload: Spaces.SpacePageGetInput,
+  success: Spaces.SpacePageGetResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesCreateRpc = Rpc.make(WS_METHODS.spacesPagesCreate, {
+  payload: Spaces.SpacePageCreateInput,
+  success: Spaces.SpacePageCreateResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesUpdateRpc = Rpc.make(WS_METHODS.spacesPagesUpdate, {
+  payload: Spaces.SpacePageUpdateInput,
+  success: Spaces.SpacePageUpdateResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesBlocksReadRpc = Rpc.make(WS_METHODS.spacesBlocksRead, {
+  payload: Spaces.SpaceReadBlocksInput,
+  success: Spaces.SpaceReadBlocksResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesBlocksApplyRpc = Rpc.make(WS_METHODS.spacesBlocksApply, {
+  payload: Spaces.SpaceApplyBlockBatchInput,
+  success: Spaces.SpaceApplyBlockBatchResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesCreateChildRpc = Rpc.make(WS_METHODS.spacesPagesCreateChild, {
+  payload: Spaces.SpaceCreateChildPageInput,
+  success: Spaces.SpaceCreateChildPageResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+export const WsSpacesPagesMoveRpc = Rpc.make(WS_METHODS.spacesPagesMove, {
+  payload: Spaces.SpaceMovePageInput,
+  success: Spaces.SpaceMovePageResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+export const WsSpacesStructureInspectRpc = Rpc.make(WS_METHODS.spacesStructureInspect, {
+  payload: Spaces.SpaceInspectStructureInput,
+  success: Spaces.SpaceInspectStructureResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesBlocksMoveRpc = Rpc.make(WS_METHODS.spacesBlocksMove, {
+  payload: Spaces.SpaceMoveBlocksInput,
+  success: Spaces.SpaceMoveBlocksResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+export const WsSpacesReferencesResolveRpc = Rpc.make(WS_METHODS.spacesReferencesResolve, {
+  payload: Spaces.SpaceReferenceResolveInput,
+  success: Spaces.SpaceReferenceResolveResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesTrashRpc = Rpc.make(WS_METHODS.spacesPagesTrash, {
+  payload: Spaces.SpacePageRecoveryInput,
+  success: Spaces.SpacePageRecoveryResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+export const WsSpacesPagesRestoreRpc = Rpc.make(WS_METHODS.spacesPagesRestore, {
+  payload: Spaces.SpacePageRecoveryInput,
+  success: Spaces.SpacePageRecoveryResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+export const WsSpacesPagesPermanentlyDeleteRpc = Rpc.make(WS_METHODS.spacesPagesPermanentlyDelete, {
+  payload: Spaces.SpacePageRecoveryInput,
+  success: Spaces.SpacePagePurgeResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+export const WsSpacesSearchRpc = Rpc.make(WS_METHODS.spacesSearch, {
+  payload: Spaces.SpaceSearchInput,
+  success: Spaces.SpaceSearchResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesTrashListRpc = Rpc.make(WS_METHODS.spacesTrashList, {
+  payload: Spaces.SpaceTrashListInput,
+  success: Spaces.SpaceTrashListResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesReceiptsGetRpc = Rpc.make(WS_METHODS.spacesReceiptsGet, {
+  payload: Spaces.SpaceReceiptLookupInput,
+  success: Spaces.SpaceReceiptLookupResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
   payload: ServerUpsertKeybindingInput,
@@ -2821,6 +2942,28 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsSpacesListRpc,
+  WsSpacesCreateRpc,
+  WsSpacesRenameRpc,
+  WsSpacesSetDefaultRpc,
+  WsSpacesPagesListRpc,
+  WsSpacesPagesGetRpc,
+  WsSpacesPagesCreateRpc,
+  WsSpacesPagesUpdateRpc,
+  WsSpacesBlocksReadRpc,
+  WsSpacesBlocksApplyRpc,
+  WsSpacesReceiptsGetRpc,
+  WsSpacesPagesCreateChildRpc,
+  WsSpacesPagesMoveRpc,
+  WsSpacesStructureInspectRpc,
+  WsSpacesBlocksMoveRpc,
+  WsSpacesReferencesResolveRpc,
+  WsSpacesPagesTrashRpc,
+  WsSpacesPagesRestoreRpc,
+  WsSpacesPagesPermanentlyDeleteRpc,
+  WsSpacesTrashListRpc,
+  WsSpacesSearchRpc,
+
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

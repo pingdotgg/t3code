@@ -18,9 +18,9 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type * as Migrator from "effect/sql/Migrator";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
@@ -121,6 +121,9 @@ export function makeReplayServerConfig(
       logWebSocketEvents: false,
       stateDir,
       dbPath: path.join(stateDir, "state.sqlite"),
+      spacesDbPath: path.join(stateDir, "spaces.sqlite"),
+      spacesAssetsDir: path.join(stateDir, "spaces", "assets"),
+      spacesStagingDir: path.join(stateDir, "spaces", "staging"),
       keybindingsConfigPath: path.join(stateDir, "keybindings.json"),
       settingsPath: path.join(stateDir, "settings.json"),
       providerStatusCacheDir,
@@ -328,7 +331,7 @@ export function layerWithRegistry<Error>(
           ProjectionStore.ProjectionStoreV2,
           Effect.map(ProjectionStore.ProjectionStoreV2, wrapProjectionStore),
         ).pipe(Layer.provide(ProjectionStore.layer));
-  // Replays were recorded without T3's MCP server, so no provider session is handed one.
+  // Replays were recorded without T2's MCP server, so no provider session is handed one.
   const layerMcpProviderSessions = Layer.effect(
     McpProviderSessions.McpProviderSessions,
     Effect.map(McpProviderSessions.McpProviderSessions, (sessions) => ({

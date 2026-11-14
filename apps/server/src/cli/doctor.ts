@@ -8,6 +8,7 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Prompt from "effect/cli/Prompt";
+import * as Path from "effect/Path";
 
 import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
@@ -16,6 +17,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { readServerSettingsFileReport } from "../serverSettings.ts";
+import * as SpacesDatabaseTools from "../spaces/SpacesDatabaseTools.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
@@ -93,13 +95,27 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
 ) {
   const databasePath = paths.dbPath;
   const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-  const status = yield* maintenance.inspect(databasePath);
-  const incrementalVacuumEnabled = status.autoVacuum === 2;
-  yield* Console.log(
-    `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
+  const spaces = yield* SpacesDatabaseTools.SpacesDatabaseTools;
+  const path = yield* Path.Path;
+  const status = yield* maintenance
+    .inspect(databasePath)
+    .pipe(Effect.catchTags({ DatabaseMissingError: () => Effect.succeed(null) }));
+  const spacesStatus = yield* spaces.inspect(
+    path.join(path.dirname(databasePath), "spaces.sqlite"),
   );
-  const legacyRecords = status.legacyOnlyRecords;
-  if (status.legacyDatabaseBytes !== null) {
+  const incrementalVacuumEnabled = status?.autoVacuum === 2;
+  yield* Console.log(
+    status === null
+      ? "Database: not found."
+      : `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
+  );
+  yield* Console.log(
+    spacesStatus === null
+      ? "Spaces database: not found."
+      : `Spaces database: ${formatBytes(spacesStatus.databaseBytes)}, WAL ${formatBytes(spacesStatus.walBytes)}, shared memory ${formatBytes(spacesStatus.sharedMemoryBytes)}, ${formatBytes(spacesStatus.reclaimableBytes)} reclaimable.`,
+  );
+  const legacyRecords = status?.legacyOnlyRecords ?? null;
+  if (status !== null && status.legacyDatabaseBytes !== null) {
     yield* Console.log(
       `Database from before 0.1.0: ${formatBytes(status.legacyDatabaseBytes)}, kept for rolling back.`,
     );
@@ -114,7 +130,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     }
   }
   const repairs = [
-    ...(incrementalVacuumEnabled && status.reclaimableBytes === 0
+    ...(status === null || (status.autoVacuum === 2 && status.reclaimableBytes === 0)
       ? []
       : [
           {
@@ -130,7 +146,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
               status.reclaimableBytes >= DATABASE_COMPACTION_RECOMMENDED_BYTES,
           },
         ]),
-    ...(status.legacyDatabaseBytes === null ||
+    ...(status === null || status.legacyDatabaseBytes === null ||
     legacyRecords === null ||
     legacyRecords.projects > 0 ||
     legacyRecords.threads > 0
@@ -249,7 +265,13 @@ export const doctorCommand = Command.make("doctor", {
         Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
       );
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
-        Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
+        Effect.provide(
+          Layer.mergeAll(
+            DatabaseMaintenance.layer,
+            SpacesDatabaseTools.layer,
+            CliService.layer(config),
+          ),
+        ),
       );
     }),
   ),

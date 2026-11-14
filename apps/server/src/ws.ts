@@ -169,6 +169,8 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as SpacesService from "./spaces/SpacesService.ts";
+import * as SpacesRpc from "./spaces/Rpc.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -268,7 +270,7 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
-const withLateConfigDiscovery = <E, R>(
+export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
@@ -422,7 +424,7 @@ const withLateConfigDiscovery = <E, R>(
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
               ...updated,
-              environment: { ...current.environment, label: event.label },
+              environment: { ...updated.environment, label: event.label },
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
@@ -437,7 +439,7 @@ const withLateConfigDiscovery = <E, R>(
 
 // Discoveries run side by side so the slowest one, not their sum, bounds the
 // server config snapshot. Each degrades on timeout rather than failing it.
-const resolveOpenDiscoveryForConfig = <T, D, E1, R1, E2, R2, E3, R3, E4, R4>(discovery: {
+export const resolveOpenDiscoveryForConfig = <T, D, E1, R1, E2, R2, E3, R3, E4, R4>(discovery: {
   readonly editors: Effect.Effect<ReadonlyArray<EditorId>, E1, R1>;
   readonly fileManagerRevealKind: Effect.Effect<FileManagerRevealKind | undefined, E2, R2>;
   readonly remoteOpenTargets: Effect.Effect<ReadonlyArray<T>, E3, R3>;
@@ -1088,7 +1090,30 @@ function projectFileFailureContext(
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroup.omit(
+  WS_METHODS.spacesList,
+  WS_METHODS.spacesCreate,
+  WS_METHODS.spacesRename,
+  WS_METHODS.spacesSetDefault,
+  WS_METHODS.spacesPagesList,
+  WS_METHODS.spacesPagesGet,
+  WS_METHODS.spacesPagesCreate,
+  WS_METHODS.spacesPagesUpdate,
+  WS_METHODS.spacesBlocksRead,
+  WS_METHODS.spacesBlocksApply,
+  WS_METHODS.spacesReceiptsGet,
+  WS_METHODS.spacesPagesCreateChild,
+  WS_METHODS.spacesPagesMove,
+  WS_METHODS.spacesStructureInspect,
+  WS_METHODS.spacesBlocksMove,
+  WS_METHODS.spacesReferencesResolve,
+  WS_METHODS.spacesPagesTrash,
+  WS_METHODS.spacesPagesRestore,
+  WS_METHODS.spacesPagesPermanentlyDelete,
+  WS_METHODS.spacesTrashList,
+)
+  .merge(SpacesRpc.group)
+  .middleware(RpcInstrumentation.RpcInstrumentation);
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
@@ -2188,6 +2213,7 @@ export const layerServerConfigWsRpc = (options: {
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      const spacesService = yield* SpacesService.SpacesService;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
@@ -3284,7 +3310,7 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   }),
 );
 
-const layerWsRpc = (
+export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -3580,6 +3606,7 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
+        const spacesHandlers = yield* SpacesRpc.handlers;
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
@@ -3596,6 +3623,8 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
+          ...spacesHandlers,
+
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>

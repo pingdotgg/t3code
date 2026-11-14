@@ -19,6 +19,7 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as SpacesDatabaseTools from "../src/spaces/SpacesDatabaseTools.ts";
 import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -72,7 +73,34 @@ export class MigrateDevDbLegacySourceError extends Schema.TaggedError<MigrateDev
   },
 ) {
   override get message(): string {
-    return `Source database '${this.sourcePath}' holds ${this.legacyThreads} legacy threads the server has not imported into V2 yet, which this command cannot carry over. Start a server once on a T3 home holding a copy of it so it imports them, then pass the userdata/statev2.sqlite that server leaves behind as --source.`;
+    return `Source database '${this.sourcePath}' holds ${this.legacyThreads} legacy threads the server has not imported into V2 yet, which this command cannot carry over. Start a server once on a T2 home holding a copy of it so it imports them, then pass the userdata/statev2.sqlite that server leaves behind as --source.`;
+  }
+}
+
+export class MigrateDevDbDestinationOutsideSandboxError extends Schema.TaggedError<MigrateDevDbDestinationOutsideSandboxError>()(
+  "MigrateDevDbDestinationOutsideSandboxError",
+  { destinationPath: Schema.String },
+) {
+  override get message() {
+    return "Refusing to access a database destination outside the isolated sandbox.";
+  }
+}
+
+export class MigrateDevDbDatabaseOverlapError extends Schema.TaggedError<MigrateDevDbDatabaseOverlapError>()(
+  "MigrateDevDbDatabaseOverlapError",
+  { path: Schema.String },
+) {
+  override get message() {
+    return "Refusing to migrate overlapping database file families.";
+  }
+}
+
+export class MigrateDevDbFileIdentityUnavailableError extends Schema.TaggedError<MigrateDevDbFileIdentityUnavailableError>()(
+  "MigrateDevDbFileIdentityUnavailableError",
+  { path: Schema.String },
+) {
+  override get message() {
+    return "Cannot safely migrate because the filesystem does not report a usable file identity.";
   }
 }
 
@@ -111,7 +139,15 @@ export class MigrateDevDbDestinationBusyError extends Schema.TaggedError<Migrate
 export class MigrateDevDbPhaseError extends Schema.TaggedError<MigrateDevDbPhaseError>()(
   "MigrateDevDbPhaseError",
   {
-    phase: Schema.Literals(["lock", "snapshot", "prune", "compact", "migrate"]),
+    phase: Schema.Literals([
+      "lock",
+      "snapshot",
+      "prune",
+      "compact",
+      "migrate",
+      "verify",
+      "spaces",
+    ]),
     databasePath: Schema.String,
     cause: Schema.Defect(),
   },
@@ -138,9 +174,13 @@ interface KeptProject {
   readonly threads: number;
 }
 
+const DATABASE_FILE_SUFFIXES = ["", "-wal", "-shm"] as const;
+// Fresh chat snapshots use rollback journals before WAL mode is restored.
+const DATABASE_ACCESS_SUFFIXES = [...DATABASE_FILE_SUFFIXES, "-journal"];
+
 const removeDatabaseFiles = Effect.fn("removeDatabaseFiles")(function* (databasePath: string) {
   const fs = yield* FileSystem.FileSystem;
-  for (const suffix of ["", "-wal", "-shm"]) {
+  for (const suffix of DATABASE_FILE_SUFFIXES) {
     yield* fs.remove(`${databasePath}${suffix}`).pipe(Effect.orElseSucceed(() => undefined));
   }
 });
@@ -648,30 +688,111 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   const databasePath = path.join(stateDir, "statev2.sqlite");
   const snapshotPath = `${databasePath}.migrate-dev-db-tmp`;
   const lockPath = path.join(stateDir, "migrate-dev-db-lock.sqlite");
+  const spacesDatabasePath = path.join(stateDir, "spaces.sqlite");
 
   if (!(yield* fs.exists(sourcePath))) {
     return yield* new MigrateDevDbSourceMissingError({ sourcePath });
   }
   const [canonicalBaseDir, canonicalSharedHome] = yield* Effect.all([
-    fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir)),
-    fs.realPath(sharedHome).pipe(Effect.orElseSucceed(() => sharedHome)),
+    resolveCanonicalPath(baseDir),
+    resolveCanonicalPath(sharedHome),
   ]);
   if (canonicalBaseDir === canonicalSharedHome) {
     return yield* new MigrateDevDbSharedHomeError();
   }
-  // The seed deletes or writes each of these paths; reject sources resolving to any of them.
-  const canonicalSourcePath = yield* fs
-    .realPath(sourcePath)
-    .pipe(Effect.orElseSucceed(() => sourcePath));
-  for (const destination of [databasePath, snapshotPath, lockPath]) {
-    const canonicalDestination = yield* fs
-      .realPath(destination)
-      .pipe(Effect.orElseSucceed(() => destination));
-    if (canonicalSourcePath === canonicalDestination) {
-      return yield* new MigrateDevDbSourceIsDestinationError({ sourcePath });
+  const [canonicalStateDir, canonicalSharedStateDir] = yield* Effect.all([
+    resolveCanonicalPath(stateDir),
+    resolveCanonicalPath(path.join(sharedHome, "userdata")),
+  ]);
+  if (canonicalStateDir === canonicalSharedStateDir) {
+    return yield* new MigrateDevDbSharedHomeError();
+  }
+  const [canonicalSourcePath, canonicalSpacesDatabasePath] = yield* Effect.all([
+    resolveCanonicalPath(sourcePath),
+    resolveCanonicalPath(spacesDatabasePath),
+  ]);
+  const sourceSpacesPaths = [
+    ...new Set(
+      [sourcePath, canonicalSourcePath].map((source) =>
+        path.join(path.dirname(source), "spaces.sqlite"),
+      ),
+    ),
+  ];
+  const families = yield* Effect.forEach(
+    [
+      { name: "chat", access: "read-write", databasePath },
+      { name: "snapshot", access: "read-write", databasePath: snapshotPath },
+      { name: "spaces", access: "read-write", databasePath: spacesDatabasePath },
+      { name: "source-chat", access: "read-only", databasePath: sourcePath },
+      ...sourceSpacesPaths.map((databasePath) => ({
+        name: "source-spaces",
+        access: "metadata-only" as const,
+        databasePath,
+      })),
+    ] as const,
+    ({ name, access, databasePath }) =>
+      resolveDatabaseFamily(databasePath).pipe(
+        Effect.map((family) => ({ ...family, name, access })),
+      ),
+  );
+  for (const family of families) {
+    if (family.access !== "read-write") continue;
+    for (const file of family.files) {
+      const relative = path.relative(canonicalBaseDir, file.path);
+      if (
+        relative === "" ||
+        relative === ".." ||
+        relative.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relative)
+      ) {
+        return yield* new MigrateDevDbDestinationOutsideSandboxError({
+          destinationPath: file.path,
+        });
+      }
+    }
+  }
+  const occupiedPaths = new Map<string, DatabaseFileRole>();
+  const occupiedFiles = new Map<string, DatabaseFileRole>();
+  for (const family of families) {
+    for (const file of family.files) {
+      for (const { key, occupied } of [
+        { key: file.path, occupied: occupiedPaths },
+        { key: file.identity, occupied: occupiedFiles },
+      ]) {
+        if (key === null) continue;
+        const previous = occupied.get(key);
+        if (previous && (previous.family !== family.name || previous.member !== file.member)) {
+          if ((previous.access === "read-write") !== (family.access === "read-write")) {
+            return yield* new MigrateDevDbSourceIsDestinationError({ sourcePath });
+          }
+          return yield* new MigrateDevDbDatabaseOverlapError({ path: file.path });
+        }
+        occupied.set(key, { family: family.name, member: file.member, access: family.access });
+      }
     }
   }
 
+  // The seed deletes or writes the lock file; reject sources resolving to it.
+  const canonicalLockPath = yield* fs
+    .realPath(lockPath)
+    .pipe(Effect.orElseSucceed(() => lockPath));
+  if (canonicalSourcePath === canonicalLockPath) {
+    return yield* new MigrateDevDbSourceIsDestinationError({ sourcePath });
+  }
+
+  const wrapPhase =
+    (phase: MigrateDevDbPhaseError["phase"], phaseDatabasePath: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new MigrateDevDbPhaseError({ phase, databasePath: phaseDatabasePath, cause }),
+        ),
+      );
+
+  const spaces = yield* SpacesDatabaseTools.SpacesDatabaseTools;
+  const existingSpaces = yield* spaces
+    .inspect(canonicalSpacesDatabasePath)
+    .pipe(wrapPhase("spaces", spacesDatabasePath));
   yield* fs.makeDirectory(stateDir, { recursive: true });
   // Held until the seed exits so a second seed cannot delete this one's snapshot or destination.
   const seedLock = yield* Effect.acquireRelease(
@@ -688,16 +809,12 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
         ? new MigrateDevDbDestinationBusyError({ databasePath, reason: "seed-running", cause })
         : new MigrateDevDbPhaseError({ phase: "lock", databasePath, cause }),
   });
-
-  const wrapPhase =
-    (phase: MigrateDevDbPhaseError["phase"], phaseDatabasePath: string) =>
-    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(
-        Effect.mapError(
-          (cause) => new MigrateDevDbPhaseError({ phase, databasePath: phaseDatabasePath, cause }),
-        ),
-      );
-
+  yield* ensureNotInUse(databasePath);
+  if (existingSpaces === null) {
+    yield* spaces
+      .initializeIfMissing(canonicalSpacesDatabasePath)
+      .pipe(wrapPhase("spaces", spacesDatabasePath));
+  }
   yield* removeDatabaseFiles(snapshotPath);
   const { executedMigrations, pruned } = yield* Effect.gen(function* () {
     yield* Console.log(`Copying visible threads from ${sourcePath} (read-only)...`);
@@ -839,7 +956,7 @@ export const migrateDevDbCommand = Command.make(
 
 if (import.meta.main) {
   Command.run(migrateDevDbCommand, { version: "0.0.0" }).pipe(
-    Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)),
+    Effect.provide(SpacesDatabaseTools.layer.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)))),
     NodeRuntime.runMain,
   );
 }

@@ -10,6 +10,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
@@ -20,14 +22,28 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV } from "../cloud/serviceProtocol.ts";
 import { PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as SpacesService from "../spaces/SpacesService.ts";
+import * as Settings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const isServerEnvironmentIdPersistenceError = Schema.is(
   ServerEnvironment.ServerEnvironmentIdPersistenceError,
 );
 
+const layerSpaces = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    return SpacesService.layerFromPath(config.spacesDbPath);
+  }),
+).pipe(Layer.provide(ServerEnvironment.layerIdentity));
+const layerSettings = Settings.layerTest();
+const layerWithSpaces = ServerEnvironment.layer.pipe(
+  Layer.provideMerge(layerSpaces),
+  Layer.provideMerge(layerSettings),
+);
+
 const layerServerEnvironment = (baseDir: string) =>
-  ServerEnvironment.layer.pipe(
+  layerWithSpaces.pipe(
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
@@ -112,7 +128,7 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
           return yield* environment.getDescriptor;
         }).pipe(
           Effect.provide(
-            ServerEnvironment.layer.pipe(
+            layerWithSpaces.pipe(
               Layer.provide(layerEmptySecretStore),
               Layer.provide(ServerConfig.layer({ ...config, mode })),
             ),
@@ -375,7 +391,7 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
         prefix: "t2-server-environment-publish-test-",
       });
       const layerTest = Layer.mergeAll(
-        ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer)),
+        layerWithSpaces.pipe(Layer.provide(ServerSecretStore.layer)),
         ServerSecretStore.layer,
       ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
 
@@ -447,7 +463,7 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
         return yield* probe;
       }).pipe(
         Effect.provide(
-          ServerEnvironment.layer.pipe(
+          layerWithSpaces.pipe(
             Layer.provide(layerStallableSecretStore),
             Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
           ),
@@ -480,5 +496,109 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
       expect(labels.custom).toBe("Build server");
       expect(labels.reset).toBe(labels.reported);
     }),
+  );
+
+  it.effect("structures persisted environment id filesystem failures", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t2-server-environment-error-test-",
+      });
+      const serverConfig = yield* makeServerConfig(baseDir);
+      const environmentIdPath = serverConfig.environmentIdPath;
+      const tempPath = `${environmentIdPath}.tmp`;
+      const methodByOperation = {
+        check: "exists",
+        read: "readFileString",
+        write: "writeFileString",
+      } as const;
+
+      for (const operation of ["check", "read", "write"] as const) {
+        const writeAttempts: string[] = [];
+        const cause = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: methodByOperation[operation],
+          description: "permission denied",
+          pathOrDescriptor: environmentIdPath,
+        });
+        const layerFailingFileSystem = FileSystem.layerNoop({
+          exists: () =>
+            operation === "check" ? Effect.fail(cause) : Effect.succeed(operation === "read"),
+          readFileString: () => Effect.fail(cause),
+          makeTempFileScoped: () => Effect.succeed(tempPath),
+          writeFileString: (path) => {
+            writeAttempts.push(path);
+            return Effect.fail(cause);
+          },
+        });
+
+        const error = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* serverEnvironment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            layerWithSpaces.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(Layer.merge(ServerConfig.layer(serverConfig), layerFailingFileSystem)),
+            ),
+          ),
+          Effect.flip,
+        );
+
+        expect(isServerEnvironmentIdPersistenceError(error)).toBe(true);
+        if (!isServerEnvironmentIdPersistenceError(error)) {
+          throw error;
+        }
+        expect(error.operation).toBe(operation);
+        expect(error.environmentIdPath).toBe(environmentIdPath);
+        expect(error.cause).toBe(cause);
+        expect(error.message).toBe(
+          `Server environment ID ${operation} failed at '${environmentIdPath}'.`,
+        );
+        expect(writeAttempts).toEqual(operation === "write" ? [tempPath] : []);
+      }
+    }),
+  );
+  it.effect.each(["ready", "blocked"] as const)(
+    "publishes current Spaces readiness and fails closed for %s storage",
+    (kind) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "spaces-descriptor-" });
+        const config = yield* makeServerConfig(baseDir);
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+        if (kind === "blocked") yield* fs.makeDirectory(config.spacesDbPath);
+        yield* Effect.gen(function* () {
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+          const settings = yield* Settings.ServerSettingsService;
+          const spaces = yield* SpacesService.SpacesService;
+          const id = yield* environment.getEnvironmentId;
+          expect((yield* environment.getDescriptor).capabilities.spaces).toBeUndefined();
+          if (kind === "ready") expect(yield* fs.exists(config.spacesDbPath)).toBe(false);
+          yield* settings.updateSettings({ spacesEnabled: true });
+          const enabled = yield* environment.getDescriptor;
+          if (kind === "ready") {
+            expect(enabled.capabilities.spaces).toEqual(yield* spaces.getCapability(id));
+            expect((yield* spaces.listSpaces({ environmentId: id })).items).toHaveLength(1);
+          } else expect(enabled.capabilities.spaces).toBeUndefined();
+          expect(enabled.environmentId).toBe(id);
+          yield* settings.updateSettings({ spacesEnabled: false });
+          expect(Object.hasOwn((yield* environment.getDescriptor).capabilities, "spaces")).toBe(
+            false,
+          );
+          yield* settings.updateSettings({ spacesEnabled: true });
+          expect((yield* environment.getDescriptor).capabilities.spaces?.version).toBe(
+            kind === "ready" ? 2 : undefined,
+          );
+        }).pipe(
+          Effect.provide(
+            layerWithSpaces.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(ServerConfig.layer(config)),
+            ),
+          ),
+        );
+      }),
   );
 });
