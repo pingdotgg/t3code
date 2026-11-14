@@ -61,7 +61,7 @@ const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 const makeTestLayer = () => {
   const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t2-link-origin-" }).pipe(
     Layer.provide(NodeServices.layer),
   );
   const layerSettings = ServerSettings.layerTest();
@@ -728,7 +728,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       });
 
       const fs = yield* FileSystem.FileSystem;
-      const newProjectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-link-origin-proj-" });
+      const newProjectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-link-origin-proj-" });
       const renamed = yield* call(trusted, "t2_thread_update", {
         threadId: users,
         action: "rename",
