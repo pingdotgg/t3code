@@ -1,8 +1,13 @@
+import { SPACE_PAGE_SHARE_PAGE_PATH, type ScopedThreadRef } from "@t2code/contracts";
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
-import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
+import {
+  resolveThreadRouteRef,
+  resolveThreadRouteTarget,
+  type ThreadRouteTarget,
+} from "../../threadRoutes";
 
 /** Settings and Usage open as modals over the last main-app view. */
 export function isAppModalPage(pathname: string) {
@@ -14,11 +19,16 @@ export function isAppModalPage(pathname: string) {
   );
 }
 
+export function isSpacesPage(pathname: string) {
+  return pathname === "/spaces" || pathname.startsWith("/spaces/");
+}
+
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") ||
     /^\/(pull-requests|issues|workflows)\/?$/.test(pathname) ||
-    pathname === "/scheduled-tasks"
+    pathname === "/scheduled-tasks" ||
+    isSpacesPage(pathname)
   );
 }
 
@@ -31,6 +41,7 @@ const SHELL_LESS_PATHS = new Set([
   "/connect-agent",
   "/approve-agent",
   GUEST_PAGE_PATH,
+  SPACE_PAGE_SHARE_PAGE_PATH,
 ]);
 
 export function isShellLessPage(pathname: string) {
@@ -52,6 +63,7 @@ interface AppModalReturnLocation {
 // Pages a modal can return to, in history order; the last one is under the current entry. A
 // stack, because a page opened from a modal (the project importer) can be left back to that modal.
 let appModalReturnLocations: AppModalReturnLocation[] = [];
+let mainAppThreadRef: ScopedThreadRef | null = null;
 let initialHistoryIndex = 0;
 let appModalEntryKeys: string[] = [];
 // Modal entries left as forward history when a modal closed on the document's first entry. Kept
@@ -125,7 +137,10 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
       isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    if (!isSidebarUtilityPage(pathname)) {
+      mainAppHref = href;
+      mainAppThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+    }
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
@@ -147,12 +162,25 @@ export function getAppModalReturnThreadTarget() {
   return appModalReturnLocations.at(-1)?.threadTarget ?? null;
 }
 
+export function navigateToMainApp(router: AnyRouter) {
+  return router.navigate({ href: mainAppHref ?? "/" });
+}
+
+export function closeAppModal(router: AnyRouter) {
+  return router.navigate({
+    href: appModalReturnLocations.at(-1)?.href ?? mainAppHref ?? "/",
+  });
+}
+
+export function useMainAppThreadRef() {
+  return mainAppThreadRef;
+}
+
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-/** Leaves Settings or Usage for the page that opened it. */
 export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();

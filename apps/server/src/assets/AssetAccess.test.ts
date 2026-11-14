@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- tests inject swaps at the native open boundary.
 import * as SpacesService from "../spaces/SpacesService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";

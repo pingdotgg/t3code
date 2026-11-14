@@ -2,6 +2,8 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+import { BookOpenIcon } from "lucide-react";
+import { useSpacesEnvironments } from "../state/spaces";
 import { threadPullRequestLinkMode } from "@t2code/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
 
@@ -384,6 +386,7 @@ function OpenCommandPaletteDialog(props: {
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const spacesSupported = useSpacesEnvironments().length > 0;
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
@@ -1891,6 +1894,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (spacesSupported)
+    actionItems.push({
+      kind: "action",
+      value: "action:spaces",
+      title: "Open Spaces",
+      searchTerms: ["spaces", "pages", "documents", "library"],
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "spaces.open",
+      run: async () => {
+        await navigate({ to: "/spaces" });
+      },
+    });
   actionItems.push({
     kind: "action",
     value: "action:use-in-another-app",

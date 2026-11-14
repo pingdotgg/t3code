@@ -20,7 +20,7 @@ import { closestCenter, DndContext, type DragEndEvent, PointerSensor, useSensor,
 import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { horizontalListSortingStrategy, SortableContext, type SortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bot, CircleDotIcon, Smartphone, ChevronDown, ChevronLeft, ChevronRight, FileDiff, Files, Globe2, MessagesSquare, Plus, TerminalSquare, Volume2Icon, VolumeOffIcon, WorkflowIcon } from "lucide-react";
+import { Bot, CircleDotIcon, BookOpenIcon, Smartphone, ChevronDown, ChevronLeft, ChevronRight, FileDiff, Files, Globe2, MessagesSquare, Plus, TerminalSquare, Volume2Icon, VolumeOffIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref, type RefObject, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -595,6 +595,8 @@ function surfaceTitle(
   resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
+    case "space-page":
+      return "Space page";
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -689,6 +691,8 @@ function SurfaceIcon({
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
 }) {
   switch (surface.kind) {
+    case "space-page":
+      return <BookOpenIcon className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":

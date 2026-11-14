@@ -27,6 +27,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer banner={<LabsNotice />}>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <SpacesRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         <BroadcastModeRow />
@@ -442,6 +443,40 @@ function DeleteOldToolCallsRow() {
           checked={settings.deleteOldToolCalls}
           onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
           aria-label={gt`Delete old tool calls`}
+        />
+      }
+    />
+  );
+}
+
+function SpacesRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const { connectedEnvironments } = useSettingsScope();
+  const supported =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (environment) => environment.serverConfig?.environment.capabilities.spacesSettings === true,
+    );
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("spaces")}
+      settingKeys={["spacesEnabled"]}
+      description={
+        supported
+          ? gt("Browse pages in this environment. Turning Spaces off keeps its data.")
+          : gt("Update every selected environment to enable Spaces.")
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["spacesEnabled"]}
+          checked={settings.spacesEnabled}
+          disabled={!supported}
+          aria-label={gt("Spaces")}
+          onCheckedChange={(checked) => updateSettings({ spacesEnabled: Boolean(checked) })}
         />
       }
     />

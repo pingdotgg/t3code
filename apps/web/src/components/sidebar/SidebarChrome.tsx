@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BookOpenIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -246,6 +252,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const appRailEnabled = useAppRailEnabled();
+  const spacesSupported = useSpacesEnvironments().length > 0;
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -322,6 +329,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handlePullRequestsClick}
             />
           ) : null}
+          {spacesSupported ? (
+            <SidebarUtilityItem
+              icon={<BookOpenIcon />}
+              label="Spaces"
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/spaces" });
+              }}
+            />
+          ) : null}
           {issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
@@ -337,13 +354,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
         </>
-      ) : null}
-      {!isOnUtilityPage && issuesSupported ? (
-        <SidebarUtilityItem
-          icon={<IssueGlyph.issue />}
-          label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-          onClick={handleIssuesClick}
-        />
       ) : null}
       <SidebarThreadUndoNotice />
       <SidebarHostPressureWarning />
