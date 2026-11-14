@@ -108,7 +108,6 @@
     "@t2code/ssh": "workspace:*",
     "@t2code/tailscale": "workspace:*",
     "@t2code/web": "workspace:*",
-    "@t2code/web": "workspace:*",
     "@types/bun": "1.3.14",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",

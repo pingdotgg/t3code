@@ -935,7 +935,7 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 
 // Known T2 inventory gates matches, so server-name separators can stay loose. Kiro titles "@t2-code/<tool>".
 const T2_MCP_TITLE_CALL =
-  /^(?:@|mcp[-_]{1,2})?t2[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
+  /^(?:@|mcp[-_]{1,2})?t[23][-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
 const T2_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
@@ -949,7 +949,11 @@ const T2_MCP_COMMAND_PROXY_ARGS =
  * tool-first as "<tool>_t2-code".
  */
 const T2_MCP_TITLE_SUFFIX_CALL =
-  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t2[-_ ]?code MCP Server\)(?::|$)|[-_.]t2[-_ ]?code$)/i;
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t[23][-_ ]?code MCP Server\)(?::|$)|[-_.]t[23][-_ ]?code$)/i;
+
+function isT2McpServerName(server: string): boolean {
+  return /^t[23][-_ ]?code$/i.test(server);
+}
 
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
@@ -967,7 +971,7 @@ function unwrapT2ToolCallProxy(
   identity: AcpMcpToolCallIdentity,
   rawInput: Record<string, unknown> | undefined,
 ): AcpMcpToolCallIdentity {
-  if (!/^t2[-_ ]?code$/i.test(identity.server) || identity.tool !== T2_MCP_TOOL_CALL_PROXY) {
+  if (!isT2McpServerName(identity.server) || identity.tool !== T2_MCP_TOOL_CALL_PROXY) {
     return identity;
   }
   // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
@@ -1045,7 +1049,7 @@ export function extractMcpToolCallIdentity(
     : undefined;
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
-  if (/^t2[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+  if (isT2McpServerName(metaServerId) && metaToolName.length > 0) {
     if (
       metaToolName === T2_MCP_TOOL_CALL_PROXY ||
       metaToolName.endsWith(`_${T2_MCP_TOOL_CALL_PROXY}`) ||
@@ -1068,8 +1072,8 @@ export function extractMcpToolCallIdentity(
   const gooseExtension =
     typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
   const assertsForeignOrigin =
-    (metaServerId.length > 0 && !/^t2[-_ ]?code$/i.test(metaServerId)) ||
-    (gooseExtension.length > 0 && !/^t2[-_ ]?code$/i.test(gooseExtension));
+    (metaServerId.length > 0 && !isT2McpServerName(metaServerId)) ||
+    (gooseExtension.length > 0 && !isT2McpServerName(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
   if (assertsForeignOrigin) {
     if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
@@ -1120,19 +1124,24 @@ export function extractMcpToolCallIdentity(
     if (
       qualified?.[1] &&
       qualified[2] &&
-      /^editor_t2_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
+      /^editor_t[23]_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
       T2_MCP_TOOL_NAMES.has(qualified[2])
     ) {
       return { server: "t2-code", tool: qualified[2] };
     }
-    if (qualified?.[1] && qualified[2] && !/^t2[-_ ]?code$/i.test(qualified[1]))
-      return { server: qualified[1], tool: qualified[2] };
-    const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
-    const qualifiedMatch = T2_MCP_TITLE_CALL.exec(name) ?? T2_MCP_TITLE_SUFFIX_CALL.exec(name);
-    if (qualifiedMatch?.groups?.tool === T2_MCP_TOOL_CALL_PROXY) {
-      return unwrapT2ToolCallProxy({ server: "t2-code", tool: T2_MCP_TOOL_CALL_PROXY }, rawInput);
+    if (qualified?.[1] && qualified[2]) {
+      if (isT2McpServerName(qualified[1])) {
+        if (T2_MCP_TOOL_NAMES.has(qualified[2])) {
+          return { server: "t2-code", tool: qualified[2] };
+        }
+      } else {
+        return { server: qualified[1], tool: qualified[2] };
+      }
     }
-    const match = qualifiedMatch ?? T2_MCP_BARE_TITLE_CALL.exec(name);
+    const match =
+      T2_MCP_TITLE_CALL.exec(trimmed) ??
+      T2_MCP_TITLE_SUFFIX_CALL.exec(trimmed) ??
+      T2_MCP_BARE_TITLE_CALL.exec(trimmed);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T2_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "t2-code", tool: candidateTool };
