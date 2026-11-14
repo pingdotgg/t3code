@@ -77,7 +77,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
           <span>
-            <T>Sign in to T3 Connect</T>
+            <T>Sign in to T2 Connect</T>
           </span>
         </SidebarMenuButton>
       </SidebarMenuItem>

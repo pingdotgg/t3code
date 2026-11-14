@@ -22,9 +22,9 @@ Install the `t2code` CLI first ([Command line](./install.md#command-line)), then
 
 ## Local network access
 
-With T3 Connect on, your signed-in desktop and mobile apps connect directly over your LAN or Tailscale when they can reach the host there, and through T3 Connect otherwise. There is nothing to turn on. A Linux virtual machine opens only Tailscale by itself, because its other network can belong to a hosting provider. If it is on your own LAN, run `t2 up --lan`. Direct connections use plain HTTP, so on a network you don't trust, add `T2CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3 Connect. Hosted `app.t2.codes` always uses T3 Connect.
+With T2 Connect on, your signed-in desktop and mobile apps connect directly over your LAN or Tailscale when they can reach the host there, and through T2 Connect otherwise. There is nothing to turn on. A Linux virtual machine opens only Tailscale by itself, because its other network can belong to a hosting provider. If it is on your own LAN, run `t2 up --lan`. Direct connections use plain HTTP, so on a network you don't trust, add `T2CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T2 Connect. Hosted `app.t2.codes` always uses T2 Connect.
 
-To pair devices over your LAN or tailnet without T3 Connect, run `t2 up --lan` (sets `T2CODE_LAN=true` in `service.env`), or `t2 up --no-lan` to stop. `T2CODE_HOST` overrides `T2CODE_LAN`.
+To pair devices over your LAN or tailnet without T2 Connect, run `t2 up --lan` (sets `T2CODE_LAN=true` in `service.env`), or `t2 up --no-lan` to stop. `T2CODE_HOST` overrides `T2CODE_LAN`.
 
 ## Configure the service environment
 
@@ -87,7 +87,7 @@ Run `t2code service status` on the host to see the log path and health checks:
 | `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t2code service install`.                                                      |
 | `restart-pending`                      | Run `t2code service restart` to switch to the newly installed version.                                                                              |
 
-For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
+For T2 Connect issues, see [T2 Connect troubleshooting](./t3-connect-troubleshooting.md).
 
 ## Reclaim database space
 

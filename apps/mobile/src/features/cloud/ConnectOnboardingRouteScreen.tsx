@@ -66,7 +66,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
-        title={gt`Set up ${{ product: "T3 Connect" }}`}
+        title={gt`Set up ${{ product: "T2 Connect" }}`}
         onClose={handleClose}
         refresh={{
           accessibilityLabel: gt`Refresh environments`,
@@ -98,7 +98,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
         ) : (
           <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
             <Text className="text-sm leading-normal text-foreground-muted">
-              {gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
+              {gt`Sign in to your T3 account to set up ${{ product: "T2 Connect" }}.`}
             </Text>
           </View>
         )}
