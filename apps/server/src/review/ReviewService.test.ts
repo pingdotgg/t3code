@@ -171,7 +171,7 @@ describe("ReviewService", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
         const previous = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-old-worktrees-" });
         const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-outside-" });
@@ -240,7 +240,7 @@ describe("ReviewService", () => {
   it.effect("allows a project's tracked folders outside the project folder", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
       const projectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-project-" });
       const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-tracked-" });
@@ -286,7 +286,7 @@ describe("ReviewService", () => {
   it.effect("allows the worktree a thread is bound to, and nothing else outside the project", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
       const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-project-" });
       const worktreesParent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-worktrees-" });
@@ -336,7 +336,9 @@ describe("ReviewService", () => {
                 { worktreePath: bound },
                 { worktreePath: claimed },
                 { worktreePath: deleted, deleted: true },
-                { worktreePath: "t3-review-relative" },
+                // A relative path would resolve against the server's own cwd.
+                { worktreePath: "t2-review-relative" },
+                // A filesystem root would make every folder look bound.
                 { worktreePath: "/" },
               ],
             }),
@@ -346,10 +348,38 @@ describe("ReviewService", () => {
       for (const cwd of [bound, `${bound}/sub`]) {
         assert.strictEqual((yield* review(cwd)).cwd, cwd);
       }
-      for (const cwd of [deleted, unbound, claimed, `${process.cwd()}/t3-review-relative`]) {
+      for (const cwd of [deleted, unbound, claimed, `${process.cwd()}/t2-review-relative`]) {
         const error = yield* review(cwd).pipe(Effect.flip);
         assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
       }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("allows a thread's worktree linked from a managed folder to a checkout elsewhere", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-base-" });
+      const managed = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-worktrees-" }),
+      );
+      const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-checkout-" });
+      yield* fs.symlink(checkout, `${managed}/feature`);
+
+      const result = yield* Effect.gen(function* () {
+        const review = yield* ReviewService.ReviewService;
+        return yield* review.getDiffPreview({ cwd: checkout });
+      }).pipe(
+        Effect.provide(
+          layer({
+            workspaceRoot,
+            baseDir,
+            worktreesDirectory: managed,
+            threadWorktrees: [{ worktreePath: `${managed}/feature` }],
+          }),
+        ),
+      );
+      assert.strictEqual(result.cwd, checkout);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

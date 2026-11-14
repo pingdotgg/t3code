@@ -122,7 +122,12 @@ function makeSession(viewport: { width: number; height: number }) {
           "t3-preview": 1,
         };
         return {
-          executionContextId: worldContexts[(input as { worldName: string }).worldName] ?? 7,
+          executionContextId:
+            (input as { worldName?: string }).worldName === "t2-preview-viewport"
+              ? 9
+              : (input as { worldName?: string }).worldName === "t2-preview"
+                ? 1
+                : 7,
         };
       }
       // A title watch answers at once and reports a change through its binding.

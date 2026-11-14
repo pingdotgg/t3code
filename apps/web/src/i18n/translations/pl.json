@@ -8878,10 +8878,28 @@
   "985671631c3dd1db": ["Zainstalowano w WSL (", ["distro"], ") w ", ["path"], ". Otwórz nowy terminal WSL, aby z niego korzystać."],
   "b5de56eab5cea1d8": ["Zainstalowano w WSL (", ["distro"], ") w ", ["path"], ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."],
   "003d296d65c98d09": "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala.",
-  "497204e7b2dfae2d": ["Zainstalowano w ", ["path"], ". Otwórz nowy terminal, aby z niego korzystać."],
-  "08a21c563e58a6e1": ["Zainstalowano w ", ["path"], " i dodano do PATH w ", ["file"], ". Otwórz nowy terminal, aby z niego korzystać."],
-  "0f4950bf5da43e32": ["Zainstalowano w ", ["path"], ", ale ten katalog nie jest jeszcze w Twoim PATH."],
-  "06d1d1d6663b2bf2": ["Zainstalowano w ", ["path"], ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."],
+  "497204e7b2dfae2d": [
+    "Zainstalowano w ",
+    ["path"],
+    ". Otwórz nowy terminal, aby z niego korzystać."
+  ],
+  "08a21c563e58a6e1": [
+    "Zainstalowano w ",
+    ["path"],
+    " i dodano do PATH w ",
+    ["file"],
+    ". Otwórz nowy terminal, aby z niego korzystać."
+  ],
+  "0f4950bf5da43e32": [
+    "Zainstalowano w ",
+    ["path"],
+    ", ale ten katalog nie jest jeszcze w Twoim PATH."
+  ],
+  "0818846545f423e5": [
+    "Zainstalowano w ",
+    ["path"],
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t2code`."
+  ],
   "9fcba6ab75be131d": "Usuń",
   "5a7141d30e272792": "Zainstaluj",
   "73076e4b1abe7154": "Model OpenRouter",

@@ -14,15 +14,17 @@ import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, Upload } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
+import { makeWorkspaceFileDropHandlers } from "~/components/chat/workspaceFileDrop";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { uploadWorkspaceFiles, type WorkspaceFileUploadProgress } from "~/lib/workspaceFileUploads";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
@@ -213,6 +215,55 @@ export default function FileBrowserPanel({
     undefined,
     messages,
   );
+  const uploadCountersRef = useRef({ lastUploadId: 0 });
+  // Stable identity so the drop handlers can hand this off without the lint
+  // tracing the counter ref reads into render.
+  const startFileUpload = useStableCallback((files: File[]) => {
+    if (files.length === 0) return;
+    const uploadId = ++uploadCountersRef.current.lastUploadId;
+    const failures: Array<{ name: string; reason: string }> = [];
+    void uploadWorkspaceFiles({
+      environmentId,
+      cwd,
+      files,
+      onProgress: (progress) => {
+        // A newer drop supersedes an older batch still draining.
+        if (uploadCountersRef.current.lastUploadId === uploadId) {
+          setFileUploadProgress(progress);
+        }
+      },
+      onFileError: (name, reason) => failures.push({ name, reason }),
+    }).then(({ uploaded }) => {
+      if (uploadCountersRef.current.lastUploadId === uploadId) {
+        setFileUploadProgress(null);
+      }
+      if (uploaded > 0) {
+        refresh();
+        if (query.trim()) pathSearch.refresh();
+        toastManager.add({
+          type: "success",
+          title: uploaded === 1 ? "File uploaded" : `${uploaded} files uploaded`,
+          description: uploaded === 1 ? files[0]?.name : undefined,
+        });
+      }
+      if (failures.length > 0) {
+        toastManager.add({
+          type: "error",
+          title: uploaded > 0 ? "Some files failed to upload" : "Upload failed",
+          description: failures
+            .slice(0, 3)
+            .map((failure) => `${failure.name}: ${failure.reason}`)
+            .join("\n"),
+        });
+      }
+    });
+  });
+  const fileDropHandlers = makeWorkspaceFileDropHandlers({
+    setDragActive: setIsFileDragActive,
+    addFiles: startFileUpload,
+    addFolders: () => {},
+  });
+
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
     buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
   const entryKindsRef = useRef(entryKinds);
@@ -337,6 +388,7 @@ export default function FileBrowserPanel({
           dismissChatOverlaysIn(view);
         }
       }).then((result) => {
+        context.close();
         if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
       });
     },
@@ -655,7 +707,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
@@ -681,6 +733,10 @@ export default function FileBrowserPanel({
         event.preventDefault();
         focusSearch();
       }}
+      onDragEnter={fileDropHandlers.onDragEnter}
+      onDragOver={fileDropHandlers.onDragOver}
+      onDragLeave={fileDropHandlers.onDragLeave}
+      onDrop={fileDropHandlers.onDrop}
     >
       <div
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
@@ -742,6 +798,17 @@ export default function FileBrowserPanel({
           <T>Loading files…</T>
         </div>
       )}
+      {fileUploadProgress ? (
+        <div role="status" className="px-3 py-1 text-xs text-muted-foreground">
+          {fileUploadProgress.completedFiles < fileUploadProgress.files
+            ? gt("Uploading {file} of {total} files… {progress}%", {
+                file: fileUploadProgress.completedFiles + 1,
+                total: fileUploadProgress.files,
+                progress: Math.round(fileUploadProgress.fraction * 100),
+              })
+            : gt("Finishing upload…")}
+        </div>
+      ) : null}
       {hasNoSearchMatches ? (
         ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
           <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
@@ -783,6 +850,20 @@ export default function FileBrowserPanel({
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}
+      {isFileDragActive ? (
+        <div
+          className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
+          data-file-browser-drop-overlay="true"
+        >
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-full border border-primary/25 bg-background/95 px-4 py-2.5 text-sm font-medium text-foreground shadow-lg"
+          >
+            <Upload className="size-4 text-primary" aria-hidden="true" />
+            <T>Drop files to upload</T>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

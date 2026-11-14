@@ -194,7 +194,7 @@ export function useServerUpdate() {
                   version: result.value.targetVersion,
                 }),
               )
-            : m(msg("Reconnected on t2code@{version}.", { version: result.value.targetVersion })),
+            : m(msg("Reconnected on @t2code/cli@{version}.", { version: result.value.targetVersion })),
       });
     }
     return { status: "updated" };

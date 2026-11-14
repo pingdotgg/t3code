@@ -7984,7 +7984,11 @@
   "497204e7b2dfae2d": ["Installerad i ", ["path"], ". Öppna en ny terminal för att använda den."],
   "08a21c563e58a6e1": ["Installerad i ", ["path"], " och tillagd i PATH i ", ["file"], ". Öppna en ny terminal för att använda den."],
   "0f4950bf5da43e32": ["Installerad i ", ["path"], ", som inte finns i din PATH än."],
-  "06d1d1d6663b2bf2": ["Installerad i ", ["path"], ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."],
+  "0818846545f423e5": [
+    "Installerad i ",
+    ["path"],
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t2code`."
+  ],
   "9fcba6ab75be131d": "Ta bort",
   "5a7141d30e272792": "Installera",
   "73076e4b1abe7154": "OpenRouter-modell",

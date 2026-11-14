@@ -8484,7 +8484,11 @@
   "497204e7b2dfae2d": ["Installiert unter ", ["path"], ". Öffne ein neues Terminal, um es zu verwenden."],
   "08a21c563e58a6e1": ["Installiert unter ", ["path"], " und in ", ["file"], " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "06d1d1d6663b2bf2": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."],
+  "0818846545f423e5": [
+    "Installiert unter ",
+    ["path"],
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t2code` auszuführen."
+  ],
   "9fcba6ab75be131d": "Entfernen",
   "5a7141d30e272792": "Installieren",
   "73076e4b1abe7154": "OpenRouter-Modell",
