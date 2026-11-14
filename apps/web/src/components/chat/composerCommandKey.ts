@@ -30,6 +30,7 @@ export function composerCommandKeyHandler(input: {
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
   readonly hasSoftwareKeyboard: boolean;
+  readonly planModeUiEnabled: boolean;
   readonly isLiteralPendingAnswer: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
@@ -59,6 +60,7 @@ export function composerCommandKeyHandler(input: {
   readonly setComposerTrigger: (trigger: ComposerTrigger | null) => void;
   readonly setComposerHighlightedItemId: Dispatch<SetStateAction<string | null>>;
   readonly dismissComposerTrigger: (trigger: ComposerTrigger | null) => void;
+  readonly toggleInteractionMode: () => void;
   readonly nudgeComposerMenuHighlight: (key: "ArrowDown" | "ArrowUp") => void;
   readonly onSelectComposerItem: (item: ComposerCommandItem) => void;
   readonly resolveActiveComposerTrigger: () => { trigger: ComposerTrigger | null };
@@ -89,6 +91,7 @@ export function composerCommandKeyHandler(input: {
     followUpBehavior,
     isSoftwareKeyboardOpen,
     hasSoftwareKeyboard,
+    planModeUiEnabled,
     isLiteralPendingAnswer,
     readPromptHistory,
     canRecallPromptHistory,
@@ -106,6 +109,7 @@ export function composerCommandKeyHandler(input: {
     setComposerTrigger,
     setComposerHighlightedItemId,
     dismissComposerTrigger,
+    toggleInteractionMode,
     nudgeComposerMenuHighlight,
     onSelectComposerItem,
     resolveActiveComposerTrigger,
@@ -236,7 +240,10 @@ export function composerCommandKeyHandler(input: {
       return false;
     }
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
-      return applyListEdit(event, listOutdentForTab);
+      if (applyListEdit(event, listOutdentForTab)) return true;
+      if (!planModeUiEnabled) return false;
+      toggleInteractionMode();
+      return true;
     }
     // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
     const trigger =

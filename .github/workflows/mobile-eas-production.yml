@@ -73,6 +73,11 @@ on:
 permissions:
   contents: read
 
+env:
+  T2CODE_EAS_PROJECT_ID: ${{ vars.T2CODE_EAS_PROJECT_ID }}
+  T2CODE_EXPO_OWNER: ${{ vars.T2CODE_EXPO_OWNER }}
+  T2CODE_APPLE_TEAM_ID: ${{ vars.T2CODE_APPLE_TEAM_ID }}
+
 jobs:
   production:
     name: EAS ${{ inputs.profile || 'production' }} ${{ github.event_name == 'push' && 'auto' || inputs.mode }}

@@ -4,6 +4,7 @@ import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { BookOpenIcon } from "lucide-react";
 import { useSpacesEnvironments } from "../state/spaces";
+import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t2code/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
 

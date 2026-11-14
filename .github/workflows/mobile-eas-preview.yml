@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+env:
+  T2CODE_EAS_PROJECT_ID: ${{ vars.T2CODE_EAS_PROJECT_ID }}
+  T2CODE_EXPO_OWNER: ${{ vars.T2CODE_EXPO_OWNER }}
+  T2CODE_APPLE_TEAM_ID: ${{ vars.T2CODE_APPLE_TEAM_ID }}
+
 jobs:
   ios:
     name: EAS Preview (iOS)

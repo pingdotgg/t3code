@@ -1,10 +1,11 @@
-import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { type SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import { ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
+import { ReadAloudSettings } from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,9 +14,9 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
-import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
-import { PullRequestListControls, PullRequestSavedView } from "@t3tools/client-runtime/pull-request-list";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
+import { readSearchQueryHistory } from "@t2code/client-runtime/search-query-history";
+import { PullRequestListControls, PullRequestSavedView } from "@t2code/client-runtime/pull-request-list";
 import { HostPressureDismissal, type HostPressureDismissals } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { EnvironmentId, IssueInvolvement, IssueListSort, IssueListState, ProjectId, type ProviderInstanceId, PullRequestMergeMethod, type SidebarProjectGroupingMode } from "@t2code/contracts";
 import { ToolCallVisibility } from "@t2code/contracts/settings";
@@ -180,6 +181,7 @@ export interface Preferences {
   readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
+  readonly planModeEnabled?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
@@ -304,6 +306,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     rawAudioEnabled?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
+    planModeEnabled?: boolean;
     toolCallVisibility?: ToolCallVisibility;
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
@@ -500,6 +503,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.projectGroupingMode === "separate"
   ) {
     preferences.projectGroupingMode = parsed.projectGroupingMode;
+  }
+  if (typeof parsed.planModeEnabled === "boolean") {
+    preferences.planModeEnabled = parsed.planModeEnabled;
   }
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;

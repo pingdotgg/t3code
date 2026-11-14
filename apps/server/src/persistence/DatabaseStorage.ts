@@ -48,7 +48,7 @@ export class DatabaseStorage extends Context.Service<
 
 /** Stops this server so its desktop app or background service starts it again; null when run by hand. */
 export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
-  "t3/persistence/DatabaseStorage/ServerRestart",
+  "@t2code/cli/persistence/DatabaseStorage/ServerRestart",
   { defaultValue: () => null },
 );
 
@@ -302,7 +302,7 @@ const make = Effect.gen(function* () {
   const requestReclaim = Effect.gen(function* () {
     if (restart === null || pending === null || openedFile === null) {
       return yield* new DatabaseReclaimError({
-        reason: `Stop T3 Code on this machine, then run: ${compactCommand}`,
+        reason: `Stop T2 Code on this machine, then run: ${compactCommand}`,
       });
     }
     const { autoVacuum, databaseBytes, reclaimableBytes } =

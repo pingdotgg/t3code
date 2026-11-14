@@ -18,7 +18,7 @@ import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { clampFileAttachmentUploadBytes } from "@t2code/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t2code/client-runtime/text-paste";
-import { AuthOrchestrationOperateScope, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_INPUT_CHARS, type EnvironmentId, type MessageId, type ModelSelection, type ServerConfig as T2ServerConfig, type UsageLimitsReport } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_INPUT_CHARS, type EnvironmentId, type MessageId, type ModelSelection, type ProviderInteractionMode, type ServerConfig as T2ServerConfig, type UsageLimitsReport } from "@t2code/contracts";
 import { collectProviderUsageLimits, hasProviderUsageLimits, isUsageLimitsCommand } from "@t2code/shared/usageLimits";
 import { isForkComposerCommand } from "@t2code/shared/composerTrigger";
 import { voiceMessageDuration } from "@t2code/shared/speech";
@@ -158,6 +158,7 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
+  readonly onUpdateInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -447,6 +448,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hasThread: !props.isDraft,
     hasCompactableConversation: props.hasCompactableConversation,
     onChangeDraftMessage: props.onChangeDraftMessage,
+    onUpdateInteractionMode:
+      selectedProviderStatus?.showInteractionModeToggle === false
+        ? undefined
+        : props.onUpdateInteractionMode,
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,

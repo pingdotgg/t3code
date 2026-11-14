@@ -261,6 +261,18 @@ export function composerStateAtPromptEnd(
   };
 }
 
+export function parseStandaloneComposerSlashCommand(
+  text: string,
+): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "clear"> | null {
+  const match = /^\/(plan|default)\s*$/i.exec(text.trim());
+  if (!match) {
+    return null;
+  }
+  const command = match[1]?.toLowerCase();
+  if (command === "plan") return "plan";
+  return "default";
+}
+
 /**
  * A replacement ending in a space swallows one space already after the range, so inserting
  * `@file ` before existing text does not leave a double space.

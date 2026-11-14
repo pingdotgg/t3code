@@ -20,6 +20,7 @@ import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import { canResumeThread, deriveProviderSubagentStatus, deriveProviderExtensionStatuses, deriveResumableRunId, deriveLatestThreadRun, deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadStructureRuntime, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { type ProviderInteractionMode, type ServerProvider } from "@t2code/contracts";
 
 import { parseCodexFeedbackCommand, submitCodexFeedback, type CodexFeedbackSubmission } from "@t2code/client-runtime/state/threads";
 import { resolveThreadWorkingStartedAt, type ThreadStructure, type ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/models";
@@ -33,6 +34,7 @@ import { useNowMinuteMs } from "../lib/clock";
 
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import { describeUnavailableModelSelection, isModelSelectionUnavailable, resolveThreadModelSelection } from "../lib/modelOptions";
+import { resolveProviderInteractionMode } from "./legacy-plan-mode";
 
 import { type DraftComposerImageAttachment, isFileBackedComposerAttachment } from "../lib/composerImages";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
@@ -43,8 +45,9 @@ import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import { composerAttachmentUploadBlockReason, composerAttachmentUploadsAtom, uploadComposerAttachmentShared } from "./composer-attachment-uploads";
-import { appendComposerDraftAttachments, insertComposerDraftContext, clearComposerDraft, clearComposerDraftContent, composerContextImportsAtom, getComposerDraftSnapshot, isFreshSessionPending, mergeComposerDraftContent, sameComposerDraftState, removeComposerDraftAttachment, scheduleUnusedComposerAttachmentCleanup, setComposerDraftText, setFreshSessionPending, useComposerDraft, useComposerDraftSettings } from "./use-composer-drafts";
+import { appendComposerDraftAttachments, insertComposerDraftContext, clearComposerDraft, clearComposerDraftContent, composerContextImportsAtom, getComposerDraftSnapshot, isFreshSessionPending, mergeComposerDraftContent, sameComposerDraftState, removeComposerDraftAttachment, scheduleUnusedComposerAttachmentCleanup, setComposerDraftText, setFreshSessionPending, useComposerDraft, useComposerDraftSettings, updateComposerDraftSettings } from "./use-composer-drafts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
+import { orchestrationV2WorktreePending } from "@t2code/shared/orchestrationV2ThreadError";
 import { compactionBlocksSteering, resolveComposerDispatchMode, type ActiveTurnComposerAction } from "@t2code/client-runtime/state/composer-dispatch";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -189,6 +192,21 @@ export function useThreadDraftForThread(input: {
   };
 }
 
+/** A provider without the interaction-mode toggle runs in the default mode. */
+export function updateThreadDraftModelSelection(
+  threadKey: string,
+  value: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+): void {
+  const provider = providers.find((candidate) => candidate.instanceId === value.instanceId);
+  updateComposerDraftSettings(threadKey, {
+    modelSelection: value,
+    ...(provider?.showInteractionModeToggle === false
+      ? { interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE }
+      : {}),
+  });
+}
+
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
@@ -315,8 +333,15 @@ export function useThreadComposerState(input: {
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
-  // Plan mode is not offered to users; every send runs in build mode.
-  const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
+  const selectedProvider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
+    (provider) => provider.instanceId === modelSelection?.instanceId,
+  );
+  const interactionMode = selectedThread
+    ? resolveProviderInteractionMode(
+        selectedProvider,
+        threadDraftSettings.interactionMode ?? selectedThread.interactionMode,
+      )
+    : null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
@@ -1092,6 +1117,20 @@ export function useThreadComposerState(input: {
     removeComposerDraftAttachment(threadKey, imageId);
   };
 
+  const onUpdateInteractionMode = (value: ProviderInteractionMode) => {
+    if (!selectedThreadKey) {
+      return;
+    }
+    const modelSelection =
+      getComposerDraftSnapshot(selectedThreadKey).modelSelection ?? selectedThread?.modelSelection;
+    const provider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
+      (candidate) => candidate.instanceId === modelSelection?.instanceId,
+    );
+    updateComposerDraftSettings(selectedThreadKey, {
+      interactionMode: resolveProviderInteractionMode(provider, value),
+    });
+  };
+
   return {
     promptSuggestion,
     feedbackSubmissions,
@@ -1150,6 +1189,7 @@ export function useThreadComposerState(input: {
     onRemoveDraftImage,
     onSendMessage,
     onSendCommand,
+    onUpdateInteractionMode,
     sideChatUnavailableReason,
   };
 }

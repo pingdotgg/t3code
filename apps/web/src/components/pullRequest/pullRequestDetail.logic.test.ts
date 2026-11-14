@@ -2,6 +2,7 @@ import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestCheck, PullRequestComment, PullRequestDetail, PullRequestDetailView, PullRequestReviewThread } from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { serializeLegacyContextMessage } from "@t2code/shared/composerContextLegacySend";
 import { ProjectId, type PullRequestCheck, type PullRequestComment, type PullRequestDetail, type PullRequestDetailView, type PullRequestReviewThread, type ThreadPullRequestLink } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
@@ -10,7 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { formatComposerContextReference, projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
 import { reviewCommentContextLabel, reviewCommentContextRecord } from "~/lib/composerContextRecords";
 
-import { buildAddSelectionToAgentHandoff, resolveThreadPanelPullRequestAction, buildPullRequestCommentContext, buildFixFindingHandoff, buildFixFindingsHandoff, groupPullRequestTimelineConversations, filterPullRequestConversationItems, pagePullRequestConversationItems, pullRequestConversationItemComments, pullRequestConversationItems, appendHandoff, pullRequestPanelContext, threadPullRequestPanelTarget, visibleBody, latestPullRequestReviewOutcomes, mergePullRequestThreadComments, orderPullRequestComments, pullRequestCheckoutCommand, pullRequestLinkSubject, readPullRequestDetailSnapshot, resolveDisplayedPullRequestDetail, resolvePullRequestPrimaryControl, allowsSinglePullRequestMerge, pullRequestTabUsesActivity, shouldLoadPullRequestActivity, shouldRefreshPullRequestActivityRead, buildPullRequestTimeline, writePullRequestDetailSnapshot, samePullRequestReadExceptStamps, seenPullRequestHead } from "./pullRequestDetail.logic";
+import { buildAddSelectionToAgentHandoff, resolveThreadPanelPullRequestAction, buildPullRequestCommentContext, buildPullRequestReferenceContext, buildFixFindingHandoff, buildFixFindingsHandoff, groupPullRequestTimelineConversations, filterPullRequestConversationItems, pagePullRequestConversationItems, pullRequestConversationItemComments, pullRequestConversationItems, appendHandoff, pullRequestPanelContext, threadPullRequestPanelTarget, visibleBody, latestPullRequestReviewOutcomes, mergePullRequestThreadComments, orderPullRequestComments, pullRequestCheckoutCommand, pullRequestLinkSubject, readPullRequestDetailSnapshot, resolveDisplayedPullRequestDetail, resolvePullRequestPrimaryControl, allowsSinglePullRequestMerge, pullRequestTabUsesActivity, shouldLoadPullRequestActivity, shouldRefreshPullRequestActivityRead, buildPullRequestTimeline, writePullRequestDetailSnapshot, samePullRequestReadExceptStamps, seenPullRequestHead } from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -509,6 +510,27 @@ describe("asking about a change rather than working on it", () => {
     isDraft: false,
   };
 
+  it.each(["", "Please consider "])("preserves PR plan feedback with prose %j", (prose) => {
+    const comment = buildPullRequestReferenceContext(base);
+    const draftText = prose + formatInlineContextReference(reviewCommentContextReference(comment));
+    const submission = resolvePlanFollowUpSubmission({ draftText, planMarkdown: "# Plan" });
+    const context = buildMessageContext({
+      terminalContexts: [],
+      previewAnnotations: [],
+      reviewComments: [comment],
+    });
+    expect(submission).toEqual({ text: draftText, interactionMode: "plan" });
+    expect(context?.records[0]).toMatchObject({ pullRequest: base });
+    const legacyText = serializeLegacyContextMessage({
+      text: submission.text,
+      records: context!.records,
+    });
+    expect(legacyText).toContain(base.url);
+    expect(legacyText).toContain(prose);
+    expect(legacyText).not.toContain("PLEASE IMPLEMENT THIS PLAN");
+    expect(legacyText).not.toContain("t2-context://");
+  });
+
   it("builds a neutral composer reference without prescribing an action", () => {
     const context = buildPullRequestReferenceContext(base);
 
@@ -568,14 +590,6 @@ describe("asking about a change rather than working on it", () => {
       text: "what is this for?",
       diff: "+const answer = 42;",
     };
-    const legacyText = serializeLegacyContextMessage({
-      text: submission.text,
-      records: context!.records,
-    });
-    expect(legacyText).toContain(base.url);
-    expect(legacyText).toContain(prose);
-    expect(legacyText).not.toContain("PLEASE IMPLEMENT THIS PLAN");
-    expect(legacyText).not.toContain("t2-context://");
     const handoff = buildAddSelectionToAgentHandoff({
       ...base,
       comment,
@@ -1565,3 +1579,5 @@ describe("pullRequestLinkSubject", () => {
     expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
   });
 });
+
+

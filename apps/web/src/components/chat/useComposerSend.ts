@@ -29,8 +29,9 @@ import { createModelSelection } from "@t2code/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { type ComposerSubmissionIntent, collapseExpandedComposerCursor } from "../../composer-logic";
-import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
+import { type ComposerSubmissionIntent, collapseExpandedComposerCursor, parseStandaloneComposerSlashCommand } from "../../composer-logic";
+import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
+import { type ChatMessage } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -50,10 +51,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
-import { useClientSettingsHydrated } from "../../hooks/useSettings";
+import { useClientSettingsHydrated, useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentPresentations } from "../../state/presentation";
 import { approvalRedirectNotice, composerDraftContentChanged, loadBalancingSendWarning, multipleModelSendBlock, referencedThreadContexts } from "./composerSend.logic";
+import { usePlanFollowUpSend } from "./useProposedPlanSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import { FORK_UNAVAILABLE, type ComposerDispatchMode, type ForkLatest } from "@t2code/client-runtime/state/composer-dispatch";
@@ -68,6 +70,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, threadContextsOutsideEnvironment } from "@t2code/shared/composerContextReferences";
 import { draftFanoutSelectionsAtom, draftSendState, draftFanoutSelectionsAtom, type MultipleModelTarget, resolveMultipleModelTargets, prepareTurnAttachments } from "./chatViewSend";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type { UnifiedSettings } from "@t2code/contracts";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -76,6 +79,7 @@ import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
+import type { LatestProposedPlanState } from "../../session-logic";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
@@ -85,6 +89,8 @@ import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
+
+const selectPlanModeEnabled = (settings: UnifiedSettings) => settings.planModeEnabled;
 
 function readEnvironmentPresentation(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
@@ -144,6 +150,7 @@ interface ComposerSendInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
+  readonly activeProposedPlan: LatestProposedPlanState | null;
   readonly activeMessageCount: number;
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
@@ -183,6 +190,7 @@ interface ComposerSendInput {
   readonly freshSessionAvailable: boolean;
   readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
+  readonly showPlanFollowUpPrompt: boolean;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
   readonly openUsageLimits: UsageLimitsPanel["open"];
@@ -215,6 +223,7 @@ interface ComposerSendInput {
   readonly setKeepFullHistory: (threadKey: string, keep: boolean) => void;
   readonly anchorNewTurn: TimelineFollow["anchorNewTurn"];
   readonly acknowledgeActiveThreadWoke: () => void;
+  readonly handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
   /** Resolves true once the side chat started and got the message. */
   readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
@@ -256,6 +265,7 @@ export function useComposerSend(input: ComposerSendInput) {
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
+    activeProposedPlan,
     activeMessageCount,
     isServerThread,
     isLocalDraftThread,
@@ -289,6 +299,7 @@ export function useComposerSend(input: ComposerSendInput) {
     freshSessionAvailable,
     onForkLatest,
     resumeCompactionTokens,
+    showPlanFollowUpPrompt,
     usageLimitsKey,
     usageLimitsOffered,
     openUsageLimits,
@@ -315,6 +326,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setKeepFullHistory,
     anchorNewTurn,
     acknowledgeActiveThreadWoke,
+    handleInteractionModeChange,
     onSideChat,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
@@ -353,6 +365,24 @@ export function useComposerSend(input: ComposerSendInput) {
     resetLocalDispatch,
     setThreadError,
     beginLocalDispatch,
+  });
+  const submitPlanFollowUp = usePlanFollowUpSend({
+    environmentId,
+    routeThreadKey,
+    activeThread,
+    activeThreadBranch,
+    activeProposedPlan,
+    isServerThread,
+    isSendBusy,
+    composerRef,
+    beginLocalDispatch,
+    resetLocalDispatch,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    setOptimisticUserMessages,
+    setThreadError,
+    anchorNewTurn,
+    persistThreadSettingsForNextTurn,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
@@ -830,6 +860,8 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedProviderModels: ctxSelectedProviderModels,
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
+      interactionMode: sendInteractionMode,
+      interactionModeEnabled: sendInteractionModeEnabled,
     } = sendCtx;
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
@@ -979,6 +1011,120 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
+    if (
+      !directAnnotation &&
+      freshArm === undefined &&
+      sendInteractionModeEnabled &&
+      showPlanFollowUpPrompt &&
+      activeProposedPlan &&
+      composerImages.length === 0 &&
+      composerFiles.length === 0
+    ) {
+      const followUp = resolvePlanFollowUpSubmission({
+        draftText: promptForSend,
+        planMarkdown: activeProposedPlan.planMarkdown,
+      });
+      const outgoingFollowUpText = formatOutgoingPrompt({
+        provider: ctxSelectedProvider,
+        model: ctxSelectedModel,
+        models: ctxSelectedProviderModels,
+        effort: ctxSelectedPromptEffort,
+        text: followUp.text.trim(),
+      });
+      if (composerRef.current?.validateProviderInput(outgoingFollowUpText) === false) {
+        return;
+      }
+      const followUpDraftCurrent = composerDraftSendGuard(composerDraftTarget);
+      let followUpContext: Awaited<ReturnType<typeof prepareComposerSendContext>>;
+      sendInFlightRef.current = true;
+      try {
+        followUpContext = await prepareComposerSendContext({
+          environmentId,
+          text: followUp.text,
+          contextDraft: composerContextDraft,
+          context: buildMessageContext({
+            terminalContexts: sendableComposerTerminalContexts,
+            reviewComments: composerReviewComments,
+            previewAnnotations: composerPreviewAnnotations,
+            threadContexts: composerThreadContexts,
+            environmentContexts: composerEnvironmentContexts,
+          }),
+          isCurrentDraft: () =>
+            followUpDraftCurrent() && currentRouteThreadKeyRef.current === routeThreadKey,
+        });
+        followUpContext.assertCurrent();
+      } catch (error) {
+        sendInFlightRef.current = false;
+        setThreadError(
+          activeThread.id,
+          error instanceof Error ? error.message : "Could not capture Spaces context.",
+        );
+        return;
+      }
+      const recovery = await reserveRecovery(
+        {
+          prompt: promptForSend,
+          images: composerImages,
+          files: composerFiles,
+          terminalContexts: composerTerminalContexts,
+          reviewComments: composerReviewComments,
+          previewAnnotations: composerPreviewAnnotations,
+          threadContexts: composerThreadContexts,
+          replyTo,
+          contextDraft: composerContextDraft,
+        },
+        () => {
+          followUpContext.assertCurrent();
+          if (
+            !followUpDraftCurrent() ||
+            currentRouteThreadKeyRef.current !== routeThreadKey ||
+            promptRef.current !== promptAtSend
+          )
+            throw new Error(
+              "The draft changed before sending. Send again to include your latest draft.",
+            );
+        },
+      );
+      if (!recovery?.admit()) return;
+      const recoveryId = recovery.id;
+      promptRef.current = "";
+      clearComposerDraftContent(composerDraftTarget);
+      composerRef.current?.resetCursorState();
+      sendInFlightRef.current = false;
+      const followUpSent = await submitPlanFollowUp({
+        text: followUp.text,
+        context: followUpContext.context,
+        assertContextCurrent: followUpContext.assertCurrent,
+        interactionMode: followUp.interactionMode,
+      });
+      sendInFlightRef.current = false;
+      if (!followUpSent) {
+        sendInFlightRef.current = true;
+        await recoverFailedSend(activeThread.id, recoveryId);
+        sendInFlightRef.current = false;
+      } else {
+        finishRecovery(recoveryId);
+        if (
+          submissionIntent === "background" &&
+          currentRouteThreadKeyRef.current === routeThreadKey
+        )
+          handleNewThreadInActiveProject();
+      }
+      return;
+    }
+    const standaloneSlashCommand =
+      sendInteractionModeEnabled &&
+      composerHoldsOnlyText &&
+      !(composerContextDraft?.selectors.length || composerContextDraft?.records.length)
+        ? parseStandaloneComposerSlashCommand(trimmed)
+        : null;
+    if (standaloneSlashCommand && multipleModelSelections === null) {
+      handleInteractionModeChange(standaloneSlashCommand);
+      promptRef.current = "";
+      clearComposerDraftContent(composerDraftTarget);
+      composerRef.current?.resetCursorState();
+      return;
+    }
     if (!hasSendableContent) {
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -1018,6 +1164,7 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
       contextDraft: composerContextDraft,
+      replyTo,
     });
     const {
       files: composerFilesSnapshot,
@@ -1197,6 +1344,8 @@ export function useComposerSend(input: ComposerSendInput) {
         selections: multipleModelSelections ?? [],
         providerInstanceEntries,
         messageText: messageTextForSend,
+        planModeEnabled,
+        interactionMode: sendInteractionMode,
       },
       m,
     )) {
@@ -1385,6 +1534,7 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: composerReviewComments,
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
+          replyTo,
           contextDraft: composerContextDraft,
         },
         createdAt: messageCreatedAt,
@@ -1409,6 +1559,7 @@ export function useComposerSend(input: ComposerSendInput) {
               reviewComments: composerReviewComments,
               previewAnnotations: composerPreviewAnnotations,
               threadContexts: composerThreadContexts,
+              replyTo,
               contextDraft: composerContextDraft,
             },
             () => {
@@ -1664,7 +1815,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
+        interactionMode: sendInteractionMode,
       });
       if (settingsResult._tag === "Failure") {
         failure = settingsResult;
@@ -1730,7 +1881,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
+                      interactionMode: sendInteractionMode,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
@@ -1792,7 +1943,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode: sendInteractionMode,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),

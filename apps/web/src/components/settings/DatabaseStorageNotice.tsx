@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t2code/contracts/settings";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { databaseReclaimMinutes, type DatabaseStorageStatus, type EnvironmentId } from "@t2code/contracts";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
@@ -107,7 +107,7 @@ function ReclaimRow({
       toastManager.add({
         type: "success",
         title: gt`Reclaiming ${{ amount }} on ${{ environment: label }}`,
-        description: gt`T3 Code there restarts and is back in about ${{ minutes }} min.`,
+        description: gt`T2 Code there restarts and is back in about ${{ minutes }} min.`,
       });
       return;
     }
@@ -130,8 +130,8 @@ function ReclaimRow({
         status.reclaimFailure !== undefined
           ? gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
           : status.incrementalVacuumEnabled
-            ? gt`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
-            : gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
+            ? gt`Shrinks on its own over time. Reclaiming it now restarts T2 Code there. It will be offline for about ${{ minutes }} min.`
+            : gt`Restarts T2 Code there. It will be offline for about ${{ minutes }} min.`
       }
       control={
         <>
@@ -153,7 +153,7 @@ function ReclaimRow({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   <T>
-                    T3 Code on <Var>{label}</Var> stops, rebuilds its database, and starts again. It
+                    T2 Code on <Var>{label}</Var> stops, rebuilds its database, and starts again. It
                     will be offline for about <Var>{minutes}</Var> min. Running agents stop when it
                     restarts.
                   </T>

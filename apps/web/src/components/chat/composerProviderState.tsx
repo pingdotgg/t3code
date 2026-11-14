@@ -16,7 +16,7 @@ type ComposerProviderStateInput = {
   models: ReadonlyArray<ServerProviderModel>;
   promptInjectionState?: ComposerPromptInjectionState;
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
-  includePlanAgent?: boolean | undefined;
+  planModeEnabled: boolean;
 };
 
 type ComposerPromptInjectionState = "none" | "ultrathink";
@@ -42,29 +42,11 @@ type ComposerTraitsTarget = {
   reportedModelSelection?: ModelSelection | null | undefined;
   promptUltrathink: PromptUltrathink;
   onPromptEdit: (edit: (prompt: string) => string) => void;
-  includePlanAgent?: boolean | undefined;
+  planModeEnabled: boolean;
 };
 
 export function getComposerPromptInjectionState(prompt: string): ComposerPromptInjectionState {
   return isClaudeUltrathinkPrompt(prompt) ? "ultrathink" : "none";
-}
-
-/** Cursor ACP can default Fast to true; T3 requires a user selection. */
-export function withImplicitFastModeDefault(
-  caps: ModelCapabilities,
-  modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
-): ReadonlyArray<ProviderOptionSelection> | undefined {
-  const hasExplicitFastMode = modelOptions?.some((selection) => selection.id === "fastMode");
-  if (hasExplicitFastMode) {
-    return modelOptions ?? undefined;
-  }
-  const hasFastModeDescriptor = caps.optionDescriptors?.some(
-    (descriptor) => descriptor.type === "boolean" && descriptor.id === "fastMode",
-  );
-  if (!hasFastModeDescriptor) {
-    return modelOptions ?? undefined;
-  }
-  return [...(modelOptions ?? []), { id: "fastMode", value: false }];
 }
 
 function resolveComposerOptionSelections(
@@ -72,12 +54,12 @@ function resolveComposerOptionSelections(
   model: string,
   provider: ProviderDriverKind,
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
-  includePlanAgent: boolean | undefined,
+  planModeEnabled: boolean,
 ): {
   caps: ModelCapabilities;
   selections: ReadonlyArray<ProviderOptionSelection> | undefined;
 } {
-  const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
+  const caps = getProviderModelCapabilities(models, model, provider, planModeEnabled);
   return { caps, selections: withImplicitFastModeDefault(caps, modelOptions) };
 }
 
@@ -88,12 +70,12 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     models,
     modelOptions,
     promptInjectionState = "none",
-    includePlanAgent,
+    planModeEnabled,
   } = input;
   if (keepsUnavailableModelOptions(provider, model)) {
     if (resolveSelectableModel(provider, model, models) === null) {
       const preservedOptions = modelOptions?.filter(
-        (option) => includePlanAgent || option.id !== "agent" || option.value !== "plan",
+        (option) => planModeEnabled || option.id !== "agent" || option.value !== "plan",
       );
       return {
         provider,
@@ -108,7 +90,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     model,
     provider,
     modelOptions,
-    includePlanAgent,
+    planModeEnabled,
   );
   const descriptors = getProviderOptionDescriptors({ caps, selections });
   const primarySelectDescriptor = descriptors.find(
@@ -149,7 +131,7 @@ export function getComposerReasoningStep(
     reportedModelSelection?: ModelSelection | null | undefined;
     prompt: string;
     cursor: number;
-    includePlanAgent?: boolean | undefined;
+    planModeEnabled: boolean;
     direction: 1 | -1;
   },
   m: M = mSource,
@@ -164,7 +146,7 @@ export function getComposerReasoningStep(
     input.model,
     input.provider,
     input.modelOptions,
-    input.includePlanAgent,
+    input.planModeEnabled,
   );
   const step = getReasoningTraitStep(
     {
@@ -175,7 +157,7 @@ export function getComposerReasoningStep(
       modelOptions: selections,
       reportedModelSelection: input.reportedModelSelection,
       prompt,
-      includePlanAgent: input.includePlanAgent,
+      planModeEnabled: input.planModeEnabled,
       direction: input.direction,
     },
     m,
@@ -201,7 +183,7 @@ export function resolveComposerTraitsInput(
     input.model,
     input.provider,
     input.modelOptions,
-    input.includePlanAgent,
+    input.planModeEnabled,
   );
   const persistence = threadRef ? { threadRef } : draftId ? { draftId } : null;
   if (!persistence) return null;

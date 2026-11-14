@@ -1,5 +1,5 @@
-const PROJECT_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
-const APP_SCHEME = "t3-code";
+const PROJECT_ID = process.env.T2CODE_EAS_PROJECT_ID ?? "";
+const APP_SCHEME = "t2code-preview";
 
 function readState(body) {
   const match = /^<!-- mobile-preview(?:-(android|ios))? (\{.*\}) -->/.exec(body ?? "");
@@ -61,9 +61,9 @@ function render(state, runUrl) {
     "--- | --- | ---",
     `Fingerprint | ${cells((entry) => entry?.fingerprint || "n/a").join(" | ")}`,
     `Dev client | ${cells((entry) => (entry?.client ? `[Install](${entry.client})` : entry?.fingerprint ? `Client unavailable ([build run](${runUrl}))` : "n/a")).join(" | ")}`,
-    `Update Details | ${cells((entry) => (entry?.group ? `[Update Permalink](https://expo.dev/projects/${PROJECT_ID}/updates/${entry.group})` : "n/a")).join(" | ")}`,
+    `Update Details | ${cells((entry) => (entry?.group && PROJECT_ID ? `[Update Permalink](https://expo.dev/projects/${PROJECT_ID}/updates/${entry.group})` : entry?.group ?? "n/a")).join(" | ")}`,
     `Update QR | ${cells((entry) => {
-      if (!entry?.group) return "n/a";
+      if (!entry?.group || !PROJECT_ID) return "n/a";
       const qr = `https://qr.expo.dev/eas-update?appScheme=${APP_SCHEME}&projectId=${PROJECT_ID}&groupId=${entry.group}`;
       return `<a href="${qr}"><img src="${qr}" width="250px" height="250px" /></a>`;
     }).join(" | ")}`,
@@ -111,9 +111,10 @@ async function main({ env = process.env, request = github } = {}) {
         (comment) =>
           comment.user?.login === "github-actions[bot]" &&
           (readState(comment.body) !== null ||
-            comment.body?.startsWith(
-              `<!-- continuous-deploy-fingerprint-projectId:${PROJECT_ID} -->`,
-            )),
+            (PROJECT_ID !== "" &&
+              comment.body?.startsWith(
+                `<!-- continuous-deploy-fingerprint-projectId:${PROJECT_ID} -->`,
+              ))),
       ),
     );
     if (comments.length < 100) break;

@@ -4,13 +4,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
 export { draftFanoutSelectionsAtom } from "../../lib/composerFanout";
-import { CommandId, type EnvironmentId, type ModelSelection, type ScopedThreadRef, type ThreadId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
+import { CommandId, type EnvironmentId, type ModelSelection, type ProviderInteractionMode, type ScopedThreadRef, type ThreadId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
 import { wasBootstrapThreadDeleted, wasBootstrapThreadNotCreated } from "@t2code/client-runtime/errors";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
 import { awaitAttachmentUploads, getUploadedAttachments, refreshExpiredAttachmentUploads } from "../../lib/attachmentUploadQueue";
-import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
 import { type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget, terminalContextDedupKey, useComposerDraftStore, DraftId } from "../../composerDraftStore";
@@ -18,7 +18,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t2code/shared/composerContext
 import { createModelSelection } from "@t2code/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
-import { formatOutgoingPrompt, getAntigravitySendBlockReason, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
+import { formatOutgoingPrompt, getAntigravitySendBlockReason, resolveComposerInteractionMode, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import { asKnownContextRecord, fileContextReference, imageContextReference, reviewCommentContextId, reviewCommentContextReference, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextReference } from "../../lib/composerContextRecords";
@@ -398,6 +398,7 @@ export function restoreComposerDraft(
 export interface MultipleModelTarget {
   readonly selection: ModelSelection;
   readonly text: string;
+  readonly interactionMode: ProviderInteractionMode;
 }
 
 /**
@@ -409,10 +410,12 @@ export function resolveMultipleModelTargets(
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly messageText: string;
+    readonly planModeEnabled: boolean;
+    readonly interactionMode: ProviderInteractionMode;
   },
   m: M,
 ): Array<MultipleModelTarget | { readonly error: string }> {
-  const { messageText } = input;
+  const { messageText, planModeEnabled } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
@@ -432,6 +435,7 @@ export function resolveMultipleModelTargets(
       models: provider.models,
       modelOptions: selection.options,
       promptInjectionState: getComposerPromptInjectionState(messageText),
+      planModeEnabled,
     });
     return {
       selection: createModelSelection(
@@ -446,6 +450,11 @@ export function resolveMultipleModelTargets(
         effort: providerState.promptEffort,
         text: messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
       }),
+      interactionMode: resolveComposerInteractionMode({
+        planModeEnabled,
+        provider: provider.snapshot,
+        interactionMode: input.interactionMode,
+      }).interactionMode,
     };
   });
 }
