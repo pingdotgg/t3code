@@ -34,6 +34,7 @@
     "@cloudflare/workers-types": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
+    "@electric-sql/pglite": "0.3.15",
     "@types/node": "catalog:",
     "drizzle-kit": "1.0.0-rc.5",
     "pg": "catalog:",
