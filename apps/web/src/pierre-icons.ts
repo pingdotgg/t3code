@@ -1,8 +1,4 @@
-import {
-  createFileTreeIconResolver,
-  getBuiltInSpriteSheet,
-  type FileTreeIcons,
-} from "@pierre/trees";
+import { createFileTreeIconResolver, getBuiltInSpriteSheet, type FileTreeIcons } from "@pierre/trees";
 import { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } from "@t2code/shared/fileTreeIcons";
 import { fileIconPathForMimeType } from "@t2code/shared/mediaPreview";
 
@@ -15,9 +11,9 @@ export interface PierreIconResolution {
 
 const PIERRE_ICON_SPRITE_ID = "t3code-pierre-file-icon-sprite";
 
-export { T3_PIERRE_ICONS };
+export { T2_PIERRE_ICONS };
 
-const icons: FileTreeIcons = T3_PIERRE_ICONS;
+const icons: FileTreeIcons = T2_PIERRE_ICONS;
 
 const completeIconResolver = createFileTreeIconResolver(icons);
 
@@ -84,11 +80,11 @@ function resolveFileIcon(pathValue: string) {
 }
 
 const DOCUMENT_CHIP_KINDS: Readonly<Record<string, ContextChipAccentKind>> = {
-  "t3-file-icon-pdf": "doc-pdf",
-  "t3-file-icon-word": "doc-word",
-  "t3-file-icon-spreadsheet": "doc-spreadsheet",
-  "t3-file-icon-slides": "doc-slides",
-  "t3-file-icon-epub": "doc-epub",
+  "t2-file-icon-pdf": "doc-pdf",
+  "t2-file-icon-word": "doc-word",
+  "t2-file-icon-spreadsheet": "doc-spreadsheet",
+  "t2-file-icon-slides": "doc-slides",
+  "t2-file-icon-epub": "doc-epub",
 };
 
 export function documentChipKindForFileName(fileName: string) {

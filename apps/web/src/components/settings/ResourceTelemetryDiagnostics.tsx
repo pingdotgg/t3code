@@ -72,7 +72,7 @@ function categoryLabel(
       return resolve(msg("Electron utility"));
     case "resource-monitor":
       return resolve(msg("Monitor"));
-    case "unknown-t3":
+    case "unknown-t2":
       return resolve(msg("T2 process"));
   }
 }

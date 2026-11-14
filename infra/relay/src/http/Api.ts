@@ -606,7 +606,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     publicKey: input.environmentPublicKey,
     token: input.proof,
     typ: RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
-    issuer: `t3-env:${input.environmentId}`,
+    issuer: `t2-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(config.relayIssuer),
   }).pipe(
     // oxlint-disable-next-line t3code/require-error-cause -- auth failure; the response must not say why the proof was rejected

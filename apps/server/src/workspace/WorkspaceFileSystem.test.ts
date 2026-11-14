@@ -41,7 +41,7 @@ const layerTest = WorkspaceFileSystem.layer.pipe(
   Layer.provideMerge(WorkspacePaths.layer),
   Layer.provideMerge(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-workspace-files-test-",
+      prefix: "t2-workspace-files-test-",
     }),
   ),
   Layer.provideMerge(NodeServices.layer),

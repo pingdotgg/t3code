@@ -4,9 +4,6 @@ import * as Schema from "effect/Schema";
 
 const CITATION_PROTOCOL = "t2-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
-// Drafts saved by pre-rename builds embed the old scheme; it stays parseable.
-const LEGACY_CITATION_PROTOCOL = "t3-citation:";
-const LEGACY_CITATION_HREF_PREFIX = `${LEGACY_CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
 export const MAX_CITATION_HREF_LENGTH =
   9 *
@@ -16,7 +13,7 @@ export const MAX_CITATION_HREF_LENGTH =
       2 * ASSISTANT_CITATION_CONTEXT_LENGTH) +
   1_000;
 const CITATION_LINK = new RegExp(
-  String.raw`\[Assistant quote\]\(((?:${CITATION_HREF_PREFIX}|${LEGACY_CITATION_HREF_PREFIX})[^\s)]{1,${MAX_CITATION_HREF_LENGTH}})\)`,
+  String.raw`\[Assistant quote\]\((${CITATION_HREF_PREFIX}[^\s)]{1,${MAX_CITATION_HREF_LENGTH}})\)`,
   "g",
 );
 const decodeCitation = Schema.decodeUnknownOption(AssistantCitation);
@@ -53,10 +50,7 @@ export function formatAssistantCitationHref(citation: AssistantCitation): string
 }
 
 export function parseAssistantCitationHref(href: string): AssistantCitation | null {
-  if (
-    (!href.startsWith(CITATION_HREF_PREFIX) && !href.startsWith(LEGACY_CITATION_HREF_PREFIX)) ||
-    href.length > MAX_CITATION_HREF_LENGTH
-  ) {
+  if (!href.startsWith(CITATION_HREF_PREFIX) || href.length > MAX_CITATION_HREF_LENGTH) {
     return null;
   }
   try {
@@ -64,7 +58,7 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
     // URL canonicalizes "." and ".." path segments, which are valid IDs.
     const parts = href.slice(CITATION_HREF_PREFIX.length).split("?", 1)[0]!.split("/");
     if (
-      (url.protocol !== CITATION_PROTOCOL && url.protocol !== LEGACY_CITATION_PROTOCOL) ||
+      url.protocol !== CITATION_PROTOCOL ||
       url.hostname !== "v1" ||
       parts.length !== 3 ||
       url.username ||

@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -19,7 +18,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
-  cliArchiveFileNames,
+  cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
@@ -71,8 +70,6 @@ const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 export interface PinnedRuntimePaths {
   readonly versionDir: string;
   readonly entryPath: string;
-  /** Where runtimes unpacked before the `t3` → `t2` binary rename keep theirs. */
-  readonly legacyEntryPath: string;
   readonly sentinelPath: string;
 }
 
@@ -98,35 +95,8 @@ export function pinnedRuntimePaths(
   return {
     versionDir,
     entryPath: path.join(versionDir, win ? "t2.exe" : "t2"),
-    legacyEntryPath: path.join(versionDir, win ? "t3.exe" : "t3"),
     sentinelPath: path.join(versionDir, ".install-complete"),
   };
-}
-
-/**
- * The executable actually present in `versionDir`: `t2` first, then the `t3`
- * name archives carried before the binary rename. Falls back to the `t2` path
- * when neither exists so callers still get the path a new install will write.
- */
-export function resolvePinnedRuntimeEntryPath(
-  fs: FileSystem.FileSystem,
-  paths: PinnedRuntimePaths,
-): Effect.Effect<string, PlatformError.PlatformError> {
-  return fs
-    .exists(paths.entryPath)
-    .pipe(
-      Effect.flatMap((exists) =>
-        exists
-          ? Effect.succeed(paths.entryPath)
-          : fs
-              .exists(paths.legacyEntryPath)
-              .pipe(
-                Effect.map((legacyExists) =>
-                  legacyExists ? paths.legacyEntryPath : paths.entryPath,
-                ),
-              ),
-      ),
-    );
 }
 
 export class PinnedRuntimeInstallError extends Schema.TaggedError<PinnedRuntimeInstallError>()(
@@ -620,33 +590,15 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
 ) {
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
-  const resolveEntryPath = (resolved: PinnedRuntimePaths) =>
-    resolvePinnedRuntimeEntryPath(fs, resolved).pipe(
-      Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "checking the pinned runtime", cause }),
-      ),
-    );
-  const [versionDirExists, resolvedEntryPath, sentinel] = yield* Effect.all([
+  const [versionDirExists, entryPresent, sentinel] = yield* Effect.all([
     fs.exists(paths.versionDir),
-    resolveEntryPath(paths),
+    fs.exists(paths.entryPath),
     fs.readFileString(paths.sentinelPath).pipe(Effect.option),
   ]).pipe(
     Effect.mapError(
       (cause) => new PinnedRuntimeInstallError({ step: "checking the pinned runtime", cause }),
     ),
   );
-  // Runtimes unpacked before the `t3` → `t2` rename only carry the legacy
-  // name; the resolver points entryPath at whichever one exists.
-  const resolvedPaths: PinnedRuntimePaths = { ...paths, entryPath: resolvedEntryPath };
-  const entryPresent =
-    resolvedEntryPath !== paths.entryPath ||
-    (yield* fs
-      .exists(paths.entryPath)
-      .pipe(
-        Effect.mapError(
-          (cause) => new PinnedRuntimeInstallError({ step: "checking the pinned runtime", cause }),
-        ),
-      ));
   const alreadyPinned =
     entryPresent && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
   if (alreadyPinned) {
@@ -660,18 +612,18 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       yield* publishedArchive(input, platformKey);
     }
     input.onProgress?.({ stage: "cached" });
-    yield* input.validate(resolvedPaths);
+    yield* input.validate(paths);
     // A cached runtime can be older than the prune grace period. Renew it under the install
     // lock so a queued prune cannot remove it before the launcher records the handoff.
     const now = DateTime.toDateUtc(yield* DateTime.now);
     yield* fs
-      .utimes(resolvedPaths.sentinelPath, now, now)
+      .utimes(paths.sentinelPath, now, now)
       .pipe(
         Effect.mapError(
           (cause) => new PinnedRuntimeInstallError({ step: "reserving the cached runtime", cause }),
         ),
       );
-    return resolvedPaths;
+    return paths;
   }
   if (versionDirExists) {
     yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
@@ -715,10 +667,6 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const stagingPaths: PinnedRuntimePaths = {
     versionDir: stagingDir,
     entryPath: input.path.join(stagingDir, input.path.relative(paths.versionDir, paths.entryPath)),
-    legacyEntryPath: input.path.join(
-      stagingDir,
-      input.path.relative(paths.versionDir, paths.legacyEntryPath),
-    ),
     sentinelPath: input.path.join(stagingDir, ".install-complete"),
   };
 
@@ -726,10 +674,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     yield* installFromArchive(input, stagingDir, archive);
 
     input.onProgress?.({ stage: "validate" });
-    yield* input.validate({
-      ...stagingPaths,
-      entryPath: yield* resolveEntryPath(stagingPaths),
-    });
+    yield* input.validate(stagingPaths);
     yield* fs
       .writeFileString(stagingPaths.sentinelPath, `${input.version}\n`)
       .pipe(
@@ -742,7 +687,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       Effect.as(true),
       Effect.catch((cause) =>
         Effect.all([
-          resolveEntryPath(paths).pipe(Effect.flatMap((entry) => fs.exists(entry))),
+          fs.exists(paths.entryPath),
           fs.readFileString(paths.sentinelPath).pipe(Effect.option),
         ]).pipe(
           Effect.mapError(
@@ -767,14 +712,8 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         ),
       ),
     );
-    // The entry that actually landed: a historical archive can carry `t3`
-    // where a fresh one carried `t2`, so resolve after the publish.
-    const finalPaths: PinnedRuntimePaths = {
-      ...paths,
-      entryPath: yield* resolveEntryPath(paths),
-    };
-    if (!published) yield* input.validate(finalPaths);
-    return finalPaths;
+    if (!published) yield* input.validate(paths);
+    return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
   );

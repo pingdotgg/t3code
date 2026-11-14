@@ -24,7 +24,7 @@ import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import { publishServiceLauncher, restoreMarkerPath, serviceLauncherDir, serviceLauncherIsRunning, serviceLauncherLockPath, serviceTaskName, waitForServiceLauncherExit } from "../serviceLauncher.ts";
-import { ensurePinnedRuntimeInstalled, launcherOwnsVersionsDir, pinnedRuntimePaths, pinnedRuntimeVersionsDir, type PinnedRuntimePaths, type PinnedRuntimePreflightBlockedError, type PinnedRuntimeProgress, resolvePinnedRuntimeEntryPath } from "./pinnedRuntime.ts";
+import { ensurePinnedRuntimeInstalled, launcherOwnsVersionsDir, pinnedRuntimePaths, pinnedRuntimeVersionsDir, type PinnedRuntimePaths, type PinnedRuntimePreflightBlockedError, type PinnedRuntimeProgress } from "./pinnedRuntime.ts";
 import { SERVICE_LAUNCHER_PROTOCOL, SERVICE_RESTART_PENDING_FILE, SERVICE_STATE_FILE, SERVICE_UNIT_ENV, compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, encodeServiceTask, serviceTaskIsDisabled, serviceUnitBaseDirOf as bootServiceBaseDirOf, serviceUnitEnvironmentValueOf, parseServiceState, serviceStateActiveVersion, serviceStateHasPendingUpdate, systemdUnitDirectoryOf, type ServiceState } from "./serviceProtocol.ts";
 
 export { serviceUnitBaseDirOf as bootServiceBaseDirOf, serviceUnitProgramOf as bootServiceProgramOf } from "./serviceProtocol.ts";
@@ -1161,7 +1161,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         : {
             versionDir: launcherDir,
             entryPath: path.join(launcherDir, path.basename(runtimePaths.entryPath)),
-            legacyEntryPath: path.join(launcherDir, path.basename(runtimePaths.legacyEntryPath)),
             sentinelPath: path.join(launcherDir, path.basename(runtimePaths.sentinelPath)),
           };
     const plan: BootServicePlan = {
@@ -1210,30 +1209,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       installBinDir || serviceUnitEnvironmentValueOf(unit, "T2CODE_INSTALL_BIN_DIR");
     return effectiveInstallBinDir ? { ...plan, installBinDir: effectiveInstallBinDir } : plan;
   };
-  // The executable hosts the launcher as a hidden subcommand of itself, so
-  // the unit runs the pinned runtime directly. The entry path is resolved
-  // lazily: runtimes unpacked before the binary rename only carry `t3`.
-  const resolvedRuntimeEntry = resolvePinnedRuntimeEntryPath(fs, runtimePaths);
-  const publishLauncher = resolvedRuntimeEntry.pipe(
-    Effect.flatMap((entry) =>
-      Effect.tryPromise({
-        try: () => publishServiceLauncher(launcherPaths.versionDir, entry, input.cliVersion),
-        catch: (cause) => new BootServiceInstallError({ cause }),
-      }),
-    ),
-  );
-  const buildPlan = Effect.map(
-    resolvedRuntimeEntry,
-    (entry): BootServicePlan => ({
-      ...plan,
-      program: [
-        detectedManager?.launcherDir === undefined
-          ? entry
-          : path.join(launcherPaths.versionDir, path.basename(entry)),
-        "__service-launcher",
-      ],
-    }),
-  );
+  // `__service-launcher` loads only Node built-ins, so the executable alone is the launcher.
+  const publishLauncher = Effect.tryPromise({
+    try: () =>
+      publishServiceLauncher(launcherPaths.versionDir, runtimePaths.entryPath, input.cliVersion),
+    catch: (cause) => new BootServiceInstallError({ cause }),
+  });
+
   const requireManager = Effect.suspend(() =>
     detectedManager === undefined
       ? new BootServiceUnsupportedError({ platform })
@@ -1717,16 +1699,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             }
           }
           if (manager.launcherDir !== undefined) yield* publishLauncher;
-          const resolvedEntry = yield* buildPlan.pipe(
-            Effect.mapError((cause) => new BootServiceInstallError({ cause })),
-          );
-          const unit = manager.render(resolvedEntry);
+          const unit = manager.render(plan);
           yield* writeDurably(
             unitPath,
             manager.kind === "schtasks" ? encodeServiceTask(unit) : unit,
           );
           if (!start && manager.kind === "schtasks") yield* refreshWindowsTask(unit);
-          return { ...plan, program: resolvedEntry.program };
+          return plan;
         }),
       ),
     ).pipe(
@@ -1891,7 +1870,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     }
     const runtimeCurrent = (paths: PinnedRuntimePaths) =>
       Effect.all([
-        resolvePinnedRuntimeEntryPath(fs, paths).pipe(Effect.flatMap((entry) => fs.exists(entry))),
+        fs.exists(paths.entryPath),
         fs.readFileString(paths.sentinelPath).pipe(Effect.option),
       ]).pipe(
         Effect.map(

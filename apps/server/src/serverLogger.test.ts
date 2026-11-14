@@ -51,7 +51,7 @@ const layerConfig = (overrides: Partial<ServerConfig.ServerConfig["Service"]>) =
     ),
   ).pipe(
     Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-logger-test-" }).pipe(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t2-server-logger-test-" }).pipe(
         Layer.provide(NodeServices.layer),
         Layer.orDie,
       ),

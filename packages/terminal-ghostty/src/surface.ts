@@ -1,32 +1,10 @@
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
-import {
-  countThreadSearchOccurrences,
-  findThreadSearchOccurrences,
-} from "@t3tools/shared/threadSearch";
+import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
+import { isMacPlatform } from "@t2code/shared/keybindings";
+import { countThreadSearchOccurrences, findThreadSearchOccurrences } from "@t2code/shared/threadSearch";
 import { defaultGhosttyHost, type GhosttyHost, resolveGhosttyHost } from "./host";
-import {
-  collectWrappedTerminalLinkLine,
-  extractTerminalLinks,
-  type TerminalLinkMatch,
-} from "./links";
-import {
-  GHOSTTY_CELL_WIDE,
-  GhosttyTerminalCore,
-  ghosttyColorsEqual,
-  type GhosttyCell,
-  type GhosttyScrollbar,
-  type GhosttySnapshot,
-  type GhosttyTheme,
-} from "./core";
-import {
-  cssColor,
-  measureGhosttyCell,
-  renderGhosttySnapshot,
-  terminalGridSize,
-  type GhosttyCellRange,
-  type GhosttyCellMetrics,
-} from "./renderer";
+import { collectWrappedTerminalLinkLine, extractTerminalLinks, type TerminalLinkMatch } from "./links";
+import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyColorsEqual, type GhosttyCell, type GhosttyScrollbar, type GhosttySnapshot, type GhosttyTheme } from "./core";
+import { cssColor, measureGhosttyCell, renderGhosttySnapshot, terminalGridSize, type GhosttyCellRange, type GhosttyCellMetrics } from "./renderer";
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
@@ -845,7 +823,7 @@ export class GhosttyTerminalSurface {
     canvas.setAttribute("aria-hidden", "true");
 
     const input = document.createElement("textarea");
-    input.className = "t3-ghostty-input";
+    input.className = "t2-ghostty-input";
     input.autocapitalize = "off";
     input.autocomplete = "off";
     input.spellcheck = false;

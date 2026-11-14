@@ -4,10 +4,10 @@ import { fileBreadcrumbChildren, fileBreadcrumbs, joinHostPath } from "./filePat
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
-    expect(fileBreadcrumbs("t2code", "/tmp/t3-cleanup/report.md")).toEqual([
+    expect(fileBreadcrumbs("t2code", "/tmp/t2-cleanup/report.md")).toEqual([
       { label: "tmp", path: "/tmp", kind: "directory" },
-      { label: "t3-cleanup", path: "/tmp/t3-cleanup", kind: "directory" },
-      { label: "report.md", path: "/tmp/t3-cleanup/report.md", kind: "file" },
+      { label: "t2-cleanup", path: "/tmp/t2-cleanup", kind: "directory" },
+      { label: "report.md", path: "/tmp/t2-cleanup/report.md", kind: "file" },
     ]);
     expect(fileBreadcrumbs("t2code", "C:\\Temp\\report.md")).toEqual([
       { label: "C:", path: "C:\\", kind: "directory" },

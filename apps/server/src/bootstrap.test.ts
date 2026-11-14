@@ -8,9 +8,10 @@ import * as Effect from "effect/Effect";
 import * as HostProcess from "@t2code/shared/HostProcess";
 
 import { readBootstrapEnvelope } from "./bootstrap.ts";
-import { assertSome } from "@effect/vitest/utils";
+import { assertNone, assertSome } from "@effect/vitest/utils";
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
+const nullDevice = windowsHost ? "\\\\.\\NUL" : "/dev/null";
 const closeIfOpen = (fd: number) => {
   try {
     NodeFS.closeSync(fd);
@@ -33,7 +34,7 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
   it.effect("reads a bootstrap envelope from a provided fd", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const filePath = yield* fs.makeTempFileScoped({ prefix: "t3-bootstrap-", suffix: ".ndjson" });
+      const filePath = yield* fs.makeTempFileScoped({ prefix: "t2-bootstrap-", suffix: ".ndjson" });
 
       yield* fs.writeFileString(
         filePath,
@@ -46,6 +47,43 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
       assertSome(payload, {
         mode: "desktop",
       });
+    }),
+  );
+
+  it.effect("falls back to reading the inherited fd when path duplication fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const filePath = yield* fs.makeTempFileScoped({ prefix: "t2-bootstrap-", suffix: ".ndjson" });
+
+      yield* fs.writeFileString(
+        filePath,
+        `${yield* encodeTestEnvelopeSchema({ mode: "desktop" })}\n`,
+      );
+
+      // The fallback stream auto-closes asynchronously; a finalizer would race and cause EBADF.
+      const fd = NodeFS.openSync(filePath, "r");
+
+      openSyncInterceptor.failPath = `/proc/self/fd/${fd}`;
+      try {
+        const payload = yield* readBootstrapEnvelope(TestEnvelopeSchema, fd, {
+          timeoutMs: 100,
+        }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+        assertSome(payload, {
+          mode: "desktop",
+        });
+      } finally {
+        openSyncInterceptor.failPath = null;
+      }
+    }),
+  );
+
+  it.effect("returns none when the fd is unavailable", () =>
+    Effect.gen(function* () {
+      const fd = NodeFS.openSync(nullDevice, "r");
+      NodeFS.closeSync(fd);
+
+      const payload = yield* readBootstrapEnvelope(TestEnvelopeSchema, fd, { timeoutMs: 100 });
+      assertNone(payload);
     }),
   );
 });

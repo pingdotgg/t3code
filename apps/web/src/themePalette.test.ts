@@ -636,17 +636,17 @@ describe("theme files", () => {
 
   it("resolves legacy t3-prefixed ids onto the renamed themes", () => {
     for (const [legacy, theme] of [
-      ["t3-grove", GROVE_THEME],
-      ["t3-ocean", OCEAN_THEME],
-      ["t3-ember", EMBER_THEME],
-      ["t3-iris", IRIS_THEME],
+      ["t2-grove", GROVE_THEME],
+      ["t2-ocean", OCEAN_THEME],
+      ["t2-ember", EMBER_THEME],
+      ["t2-iris", IRIS_THEME],
     ] as const) {
       expect(getThemeDefinition(legacy)).toBe(theme);
       expect(isKnownThemePreference(legacy)).toBe(true);
       expect(canonicalThemePreference(legacy)).toBe(theme.id);
     }
     expect(canonicalThemePreference("t2-chat-dark")).toBe("t2-chat-dark");
-    expect(parseThemeHalves(JSON.stringify({ light: "t3-ocean", dark: "t3-grove" }))).toEqual({
+    expect(parseThemeHalves(JSON.stringify({ light: "t2-ocean", dark: "t2-grove" }))).toEqual({
       light: OCEAN_THEME.id,
       dark: GROVE_THEME.id,
     });

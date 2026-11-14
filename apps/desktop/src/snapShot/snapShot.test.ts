@@ -1,11 +1,38 @@
+import { it as effectIt } from "@effect/vitest";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  accessibleWindowElementTree,
-  findAccessibleWindow,
-  toElectronAccelerator,
-} from "./snapShot.ts";
+import { accessibleWindowElementTree, accessibleWindowText, compactAccessibilityTree, findAccessibleWindow, isWaylandSession, toElectronAccelerator } from "./snapShot.ts";
+
+describe("accessibleWindowText", () => {
+  it("caps large text without splitting a surrogate pair", () => {
+    expect(
+      accessibleWindowText(
+        {
+          value: "abc😀def",
+          children: [],
+        },
+        5,
+      ),
+    ).toBe("abc😀");
+  });
+
+  it("stops traversing very large trees", () => {
+    expect(
+      accessibleWindowText(
+        {
+          children: [
+            ...Array.from({ length: 10_000 }, () => ({ children: [] })),
+            { value: "past node limit", children: [] },
+          ],
+        },
+        100,
+      ),
+    ).not.toContain("past node limit");
+  });
+});
 
 describe("accessibleWindowElementTree", () => {
   it("reports truncated roles, action names and action lists", async () => {
@@ -69,7 +96,7 @@ describe("accessibleWindowElementTree", () => {
   });
 
   it("omits bounds for elements Chromium reports as a 1 point sliver at a scroll edge", async () => {
-    // Frames read from T3 Code's own Settings list on macOS: "Worktrees" is visible, the
+    // Frames read from T2 Code's own Settings list on macOS: "Worktrees" is visible, the
     // rows below it are scrolled out of view and Chromium clamps each to a 1 point
     // rect on the list's bottom edge instead of omitting it.
     const window = { x: 170, y: 30, width: 1_100, height: 780 };
@@ -85,7 +112,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "T2 Code (Dev)",
         bounds: window,
         children: async () => [
           row("Worktrees", { x: 219, y: 699, width: 223, height: 32 }),
@@ -119,7 +146,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "T2 Code (Dev)",
         bounds: window,
         children: async () => [
           wrapped("Upload one", { x: 230, y: 300, width: 200, height: 1 }),
@@ -160,7 +187,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "T2 Code (Dev)",
         bounds: window,
         children: async () => [row("Labs"), row("About")],
       },
@@ -244,6 +271,45 @@ describe("accessibleWindowElementTree", () => {
     expect(tree?.root.children.length).toBeLessThan(10);
     expect(JSON.stringify(tree).length).toBeLessThanOrEqual(32_000);
   });
+
+  it("stops descending a cyclic tree", async () => {
+    const group = {
+      role: "group",
+      name: "Loop",
+      bounds: null,
+      children: async () => [group],
+    };
+    const tree = await accessibleWindowElementTree(
+      { role: "window", name: "Inbox", bounds: null, children: async () => [group] },
+      { x: 0, y: 0, width: 800, height: 600 },
+      { width: 800, height: 600 },
+    );
+
+    expect(tree?.truncated).toBe(true);
+    expect(tree?.root.name).toBe("Inbox");
+  });
+});
+
+describe("compactAccessibilityTree", () => {
+  it("keeps anonymous groups that organize multiple semantic children", () => {
+    const compacted = compactAccessibilityTree({
+      role: "window",
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
+      children: [
+        {
+          role: "group",
+          bounds: { x: 0, y: 0, width: 800, height: 100 },
+          children: [
+            { role: "button", name: "Back", bounds: null, children: [] },
+            { role: "button", name: "Forward", bounds: null, children: [] },
+          ],
+        },
+      ],
+    });
+
+    expect(compacted.root.children[0]?.role).toBe("group");
+    expect(compacted.root.children[0]?.children).toHaveLength(2);
+  });
 });
 
 describe("findAccessibleWindow", () => {
@@ -252,10 +318,83 @@ describe("findAccessibleWindow", () => {
     bounds: { x: 100, y: 200, width: 800, height: 600 },
   };
 
+  const chromeCapture = {
+    title: "Issues · pingdotgg/t3code",
+    bounds: captured.bounds,
+    platform: "darwin" as const,
+    bundleId: "com.google.Chrome",
+  };
+  const chromeWindow = {
+    name: `${chromeCapture.title} - Google Chrome – Profile`,
+    bounds: chromeCapture.bounds,
+    active: true,
+  };
+
+  it("uses a browser suffix only when no exact title matches", () => {
+    const exact = { name: chromeCapture.title, bounds: chromeCapture.bounds };
+    expect(findAccessibleWindow([chromeWindow, exact], chromeCapture)).toBe(exact);
+    expect(findAccessibleWindow([chromeWindow], chromeCapture)).toBe(chromeWindow);
+  });
+
+  it("rejects browser suffix matches with wrong bounds, page titles, or ambiguous windows", () => {
+    expect(
+      findAccessibleWindow(
+        [{ ...chromeWindow, bounds: { ...chromeWindow.bounds, x: 0 } }],
+        chromeCapture,
+      ),
+    ).toBeUndefined();
+    expect(
+      findAccessibleWindow([chromeWindow, { ...chromeWindow, active: false }], chromeCapture),
+    ).toBeUndefined();
+    expect(
+      findAccessibleWindow([chromeWindow], { ...chromeCapture, title: "Issues" }),
+    ).toBeUndefined();
+    expect(
+      findAccessibleWindow([chromeWindow], {
+        ...chromeCapture,
+        title: `${chromeCapture.title} - Google Chrome`,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("keeps strict titles outside macOS Chrome and Chromium", () => {
+    for (const identity of [
+      { platform: "linux" as const, bundleId: "com.google.Chrome" },
+      { platform: "win32" as const, bundleId: "com.google.Chrome" },
+      { platform: "darwin" as const, bundleId: "com.example.Editor" },
+      { platform: "darwin" as const, bundleId: undefined },
+    ]) {
+      expect(
+        findAccessibleWindow([chromeWindow], { ...chromeCapture, ...identity }),
+      ).toBeUndefined();
+    }
+  });
+
   it("matches one window by its captured bounds", () => {
     const windows = [
       { name: "Private", bounds: { x: 0, y: 0, width: 400, height: 300 } },
       { name: "Editor", bounds: { x: 101, y: 199, width: 800, height: 601 } },
+    ];
+
+    expect(findAccessibleWindow(windows, captured)).toBe(windows[1]);
+  });
+
+  it("uses the captured source title when the active title changed", () => {
+    const windows = [{ name: "Editor — saved", bounds: captured.bounds }];
+
+    expect(
+      findAccessibleWindow(windows, {
+        ...captured,
+        title: "Editor — saving",
+        sourceTitle: "Editor — saved",
+      }),
+    ).toBe(windows[0]);
+  });
+
+  it("uses the active match to disambiguate equal windows", () => {
+    const windows = [
+      { name: "Editor", bounds: captured.bounds, active: false },
+      { name: "Editor", bounds: captured.bounds, active: true },
     ];
 
     expect(findAccessibleWindow(windows, captured)).toBe(windows[1]);
@@ -269,14 +408,169 @@ describe("findAccessibleWindow", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("matches a Wayland window whose accessibility provider omits its screen position", () => {
+    const captured = {
+      title: "hello world (Draft) - Text Editor",
+      bounds: { x: 479, y: 342, width: 700, height: 520 },
+    };
+    const windows = [{ name: captured.title, bounds: { x: 0, y: 0, width: 700, height: 520 } }];
+
+    expect(findAccessibleWindow(windows, captured, "wayland")).toBe(windows[0]);
+    expect(findAccessibleWindow(windows, captured)).toBeUndefined();
+  });
+
+  it("matches a decorated Wayland window by its verified client size", () => {
+    const clientBounds = { x: 100, y: 229, width: 800, height: 571 };
+    const windows = [{ name: captured.title, bounds: { ...clientBounds, x: 0, y: 0 } }];
+    expect(findAccessibleWindow(windows, { ...captured, clientBounds }, "wayland")).toBe(
+      windows[0],
+    );
+    expect(findAccessibleWindow(windows, { ...captured, clientBounds })).toBeUndefined();
+    expect(findAccessibleWindow(windows, captured, "wayland")).toBeUndefined();
+  });
+
+  it("does not guess between client-size and frame-size matches", () => {
+    const clientBounds = { x: 100, y: 229, width: 800, height: 571 };
+    const windows = [
+      { name: captured.title, bounds: clientBounds },
+      { name: captured.title, bounds: captured.bounds },
+    ];
+    expect(findAccessibleWindow(windows, { ...captured, clientBounds }, "wayland")).toBeUndefined();
+    expect(
+      findAccessibleWindow(
+        [
+          { name: "Private", bounds: clientBounds },
+          { name: captured.title, bounds: { ...clientBounds, height: 550 } },
+        ],
+        { ...captured, clientBounds },
+        "wayland",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("distinguishes same-title Wayland windows by size", () => {
+    const windows = [
+      { name: "Editor", bounds: { x: 0, y: 0, width: 400, height: 300 } },
+      { name: "Editor", bounds: { x: 0, y: 0, width: 801, height: 599 } },
+    ];
+
+    expect(findAccessibleWindow(windows, captured, "wayland")).toBe(windows[1]);
+  });
+
+  it("does not match an untitled Wayland window by size alone", () => {
+    const windows = [{ name: "", bounds: captured.bounds }];
+
+    expect(findAccessibleWindow(windows, { ...captured, title: "" }, "wayland")).toBeUndefined();
+  });
+
+  it("accepts one PID-scoped untitled window whose bounds match", () => {
+    const windows = [{ name: null, bounds: captured.bounds }];
+
+    expect(
+      findAccessibleWindow(windows, captured, "wayland", { allowUntitledUniqueBounds: true }),
+    ).toBe(windows[0]);
+    expect(findAccessibleWindow(windows, captured, "wayland")).toBeUndefined();
+  });
+
+  it("does not fall back to a differently titled PID-scoped window with matching bounds", () => {
+    const windows = [{ name: "Preferences", bounds: captured.bounds }];
+
+    expect(
+      findAccessibleWindow(windows, captured, "wayland", { allowUntitledUniqueBounds: true }),
+    ).toBeUndefined();
+  });
+
+  it("does not use unique bounds when a titled match is already ambiguous", () => {
+    const windows = [
+      { name: "Editor", bounds: captured.bounds },
+      { name: "Editor", bounds: { ...captured.bounds, x: 0, y: 0 } },
+    ];
+
+    expect(
+      findAccessibleWindow(windows, captured, "wayland", { allowUntitledUniqueBounds: true }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["⠋ t2code", "t2code"],
+    ["t2code", "⠙ t2code"],
+  ])("matches a Wayland spinner starting or stopping: %s → %s", (title, name) => {
+    const windows = [{ name, bounds: captured.bounds }];
+
+    expect(findAccessibleWindow(windows, { ...captured, title }, "wayland")).toBe(windows[0]);
+  });
+
+  it.each([
+    ["⠋ t2code", "⠙ private"],
+    ["t2code ⠋", "t2code ⠙"],
+    ["⠋t2code", "⠙t2code"],
+    ["⠁ t2code", "⠙ t2code"],
+    ["⠋", "⠋"],
+  ])("does not guess a Wayland title match: %s → %s", (title, name) => {
+    expect(
+      findAccessibleWindow([{ name, bounds: captured.bounds }], { ...captured, title }, "wayland"),
+    ).toBeUndefined();
+  });
 });
 
 describe("toElectronAccelerator", () => {
   // The settings recorder stores shortcuts through parseKeybindingShortcut, which lowercases keys.
   it.each([
     ["mod+shift+arrowup", "CommandOrControl+Shift+Up"],
+    ["mod+shift+arrowdown", "CommandOrControl+Shift+Down"],
+    ["ctrl+alt+arrowleft", "Control+Alt+Left"],
+    ["ctrl+alt+arrowright", "Control+Alt+Right"],
+    ["mod+shift+esc", "CommandOrControl+Shift+Esc"],
+    ["mod+shift+space", "CommandOrControl+Shift+Space"],
     ["mod+shift+2", "CommandOrControl+Shift+2"],
   ])("maps a recorded %s to an Electron accelerator", (recorded, accelerator) => {
     expect(toElectronAccelerator(parseKeybindingShortcut(recorded)!)).toBe(accelerator);
   });
+});
+
+describe("isWaylandSession", () => {
+  effectIt.effect(
+    "falls back to a live runtime directory socket when session variables are stripped",
+    () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "linux") return;
+        yield* Effect.promise(async () => {
+          const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+          const { createServer } = await import("node:net");
+          const { tmpdir } = await import("node:os");
+          const { join } = await import("node:path");
+          const runtimeDirectory = await mkdtemp(join(tmpdir(), "t2-wayland-"));
+          const socketPath = join(runtimeDirectory, "wayland-0");
+          const server = createServer();
+          try {
+            expect(isWaylandSession("linux", { XDG_RUNTIME_DIR: runtimeDirectory })).toBe(false);
+            await writeFile(socketPath, "");
+            expect(isWaylandSession("linux", { XDG_RUNTIME_DIR: runtimeDirectory })).toBe(false);
+            await rm(socketPath);
+            await new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(socketPath, resolve);
+            });
+            expect(isWaylandSession("linux", { XDG_RUNTIME_DIR: runtimeDirectory })).toBe(true);
+            expect(
+              isWaylandSession("linux", {
+                XDG_RUNTIME_DIR: runtimeDirectory,
+                XDG_SESSION_TYPE: "x11",
+              }),
+            ).toBe(false);
+            expect(isWaylandSession("linux", { XDG_RUNTIME_DIR: "/nonexistent-t2-test" })).toBe(
+              false,
+            );
+          } finally {
+            if (server.listening) {
+              await new Promise<void>((resolve, reject) => {
+                server.close((error) => (error ? reject(error) : resolve()));
+              });
+            }
+            await rm(runtimeDirectory, { recursive: true, force: true });
+          }
+        });
+      }),
+  );
 });

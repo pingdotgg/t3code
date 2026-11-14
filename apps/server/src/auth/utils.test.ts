@@ -29,6 +29,29 @@ describe("deriveAuthClientMetadata", () => {
     });
   });
 
+  it("records the forwarded client address of a request proxied by Tailscale Serve", () => {
+    const metadata = deriveAuthClientMetadata({
+      request: {
+        headers: {
+          "x-forwarded-for": "100.64.0.2",
+          "x-forwarded-host": "host-a.tailnet-name.ts.net",
+          "x-forwarded-proto": "https",
+        },
+        source: { remoteAddress: "127.0.0.1" },
+      } as never,
+    });
+
+    expect(metadata.ipAddress).toBe("100.64.0.2");
+
+    const direct = deriveAuthClientMetadata({
+      request: {
+        headers: { "x-forwarded-for": "100.64.0.2" },
+        source: { remoteAddress: "192.168.1.20" },
+      } as never,
+    });
+    expect(direct.ipAddress).toBe("192.168.1.20");
+  });
+
   it.each([
     [
       "Edge on Android",
@@ -84,29 +107,6 @@ describe("deriveAuthClientMetadata", () => {
       os: "iOS",
     });
     expect(metadata.userAgent).toContain("Electron/36.3.2");
-  });
-
-  it("records the forwarded client address of a request proxied by Tailscale Serve", () => {
-    const metadata = deriveAuthClientMetadata({
-      request: {
-        headers: {
-          "x-forwarded-for": "100.64.0.2",
-          "x-forwarded-host": "host-a.tailnet-name.ts.net",
-          "x-forwarded-proto": "https",
-        },
-        source: { remoteAddress: "127.0.0.1" },
-      } as never,
-    });
-
-    expect(metadata.ipAddress).toBe("100.64.0.2");
-
-    const direct = deriveAuthClientMetadata({
-      request: {
-        headers: { "x-forwarded-for": "100.64.0.2" },
-        source: { remoteAddress: "192.168.1.20" },
-      } as never,
-    });
-    expect(direct.ipAddress).toBe("192.168.1.20");
   });
 });
 
@@ -187,7 +187,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 5775,
       host: "127.0.0.1",
-      instanceKey: "/tmp/t3-agent-one",
+      instanceKey: "/tmp/t2-agent-one",
       environmentId: "environment-one",
       development: true,
     });
@@ -195,7 +195,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 5775,
       host: "127.0.0.1",
-      instanceKey: "/tmp/t3-agent-two",
+      instanceKey: "/tmp/t2-agent-two",
       environmentId: "environment-two",
       development: true,
     });
@@ -211,7 +211,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 3772,
       host: "192.168.1.50",
-      instanceKey: "/srv/t3-one",
+      instanceKey: "/srv/t2-one",
       environmentId: "environment-one",
       development: false,
     });
@@ -219,7 +219,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 5775,
       host: "192.168.1.50",
-      instanceKey: "/srv/t3-two",
+      instanceKey: "/srv/t2-two",
       environmentId: "environment-two",
       development: false,
     });
@@ -234,7 +234,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 8080,
       host: "0.0.0.0",
-      instanceKey: "/srv/t3",
+      instanceKey: "/srv/t2",
       environmentId: "environment-one",
       development: false,
     });
@@ -242,11 +242,46 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 9090,
       host: "app.example.com",
-      instanceKey: "/srv/t3",
+      instanceKey: "/srv/t2",
       environmentId: "environment-one",
       development: false,
     });
 
     expect(first).toBe(second);
+  });
+
+  it("retains desktop port scoping", () => {
+    expect(
+      resolveSessionCookieName({
+        mode: "desktop",
+        port: 3772,
+        host: "127.0.0.1",
+        instanceKey: "/tmp/desktop",
+        environmentId: "environment-one",
+        development: true,
+      }),
+    ).toBe("t2_session_3772");
+  });
+
+  it("isolates development servers even when they bind a wildcard host", () => {
+    expect(
+      resolveSessionCookieName({
+        mode: "web",
+        port: 5775,
+        host: "0.0.0.0",
+        instanceKey: "/tmp/t2-wildcard-dev",
+        environmentId: "environment-one",
+        development: true,
+      }),
+    ).toMatch(/^t2_session_5775_[a-f0-9]{12}$/);
+  });
+
+  it("classifies loopback aliases separately from remotely reachable hosts", () => {
+    expect(isRemoteReachableHost(undefined)).toBe(false);
+    expect(isRemoteReachableHost("localhost")).toBe(false);
+    expect(isRemoteReachableHost("127.12.0.1")).toBe(false);
+    expect(isRemoteReachableHost("[::1]")).toBe(false);
+    expect(isRemoteReachableHost("0.0.0.0")).toBe(true);
+    expect(isRemoteReachableHost("192.168.1.50")).toBe(true);
   });
 });

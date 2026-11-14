@@ -14,7 +14,7 @@ import { fromYaml } from "@t2code/shared/schemaYaml";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t2code/shared/relayAuth";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
-import { CLI_ARCHIVE_LEGACY_PREFIX, cliArchiveStem as sharedCliArchiveStem, type CliArchivePlatformKey } from "@t2code/shared/cliRelease";
+import { cliArchiveStem as sharedCliArchiveStem, type CliArchivePlatformKey } from "@t2code/shared/cliRelease";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -3698,20 +3698,15 @@ export const validateWindowsPackagedPayload = Effect.fn(
     // The WSL installer finds t2 under the archive's single stem-named directory.
     const stem = wslRuntimeArchiveStem(input.targetArch);
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
-    const stem = expectedStems.find((candidate) => topLevel.has(candidate));
-    if (topLevel.size !== 1 || stem === undefined) {
+    if (topLevel.size !== 1 || !topLevel.has(stem)) {
       return yield* invalidWslRuntime(
         new Error(
-          `WSL runtime archive must contain a single top-level directory ${expectedStems.join(" or ")}, found ${[...topLevel].join(", ") || "nothing"}`,
+          `WSL runtime archive must contain a single top-level directory ${stem}, found ${[...topLevel].join(", ") || "nothing"}`,
         ),
       );
     }
-    const requiredMembers = [`${stem}/client`, `${stem}/node_modules`];
+    const requiredMembers = [`${stem}/t2`, `${stem}/client`, `${stem}/node_modules`];
     const missingMembers = requiredMembers.filter((member) => !members.includes(member));
-    // Archives published before the binary rename still carry `t3`.
-    if (!members.includes(`${stem}/t2`) && !members.includes(`${stem}/t3`)) {
-      missingMembers.push(`${stem}/t2`);
-    }
     // node-pty can load a source build or the prebuild for the WSL target.
     const ptyCandidates = [
       `${stem}/node_modules/node-pty/build/Release/pty.node`,
