@@ -176,8 +176,8 @@ function ActiveSshPasswordPrompt({
               <code>
                 <Var>{target}</Var>
               </code>
-              . T3 Code passes your response to the local SSH process and keeps it in memory to
-              reuse for this host. T3 Code does not write it to disk.
+              . T2 Code passes your response to the local SSH process and keeps it in memory to
+              reuse for this host. T2 Code does not write it to disk.
             </T>
           </DialogDescription>
         </DialogHeader>

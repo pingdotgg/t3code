@@ -5,24 +5,8 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
-import {
-  getCustomThemes,
-  installCustomTheme,
-  removeCustomTheme,
-  renameTheme,
-  themeIdFromName,
-  updateCustomTheme,
-  withInstalledThemeId,
-  type ThemeDefinition,
-} from "../../themePalette";
-import {
-  humanizeThemeName,
-  numberedThemeName,
-  pairVsCodeThemes,
-  parseThemeImport,
-  resolveThemeLabelCollisions,
-  truncateThemeName,
-} from "@t3tools/shared/vscodeThemeImport";
+import { getCustomThemes, installCustomTheme, removeCustomTheme, renameTheme, themeIdFromName, updateCustomTheme, withInstalledThemeId, type ThemeDefinition } from "../../themePalette";
+import { humanizeThemeName, numberedThemeName, pairVsCodeThemes, parseThemeImport, resolveThemeLabelCollisions, truncateThemeName } from "@t3tools/shared/vscodeThemeImport";
 import { isReservedThemeId } from "@t3tools/shared/themeFile";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -568,7 +552,7 @@ function ThemeImportBody({
                   <T>Theme file</T>
                 </p>
                 <p dir="ltr" className="truncate text-xs text-muted-foreground">
-                  {fileName ?? gt`Drop T3 Code or VS Code .json files`}
+                  {fileName ?? gt`Drop T2 Code or VS Code .json files`}
                 </p>
               </div>
               {chooseButton()}
