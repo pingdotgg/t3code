@@ -1,7 +1,15 @@
+import { EnvironmentId, ThreadId, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig, isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
-import { useSnoozeWakeClock } from "./Sidebar.logic";
+import { act, fakeTimers, render } from "../../test/render";
+import { setRecentThreadSwitcherOpen } from "./recentThreads/recentThreadVisitsStore";
+import {
+  THREAD_JUMP_HINT_SHOW_DELAY_MS,
+  useSnoozeWakeClock,
+  useThreadJumpHintsVisible,
+} from "./Sidebar.logic";
 
 const MOUNTED_AT_MS = Date.parse("2026-10-24T08:00:00.000Z");
 
@@ -30,4 +38,36 @@ describe("useSnoozeWakeClock", () => {
     const lastWakeMs = MOUNTED_AT_MS + 1 + 39 * 60_000;
     await expect.element(screen.getByRole("status")).toHaveTextContent(String(lastWakeMs));
   });
+});
+
+const ROUTE_THREAD_REF = {
+  environmentId: EnvironmentId.make("local"),
+  threadId: ThreadId.make("thread-1"),
+};
+
+function JumpHints(props: { readonly keybindings: ResolvedKeybindingsConfig }) {
+  const shown = useThreadJumpHintsVisible(props.keybindings, ROUTE_THREAD_REF);
+  return <output>{shown ? "shown" : "hidden"}</output>;
+}
+
+it("returns when the recent threads switcher closes while the modifier is still held", async () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+1", command: "thread.jump.1" },
+  ]);
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await using screen = await render(<JumpHints keybindings={keybindings} />, {
+    // A bare hook host; nothing here links or navigates.
+    router: false,
+  });
+  using _timers = fakeTimers();
+  const output = screen.getByRole("status");
+
+  await userEvent.keyboard(`{${modifier}>}`);
+  await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
+  await expect.element(output).toHaveTextContent("shown");
+  await act(() => setRecentThreadSwitcherOpen(true));
+  await expect.element(output).toHaveTextContent("hidden");
+  await act(() => setRecentThreadSwitcherOpen(false));
+  await expect.element(output).toHaveTextContent("shown");
+  await userEvent.keyboard(`{/${modifier}}`);
 });
