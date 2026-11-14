@@ -198,45 +198,47 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
-  it.effect.each([{ asset: "checksums", status: 504 }])(
-    "reports an HTTP $status downloading $asset and allows retry",
-    ({ asset, status }) =>
-      Effect.gen(function* () {
-        let failDownload = true;
-        const downloadFailed = yield* Deferred.make<void>();
-        const { selfUpdate, order, baseDir } = yield* makeHarness({
-          httpClient: releaseHttpClient([], []).pipe(
-            HttpClient.transform((response, request) => {
-              if (!failDownload || request.url.endsWith("/SHA256SUMS") !== (asset === "checksums"))
-                return response;
-              Deferred.doneUnsafe(downloadFailed, Effect.void);
-              return Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  HttpClientRequest.get("https://user:password@cdn.example/private?token=secret"),
-                  new Response("private response body", { status }),
-                ),
-              );
-            }),
-          ),
-        });
-        const failing = yield* selfUpdate
-          .update({ targetVersion: "1.1.0" })
-          .pipe(Effect.flip, Effect.forkScoped);
-        yield* Deferred.await(downloadFailed);
-        // A 5xx is retried after 2, 4, then 8 seconds before the update gives up.
-        yield* TestClock.adjust("14 seconds");
-        const error = yield* Fiber.join(failing);
-        expect(error.reason).toBe(
-          `Could not prepare t3@1.1.0 while downloading the t3 release ${asset} (HTTP ${status} from cdn.example).`,
-        );
-        expect(order).toEqual([]);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
-        failDownload = false;
-        expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
-        expect(order).toEqual(["extract", "preflight", "accept"]);
-      }),
+  it.effect.each([
+    { asset: "checksums", status: 504 },
+    { asset: "archive", status: 503 },
+    { asset: "checksums", status: 403 },
+  ])("reports an HTTP $status downloading $asset and allows retry", ({ asset, status }) =>
+    Effect.gen(function* () {
+      let failDownload = true;
+      const downloadFailed = yield* Deferred.make<void>();
+      const { selfUpdate, order, baseDir } = yield* makeHarness({
+        httpClient: releaseHttpClient([], []).pipe(
+          HttpClient.transform((response, request) => {
+            if (!failDownload || request.url.endsWith("/SHA256SUMS") !== (asset === "checksums"))
+              return response;
+            Deferred.doneUnsafe(downloadFailed, Effect.void);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                HttpClientRequest.get("https://user:password@cdn.example/private?token=secret"),
+                new Response("private response body", { status }),
+              ),
+            );
+          }),
+        ),
+      });
+      const failing = yield* selfUpdate
+        .update({ targetVersion: "1.1.0" })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(downloadFailed);
+      // A 5xx is retried after 2, 4, then 8 seconds before the update gives up.
+      yield* TestClock.adjust("14 seconds");
+      const error = yield* Fiber.join(failing);
+      expect(error.reason).toBe(
+        `Could not prepare t3@1.1.0 while downloading the t3 release ${asset} (HTTP ${status} from cdn.example).`,
+      );
+      expect(order).toEqual([]);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
+      failDownload = false;
+      expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
+      expect(order).toEqual(["extract", "preflight", "accept"]);
+    }),
   );
 
   // regression: #34502 a remote update never replaces the launcher, so it can be older than the server
@@ -294,7 +296,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       for (const harness of [service, desktop]) {
         expect(
           (yield* harness.selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
-        ).toBe("Example Corp manages T3 Code updates.");
+        ).toBe("Example Corp manages T2 Code updates.");
       }
       yield* TestClock.adjust("1 hour");
       expect([...service.urls, ...desktop.urls]).toEqual([]);
@@ -312,7 +314,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
             updates: {
               mode: "auto",
               allowNightly: false,
-              feedUrl: "https://updates.example.com/t3code/",
+              feedUrl: "https://updates.example.com/t2code/",
             },
           },
         },
@@ -320,7 +322,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(
         (yield* selfUpdate.update({ targetVersion: "1.2.0-nightly.20261028.1" }).pipe(Effect.flip))
           .reason,
-      ).toBe("Example Corp manages T3 Code updates. Only stable releases can be installed.");
+      ).toBe("Example Corp manages T2 Code updates. Only stable releases can be installed.");
       expect(order).toEqual([]);
       // The mirror lists only 1.1.0's archive.
       expect((yield* selfUpdate.update({ targetVersion: "1.2.0" }).pipe(Effect.flip)).reason).toBe(
@@ -330,7 +332,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       // The release comes from the policy's mirror, not GitHub.
       expect(urls.length).toBeGreaterThan(0);
       for (const url of urls)
-        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\/v1\.[12]\.0\//);
+        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t2code\/v1\.[12]\.0\//);
     }),
   );
 
@@ -517,7 +519,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prune-on-start-" });
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-prune-on-start-" });
     const realHome = path.join(tempDir, "home");
     const baseDir = input.symlinkedHome ? path.join(tempDir, "linked-home") : realHome;
     const versionsDir = path.join(baseDir, "runtime", "versions");
@@ -529,7 +531,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     ]) {
       const directory = path.join(realHome, "runtime", "versions", version);
       yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(path.join(directory, "t3"), "");
+      yield* fs.writeFileString(path.join(directory, "t2"), "");
       const sentinel = path.join(directory, ".install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);
       yield* fs.utimes(sentinel, 0, 0);
@@ -545,14 +547,14 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
       if (input.servicePlistThroughLink) yield* fs.symlink(realHome, programHome);
       const program = path.join(programHome, "runtime", "versions", input.servicePlistStarts, "t3");
       yield* fs.writeFileString(
-        path.join(agentsDir, "com.t3tools.t3code.service.plist"),
+        path.join(agentsDir, "com.t3tools.t2code.service.plist"),
         `<plist><dict>\n<key>ProgramArguments</key>\n<array>\n<string>${program}</string>\n<string>__service-launcher</string>\n</array>\n</dict></plist>\n`,
       );
     }
     // Like `process.execPath`, the running runtime is reported by its real path.
     const executablePath =
       input.executable === "own runtime"
-        ? yield* fs.realPath(path.join(versionsDir, packageJson.version, "t3"))
+        ? yield* fs.realPath(path.join(versionsDir, packageJson.version, "t2"))
         : "/usr/local/bin/node";
     const removed = yield* ServerSelfUpdate.pruneRuntimes({
       baseDir,
@@ -567,12 +569,19 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     return { removed, remaining: (yield* fs.readDirectory(versionsDir)).toSorted() };
   });
 
-  // The SSH launcher runs `t3 serve` straight from the pinned runtime, with no boot service.
+  // The SSH launcher runs `t2 serve` straight from the pinned runtime, with no boot service.
   it.effect("prunes for a server started from its home's pinned runtime", () =>
     Effect.gen(function* () {
       const { removed, remaining } = yield* pruneOnStart({ executable: "own runtime" });
       expect(removed).toEqual([staleVersion]);
       expect(remaining).toEqual([packageJson.version]);
+    }),
+  );
+
+  it.effect("recognizes its runtime through a symlinked T2 home", () =>
+    Effect.gen(function* () {
+      const { removed } = yield* pruneOnStart({ executable: "own runtime", symlinkedHome: true });
+      expect(removed).toEqual([staleVersion]);
     }),
   );
 
@@ -584,18 +593,19 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
   );
 
   // In-place updates move the active version but leave the launch agent on the launcher's runtime.
-  it.effect.each([{ name: "", throughLink: false }])(
-    "keeps the runtime a stopped service's launch agent starts$name",
-    ({ throughLink }) =>
-      Effect.gen(function* () {
-        const { removed, remaining } = yield* pruneOnStart({
-          executable: "own runtime",
-          servicePlistStarts: staleVersion,
-          servicePlistThroughLink: throughLink,
-        });
-        expect(removed).toEqual([]);
-        expect(remaining).toEqual([staleVersion, packageJson.version].toSorted());
-      }),
+  it.effect.each([
+    { name: "", throughLink: false },
+    { name: " through a symlinked T2 home", throughLink: true },
+  ])("keeps the runtime a stopped service's launch agent starts$name", ({ throughLink }) =>
+    Effect.gen(function* () {
+      const { removed, remaining } = yield* pruneOnStart({
+        executable: "own runtime",
+        servicePlistStarts: staleVersion,
+        servicePlistThroughLink: throughLink,
+      });
+      expect(removed).toEqual([]);
+      expect(remaining).toEqual([staleVersion, packageJson.version].toSorted());
+    }),
   );
 
   it.effect("leaves runtimes alone for an unmanaged server started elsewhere", () =>

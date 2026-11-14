@@ -404,7 +404,7 @@ const cloneInTemporaryDirectory = (
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = yield* fs
-      .makeTempDirectoryScoped({ prefix: "t3-clone-fallback-" })
+      .makeTempDirectoryScoped({ prefix: "t2-clone-fallback-" })
       .pipe(Effect.orDie);
     return yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;

@@ -54,7 +54,7 @@ export function OutdatedServerUpdateSection({
     if (busy || !release || !targetVersion) return;
     Dialog.alert(
       gt`Update ${{ environment: label }}?`,
-      gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. ${{ product: "T3 Code" }} restarts on that machine and reconnects. Running threads may be interrupted.`,
+      gt`Install ${{ product: "T2 Code" }} ${{ version: targetVersion }}. ${{ product: "T2 Code" }} restarts on that machine and reconnects. Running threads may be interrupted.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -73,7 +73,7 @@ export function OutdatedServerUpdateSection({
   }
 
   return (
-    <SettingsSection title="T3 Code">
+    <SettingsSection title="T2 Code">
       <View className="gap-1 p-4">
         <Text className="text-base text-foreground">
           {release ? gt`Version ${{ version: release.fromVersion }}` : gt`Update required`}
@@ -89,7 +89,7 @@ export function OutdatedServerUpdateSection({
               ? release.targetVersion
                 ? gt`Version ${{ version: release.targetVersion }} is available.`
                 : gt`No newer version is available yet.`
-              : gt`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`}
+              : gt`This app needs a newer version of ${{ product: "T2 Code" }} on this machine.`}
         </Text>
         {failure ? (
           <Text selectable accessibilityRole="alert" className="text-sm text-danger-foreground">

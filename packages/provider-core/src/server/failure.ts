@@ -107,7 +107,7 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
 
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
- * defect text. `known` is the message of a domain error T3 raised itself;
+ * defect text. `known` is the message of a domain error T2 raised itself;
  * `category` is the generic message of the innermost provider wrapper seen.
  */
 function curatedCauseMessages(cause: unknown): {

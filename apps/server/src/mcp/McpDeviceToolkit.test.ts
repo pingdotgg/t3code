@@ -19,6 +19,8 @@ import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as ToolFailures from "./ToolFailures.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const projectId = ProjectId.make("project:device-test");
@@ -272,6 +274,51 @@ const defaultDeviceOverrides: Partial<DeviceService.DeviceService["Service"]> = 
 
 const layerTest = makeToolkitLayer(defaultDeviceOverrides);
 
+it.effect("a failure whose result is only its message still reports its code", () => {
+  // Recording runs detached from the tool response, so the event is awaited.
+  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const failures = yield* ToolFailures.ToolFailures;
+    const denied = yield* server
+      .callTool({ name: "device_list", arguments: {} })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["preview"])),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(denied.structuredContent).toBeUndefined();
+    expect(yield* Deferred.await(recorded)).toMatchObject({
+      event: "mcp.tool.invoked",
+      properties: {
+        tool: "device_list",
+        outcome: "error",
+        errorCode: "DeviceToolUnavailableError",
+      },
+    });
+    // The thread's feedback report about this tool can name the failure.
+    expect(failures.latest(threadId, "device_list", yield* Clock.currentTimeMillis)).toBe(
+      "DeviceToolUnavailableError",
+    );
+  }).pipe(
+    Effect.provide(
+      layerTest.pipe(
+        Layer.provide(
+          Layer.succeed(
+            AnalyticsService.AnalyticsService,
+            AnalyticsService.AnalyticsService.of({
+              record: (event, properties) =>
+                Deferred.succeed(recorded, { event, properties: properties ?? {} }),
+              flush: Effect.void,
+              recordOwners: () => Effect.void,
+            }),
+          ),
+        ),
+        Layer.provideMerge(ToolFailures.layer),
+      ),
+    ),
+  );
+});
+
 it.effect("registers the device tools and returns the screenshot as image content", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -395,6 +442,58 @@ it.effect("rejects unavailable agent access before booting or opening a device",
   ),
 );
 
+it.effect("device_open reports a failed host's setup error instead of no devices", () => {
+  const failure = "Device support failed: npm was not found. Install Node.js, which includes npm.";
+  const failedState = {
+    ...state,
+    hostStatus: "failed" as const,
+    hostStatusDetail: failure,
+    hostStatuses: { local: { status: "failed" as const, detail: failure } },
+    devices: [],
+  };
+  const layerFailed = Layer.mock(DeviceService.DeviceService)({
+    state: Effect.succeed(failedState),
+    list: Effect.succeed(failedState),
+    locateDevice: () => Effect.succeedNone,
+    open: () => Effect.die("Must not open a device on a host whose setup failed"),
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    for (const args of [
+      { platform: "android" },
+      { deviceId: "Pixel_API_35", hostId: "local" },
+      { deviceId: "Pixel_API_35" },
+    ]) {
+      const result = yield* server
+        .callTool({ name: "device_open", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      const text = result.content
+        .flatMap((entry) => (entry.type === "text" ? [entry.text] : []))
+        .join("\n");
+      expect(result.isError).toBe(true);
+      expect(text).not.toContain("No android devices were found");
+      expect(text).toContain(failure);
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      McpHttpServer.layerDeviceToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(layerFailed),
+        Layer.provide(layerProjectsMock),
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t2-mcp-device-toolkit-test-" }),
+        ),
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
+});
+
 describe("device targeting across hosts", () => {
   const macHost = {
     id: "mac-mini",
@@ -433,6 +532,18 @@ describe("device targeting across hosts", () => {
     deviceId: DeviceId.make(deviceId),
     platform,
     openedAt: "2026-09-08T00:00:00.000Z",
+  });
+  const thisMachine = { id: "local", label: "This machine" };
+  const macMini = { id: macHost.id, label: macHost.label };
+  // DeviceService's lookup errors; DeviceService.test.ts covers when each arises.
+  const onTwoHosts = new DeviceService.DeviceHostAmbiguousError({
+    deviceId: DeviceId.make("Pixel_10"),
+    hosts: [thisMachine, macMini],
+  });
+  const onTheMac = new DeviceService.DeviceOnOtherHostError({
+    deviceId: DeviceId.make("MAC-UDID"),
+    host: thisMachine,
+    hosts: [macMini],
   });
 
   const run = <A, E, SeedError = never>(
@@ -654,7 +765,6 @@ describe("device targeting across hosts", () => {
       },
     );
   });
-
   it.effect("advises calling device_list when locateDevice or open reports a listing failure", () =>
     Effect.gen(function* () {
       const listFailure = new DeviceService.DeviceListFailedError({
@@ -698,6 +808,77 @@ describe("device targeting across hosts", () => {
       );
     }),
   );
+
+
+  it.effect("says a device closed during device_open was closed, not that its host is down", () =>
+    run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { deviceId: "MAC-UDID" });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toBe(
+            "The device was closed while device_open was preparing it. Call device_open again only if you still need it.",
+          );
+        }),
+      { agentLauncher: () => Effect.succeedNone },
+    ),
+  );
+
+  it.effect("refuses a device id that exists on two hosts and names both", () =>
+    run(
+      [],
+      ({ opened, call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { deviceId: "Pixel_10" });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("hostId local");
+          expect(text(result)).toContain("hostId mac-mini");
+          expect(text(result)).toBe(
+            "Device Pixel_10 is on more than one host: 'This machine' (hostId local), 'Mac Mini' (hostId mac-mini). Pass hostId.",
+          );
+          expect(opened).toEqual([]);
+        }),
+      { locateDevice: () => Effect.fail(onTwoHosts) },
+    ),
+  );
+
+  it.effect("keeps an explicit hostId and says which host has the device", () =>
+    run(
+      [],
+      ({ opened, call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { deviceId: "MAC-UDID", hostId: "local" });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("hostId mac-mini");
+          expect(text(result)).toBe(
+            "Device MAC-UDID is not on 'This machine' (hostId local). It is on 'Mac Mini' (hostId mac-mini); pass that hostId.",
+          );
+          expect(opened).toEqual([]);
+        }),
+      { locateDevice: () => Effect.fail(onTheMac) },
+    ),
+  );
+
+  it.effect("says no host has a device id, naming the host it was asked on", () =>
+    run([], ({ opened, call }) =>
+      Effect.gen(function* () {
+        const missing = (args: Record<string, unknown>) =>
+          call("device_open", { deviceId: "Pixel_9", ...args }).pipe(Effect.map(text));
+        expect(yield* missing({})).toBe(
+          "No device Pixel_9 on any host. Call device_list for current ids.",
+        );
+        expect(yield* missing({ hostId: "mac-mini" })).toBe(
+          "No device Pixel_9 on 'Mac Mini' (hostId mac-mini). Call device_list for current ids.",
+        );
+        expect(yield* missing({ hostId: "unknown-host" })).toBe(
+          "No device host unknown-host. Known hosts: This machine (local), Mac Mini (mac-mini).",
+        );
+        expect(opened).toEqual([]);
+      }),
+    ),
+  );
+
   it.effect("screenshots an open device by id on whichever host it is on", () =>
     run([session("mac-mini", "MAC-UDID", "ios")], ({ call }) =>
       Effect.gen(function* () {
@@ -708,6 +889,80 @@ describe("device targeting across hosts", () => {
         expect(byLabel.isError).toBe(false);
         expect(byLabel.structuredContent).toMatchObject({ device: { hostId: "mac-mini" } });
       }),
+    ),
+  );
+
+  it.effect("says why device_screenshot failed instead of a generic error", () =>
+    run(
+      [session("mac-mini", "MAC-UDID", "ios")],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const wrongHost = yield* call("device_screenshot", {
+            deviceId: "MAC-UDID",
+            hostId: "local",
+          });
+          expect(wrongHost.isError).toBe(true);
+          expect(text(wrongHost)).toContain("It is on 'Mac Mini' (hostId mac-mini)");
+          expect(text(wrongHost)).toBe(
+            "Device MAC-UDID is not on 'This machine' (hostId local). It is on 'Mac Mini' (hostId mac-mini); pass that hostId.",
+          );
+        }),
+      { locateSession: () => Effect.fail(onTheMac) },
+    ),
+  );
+
+  it.effect("names a device_screenshot argument the tool does not declare", () =>
+    run([session("mac-mini", "MAC-UDID", "ios")], ({ call }) =>
+      Effect.gen(function* () {
+        const result = yield* call("device_screenshot", {
+          deviceId: "MAC-UDID",
+          includeImage: false,
+        });
+        expect(result.isError).toBe(true);
+        expect(text(result)).toContain('Unknown argument "includeImage"');
+      }),
+    ),
+  );
+
+  it.effect("tells an agent to open a device id before screenshotting it", () =>
+    run([], ({ call }) =>
+      Effect.gen(function* () {
+        const result = yield* call("device_screenshot", { deviceId: "MAC-UDID" });
+        expect(result.isError).toBe(true);
+        expect(text(result)).toBe(
+          "Device MAC-UDID is not open in this thread. Call device_open first.",
+        );
+      }),
+    ),
+  );
+
+  it.effect("tells an agent with no open device to call device_open before a screenshot", () =>
+    run([], ({ call }) =>
+      Effect.gen(function* () {
+        const result = yield* call("device_screenshot", {});
+        expect(result.isError).toBe(true);
+        expect(text(result)).toBe("No device is open in this thread. Call device_open first.");
+        expect(result.structuredContent).toMatchObject({
+          error: { _tag: "DeviceToolUnavailableError" },
+        });
+      }),
+    ),
+  );
+
+  it.effect("refuses to close an id open on two hosts instead of closing both", () =>
+    run(
+      [session("local", "Pixel_10", "android"), session("mac-mini", "Pixel_10", "android")],
+      ({ closed, call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_close", { deviceId: "Pixel_10" });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("hostId mac-mini");
+          expect(text(result)).toBe(
+            "Device Pixel_10 is on more than one host: 'This machine' (hostId local), 'Mac Mini' (hostId mac-mini). Pass hostId.",
+          );
+          expect(closed).toEqual([]);
+        }),
+      { locateSession: () => Effect.fail(onTwoHosts) },
     ),
   );
 

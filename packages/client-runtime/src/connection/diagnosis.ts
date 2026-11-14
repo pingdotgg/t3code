@@ -22,7 +22,7 @@ export interface ConnectionDiagnosis {
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
   readonly steps: ReadonlyArray<string>;
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
-  /** The troubleshooting guide section for this failure. Null for direct routes, except a missing T3 Connect sign-in. */
+  /** The troubleshooting guide section for this failure. Null for direct routes, except a missing T2 Connect sign-in. */
   readonly moreInfoUrl: string | null;
 }
 
@@ -101,13 +101,13 @@ function headline(
     case "offline":
       return resolve(msg("This device is offline"));
     case "session_pending":
-      return resolve(msg("This device is still loading its T3 Connect sign-in"));
+      return resolve(msg("This device is still loading its T2 Connect sign-in"));
     case "sign_in_missing":
-      return resolve(msg("This device's T3 Connect sign-in did not load"));
+      return resolve(msg("This device's T2 Connect sign-in did not load"));
     case "approval_pending":
       return resolve(msg`${{ host }} is waiting for someone to approve this device`);
     case "outdated":
-      return resolve(msg`${{ host }} runs an older T3 Code`);
+      return resolve(msg`${{ host }} runs an older T2 Code`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
     case "session_expired":
@@ -115,28 +115,28 @@ function headline(
     case "session_revoked":
       return resolve(msg`This device's access to ${{ host }} was revoked`);
     case "missing_credential":
-      return resolve(msg`T3 Code on ${{ host }} did not receive this device's sign-in`);
+      return resolve(msg`T2 Code on ${{ host }} did not receive this device's sign-in`);
     case "dpop_proof_rejected":
       return located.hop === "relay"
-        ? resolve(msg("T3 Connect rejected this device's sign-in proof"))
-        : resolve(msg`T3 Code on ${{ host }} rejected this device's sign-in proof`);
+        ? resolve(msg("T2 Connect rejected this device's sign-in proof"))
+        : resolve(msg`T2 Code on ${{ host }} rejected this device's sign-in proof`);
     case "not_linked":
-      return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
+      return resolve(msg`${{ host }} is not linked to your T2 Connect account`);
     case "relay_error":
-      return resolve(msg("T3 Connect returned an error"));
+      return resolve(msg("T2 Connect returned an error"));
     case "server_error":
-      return resolve(msg`T3 Code on ${{ host }} returned an error`);
+      return resolve(msg`T2 Code on ${{ host }} returned an error`);
     case "tunnel_pending":
       return resolve(msg`${{ host }}'s tunnel is still being set up`);
     case "tunnel_not_enabled":
-      return resolve(msg`T3 Connect is not turned on for ${{ host }}`);
+      return resolve(msg`T2 Connect is not turned on for ${{ host }}`);
     case "released":
     case "tunnel_down":
       return resolve(msg`${{ host }}'s tunnel is offline`);
     case "origin_unreachable":
-      return resolve(msg`Tunnel works, but T3 Code on ${{ host }} did not answer`);
+      return resolve(msg`Tunnel works, but T2 Code on ${{ host }} did not answer`);
     case "invalid_response":
-      return resolve(msg`T3 Code on ${{ host }} sent an unexpected answer`);
+      return resolve(msg`T2 Code on ${{ host }} sent an unexpected answer`);
     case "dns":
       return resolve(msg`${{ host }}'s tunnel address did not resolve`);
     case "tls":
@@ -154,22 +154,22 @@ function headline(
       return resolve(msg("This device could not prepare the connection"));
     case "relay":
       return failure?.reason === "authentication"
-        ? resolve(msg("T3 Connect did not accept this device's sign-in"))
-        : resolve(msg("This device can't reach T3 Connect"));
+        ? resolve(msg("T2 Connect did not accept this device's sign-in"))
+        : resolve(msg("This device can't reach T2 Connect"));
     case "tunnel":
       // The relay already reached the host when this device fails on its own.
       return failure?.reason === "network" ||
         failure?.reason === "transport" ||
         failure?.reason === "timeout"
         ? resolve(msg`This device can't reach ${{ host }}'s tunnel`)
-        : resolve(msg`T3 Connect could not reach ${{ host }}'s tunnel`);
+        : resolve(msg`T2 Connect could not reach ${{ host }}'s tunnel`);
     case "server":
       if (failure?.reason === "permission") {
         return resolve(msg`This device does not have permission to access ${{ host }}`);
       }
       return failure?.reason === "authentication"
-        ? resolve(msg`T3 Code on ${{ host }} did not accept this device`)
-        : resolve(msg`T3 Code on ${{ host }} did not answer`);
+        ? resolve(msg`T2 Code on ${{ host }} did not accept this device`)
+        : resolve(msg`T2 Code on ${{ host }} did not answer`);
   }
 }
 
@@ -185,16 +185,16 @@ function steps(
   );
   switch (located.cause) {
     case "offline":
-      return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];
+      return [resolve(msg("Connect this device to the internet. T2 Code reconnects on its own."))];
     case "session_pending":
       return [
-        resolve(msg("Wait a moment. T3 Code retries on its own.")),
-        resolve(msg("If it keeps waiting, reload or restart T3 Code on this device.")),
+        resolve(msg("Wait a moment. T2 Code retries on its own.")),
+        resolve(msg("If it keeps waiting, reload or restart T2 Code on this device.")),
       ];
     case "sign_in_missing":
       return [
-        resolve(msg("Reload or restart T3 Code on this device.")),
-        resolve(msg("If it still does not load, sign in to T3 Connect again in Settings.")),
+        resolve(msg("Reload or restart T2 Code on this device.")),
+        resolve(msg("If it still does not load, sign in to T2 Connect again in Settings.")),
       ];
     case "approval_pending": {
       const code =
@@ -213,7 +213,7 @@ function steps(
       ];
     }
     case "outdated":
-      return [resolve(msg`Update T3 Code on ${{ host }}.`)];
+      return [resolve(msg`Update T2 Code on ${{ host }}.`)];
     case "clock_skew":
       return [
         resolve(
@@ -224,7 +224,7 @@ function steps(
       return [
         relayPath
           ? resolve(
-              msg`This device's session on ${{ host }} expired. Retry, or sign out of T3 Connect and sign in again.`,
+              msg`This device's session on ${{ host }} expired. Retry, or sign out of T2 Connect and sign in again.`,
             )
           : resolve(
               msg`This device's session on ${{ host }} expired. Pair it again with a new pairing link from ${{ host }}.`,
@@ -243,7 +243,7 @@ function steps(
     case "missing_credential":
       return [
         relayPath
-          ? resolve(msg("Retry. If it keeps failing, sign out of T3 Connect and sign in again."))
+          ? resolve(msg("Retry. If it keeps failing, sign out of T2 Connect and sign in again."))
           : resolve(
               msg`Check whether a reverse proxy in front of ${{ host }} is stripping the Authorization header, or pair this device again with a new pairing link from ${{ host }}.`,
             ),
@@ -251,7 +251,7 @@ function steps(
     case "dpop_proof_rejected":
       return [
         relayPath
-          ? resolve(msg("Retry. If it keeps failing, sign out of T3 Connect and sign in again."))
+          ? resolve(msg("Retry. If it keeps failing, sign out of T2 Connect and sign in again."))
           : resolve(
               msg`Retry. If it keeps failing, check any proxy between this device and ${{ host }}, or pair this device again.`,
             ),
@@ -259,32 +259,32 @@ function steps(
     case "not_linked":
       return [
         resolve(
-          msg("Check that this device is signed in to the same T3 Connect account as the host."),
+          msg("Check that this device is signed in to the same T2 Connect account as the host."),
         ),
-        resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
+        resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T2 Connect on.`),
       ];
     case "tunnel_pending":
-      return [resolve(msg("Wait a minute. T3 Code retries on its own.")), checkHost];
+      return [resolve(msg("Wait a minute. T2 Code retries on its own.")), checkHost];
     case "relay_error":
       return [
-        resolve(msg("Wait a few minutes. T3 Code retries on its own.")),
+        resolve(msg("Wait a few minutes. T2 Code retries on its own.")),
         resolve(msg("If it keeps failing, copy the diagnostics and report it.")),
       ];
     case "server_error":
       return [
-        resolve(msg`Retry. If it keeps failing, restart T3 Code on ${{ host }}.`),
+        resolve(msg`Retry. If it keeps failing, restart T2 Code on ${{ host }}.`),
         resolve(
-          msg`If that doesn't help, copy the diagnostics and check T3 Code's log on ${{ host }} for the trace ID.`,
+          msg`If that doesn't help, copy the diagnostics and check T2 Code's log on ${{ host }} for the trace ID.`,
         ),
       ];
     case "tunnel_not_enabled":
       return [
-        resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
+        resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T2 Connect on.`),
       ];
     case "released":
     case "tunnel_down":
       return [
-        resolve(msg`Make sure ${{ host }} is awake and T3 Code is running on it.`),
+        resolve(msg`Make sure ${{ host }} is awake and T2 Code is running on it.`),
         checkHost,
         resolve(
           msg`A VPN or Tailscale exit node on ${{ host }} can block the tunnel (port 7844). Turn it off or allow the tunnel.`,
@@ -292,7 +292,7 @@ function steps(
       ];
     case "origin_unreachable":
     case "invalid_response":
-      return [resolve(msg`Open or restart T3 Code on ${{ host }}.`), checkHost];
+      return [resolve(msg`Open or restart T2 Code on ${{ host }}.`), checkHost];
     // The relay saw these on its way to the host, so the fix is on the host.
     case "dns":
     case "tls":
@@ -306,15 +306,15 @@ function steps(
   switch (located.hop) {
     case "device":
       return [
-        resolve(msg("Restart T3 Code on this device.")),
+        resolve(msg("Restart T2 Code on this device.")),
         resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "relay":
       return failure?.reason === "authentication"
-        ? [resolve(msg("Sign out of T3 Connect and sign in again."))]
+        ? [resolve(msg("Sign out of T2 Connect and sign in again."))]
         : [
             resolve(msg("Check this device's internet connection.")),
-            resolve(msg("A VPN, firewall, or ad blocker on this device can block T3 Connect.")),
+            resolve(msg("A VPN, firewall, or ad blocker on this device can block T2 Connect.")),
           ];
     case "tunnel":
       return failure?.reason === "network" ||
@@ -330,7 +330,7 @@ function steps(
         return [
           relayPath
             ? resolve(
-                msg`This device's sign-in to ${{ host }} does not grant the required access. Retry, or sign out of T3 Connect and sign in again.`,
+                msg`This device's sign-in to ${{ host }} does not grant the required access. Retry, or sign out of T2 Connect and sign in again.`,
               )
             : resolve(
                 msg`This device's sign-in to ${{ host }} does not grant the required access. Pair it again with a pairing link from ${{ host }} that grants the needed permissions.`,
@@ -341,14 +341,14 @@ function steps(
         ? [
             relayPath
               ? resolve(
-                  msg`T3 Code on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again.`,
+                  msg`T2 Code on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T2 Connect and sign in again.`,
                 )
               : resolve(
                   msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,
                 ),
           ]
         : [
-            resolve(msg`Make sure T3 Code is running on ${{ host }}.`),
+            resolve(msg`Make sure T2 Code is running on ${{ host }}.`),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
           ];
   }
@@ -360,9 +360,9 @@ function helpSection(
 ): T2ConnectTroubleshootingSection {
   switch (located.cause) {
     case "offline":
-      return "this-device-cant-reach-t3-connect";
+      return "this-device-cant-reach-t2-connect";
     case "outdated":
-      return "the-host-runs-an-older-t3-code";
+      return "the-host-runs-an-older-t2-code";
     case "clock_skew":
       return "the-clock-is-off";
     case "session_pending":
@@ -376,7 +376,7 @@ function helpSection(
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
     case "relay_error":
-      return "t3-connect-returned-an-error";
+      return "t2-connect-returned-an-error";
     case "released":
     case "tunnel_down":
     case "tunnel_pending":
@@ -385,13 +385,13 @@ function helpSection(
       return "t3-code-on-the-host-returned-an-error";
     case "origin_unreachable":
     case "invalid_response":
-      return "the-tunnel-works-but-t3-code-does-not-answer";
+      return "the-tunnel-works-but-t2-code-does-not-answer";
     case "dns":
     case "tls":
     case "refused":
     case "timeout":
     case "unknown":
-      return "the-t3-connect-address-does-not-resolve-or-answer";
+      return "the-t2-connect-address-does-not-resolve-or-answer";
     case null:
       break;
   }
@@ -401,21 +401,21 @@ function helpSection(
     failure?.reason === "timeout";
   switch (located.hop) {
     case "device":
-      return "this-device-cant-reach-t3-connect";
+      return "this-device-cant-reach-t2-connect";
     case "relay":
       return failure?.reason === "authentication"
         ? "sign-in-account-or-link-problems"
-        : "this-device-cant-reach-t3-connect";
+        : "this-device-cant-reach-t2-connect";
     case "tunnel":
-      return onThisDevice ? "this-device-cant-reach-t3-connect" : "the-hosts-tunnel-is-offline";
+      return onThisDevice ? "this-device-cant-reach-t2-connect" : "the-hosts-tunnel-is-offline";
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
         ? "sign-in-account-or-link-problems"
-        : "the-tunnel-works-but-t3-code-does-not-answer";
+        : "the-tunnel-works-but-t2-code-does-not-answer";
   }
 }
 
-const T3_CONNECT_NAME = "T3 Connect";
+const T2_CONNECT_NAME = "T2 Connect";
 
 const HOP_ORDER = {
   relay: ["device", "relay", "tunnel", "server"],
@@ -427,11 +427,11 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "device":
       return resolve(msg("This device"));
     case "relay":
-      return T3_CONNECT_NAME;
+      return T2_CONNECT_NAME;
     case "tunnel":
       return resolve(msg`${{ host }} tunnel`);
     case "server":
-      return resolve(msg`T3 Code on ${{ host }}`);
+      return resolve(msg`T2 Code on ${{ host }}`);
   }
 }
 
@@ -488,7 +488,7 @@ export function presentConnectionDiagnosis(
   );
   add(
     resolve(msg({ context: "diagnostics field label" })`Route`),
-    relayPath ? "T3 Connect" : resolve(msg({ context: "connection route" })`Direct`),
+    relayPath ? "T2 Connect" : resolve(msg({ context: "connection route" })`Direct`),
   );
   add(resolve(msg("App version")), input.clientVersion);
   add(resolve(msg("Host version")), input.serverVersion);
@@ -514,7 +514,7 @@ const HOP_MARK = { ok: "ok", failed: "FAILED", unchecked: "not checked" } as con
 /** One plain-text block for bug reports. */
 export function connectionDiagnosisText(hostLabel: string, diagnosis: ConnectionDiagnosis): string {
   return [
-    `T3 Code connection to ${hostLabel}: ${diagnosis.headline}`,
+    `T2 Code connection to ${hostLabel}: ${diagnosis.headline}`,
     "",
     ...diagnosis.hops.map((hop) => `${hop.label}: ${HOP_MARK[hop.result]}`),
     "",

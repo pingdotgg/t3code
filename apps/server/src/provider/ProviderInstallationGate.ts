@@ -1,5 +1,5 @@
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -37,7 +37,7 @@ export interface Installation {
 /** An installation an update replaces, which always has a location. */
 export type LocatedInstallation = Installation & { readonly location: string };
 
-/** Tells other T3 servers on this machine that an installation is being replaced. */
+/** Tells other T2 servers on this machine that an installation is being replaced. */
 export interface InstallingMarker {
   readonly isInstalling: (installation: Installation) => Effect.Effect<boolean>;
   readonly hold: (installation: LocatedInstallation) => Effect.Effect<void, never, Scope.Scope>;
@@ -54,7 +54,7 @@ export class ProviderInstallationGate extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /**
      * Runs an installation update after the instances' in-flight work, excluding new work. Naming
-     * the `installation` also holds back new work on other T3 servers on this machine.
+     * the `installation` also holds back new work on other T2 servers on this machine.
      */
     readonly update: <A, E, R>(
       instanceIds: ReadonlyArray<ProviderInstanceId>,
@@ -70,7 +70,7 @@ export class ProviderInstallationGate extends Context.Service<
       resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
     ) => Effect.Effect<void>;
   }
->()("t3/provider/ProviderInstallationGate") {}
+>()("@t2code/cli/provider/ProviderInstallationGate") {}
 
 type MaintenanceIdentity = Pick<
   ProviderMaintenanceCapabilities,

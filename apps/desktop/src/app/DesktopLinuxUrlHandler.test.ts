@@ -833,4 +833,33 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       );
     }),
   );
+
+  it.effect("continues to xdg-mime when the icon cache refresh stalls", () =>
+    Effect.gen(function* () {
+      const fixture = yield* themeIconFixture(new Uint8Array([1, 2, 3]));
+      yield* fixture.seedCache;
+      const started = yield* Deferred.make<void>();
+      const iconCacheOptions: Array<Record<string, unknown>> = [];
+      const run: ThemeIconRun = {
+        root: fixture.root,
+        commands: [],
+        iconCacheOptions,
+        iconCacheStalled: true,
+        iconCacheStarted: started,
+      };
+
+      const registration = yield* registerWithRealFileSystem(run).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(registration);
+
+      assert.deepEqual(
+        run.commands.map(({ command }) => command),
+        ["gtk-update-icon-cache", "update-desktop-database", "xdg-mime"],
+      );
+      // Without a forced kill, releasing a helper that ignores SIGTERM after
+      // the timeout would still wait for it to exit.
+      assert.equal(iconCacheOptions[0]?.forceKillAfter, "1 second");
+    }).pipe(Effect.scoped),
+  );
 });

@@ -37,9 +37,9 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/src\/features\/(browser\/preview-stream|devices\/device-stream)\.browser\.ts$/,
     ["@t2code/mobile-nitro"],
   ],
-  [/^apps\/mobile\/modules\/(t3-highlights|t3-terminal)\//, ["@t2code/mobile-nitro"]],
+  [/^apps\/mobile\/modules\/(t2-highlights|t2-terminal)\//, ["@t2code/mobile-nitro"]],
   [
-    /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
+    /^apps\/mobile\/modules\/t2-preview-tunnel\/ios\/T2SocksListener\.swift$/,
     ["@t2code/mobile-nitro"],
   ],
 ];
@@ -61,7 +61,7 @@ const TEST_ONLY_DEPS = {
     "@t2code/desktop",
     "@t2code/mobile",
     "@t2code/web",
-    "t2",
+    "@t2code/cli",
     "@t2code/provider-cursor",
   ],
 };
@@ -222,7 +222,7 @@ function decide(files, packages, full) {
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@t2code/web"),
-      test_server: has("t2"),
+      test_server: has("@t2code/cli"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

@@ -1,11 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { hostPressureWarningKinds } from "@t3tools/contracts/resourceTelemetry";
-import * as AgentScope from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hostPressureWarningKinds } from "@t2code/contracts/resourceTelemetry";
+import * as AgentScope from "@t2code/shared/AgentScope";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -113,6 +112,10 @@ function makeHostProbes(options: HostProbeOptions = {}) {
   };
 }
 
+afterEach(() => {
+  host.hangStatfs = false;
+});
+
 const layerConfig = Config.layerTest(process.cwd(), { prefix: "host-resources-" }).pipe(
   Layer.provide(NodeServices.layer),
 );
@@ -215,7 +218,6 @@ describe("HostResources.layer", () => {
       ),
     ),
   );
-
   it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
@@ -232,10 +234,75 @@ describe("HostResources.layer", () => {
           Layer.provide(
             Layer.succeed(AgentScope.AgentScope, {
               ...AgentScope.AgentScope.defaultValue(),
-              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+              controlGroups: Effect.succeed({ slice: "/t2-agents.slice", scopes: [] }),
             }),
           ),
         ),
+      ),
+    ),
+  );
+
+
+  it.effect("counts a busy host against an idle, quota-limited server cgroup", () =>
+    Effect.gen(function* () {
+      // Agents in sibling cgroups keep the host 90% busy; the server's own cgroup is idle.
+      setup(0.9);
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.cpuCount, 2);
+      // Only 0.8 of 8 host CPUs are free, which is 60% of the 2-CPU quota in use.
+      assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.6, 1e-9);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("samples the CPUs the server is pinned to by id, not by os.cpus() index", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.cpuCount, 1);
+      assert.strictEqual(snapshot.cpuUtilization, 1);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/self/status": ["Name:\tnode\nCpus_allowed_list:\t4\n"],
+          // CPU 1 is offline; the server's CPU 4 is saturated, everything else is idle.
+          "/proc/stat": [0, 100].map((elapsed) =>
+            [0, 2, 3, 4, 5, 6, 7]
+              .map((id) =>
+                id === 4
+                  ? `cpu${id} ${elapsed} 0 0 0 0 0 0 0`
+                  : `cpu${id} 0 0 0 ${elapsed} 0 0 0 0`,
+              )
+              .join("\n"),
+          ),
+        }),
+      ),
+    ),
+  );
+
+  it.effect("keeps host memory when the cgroup's memory.current is unreadable", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+          [`${cgroup}/memory.current`]: [""],
+        }),
       ),
     ),
   );
@@ -249,8 +316,7 @@ describe("HostResources.layer", () => {
       assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup, makeHostProbes({ busy: 0.25 })))),
   );
-
-  it.effect("reports deduplicated local storage disks sorted with symlinked T3 storage first", () =>
+  it.effect("reports deduplicated local storage disks sorted with symlinked T2 storage first", () =>
     Effect.gen(function* () {
       const config = yield* Config.ServerConfig;
       const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
@@ -286,7 +352,7 @@ describe("HostResources.layer", () => {
       );
 
       expect(snapshot.disks).toEqual([
-        { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isT3Storage: true },
+        { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isT2Storage: true },
         { mount: "/run/media/theo/Backup", freeBytes: 1000 * GiB, totalBytes: 2000 * GiB },
         { mount: "/windows/c", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isWslDrive: true },
         { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB },
@@ -303,7 +369,7 @@ describe("HostResources.layer", () => {
       yield* TestClock.adjust("3 seconds");
       const snapshot = yield* Fiber.join(first);
       expect(snapshot.cpuCount).toBe(8);
-      // Primary T3 paths (2) + optional discovery (1) stay strictly below libuv's 4-worker default.
+      // Primary T2 paths (2) + optional discovery (1) stay strictly below libuv's 4-worker default.
       expect(probes.statfsCalls()).toBe(3);
       expect(probes.realpathCalls() + probes.statfsCalls()).toBeLessThanOrEqual(3);
       yield* TestClock.adjust("6 seconds");
@@ -325,7 +391,7 @@ describe("HostResources.layer", () => {
     );
   });
 
-  it.effect("keeps T3 pressure readable while discovery mounts are pending or stalled", () =>
+  it.effect("keeps T2 pressure readable while discovery mounts are pending or stalled", () =>
     Effect.gen(function* () {
       const rootStarted = yield* Deferred.make<void>();
       const stalledStarted = yield* Deferred.make<void>();
@@ -375,7 +441,6 @@ describe("HostResources.layer", () => {
       );
     }),
   );
-
   it.effect("bounds total optional disk probing to one shared deadline across slow mounts", () =>
     Effect.gen(function* () {
       const slowMounts = Array.from({ length: 8 }, (_, index) => `/mnt/slow-${index + 1}`);
@@ -555,8 +620,30 @@ module.exports = {
       ]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerConfig, NodeServices.layer))),
   );
-});
 
+
+
+
+
+
+  it.effect("falls back to host load when the cgroup's cpu.stat is unreadable", () =>
+    Effect.gen(function* () {
+      setup(0.9);
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.cpuCount, 2);
+      assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.6, 1e-9);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
+          [`${cgroup}/cpu.stat`]: [""],
+        }),
+      ),
+    ),
+  );
+});
 describe("host mount parsers", () => {
   it("parses Linux mountinfo, filtering pseudo/boot/loop mounts and deduplicating bind, btrfs, and WSL mounts", () => {
     const mountInfo = [
@@ -566,7 +653,7 @@ describe("host mount parsers", () => {
       "60 48 7:0 / /snap/core/1 ro,nodev - squashfs /dev/loop0 ro",
       "62 48 8:16 / /mnt/readonly ro,relatime - ext4 /dev/sdb1 ro",
       "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
-      "395 48 252:4 /.t3 /home/theo/.t3 rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+      "395 48 252:4 /.t2 /home/theo/.t2 rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
       "410 48 0:45 / /run/media/theo/My\\040Drive rw,relatime - exfat /dev/sdc1 rw",
       "420 48 0:51 /@ /mnt/btrfs rw,relatime - btrfs /dev/nvme1n1p1 rw",
       "421 48 0:52 /@home /mnt/btrfs/home rw,relatime - btrfs /dev/nvme1n1p1 rw",
@@ -576,13 +663,13 @@ describe("host mount parsers", () => {
     ].join("\n");
 
     expect(
-      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t3", "/home/theo/.t3/worktrees"]),
+      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t2", "/home/theo/.t2/worktrees"]),
     ).toEqual([
-      { mount: "/", isT3Storage: false },
-      { mount: "/work", isT3Storage: true },
-      { mount: "/run/media/theo/My Drive", isT3Storage: false },
-      { mount: "/mnt/btrfs", isT3Storage: false },
-      { mount: "/mnt/c", isT3Storage: false, isWslDrive: true },
+      { mount: "/", isT2Storage: false },
+      { mount: "/work", isT2Storage: true },
+      { mount: "/run/media/theo/My Drive", isT2Storage: false },
+      { mount: "/mnt/btrfs", isT2Storage: false },
+      { mount: "/mnt/c", isT2Storage: false, isWslDrive: true },
     ]);
   });
 
@@ -599,15 +686,16 @@ describe("host mount parsers", () => {
 
     expect(
       HostResources.parseDarwinMounts(mountOutput, [
-        "/System/Volumes/Data/Users/theo/.t3",
+        "/System/Volumes/Data/Users/theo/.t2",
         "/Volumes/Samsung T7/worktrees",
       ]),
     ).toEqual([
-      { mount: "/", isT3Storage: true },
-      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isT3Storage: true },
+      { mount: "/", isT2Storage: true },
+      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isT2Storage: true },
     ]);
   });
 });
+
 
 const quiet: HostResources.PressureSample = {
   memorySome: 0,
@@ -641,6 +729,50 @@ const levels = (overrides: Partial<HostResources.PressureLevels>) => ({
 });
 
 describe("pressure levels", () => {
+  it("reads PSI averages", () => {
+    const text =
+      "some avg10=12.50 avg60=3.10 avg300=0.80 total=1\nfull avg10=4.00 avg60=1.00 avg300=0.10 total=1\n";
+    expect(HostResources.psiAverage(text, "some", "avg10")).toBe(12.5);
+    expect(HostResources.psiAverage(text, "full", "avg60")).toBe(1);
+    expect(HostResources.psiAverage("", "full", "avg10")).toBeNull();
+  });
+
+  it("keeps small agents listed while rounding large ones coarsely", () => {
+    expect(HostResources.roundCoarsely(27_648_000)).toBe(28 * MiB);
+    expect(HostResources.roundCoarsely(3_200 * MiB + 1)).toBe(3_328 * MiB);
+    expect(HostResources.roundCoarsely(0)).toBe(0);
+  });
+
+  it("keeps a listed agent's small CPU use above zero cores", () => {
+    const agents = [
+      { threadId: null, agent: "codex", memoryBytes: 900 * MiB, cpuCores: 3.2 },
+      { threadId: null, agent: "preview-browser", memoryBytes: 400 * MiB, cpuCores: 0.2 },
+    ];
+    expect(HostResources.heaviestAgents(agents, "cpu").map((agent) => agent.cpuCores)).toEqual([
+      3, 0.5,
+    ]);
+  });
+
+  it("ranks agents by exact size, so close ones cannot push out the largest", () => {
+    // All four round to 3,328 MiB; the largest comes last.
+    const agents = [3_201, 3_202, 3_203, 3_204].map((size) => ({
+      threadId: null,
+      agent: `agent-${size}`,
+      memoryBytes: size * MiB,
+      cpuCores: 5_000 - size,
+    }));
+    expect(HostResources.heaviestAgents(agents, "memory").map((agent) => agent.agent)).toEqual([
+      "agent-3204",
+      "agent-3203",
+      "agent-3202",
+    ]);
+    expect(HostResources.heaviestAgents(agents, "cpu").map((agent) => agent.agent)).toEqual([
+      "agent-3201",
+      "agent-3202",
+      "agent-3203",
+    ]);
+  });
+
   it.each([
     { name: "a quiet host", previous: {}, sample: quiet, expected: {} },
     {
@@ -656,10 +788,40 @@ describe("pressure levels", () => {
       expected: { memory: "elevated" },
     },
     {
+      name: "severe memory pressure easing but not gone",
+      previous: { memory: "severe" },
+      sample: { ...quiet, memoryFull: 5, memoryAvailableShare: 0.05 },
+      expected: { memory: "severe" },
+    },
+    {
+      name: "severe memory pressure easing to stalls",
+      previous: { memory: "severe" },
+      sample: { ...quiet, memoryFull: 1, memoryAvailableShare: 0.05 },
+      expected: { memory: "elevated" },
+    },
+    {
+      name: "elevated memory pressure fading below its entry threshold",
+      previous: { memory: "elevated" },
+      sample: { ...quiet, memorySome: 5, memoryAvailableShare: 0.05 },
+      expected: { memory: "elevated" },
+    },
+    {
+      name: "elevated memory pressure gone",
+      previous: { memory: "elevated" },
+      sample: { ...quiet, memorySome: 1, memoryAvailableShare: 0.05 },
+      expected: {},
+    },
+    {
       name: "macOS critical memory pressure",
       previous: {},
       sample: { ...unread, darwinMemoryLevel: 4 },
       expected: { memory: "severe" },
+    },
+    {
+      name: "a busy CPU whose work rarely waits",
+      previous: {},
+      sample: { ...quiet, cpuSome: 10 },
+      expected: {},
     },
     {
       name: "work waiting for a CPU most of the last minute",
@@ -680,16 +842,46 @@ describe("pressure levels", () => {
       expected: {},
     },
     {
+      name: "an overload easing while the CPUs stay busy",
+      previous: { cpu: "severe" },
+      sample: { ...unread, loadPerCpu: 1.3, cpuIdle: 0.2 },
+      expected: { cpu: "severe" },
+    },
+    {
+      name: "an overload whose CPUs went mostly idle, as on macOS under memory pressure",
+      previous: { cpu: "severe" },
+      sample: { ...unread, loadPerCpu: 1.2, cpuIdle: 0.85 },
+      expected: {},
+    },
+    {
       name: "storage stalling every task",
       previous: {},
       sample: { ...quiet, ioFull: 12 },
       expected: { io: "elevated" },
     },
     {
+      name: "a disk under 20 GiB free",
+      previous: {},
+      sample: { ...quiet, diskFreeBytes: 15 * GiB },
+      expected: { disk: "elevated" },
+    },
+    {
       name: "a disk under 5 GiB free",
       previous: {},
       sample: { ...quiet, diskFreeBytes: 4 * GiB },
       expected: { disk: "severe" },
+    },
+    {
+      name: "a nearly full disk just back above its threshold",
+      previous: { disk: "severe" },
+      sample: { ...quiet, diskFreeBytes: 6 * GiB },
+      expected: { disk: "severe" },
+    },
+    {
+      name: "a small disk judged by its share free",
+      previous: {},
+      sample: { ...quiet, diskFreeBytes: 12 * GiB, diskTotalBytes: 100 * GiB },
+      expected: { disk: "elevated" },
     },
     {
       name: "a sample where nothing could be read",
@@ -701,22 +893,35 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels(previous), sample)).toEqual(levels(expected));
   });
 
-  it("does not say memory is slowing agents while only a job outside T3 stalls at its own limit", () => {
+  it("does not say memory is slowing agents while only a job outside T2 stalls at its own limit", () => {
     // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
     const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
   });
 
-  it("does not call the CPU overloaded while only a job outside T3 waits on its own cpu.max", () => {
+  it("does not call the CPU overloaded while only a job outside T2 waits on its own cpu.max", () => {
     // Host CPU PSI counts tasks held back by one cgroup's quota while most cores sit idle.
     const capped = { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 };
     expect(HostResources.nextPressureLevels(levels({}), capped).cpu).toBe("none");
     expect(HostResources.nextPressureLevels(levels({ cpu: "severe" }), capped).cpu).toBe("none");
   });
+
+  it("stops blaming memory once the agents recover while a job outside T2 keeps stalling", () => {
+    const outside = { ...quiet, memorySome: 35, memoryFull: 33, memoryAvailableShare: 0.18 };
+    let current = HostResources.nextPressureLevels(levels({}), {
+      ...outside,
+      agentsMemoryFull: 25,
+    });
+    expect(current.memory).toBe("severe");
+    for (let sample = 0; sample < 3; sample++) {
+      current = HostResources.nextPressureLevels(current, outside);
+    }
+    expect(current.memory).toBe("none");
+  });
 });
 
 describe("HostResources pressure on Linux", () => {
-  const scope = "/agents/owned/t3code-claude-0123abcd.scope";
+  const scope = "/agents/owned/t2code-claude-0123abcd.scope";
   const pressured = (
     overrides: Record<string, ReadonlyArray<string>>,
     probes: ReturnType<typeof makeHostProbes> = makeHostProbes(),
@@ -1213,11 +1418,11 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
+const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest(monitor),
+        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
         Layer.succeed(HostProcess.Platform, "darwin"),
         makeHostProbes().layer,
         FileSystem.layerNoop({}),
@@ -1272,6 +1477,19 @@ describe("HostResources pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
+    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+  );
+
+  it.effect("reads a high load average as overload only while the CPUs are busy", () =>
+    Effect.gen(function* () {
+      setup(0.15);
+      host.load = 32;
+      const hostResources = yield* HostResources.HostResources;
+      yield* hostResources.readPressure;
+      expect((yield* hostResources.readPressure).cpu).toBe("none");
+      host.busy = 0.98;
+      yield* hostResources.readPressure;
+      expect((yield* hostResources.readPressure).cpu).toBe("severe");
+    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
   );
 });

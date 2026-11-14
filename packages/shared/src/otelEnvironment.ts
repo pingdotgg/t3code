@@ -346,7 +346,7 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
 
 /**
  * The tier a host runs at and what locks it. Precedence: managed policy, `DO_NOT_TRACK`,
- * `T3CODE_TELEMETRY_ENABLED=false`, `T2CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
+ * `T2CODE_TELEMETRY_ENABLED=false`, `T2CODE_TELEMETRY_TIER`, `T2CODE_TELEMETRY_ENABLED=true`,
  * CI detection, then the saved choice. An opt-out always wins over an opt-in.
  */
 export function resolveTelemetryStatus(input: {
@@ -395,9 +395,9 @@ export const isRelayTracingEnabled = (
 ) =>
   Config.all(sdkFlags).pipe(
     Effect.map(
-      ({ t3, spec }) =>
+      ({ t2, spec }) =>
         resolveTelemetryStatus({ env, ...telemetry }).effectiveTier !== "off" &&
-        !(t3.value ?? spec.value ?? false),
+        !(t2.value ?? spec.value ?? false),
     ),
     Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
     Effect.orDie,

@@ -12,7 +12,7 @@ import { ACP_SESSION_MODE_OPTION_ID } from "@t2code/provider-acp/server/sessionC
 import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeAttachment, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { t3AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
+import { t2AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import type { ProviderContinuationRequest } from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
@@ -1017,9 +1017,9 @@ describe("AcpRegistryAdapter", () => {
           args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge"])],
           env: [
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-            { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
-            { name: "T3_ACP_MCP_AUTHORIZATION", value: authorization },
-            ...(proxy ? [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
+            { name: "T2_ACP_MCP_ENDPOINT", value: endpoint },
+            { name: "T2_ACP_MCP_AUTHORIZATION", value: authorization },
+            ...(proxy ? [{ name: "T2_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
           ],
         },
       ];
@@ -1039,9 +1039,9 @@ describe("AcpRegistryAdapter", () => {
         copilot.initial.processEnvironment?.T2CODE_THREAD_ID,
         "thread-acp-registry-mcp-transport",
       );
-      assert.equal(copilot.initial.processEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
+      assert.equal(copilot.initial.processEnvironment?.T2_ACP_MCP_ENDPOINT, endpoint);
       assert.equal(
-        copilot.initial.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
+        copilot.initial.processEnvironment?.T2_ACP_MCP_AUTHORIZATION,
         "Bearer opened-token",
       );
 
@@ -1113,7 +1113,7 @@ describe("AcpRegistryAdapter", () => {
                   spawn: {
                     command: process.execPath,
                     args: [mockAgentPath],
-                    env: { T3_ACP_SESSION_LIFECYCLE: "1" },
+                    env: { T2_ACP_SESSION_LIFECYCLE: "1" },
                   },
                 }),
             }),
@@ -1136,12 +1136,12 @@ describe("AcpRegistryAdapter", () => {
       );
       yield* withCapturedSpawns(runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
       const agentEnvironment = spawnEnvironments.find(
-        (environment) => environment?.T3_ACP_SESSION_LIFECYCLE === "1",
+        (environment) => environment?.T2_ACP_SESSION_LIFECYCLE === "1",
       );
       assert.isDefined(agentEnvironment, "the agent itself must have been spawned");
       assert.equal(agentEnvironment?.T2CODE_THREAD_ID, "thread-acp-registry-thread-env");
-      assert.equal(agentEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
-      assert.equal(agentEnvironment?.T3_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
+      assert.equal(agentEnvironment?.T2_ACP_MCP_ENDPOINT, endpoint);
+      assert.equal(agentEnvironment?.T2_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1158,7 +1158,7 @@ describe("AcpRegistryAdapter", () => {
             type: "text",
             text:
               n === 1
-                ? t3AcpPromptWithInstructions({
+                ? t2AcpPromptWithInstructions({
                     prompt: "test prompt",
                     state: {
                       interactionMode: "default",

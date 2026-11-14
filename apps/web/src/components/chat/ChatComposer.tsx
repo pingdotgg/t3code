@@ -58,12 +58,13 @@ import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatV
 import { threadHasStarted } from "../../lib/chatThreadActions";
 import { dataTransferHasComposerMention, makeComposerMentionDragHandlers } from "./composerMentionDrag";
 import { serializeComposerImages } from "./composerImagePersistence";
-import { isInsideCollapsedComposerControls, isInsideRestingComposerControlScope, markOpenToEffort, markOpenToPermissions } from "./composerEventScope";
+import { isInsideCollapsedComposerControls, isInsideRestingComposerControlScope, markOpenToEffort, markOpenToPermissions, composerFloatingLayerProps, useComposerMenuProps } from "./composerEventScope";
 import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, composerFileNeedsReattach, composerDraftHasNonPromptContent, composerDraftHasUserContent, composerTargetKey, isFollowUpDraft, markFollowUpDraft, readComposerDraftPrompt, resolveLiveComposerDraftTarget, useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
+import { useComposerMenuState } from "./useComposerMenuState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import { type QueuedAttachmentContextBinding, reconcileAttachmentContextReferences, useRetainedContextPayloads } from "./composerContextUndo";

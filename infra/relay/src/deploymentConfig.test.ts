@@ -1,55 +1,39 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isManagedEndpointHostname,
-  managedEndpointDigestInput,
   managedEndpointHostname,
-  managedEndpointTunnelName,
-  managedEndpointTunnelNamePrefix,
-  relayResourceNameForStage,
+  isManagedEndpointHostname,
+  relayOwnsManagedEndpointZone,
+  RELAY_WORKER_OBSERVABILITY,
 } from "./deploymentConfig.ts";
 
-describe("relayResourceNameForStage", () => {
-  it("isolates production and personal stages", () => {
-    expect(relayResourceNameForStage("t2-code-relay-traces", "prod")).toBe(
-      "t2-code-relay-traces-prod",
-    );
-    expect(relayResourceNameForStage("t2-code-relay-traces", "dev_julius")).toBe(
-      "t2-code-relay-traces-dev-julius",
-    );
+describe("relay Worker observability", () => {
+  it("records request URLs only through the relay's own redacting spans", () => {
+    expect(RELAY_WORKER_OBSERVABILITY.logs).toEqual({
+      enabled: true,
+      invocationLogs: false,
+      headSamplingRate: 0.01,
+    });
   });
 });
 
-describe("relayResourceNameForStage", () => {
-  it("isolates production and personal stages", () => {
-    expect(relayResourceNameForStage("t2-code-relay-traces", "prod")).toBe(
-      "t2-code-relay-traces-prod",
-    );
-    expect(relayResourceNameForStage("t2-code-relay-traces", "dev_julius")).toBe(
-      "t2-code-relay-traces-dev-julius",
-    );
+describe("relayOwnsManagedEndpointZone", () => {
+  it("keeps the shared Cloudflare zone owned by production", () => {
+    expect(relayOwnsManagedEndpointZone("prod")).toBe(true);
+    expect(relayOwnsManagedEndpointZone("dev_julius")).toBe(false);
   });
 });
 
 describe("managed endpoint names", () => {
-  it("uses the stage slug and a stable stage-scoped digest suffix", () => {
-    const hash = "ABCDEF0123456789ABCDEF0123456789";
+  it("keeps the DNS label within the provider limit for long stage names", () => {
+    const hostname = managedEndpointHostname(
+      "dev_" + "x".repeat(100),
+      "example.com",
+      "a".repeat(64),
+    );
 
-    expect(managedEndpointDigestInput("dev_julius", "user_123", "env_123")).toBe(
-      "dev_julius:user_123:env_123",
-    );
-    expect(managedEndpointHostname("dev_julius", ".example.com.", hash)).toBe(
-      "dev-julius-abcdef0123456789.example.com",
-    );
-    expect(managedEndpointHostname("prod", "t2coderelay.com", hash)).toBe(
-      "prod-abcdef0123456789.t2coderelay.com",
-    );
-    expect(managedEndpointTunnelName("dev_julius", hash)).toBe(
-      "t2coderelay-managedendpoint-dev-julius-abcdef0123456789",
-    );
-    expect(managedEndpointTunnelNamePrefix("dev_julius")).toBe(
-      "t2coderelay-managedendpoint-dev-julius-",
-    );
+    expect(hostname.split(".")[0]?.length).toBeLessThanOrEqual(63);
+    expect(hostname).toMatch(/-a{16}\.example\.com$/);
   });
 
   it("rejects hostnames outside the relay zone", () => {

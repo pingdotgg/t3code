@@ -19,11 +19,7 @@ import { vi } from "vite-plus/test";
 
 import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
-import {
-  SERVICE_LAUNCHER_CONTEXT_ENV,
-  SERVICE_LAUNCHER_PROTOCOL,
-  type SupportedLauncherProtocol,
-} from "./cloud/serviceProtocol.ts";
+import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL, type SupportedLauncherProtocol } from "./cloud/serviceProtocol.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
@@ -39,7 +35,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-boot-service-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-owner-boot-service-" });
   const t2Home = path.join(root, ".t2");
   const serviceHome = input.unitServesOtherHome ? path.join(root, "other") : t2Home;
   for (const home of [t2Home, serviceHome]) {
@@ -68,7 +64,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
-          path.join(root, "Library", "LaunchAgents", "com.t3tools.t2code.service.plist"),
+          path.join(root, "Library", "LaunchAgents", "codes.t2.desktop.service.plist"),
           renderBootServicePlist(plan, { homeDir: root, environmentPath: "" }),
         ]
       : [
@@ -488,7 +484,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.t2tools.t2code.service" => disabled',
+                stdout: '"codes.t2.desktop.service" => disabled',
               },
             },
           },

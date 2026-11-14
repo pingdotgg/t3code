@@ -851,7 +851,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-revision-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-media-revision-" });
       const filePath = path.join(root, "recording.mp4");
       const firstTime = DateTime.toDateUtc(DateTime.makeUnsafe(1_000_000));
       const secondTime = DateTime.toDateUtc(DateTime.makeUnsafe(2_000_000));

@@ -7,7 +7,7 @@ index 8a3462b185b078a260483635e6d774e2ece6e269..8d493b8f676ee4acb025d875cb67bbd6
          // http://forums.winamp.com/showthread.php?p=3078545
          // TODO: remove workaround when wine is fully upgraded to 11
 -        if ((0, macosVersion_1.isMacOsCatalina)()) {
-+        // T3 Code builds Windows installers on Linux without wine; read the
++        // T2 Code builds Windows installers on Linux without wine; read the
 +        // uninstaller out of the stub the way macOS hosts already do.
 +        if ((0, macosVersion_1.isMacOsCatalina)() || process.platform === "linux") {
              try {

@@ -1,10 +1,12 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { type ComponentProps } from "react";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { type ComponentProps, useState } from "react";
+import { type ServerProviderModel } from "@t2code/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
+import { AppRouteModal } from "../AppRouteModal";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
@@ -29,6 +31,15 @@ function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
     />
   );
 }
+
+it("lists a favorite the provider no longer reports so it can be unstarred", async () => {
+  const onToggleFavorite = vi.fn();
+  await using screen = await render(
+    section({ favoriteModels: ["retired-model"], onToggleFavorite }),
+  );
+  await screen.getByRole("button", { name: "Remove retired-model from favorites" }).click();
+  expect(onToggleFavorite).toHaveBeenCalledWith("retired-model");
+});
 
 it("keeps custom model drafts until they save, so a failed save can be retried", async () => {
   const saves: Array<(saved: boolean) => void> = [];

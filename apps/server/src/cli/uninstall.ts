@@ -39,10 +39,6 @@ export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   }
 }
 
-/**
- * What `t2code uninstall` would remove for one T2 home. Computed before anything
- * is touched so the user sees the whole plan in one place.
- */
 export interface UninstallPlan {
   readonly service: boolean;
   readonly otherHomeService: string | undefined;
@@ -60,7 +56,7 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   readonly versionsDir: string;
 }) {
   const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return [];
+  if (input.launchedAs === undefined) return undefined;
   if (platform === "win32") {
     const shimPath = yield* findWindowsShim(input.launchedAs);
     if (shimPath === undefined) return undefined;

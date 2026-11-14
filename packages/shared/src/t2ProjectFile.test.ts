@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { T2ProjectFileFromJson } from "./t2ProjectFile.ts";
+import {
+  buildT2ProjectFileJsonSchema,
+  parseT2ProjectFile,
+  T2ProjectFileFromJson,
+} from "./t2ProjectFile.ts";
 
 const decodeJson = Schema.decodeUnknownSync(T2ProjectFileFromJson);
 
@@ -73,3 +77,13 @@ describe("T2ProjectFileFromJson", () => {
   });
 });
 
+describe("parseT2ProjectFile", () => {
+  it("reads project defaults from JSONC with a URL in a block comment", () => {
+    expect(
+      parseT2ProjectFile(`{
+        /* See https://t2.codes/schema/t2.json */
+        "defaultThreadEnvMode": "worktree"
+      }`),
+    ).toEqual({ defaultThreadEnvMode: "worktree" });
+  });
+});

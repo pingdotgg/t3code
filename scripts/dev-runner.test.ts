@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
-import { checkPortAvailabilityOnHosts, createDevRunnerEnv, findFirstAvailableOffset, isBrowserAllowedPort, resolveModePortOffsets, runDevRunnerWithInput } from "./dev-runner.ts";
+import { checkPortAvailabilityOnHosts, createDevRunnerEnv, devPortProbeHosts, findFirstAvailableOffset, isBrowserAllowedPort, resolveModePortOffsets, resolveOffset, runDevRunnerWithInput } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
 const netServiceLayer = Layer.succeed(NetService.NetService, {

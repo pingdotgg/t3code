@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  htmlRenderFrameHeight,
-  htmlRenderFitHeight,
-  injectHtmlRenderBootstrap,
-  readHtmlRenderImageRequest,
-  readHtmlRenderLinkRequest,
-} from "./htmlRender.ts";
+import { htmlRenderFrameHeight, htmlRenderFitHeight, injectHtmlRenderBootstrap, readHtmlRenderImageRequest, readHtmlRenderLinkRequest } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };

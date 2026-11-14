@@ -623,7 +623,7 @@ it.layer(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-no-open-" });
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-static-no-open-" });
       const filePath = path.join(staticDir, "app.txt");
       const body = "packaged asset";
       yield* fs.writeFileString(filePath, body);
@@ -698,7 +698,7 @@ it.layer(
       const firstBuild = "export const value = 1;\n".repeat(3000);
       const nextBuild = "export const value = 2;\n".repeat(3000);
       for (const withHandle of [true, false]) {
-        const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-immutable-" });
+        const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-static-immutable-" });
         const assetPath = path.join(staticDir, "assets", "app-12345678.js");
         yield* fs.makeDirectory(path.join(staticDir, ".vite"));
         yield* fs.makeDirectory(path.join(staticDir, "assets"));

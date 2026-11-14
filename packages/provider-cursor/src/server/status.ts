@@ -1,4 +1,4 @@
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
 import type { SDKModel, SDKUser } from "@cursor/sdk";
 import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts/server";

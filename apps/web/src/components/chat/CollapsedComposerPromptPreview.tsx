@@ -1,29 +1,17 @@
 import "../../composer-markdown-math";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { isProviderSkillUserInvocable } from "@t2code/client-runtime/providerSkills";
+import type { ServerProviderSkill } from "@t2code/contracts/server";
+import { assistantCitationLabel } from "@t2code/shared/assistantCitations";
+import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { msg, useMessages } from "gt-react";
-import { fileDisplayName } from "@t3tools/shared/path";
-import {
-  CircleDashedIcon,
-  ImageIcon,
-  MessageCircleIcon,
-  MessagesSquareIcon,
-  MonitorIcon,
-  MousePointerClickIcon,
-  QuoteIcon,
-  TerminalIcon,
-} from "lucide-react";
+import { fileDisplayName } from "@t2code/shared/path";
+import { CircleDashedIcon, FileTextIcon, ImageIcon, MessageCircleIcon, MessagesSquareIcon, MonitorIcon, MousePointerClickIcon, QuoteIcon, TerminalIcon } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
-import { splitPromptIntoComposerSegments } from "@t3tools/client-runtime/composer-editor/mentions";
+import { splitPromptIntoComposerSegments } from "@t2code/client-runtime/composer-editor/mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
-import type {
-  ComposerDraftContextRecord,
-  ComposerDraftContextRecords,
-} from "../composerContextPresentation";
+import type { ComposerDraftContextRecord, ComposerDraftContextRecords } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -44,6 +32,8 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
+  page: () => <FileTextIcon />,
+  block: () => <FileTextIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.
@@ -110,7 +100,7 @@ function renderSegments(
         return entry ? (
           <ContextChipShell
             key={key}
-            kind={entry.kind}
+            kind={entry.kind === "page" || entry.kind === "block" ? "citation" : entry.kind}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={
               entry.kind === "file" && voiceMessageDuration(entry.record) !== null

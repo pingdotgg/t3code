@@ -1,15 +1,11 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { UnifiedSettings } from "@t2code/contracts/settings";
 import { mSource, msg } from "gt-react";
 
 import { resolveEffectiveDefaultModelSelection } from "../../modelSelection";
-import {
-  resolveDefaultProviderModelSelection,
-  resolveProjectDefaultProviderModelSelection,
-  type ProviderInstanceEntry,
-} from "../../providerInstances";
+import { resolveDefaultProviderModelSelection, resolveProjectDefaultProviderModelSelection, type ProviderInstanceEntry } from "../../providerInstances";
 import type { MessageResolver } from "../../i18n/messages";
 
 export interface DefaultModelSettingsPresentation {

@@ -164,7 +164,7 @@ function suggestedPackageSpec(version: string): string {
   return channel === undefined ? "@t2code/cli" : `@t2code/cli@${channel}`;
 }
 
-function formatCliCommand(input: {
+export function formatCliCommand(input: {
   readonly subcommand: string;
   readonly entryPath: string;
   readonly version: string;

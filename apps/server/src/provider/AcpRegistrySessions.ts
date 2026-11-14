@@ -1,19 +1,11 @@
-import {
-  AcpRegistryOperationError,
-  type AcpRegistryDeleteSessionInput,
-  type AcpRegistryDeleteSessionResult,
-  type AcpRegistryImportSessionInput,
-  type AcpRegistryImportSessionResult,
-  type AcpRegistryListSessionsInput,
-  type AcpRegistryListSessionsResult,
-} from "@t3tools/contracts/acpRegistry";
-import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { Project } from "@t3tools/contracts/project";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { AcpRegistryOperationError, type AcpRegistryDeleteSessionInput, type AcpRegistryDeleteSessionResult, type AcpRegistryImportSessionInput, type AcpRegistryImportSessionResult, type AcpRegistryListSessionsInput, type AcpRegistryListSessionsResult } from "@t2code/contracts/acpRegistry";
+import { CommandId, ThreadId, type ProjectId } from "@t2code/contracts/baseSchemas";
+import type { Project } from "@t2code/contracts/project";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
+import type { ProviderInstance } from "@t2code/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -66,14 +58,14 @@ export class AcpRegistrySessions extends Context.Service<
       input: AcpRegistryDeleteSessionInput,
     ) => Effect.Effect<AcpRegistryDeleteSessionResult, AcpRegistryOperationError>;
     /**
-     * Binds a native ACP session to a T3 thread and copies its history in. Importing a
+     * Binds a native ACP session to a T2 thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
      */
     readonly importSession: (
       input: AcpRegistryImportSessionInput,
     ) => Effect.Effect<AcpRegistryImportSessionResult, AcpRegistryOperationError>;
   }
->()("t3/provider/AcpRegistrySessions") {}
+>()("@t2code/cli/provider/AcpRegistrySessions") {}
 
 const make = Effect.gen(function* () {
   const projectService = yield* ProjectService.ProjectService;

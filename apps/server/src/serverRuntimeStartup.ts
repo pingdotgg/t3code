@@ -64,7 +64,7 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
 
-export const runEnvironmentLabelUpdates = Effect.fn("runEnvironmentLabelUpdates")(function* (
+const runEnvironmentLabelUpdates = Effect.fn("runEnvironmentLabelUpdates")(function* (
   scope: Scope.Scope,
 ) {
   const settings = yield* ServerSettings.ServerSettingsService;

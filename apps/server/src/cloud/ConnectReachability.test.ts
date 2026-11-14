@@ -64,6 +64,62 @@ describe("classifyReachability", () => {
       { status: "unreachable", cause },
     );
   });
+
+  it("keeps the endpoint cause when the TCP edge test cannot explain it", () => {
+    // QUIC (UDP) can connect while TCP 7844 is blocked.
+    expect(
+      classifyReachability(
+        facts({ endpoint: { kind: "status", status: 502 }, edgeReachable: false }),
+        checkedAt,
+      ),
+    ).toMatchObject({ cause: "origin_unreachable" });
+    expect(
+      classifyReachability(
+        facts({
+          connector: {
+            pid: 1,
+            readyConnections: null,
+            hostname: "env.example.test",
+            origin: null,
+            protocol: null,
+          },
+          endpoint: { kind: "status", status: 502 },
+          edgeReachable: false,
+        }),
+        checkedAt,
+      ),
+    ).toMatchObject({ cause: "origin_unreachable" });
+    // Failed DNS also fails the edge lookups.
+    expect(
+      classifyReachability(
+        facts({
+          connector: {
+            pid: 1,
+            readyConnections: null,
+            hostname: "env.example.test",
+            origin: null,
+            protocol: null,
+          },
+          endpoint: { kind: "dns_failed" },
+          edgeReachable: false,
+        }),
+        checkedAt,
+      ),
+    ).toMatchObject({ cause: "dns_failed" });
+  });
+
+  it("waits on a connector that has not connected while the edge answers", () => {
+    expect(
+      classifyReachability(facts({ connector: notConnected, edgeReachable: true }), checkedAt),
+    ).toMatchObject({ cause: "connector_not_ready" });
+  });
+
+  it("does not point an unlinked server at a background service it may not have", () => {
+    // Desktop and `t2 serve` run the server without a background service.
+    const result = classifyReachability(facts({ managedTunnelConfigured: false }), checkedAt);
+    expect(result).toMatchObject({ cause: "not_linked" });
+    expect(result.status === "unreachable" && result.fix).not.toContain("t2 service");
+  });
 });
 
 interface ServedResponse {

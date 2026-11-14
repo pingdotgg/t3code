@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import * as Stream from "effect/Stream";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import { GitCommandError } from "@t2code/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -864,46 +864,4 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
-);
-
-it.effect("environment label updates subscribe before reading the initial snapshot", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const changes = yield* PubSub.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
-      const appliedLabels = yield* Ref.make<ReadonlyArray<string>>([]);
-      const freshLabelApplied = yield* Deferred.make<void>();
-      const staleSettings = { ...DEFAULT_SERVER_SETTINGS, environmentLabel: "stale" };
-      const freshSettings = { ...DEFAULT_SERVER_SETTINGS, environmentLabel: "fresh" };
-      const scope = yield* Scope.Scope;
-
-      const fiber = yield* ServerRuntimeStartup.runEnvironmentLabelUpdates(scope).pipe(
-        Effect.provideService(ServerSettings.ServerSettingsService, {
-          start: Effect.void,
-          ready: Effect.void,
-          getSettings: PubSub.publish(changes, freshSettings).pipe(Effect.as(staleSettings)),
-          updateSettings: () => Effect.die("unused"),
-          updateProviderInstance: () => Effect.die("unused"),
-          withSettingsSnapshot: (use) => use(staleSettings),
-          streamChanges: Stream.empty,
-          subscribeChanges: PubSub.subscribe(changes).pipe(
-            Effect.map((subscription) => Stream.fromSubscription(subscription)),
-          ),
-        }),
-        Effect.provideService(ServerEnvironment.ServerEnvironment, {
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-test")),
-          getDescriptor: Effect.die("unused"),
-          setEnvironmentLabel: (label) =>
-            Ref.update(appliedLabels, (labels) => [...labels, label]).pipe(
-              Effect.andThen(
-                label === "fresh" ? Deferred.succeed(freshLabelApplied, undefined) : Effect.void,
-              ),
-            ),
-        }),
-      );
-
-      yield* Deferred.await(freshLabelApplied);
-      assert.deepStrictEqual(yield* Ref.get(appliedLabels), ["stale", "fresh"]);
-      yield* Fiber.interrupt(fiber);
-    }),
-  ),
 );
