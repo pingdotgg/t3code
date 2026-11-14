@@ -242,7 +242,7 @@ const CLOUD_CLI_LIVE_SERVER_TIMEOUT = Duration.seconds(5);
 const confirmRelayClientInstall = (version: string) =>
   Prompt.run(
     Prompt.Confirm({
-      message: `The T3 relay client is required for T2 Connect. Download and install version ${version}?`,
+      message: `The T2 relay client is required for T2 Connect. Download and install version ${version}?`,
       initial: false,
     }),
   );
@@ -658,9 +658,9 @@ const connectLinkCommand = Command.make("link", {
             ? "publish agent activity (no managed tunnel)"
             : "make this machine reachable";
           const next = Option.isSome(running)
-            ? `A T3 Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
+            ? `A T2 Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
             : flags.publishOnly
-              ? `Start T3 to ${purpose}.`
+              ? `Start T2 to ${purpose}.`
               : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
           yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
         }
@@ -875,13 +875,13 @@ const connectPublishCommand = Command.make("publish", {
         // link is pending at all.
         if (yield* CliState.readCliDesiredCloudLink) {
           yield* Console.log(
-            "A T2 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
+            "A T2 Connect link is already pending. Start T2 to finish provisioning it; publishing starts once it links.",
           );
           return;
         }
         yield* CliState.setCliDesiredCloudLink(true, "publish_only");
         yield* Console.log(
-          "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
+          "Restart T2 to finish authorizing this environment to publish (no managed tunnel is created).",
         );
       }),
     ),

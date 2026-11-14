@@ -1,7 +1,7 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
 import { deviceToolInstallMessage, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL, type DeviceHostSummary, type DevicePlatform, type DevicePlatformAvailability } from "@t2code/contracts/device";
-// The hub runs at origin root; T3 strips its prefix and the Device panel derives stream URLs from it.
+// The hub runs at origin root; T2 strips its prefix and the Device panel derives stream URLs from it.
 import { waitForHttpReady } from "@t2code/shared/httpReadiness";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { resolveNodeExecutable, type NodeRuntimeUnavailableError } from "@t2code/shared/nodeRuntime";

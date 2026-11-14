@@ -85,7 +85,7 @@ function agentDeviceQuickStart(
     "Each device_open returns its own command; opening another device does not retarget this one.",
     ...(target === ""
       ? [
-          "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.",
+          "The command is removed when the device closes or T2 Code restarts. If it is missing, call device_open again.",
         ]
       : []),
     platformNotes,

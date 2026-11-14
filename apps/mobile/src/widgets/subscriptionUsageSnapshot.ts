@@ -268,7 +268,7 @@ function subscriptionUsageProps(
           name,
           colors,
           detail: !fresh
-            ? resolve(msg`Open ${{ app: "T3" }} to refresh`)
+            ? resolve(msg`Open ${{ app: "T2" }} to refresh`)
             : pool.accounts.length > 1
               ? resolve(
                   msg`${plural(
@@ -349,7 +349,7 @@ export function subscriptionUsageTimeline(snapshot: SubscriptionUsageSnapshot, n
         provider.windows.length > 0 && provider.expiresAt <= date
           ? {
               ...provider,
-              detail: snapshot.text?.refresh ?? m(msg`Open ${{ app: "T3" }} to refresh`),
+              detail: snapshot.text?.refresh ?? m(msg`Open ${{ app: "T2" }} to refresh`),
               windows: [],
               totalWindows: 0,
             }
