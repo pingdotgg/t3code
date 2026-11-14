@@ -18,7 +18,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
-  cliArchiveFileName,
+  cliArchiveFileNames,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,

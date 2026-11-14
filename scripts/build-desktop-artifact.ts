@@ -8,39 +8,23 @@ import { macOfficeUnpackPatterns } from "./lib/mac-update-assets.ts";
 // plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
 
-import {
-  createPackageWithOptions,
-  extractAll,
-  getRawHeader,
-  statFile,
-  type DirectoryRecord,
-} from "@electron/asar";
+import { createPackageWithOptions, extractAll, getRawHeader, statFile, type DirectoryRecord } from "@electron/asar";
 
 import { fromYaml } from "@t2code/shared/schemaYaml";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t2code/shared/relayAuth";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
+import { CLI_ARCHIVE_LEGACY_PREFIX, cliArchiveStem as sharedCliArchiveStem, type CliArchivePlatformKey } from "@t2code/shared/cliRelease";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
-import {
-  ReleasePackageManifestError,
-  releasePackageFiles,
-  updateReleasePackageVersions,
-} from "./update-release-package-versions.ts";
+import { ReleasePackageManifestError, releasePackageFiles, updateReleasePackageVersions } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
-import {
-  BRAND_ASSET_PATHS,
-  resolveWebAssetBrandForChannel,
-  type WebAssetBrand,
-} from "./lib/brand-assets.ts";
+import { BRAND_ASSET_PATHS, resolveWebAssetBrandForChannel, type WebAssetBrand } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
-import {
-  findInlinedExternalPackages,
-  selectCliRuntimeExternalDependencies,
-} from "./lib/cli-external-packages.ts";
+import { findInlinedExternalPackages, selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -72,6 +56,9 @@ const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
+type DesktopRuntimeArch = Exclude<typeof BuildArch.Type, "universal">;
+const isDesktopRuntimeArch = (arch: typeof BuildArch.Type): arch is DesktopRuntimeArch =>
+  arch !== "universal";
 
 const WorkspaceConfig = Schema.Struct({
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -3441,7 +3428,7 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   readonly packagedAppDir: string;
   readonly asarPath: string;
   readonly appExecutableName: string;
-  readonly targetArch: typeof BuildArch.Type;
+  readonly targetArch: DesktopRuntimeArch;
   readonly verbose: boolean;
 }) {
   const hostPlatform = yield* HostProcess.Platform;
@@ -3711,10 +3698,11 @@ export const validateWindowsPackagedPayload = Effect.fn(
     // The WSL installer finds t3 under the archive's single stem-named directory.
     const stem = wslRuntimeArchiveStem(input.targetArch);
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
-    if (topLevel.size !== 1 || !topLevel.has(stem)) {
+    const stem = expectedStems.find((candidate) => topLevel.has(candidate));
+    if (topLevel.size !== 1 || stem === undefined) {
       return yield* invalidWslRuntime(
         new Error(
-          `WSL runtime archive must contain a single top-level directory ${stem}, found ${[...topLevel].join(", ") || "nothing"}`,
+          `WSL runtime archive must contain a single top-level directory ${expectedStems.join(" or ")}, found ${[...topLevel].join(", ") || "nothing"}`,
         ),
       );
     }
@@ -4449,6 +4437,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   if (options.platform === "win") {
+    if (!isDesktopRuntimeArch(options.arch)) {
+      return yield* new UnsupportedDesktopBuildArchitectureError({
+        platform: options.platform,
+        arch: options.arch,
+        supportedArchitectures: [...PLATFORM_CONFIG.win.archChoices],
+      });
+    }
     yield* validateWindowsPackagedPayload({
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,

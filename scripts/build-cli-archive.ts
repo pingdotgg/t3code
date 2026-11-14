@@ -23,21 +23,13 @@ import { resolveSpawnCommand } from "@t2code/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
-import {
-  assertStagedPathWithinStageDir,
-  createStagePatchedDependencies,
-  createStageWorkspaceConfig,
-  pruneCursorSdkBuilds,
-  pruneOnnxBindings,
-  resolveFffNativeDependencies,
-  STAGE_INSTALL_ARGS,
-  wslRuntimeArchiveStem,
-} from "./build-desktop-artifact.ts";
+import { assertStagedPathWithinStageDir, createStagePatchedDependencies, createStageWorkspaceConfig, pruneCursorSdkBuilds, pruneOnnxBindings, resolveFffNativeDependencies, STAGE_INSTALL_ARGS, wslRuntimeArchiveStem } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { cliArchivePlatformKey as sharedCliArchivePlatformKey, cliArchiveFileName as sharedCliArchiveFileName, cliArchiveStem as sharedCliArchiveStem, type CliArchivePlatformKey } from "@t2code/shared/cliRelease";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
@@ -97,18 +89,40 @@ export class CliArchiveInputMissingError extends Schema.TaggedError<CliArchiveIn
   }
 }
 
-export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch): string {
+export class CliArchiveUnsupportedTargetError extends Schema.TaggedError<CliArchiveUnsupportedTargetError>()(
+  "CliArchiveUnsupportedTargetError",
+  { platform: BuildPlatform, arch: BuildArch },
+) {
+  override get message(): string {
+    return `No CLI release archive is published for ${this.platform}-${this.arch}.`;
+  }
+}
+
+/** Platform/arch pair as it appears in archive names and `process.platform`/`process.arch`. */
+export function cliArchivePlatformKey(
+  platform: BuildPlatform,
+  arch: BuildArch,
+): CliArchivePlatformKey | undefined {
   const nodePlatform = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
-  return `${nodePlatform}-${arch}`;
+  return sharedCliArchivePlatformKey(nodePlatform, arch);
 }
 
-export function cliArchiveStem(version: string, platform: BuildPlatform, arch: BuildArch): string {
-  return `t3-${version}-${cliArchivePlatformKey(platform, arch)}`;
+export function cliArchiveStem(
+  version: string,
+  platform: BuildPlatform,
+  arch: BuildArch,
+): string | undefined {
+  const platformKey = cliArchivePlatformKey(platform, arch);
+  return platformKey === undefined ? undefined : sharedCliArchiveStem(version, platformKey);
 }
 
-export function cliArchiveFileName(version: string, platform: BuildPlatform, arch: BuildArch) {
-  // Minimal hosts may lack xz, but tar and Node zlib handle gzip without it.
-  return `${cliArchiveStem(version, platform, arch)}.${platform === "win" ? "zip" : "tar.gz"}`;
+export function cliArchiveFileName(
+  version: string,
+  platform: BuildPlatform,
+  arch: BuildArch,
+): string | undefined {
+  const platformKey = cliArchivePlatformKey(platform, arch);
+  return platformKey === undefined ? undefined : sharedCliArchiveFileName(version, platformKey);
 }
 
 const runCommand = Effect.fn("runCommand")(function* (
@@ -214,6 +228,12 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
   yield* pruneOnnxBindings(input.stageDir, input.platform, input.arch);
   yield* pruneCursorSdkBuilds(input.stageDir);
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
+  if (platformKey === undefined) {
+    return yield* new CliArchiveUnsupportedTargetError({
+      platform: input.platform,
+      arch: input.arch,
+    });
+  }
   const prebuildsDir = path.join(input.stageDir, "node_modules/node-pty/prebuilds");
   const foreignPrebuilds = (yield* fs
     .readDirectory(prebuildsDir)
@@ -761,10 +781,14 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   }
 
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
-  const archivePath = path.join(
-    input.outputDir,
-    cliArchiveFileName(input.version, input.platform, input.arch),
-  );
+  const archiveFileName = cliArchiveFileName(input.version, input.platform, input.arch);
+  if (archiveFileName === undefined) {
+    return yield* new CliArchiveUnsupportedTargetError({
+      platform: input.platform,
+      arch: input.arch,
+    });
+  }
+  const archivePath = path.join(input.outputDir, archiveFileName);
   yield* fs.remove(archivePath, { force: true });
   if (input.platform === "win" && hostPlatform !== "win32") {
     yield* runCommand(
