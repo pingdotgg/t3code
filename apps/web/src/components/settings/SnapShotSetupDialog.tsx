@@ -28,7 +28,7 @@ const GNOME_ACCESS_COPY = {
   "not-installed": {
     title: msg("Install the extension"),
     description: msg(
-      "The T3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
+      "The T2 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
     ),
   },
   "restart-required": {
@@ -45,7 +45,7 @@ const GNOME_ACCESS_COPY = {
   },
   disabled: {
     title: msg("Enable the extension"),
-    description: msg("Enable T3 Code SnapShots to start capturing windows."),
+    description: msg("Enable T2 Code SnapShots to start capturing windows."),
   },
   enabled: {
     title: msg("Capture is ready"),
@@ -57,7 +57,7 @@ const GNOME_ACCESS_COPY = {
   },
   error: {
     title: msg("Couldn't set up the extension"),
-    description: msg("Check T3 Code SnapShots in GNOME Extensions, then try again."),
+    description: msg("Check T2 Code SnapShots in GNOME Extensions, then try again."),
   },
 };
 
@@ -174,7 +174,7 @@ export function SnapShotSetupDialog({
                     helper?.status === "update-required"
                       ? gt`Update the capture helper`
                       : gt`Allow snapshots`,
-                  description: gt`T3 Code's capture helper lets you capture other apps and return to your draft. It's included with T3 Code.`,
+                  description: gt`T2 Code's capture helper lets you capture other apps and return to your draft. It's included with T2 Code.`,
                 }
           : backend === "niri"
             ? {
@@ -359,7 +359,7 @@ export function SnapShotSetupDialog({
                   ))}
                   {step === "access" && (backend === "gnome" || helperBackend) ? (
                     <p>
-                      <T>Included with T3 Code. No download needed.</T>
+                      <T>Included with T2 Code. No download needed.</T>
                     </p>
                   ) : null}
                   {step === "access" && backend === "gnome" && extension?.status === "enabled" ? (

@@ -1,33 +1,11 @@
 import { PositiveInt, TrimmedNonEmptyString, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { GitCommandFailureReason, GitManagerFailureReason } from "@t3tools/contracts/git";
-import {
-  OrchestratorMcpEnvironmentTarget,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { McpCapabilityUnavailableError } from "@t3tools/contracts/previewAutomation";
-import {
-  PullRequestCheck,
-  PullRequestCommentKind,
-  PullRequestChecksState,
-  PullRequestInvolvement,
-  PullRequestListState,
-  PullRequestMergeability,
-  PullRequestMergeMethod,
-  PullRequestReviewVerdict,
-  PullRequestReviewDecision,
-  PullRequestState,
-  PullRequestUnavailableError,
-  PullRequestVisibility,
-} from "@t3tools/contracts/pullRequest";
-import {
-  PullRequestReviewGuide,
-  PullRequestReviewGuideRun,
-} from "@t3tools/contracts/pullRequestReviewGuide";
+import { PullRequestCheck, PullRequestCommentKind, PullRequestChecksState, PullRequestInvolvement, PullRequestListState, PullRequestMergeability, PullRequestMergeMethod, PullRequestReviewVerdict, PullRequestReviewDecision, PullRequestState, PullRequestUnavailableError, PullRequestVisibility } from "@t3tools/contracts/pullRequest";
+import { PullRequestReviewGuide, PullRequestReviewGuideRun } from "@t3tools/contracts/pullRequestReviewGuide";
 import { SourceControlFailureReason } from "@t3tools/contracts/sourceControl";
-import {
-  PullRequestWatchUntil,
-  ThreadPullRequestLinkSource,
-} from "@t3tools/contracts/threadPullRequest";
+import { PullRequestWatchUntil, ThreadPullRequestLinkSource } from "@t3tools/contracts/threadPullRequest";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -40,14 +18,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
-import {
-  PullRequestBranchHasNoneError,
-  PullRequestUrlInvalidError,
-  PullRequestTargetIncompleteError,
-  PullRequestHostRequiredError,
-  PullRequestUrlUnavailableError,
-  PullRequestRepositoryInvalidError,
-} from "../../../pullRequest/pullRequestTarget.ts";
+import { PullRequestBranchHasNoneError, PullRequestUrlInvalidError, PullRequestTargetIncompleteError, PullRequestHostRequiredError, PullRequestUrlUnavailableError, PullRequestRepositoryInvalidError } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 
@@ -144,7 +115,7 @@ export class PullRequestProjectNotFoundError extends Schema.TaggedError<PullRequ
   { repository: Schema.String },
 ) {
   override get message(): string {
-    return `No project in this environment is a checkout of ${this.repository}, so its pull requests cannot be read here. Add one with t3_project_create.`;
+    return `No project in this environment is a checkout of ${this.repository}, so its pull requests cannot be read here. Add one with t2_project_create.`;
   }
 }
 

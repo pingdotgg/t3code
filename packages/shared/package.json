@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/shared",
+  "name": "@t2code/shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -219,7 +219,7 @@
   "dependencies": {
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
+    "@t2code/contracts": "workspace:*",
     "culori": "catalog:",
     "effect": "catalog:",
     "ffi-rs": "1.3.7",

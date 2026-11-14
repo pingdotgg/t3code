@@ -1,20 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Synchronous hashing keeps env values out of cache keys.
 import * as NodeCrypto from "node:crypto";
-export type {
-  ProviderMaintenanceCapabilities,
-  ProviderMaintenanceCommandAction,
-} from "@t3tools/provider-core/server/maintenance";
-import type {
-  ProviderMaintenanceCapabilities,
-  ProviderMaintenanceCommandAction,
-} from "@t3tools/provider-core/server/maintenance";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderVersionAdvisory } from "@t3tools/contracts/server";
-import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
-import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/semver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+export type { ProviderMaintenanceCapabilities, ProviderMaintenanceCommandAction } from "@t2code/provider-core/server/maintenance";
+import type { ProviderMaintenanceCapabilities, ProviderMaintenanceCommandAction } from "@t2code/provider-core/server/maintenance";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProvider, ServerProviderVersionAdvisory } from "@t2code/contracts/server";
+import { stripAppImageRuntimeEnv } from "@t2code/shared/appImageRuntimeEnv";
+import { compareSemverVersions, satisfiesSemverRange } from "@t2code/shared/semver";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { causeErrorTag } from "@t2code/shared/observability";
+import { resolveCommandPath, resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";

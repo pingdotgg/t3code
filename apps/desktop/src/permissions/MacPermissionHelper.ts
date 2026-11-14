@@ -5,11 +5,7 @@ import { getLocale, msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 import { MAC_PERMISSION_HELPER_CHANNEL } from "../ipc/channels.ts";
 
-import {
-  settingsHelperBounds,
-  watchMacSettingsWindow,
-  type SettingsWindow,
-} from "./MacSettingsWindow.ts";
+import { settingsHelperBounds, watchMacSettingsWindow, type SettingsWindow } from "./MacSettingsWindow.ts";
 
 import { MAC_PERMISSION_SETUP_TITLES, type MacPermission } from "./MacPermission.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
@@ -34,8 +30,8 @@ function helperHtml(permission: MacPermission, icon: string) {
     title,
     icon: escapeHtml(icon),
     close: escapeHtml(m(msg("Close permission helper"))),
-    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),
-    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),
+    heading: escapeHtml(m(msg("↑ Drag T2 Code into the list above"))),
+    drag: escapeHtml(m(msg("Drag T2 Code to System Settings, or click to reveal in Finder"))),
   });
 }
 
@@ -67,7 +63,7 @@ export class MacPermissionHelper {
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))
       .find((image) => !image.isEmpty());
-    if (!appIcon) throw new Error("The packaged T3 Code icon is missing.");
+    if (!appIcon) throw new Error("The packaged T2 Code icon is missing.");
     const icon = appIcon.resize({ width: 64, height: 64 });
     const window = new Electron.BrowserWindow({
       width: 560,
