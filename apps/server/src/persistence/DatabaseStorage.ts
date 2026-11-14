@@ -68,7 +68,7 @@ const make = Effect.gen(function* () {
   const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
   let reclaimFailure = Option.getOrUndefined(yield* fs.readFileString(failure).pipe(Effect.option));
 
-  // The notice shows host-shell quoting verbatim; desktop needs its launcher because t3 is absent from PATH.
+  // The notice shows host-shell quoting verbatim; desktop needs its launcher because t2 is absent from PATH.
   const { command: compactCommand } = yield* resolveHostCliCommand("doctor", [
     "--base-dir",
     config.baseDir,

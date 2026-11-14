@@ -4,7 +4,6 @@ import type { ModelCapabilities, ProviderOptionSelection } from "@t2code/contrac
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProviderModel } from "@t2code/contracts/server";
-import type { EffortDisplay } from "@t2code/contracts/settings";
 import { buildExplicitProviderOptionSelectionsFromDescriptors, getProviderOptionCurrentValue, getProviderOptionDescriptors, isClaudeUltrathinkPrompt, resolveSelectableModel, withImplicitFastModeDefault } from "@t2code/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";

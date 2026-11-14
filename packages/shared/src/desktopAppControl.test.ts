@@ -4,9 +4,11 @@ import { resolveDesktopAppControlAddress } from "./desktopAppControl.ts";
 
 describe("resolveDesktopAppControlAddress", () => {
   it.each([
-    ["linux", "/tmp", "/tmp/t3code-1000", 107],
-    ["linux", `/tmp/${"x".repeat(120)}`, "/tmp/t3code-1000", 107],
-    ["darwin", `/tmp/${"x".repeat(56)}`, `/tmp/${"x".repeat(56)}/t3code-1000`, 103],
+    ["linux", "/tmp", "/tmp/t2code-1000", 107],
+    ["linux", "/var/tmp/custom", "/var/tmp/custom/t2code-1000", 107],
+    ["linux", `/tmp/${"x".repeat(120)}`, "/tmp/t2code-1000", 107],
+    ["darwin", `/tmp/${"é".repeat(30)}`, "/tmp/t2code-1000", 103],
+    ["darwin", `/tmp/${"x".repeat(56)}`, `/tmp/${"x".repeat(56)}/t2code-1000`, 103],
   ] as const)("keeps %s sockets short under %s", (platform, tempDir, directory, maxBytes) => {
     const first = resolveDesktopAppControlAddress({
       stateDir: `/home/user/${"long/".repeat(40)}userdata`,
@@ -24,7 +26,8 @@ describe("resolveDesktopAppControlAddress", () => {
     });
 
     expect(new TextEncoder().encode(first.address).byteLength).toBeLessThanOrEqual(maxBytes);
-    expect(first.directory).toBe(directory);    expect(first.address).not.toBe(second.address);
+    expect(first.directory).toBe(directory);
+    expect(first.address).not.toBe(second.address);
   });
 
   it("uses a Windows named pipe", () => {

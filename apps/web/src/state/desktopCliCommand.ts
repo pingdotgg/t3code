@@ -7,7 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";
 
-import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import { markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
 
 type DesktopCliCommandBridge = DesktopBridge["cliCommand"];
 
@@ -20,7 +20,7 @@ class DesktopCliCommandUnavailableError extends Schema.TaggedError<DesktopCliCom
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("The t3 command is unavailable.")];
+    return [msg("The t2 command is unavailable.")];
   }
 }
 
@@ -33,7 +33,7 @@ class DesktopCliCommandLoadError extends Schema.TaggedError<DesktopCliCommandLoa
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("Failed to load the t3 command state.")];
+    return [msg("Failed to load the t2 command state.")];
   }
 }
 

@@ -1,6 +1,6 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t2code/contracts/ipc";
 
-const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
+const FALLBACK_TRIAGE_COMMAND = "npx t2 triage";
 const DOWNLOAD_URL = "https://t2.codes/download";
 const ISSUE_URL = "https://github.com/ashutoshpw/t2code/issues/new";
 const LAST_FAILURE_KEY = "t2code:boot-failed-at";
@@ -31,7 +31,7 @@ export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
     if (state?.launcherPath) {
       // In WSL-only mode onPath describes the distro, not the host shell this command is pasted into.
       return state.onPath && state.wslDistro === undefined
-        ? "t3 triage"
+        ? "t2 triage"
         : `${launcherCommand(state.launcherPath)} triage`;
     }
   } catch (error) {

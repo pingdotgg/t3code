@@ -5,6 +5,7 @@ import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thr
 import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, createOlderSettledThreadAtoms, createThreadEnvironmentAtoms, createThreadFamilyAtoms } from "@t2code/client-runtime/state/threads";
 import { createSteadyShellAtoms } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { useEffect } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";

@@ -85,7 +85,7 @@ import { resolveProjectDisplayTitle } from "@t2code/client-runtime/state/project
 import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
 import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@t2code/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t2code/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import { threadEnvironment, unconfirmedEnvironmentAtom, useThreadFamily } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t2code/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t2code/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -406,7 +406,7 @@ function ReopenedThreadClose(props: {
     forgetWorkspaceThread(props.environmentId, props.threadId);
     goBack();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaves this route for the list on mount: the workspace reopened the chat by itself and it is gone
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- leaves this route for the list on mount: the workspace reopened the chat by itself and it is gone
   useEffect(() => {
     close();
   }, []);
@@ -433,6 +433,12 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
   const { selectedThread, selectedThreadListed } = useThreadSelection();
+  // Subagent rows, the open child's own row and its ancestors come from the family when the
+  // shell leaves idle children out.
+  useThreadFamily(
+    selectedThread?.environmentId ?? null,
+    selectedThread?.lineage.rootThreadId ?? null,
+  );
   const params = props.route.params ?? {};
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);

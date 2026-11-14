@@ -1,7 +1,6 @@
 import { makeProviderSettingsSchema } from "@t2code/contracts/settings";
 import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { TrimmedString } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { buildCommitUrl, changeRequestUrlBelow, defineSourceControl, isChangeRequestInProjectRepository, isChangeRequestOnProjectHost, parseChangeRequestPath, parseCommitPath, parseIssuePath, projectChangeRequestHost, repositoryUrlFromPagePath } from "@t2code/source-control-core/shared/definition";

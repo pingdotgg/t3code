@@ -1078,8 +1078,6 @@ export const layerClientApi = HttpApiBuilder.group(
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
     const devices = yield* Devices.Devices;
-    const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
-    const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
       .handle(
@@ -1226,49 +1224,6 @@ export const layerClientApi = HttpApiBuilder.group(
             })
             .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
           return { ok: released };
-        }, mapRelayCommonApiErrors("not_authorized")),
-      )
-      .handle(
-        "getT3ChatLink",
-        Effect.fn("relay.api.client.getT3ChatLink")(function* () {
-          yield* appendRelayCredentialResponseHeaders;
-          const { userId } = yield* RelayClientPrincipal;
-          const link = t3Chat.available
-            ? yield* t3Chat
-                .getLink({ userId })
-                .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")))
-            : null;
-          const maxTunnelsOverride = yield* tunnelLimits
-            .getOverride({ userId })
-            .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
-          return {
-            available: t3Chat.available,
-            link,
-            ...(maxTunnelsOverride === null ? {} : { maxTunnelsOverride }),
-          };
-        }, mapRelayCommonApiErrors("not_authorized")),
-      )
-      .handle(
-        "createT3ChatLinkRequest",
-        Effect.fn("relay.api.client.createT3ChatLinkRequest")(function* () {
-          const { userId } = yield* RelayClientPrincipal;
-          const url = yield* t3Chat.createLinkUrl({ userId }).pipe(
-            Effect.catchTags({
-              T3ChatNotConfigured: () => relayInternalErrorResponse("internal_error"),
-              ClerkUserLookupFailed: () => relayInternalErrorResponse("upstream_unavailable"),
-            }),
-          );
-          return { url };
-        }, mapRelayCommonApiErrors("not_authorized")),
-      )
-      .handle(
-        "unlinkT3Chat",
-        Effect.fn("relay.api.client.unlinkT3Chat")(function* () {
-          const { userId } = yield* RelayClientPrincipal;
-          yield* t3Chat
-            .unlink({ userId })
-            .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
-          return { ok: true };
         }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),
