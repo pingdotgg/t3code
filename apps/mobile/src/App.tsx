@@ -173,11 +173,12 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
-    "t3code://",
-    "t3code-dev://",
-    "t3code-preview://",
+    "t2code://",
+    "t2code-dev://",
+    "t2code-preview://",
     DEFAULT_HOSTED_APP_URL,
   ],
+  // Keep the compact thread list available beneath a directly opened thread.
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
   ...(Platform.OS === "android" && {

@@ -2,90 +2,49 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
-import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
-import {
-  collectProviderUsageLimits,
-  hasProviderUsageLimits,
-  isUsageLimitsCommand,
-} from "@t3tools/shared/usageLimits";
-import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { clampFileAttachmentUploadBytes } from "@t2code/client-runtime/state/attachments";
+import { pastedTextDisposition, replaceTextSelection } from "@t2code/client-runtime/text-paste";
+import { AuthOrchestrationOperateScope, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_INPUT_CHARS, type EnvironmentId, type MessageId, type ModelSelection, type ServerConfig as T3ServerConfig, type UsageLimitsReport } from "@t2code/contracts";
+import { collectProviderUsageLimits, hasProviderUsageLimits, isUsageLimitsCommand } from "@t2code/shared/usageLimits";
+import { isForkComposerCommand } from "@t2code/shared/composerTrigger";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
-import {
-  use,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { use, useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import {
-  composerAttachmentUploadBlockReason,
-  composerAttachmentsStillUploading,
-  composerAttachmentUploadsAtom,
-} from "../../state/composer-attachment-uploads";
-import Animated, {
-  type AnimatedRef,
-  FadeIn,
-  FadeOut,
-  ReduceMotion,
-  type SharedValue,
-  useAnimatedReaction,
-} from "react-native-reanimated";
+import { composerAttachmentUploadBlockReason, composerAttachmentsStillUploading, composerAttachmentUploadsAtom } from "../../state/composer-attachment-uploads";
+import Animated, { type AnimatedRef, FadeIn, FadeOut, ReduceMotion, type SharedValue, useAnimatedReaction } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import {
-  type ComposerDraftInsertion,
-  captureComposerDraftInsertion,
-  insertComposerDraftText,
-  getComposerDraftSnapshot,
-  rememberComposerDraftSelection,
-  setComposerDraftText,
-  composerContextImportsAtom,
-  getComposerDraftAfterSelection,
-  useComposerDraft,
-  useComposerDraftResetGeneration,
-  waitForComposerContextImport,
-} from "../../state/use-composer-drafts";
+import { type ComposerDraftInsertion, captureComposerDraftInsertion, insertComposerDraftText, getComposerDraftSnapshot, rememberComposerDraftSelection, setComposerDraftText, composerContextImportsAtom, getComposerDraftAfterSelection, useComposerDraft, useComposerDraftResetGeneration, waitForComposerContextImport } from "../../state/use-composer-drafts";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  getQueuedRunEdit,
-  keptQueuedEditAttachments,
-  type QueuedRunEdit,
-} from "../../state/queued-run-edit";
+import { getQueuedRunEdit, keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t2code/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -93,63 +52,32 @@ import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import {
-  ComposerAttachmentStrip,
-  ComposerAttachmentThumbnail,
-} from "../../components/ComposerAttachmentStrip";
+import { ComposerAttachmentStrip, ComposerAttachmentThumbnail } from "../../components/ComposerAttachmentStrip";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
-import {
-  COMPOSER_BOTTOM_GUTTER,
-  COMPOSER_TRANSITION_DURATION_MS,
-  ComposerSurface,
-  INLINE_EDITOR_MIN_WIDTH,
-  useComposerChrome,
-  useCompactComposerEditor,
-} from "../../components/ComposerSurface";
+import { COMPOSER_BOTTOM_GUTTER, COMPOSER_TRANSITION_DURATION_MS, ComposerSurface, INLINE_EDITOR_MIN_WIDTH, useComposerChrome, useCompactComposerEditor } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
-import {
-  composerStripAttachments,
-  type DraftComposerFileAttachment,
-  type ComposerMediaSource,
-} from "../../lib/composerImages";
+import { composerStripAttachments, type DraftComposerFileAttachment, type ComposerMediaSource } from "../../lib/composerImages";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
-import {
-  buildModelOptions,
-  findSelectedModel,
-  isModelSelectionUnavailable,
-  serverConfigForCwd,
-} from "../../lib/modelOptions";
+import { buildModelOptions, findSelectedModel, isModelSelectionUnavailable, serverConfigForCwd } from "../../lib/modelOptions";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
-import {
-  composerRunsDraftLocally,
-  FORK_UNAVAILABLE,
-  type ActiveTurnComposerAction,
-  type ForkLatest,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import { composerRunsDraftLocally, FORK_UNAVAILABLE, type ActiveTurnComposerAction, composerRunsDraftLocally, FORK_UNAVAILABLE, type ActiveTurnComposerAction, type ForkLatest } from "@t2code/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import {
-  resolveComposerSendPresentation,
-  type ComposerSendPresentation,
-} from "./composerSendPresentation";
+import { resolveComposerSendPresentation, type ComposerSendPresentation } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
-import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import {
-  ComposerDictationButton,
-  ComposerDictationError,
-  ComposerDictationLevelPill,
-} from "../voice-input/ComposerDictationControl";
+import type { ComposerEnvironmentCandidate } from "@t2code/client-runtime/composerThreadItems";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { ComposerDictationButton, ComposerDictationError, ComposerDictationLevelPill } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
@@ -158,10 +86,7 @@ import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
-import {
-  useThreadSettingsSheetPresentation,
-  type NavigationWithFinishTransitioning,
-} from "./use-thread-settings-sheet-presentation";
+import { useThreadSettingsSheetPresentation, type NavigationWithFinishTransitioning } from "./use-thread-settings-sheet-presentation";
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
@@ -851,7 +776,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "T2 Code",
     });
   };
 

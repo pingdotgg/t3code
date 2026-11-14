@@ -1,8 +1,5 @@
 import { type LiveActivity } from "expo-widgets";
-import {
-  configureAndroidAgentNotifications,
-  clearAndroidAgentNotifications,
-} from "./androidNotifications";
+import { configureAndroidAgentNotifications, clearAndroidAgentNotifications } from "./androidNotifications";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import * as Clock from "effect/Clock";
@@ -11,40 +8,22 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AppState, Platform } from "react-native";
 import { getMessages, msg } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type RelayDeviceRegistrationRequest,
-  type RelayAgentActivitySnapshotResponse,
-  type RelayLiveActivityRegistrationRequest,
-} from "@t3tools/contracts/relay";
-import { findErrorTraceId } from "@t3tools/client-runtime/errors";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import {
-  isAtomCommandInterrupted,
-  settleAsyncResult,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type RelayDeviceRegistrationRequest, type RelayAgentActivitySnapshotResponse, type RelayLiveActivityRegistrationRequest } from "@t2code/contracts/relay";
+import { findErrorTraceId } from "@t2code/client-runtime/errors";
+import { ManagedRelay } from "@t2code/client-runtime/relay";
+import { isAtomCommandInterrupted, settleAsyncResult, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { MobilePreferencesStore, type Preferences } from "../../persistence/mobile-preferences";
 import * as MobileStorage from "../../persistence/mobile-storage";
-import {
-  clearAgentAwarenessRegistrationRecord,
-  loadPreferences,
-} from "../../persistence/imperative";
+import { clearAgentAwarenessRegistrationRecord, loadPreferences } from "../../persistence/imperative";
 import type { AgentActivityProps } from "../../widgets/AgentActivity";
-import {
-  agentActivityText,
-  type AgentActivityWidgetSource,
-} from "../../widgets/agentActivityWidgetTimeline";
+import { agentActivityText, type AgentActivityWidgetSource } from "../../widgets/agentActivityWidgetTimeline";
 import { publishAgentActivityWidget } from "../../widgets/publishAgentActivityWidget";
-import {
-  dismissEndedAgentLiveActivities,
-  getAgentLiveActivities,
-  startAgentLiveActivity,
-} from "./agentLiveActivity";
+import { dismissEndedAgentLiveActivities, getAgentLiveActivities, startAgentLiveActivity } from "./agentLiveActivity";
 import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { supportsAgentAwarenessPush } from "./capabilities";
 import { makeRelayDeviceRegistrationRequest, resolveApsEnvironment } from "./registrationPayload";
@@ -547,7 +526,7 @@ async function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
     const activity = startAgentLiveActivity(
       {
         text: agentActivityText(1, m),
-        title: "T3 Code",
+        title: "T2 Code",
         subtitle: m(msg("Agent work in progress")),
         activeCount: 1,
         updatedAt: nowIso,
