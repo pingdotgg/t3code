@@ -54,8 +54,8 @@ const layerCliRuntime = Layer.mergeAll(
 const baseState = {
   version: 1,
   pid: 123,
-  port: 3_773,
-  origin: "http://127.0.0.1:3773",
+  port: 3_772,
+  origin: "http://127.0.0.1:3772",
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
 
@@ -743,7 +743,7 @@ describe("auth scope options", () => {
 });
 
 describe("auth pairing create --base-url", () => {
-  it.effect.each(["http://192.168.1.5:3773"])("prints a pair URL for %s", (baseUrl) =>
+  it.effect.each(["http://192.168.1.5:3772"])("prints a pair URL for %s", (baseUrl) =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
       const output = yield* captureStdout(

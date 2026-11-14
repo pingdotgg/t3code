@@ -74,6 +74,6 @@ For a signed macOS build (`com.t3tools.t3code`):
 Unsigned `dev:desktop` cannot exercise passkeys. For renderer HMR with passkeys, launch an installed signed build against `vp run dev:web`:
 
 ```sh
-VITE_DEV_SERVER_URL=http://127.0.0.1:5733 T3CODE_PORT=13773 \
+VITE_DEV_SERVER_URL=http://127.0.0.1:5733 T3CODE_PORT=13772 \
   "/Applications/T3 Code (Alpha).app/Contents/MacOS/T3 Code (Alpha)"
 ```
