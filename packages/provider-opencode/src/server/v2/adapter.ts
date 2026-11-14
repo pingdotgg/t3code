@@ -331,11 +331,7 @@ interface PendingRequest {
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
-/**
- * OpenCode skips every tool of a server whose name is over 64 characters (its
- * tool namespace limit), and its router rejects adding one over 100, so a
- * thread id that does not fit is replaced by a digest of it.
- */
+/** OpenCode hides tools for names over 64 chars and rejects names over 100; hash long thread IDs. */
 export const t2McpServerName = Effect.fn("t2McpServerName")(function* (threadId: string) {
   const name = `t2-code-${threadId.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}`;
   if (name.length <= 64) return name;
@@ -686,7 +682,7 @@ const whileAlive = <A, E, R>(
   processExit === undefined
     ? effect
     : effect.pipe(
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- the race with processExit below ends it
+        // oxlint-disable-next-line t2code/no-unbounded-retry -- the race with processExit below ends it
         Effect.retry(OWNED_RECOVERY_RETRY),
         Effect.raceFirst(
           processExit.pipe(Effect.andThen(Effect.fail(new OpenCode2ServerExitedError()))),

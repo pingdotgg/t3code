@@ -227,9 +227,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         });
       }
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cursor-text-" });
-      // The SDK keeps SQLite handles open after `agent.close()` and only releases
-      // them from a store the caller disposes. Its state lives outside `cwd` so the
-      // agent's workspace stays empty.
+      // Only store disposal releases SDK SQLite handles; keep state outside the empty workspace.
       const stateRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cursor-text-state-" });
       const resolvedModel = cursorSdkModelSelection(
         modelSelection,

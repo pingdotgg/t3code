@@ -13,13 +13,13 @@ export const T2_MCP_URL_ENV = "T2_MCP_URL";
 export const T2_MCP_BEARER_ENV = "T2_MCP_BEARER_TOKEN";
 export const T2_PI_RUNTIME_MODE_ENV = "T2_PI_RUNTIME_MODE";
 export const T2_PI_MCP_EXTENSION_PATH_ENV = "T2_PI_MCP_EXTENSION_PATH";
-export const PI_T2_SERVICE_TIER_COMMAND = "t3-service-tier";
-export const PI_T2_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+export const PI_T2_SERVICE_TIER_COMMAND = "t2-service-tier";
+export const PI_T2_PREPARED_COMPACTION_COMMAND = "t2-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
 // point as this status whenever a turn starts or the model changes.
-export const PI_T2_COMPACTION_POINT_STATUS = "t3-compaction-point";
+export const PI_T2_COMPACTION_POINT_STATUS = "t2-compaction-point";
 // Turns that status on; T2 sends it before each turn while background compaction is on.
-export const PI_T2_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+export const PI_T2_COMPACTION_POINT_COMMAND = "t2-compaction-point";
 // Pi's built-in compaction.reserveTokens.
 const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.

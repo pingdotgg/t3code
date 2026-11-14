@@ -45,7 +45,7 @@ if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
 }
 
 // tsdown SEA needs one chunk (sourcemaps count) and Node >=25.7, so package separately.
-// "bundle" emits the embedded CLI. "1" builds dist-exe/t3 from the bootstrap.
+// "bundle" emits the embedded CLI. "1" builds dist-exe/t2 from the bootstrap.
 const packMode = process.env.T2CODE_PACK_EXE;
 const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";

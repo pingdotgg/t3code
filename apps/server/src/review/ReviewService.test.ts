@@ -172,9 +172,9 @@ describe("ReviewService", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
-        const previous = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-old-worktrees-" });
-        const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-outside-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-base-" });
+        const previous = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-old-worktrees-" });
+        const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-outside-" });
 
         const result = yield* Effect.gen(function* () {
           const review = yield* ReviewService.ReviewService;
@@ -241,9 +241,9 @@ describe("ReviewService", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
-      const projectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-project-" });
-      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-tracked-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-base-" });
+      const projectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-project-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-tracked-" });
       const repository = `${outside}/api`;
       const nested = `${repository}/src`;
       const untracked = `${outside}/web`;
@@ -287,13 +287,13 @@ describe("ReviewService", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
-      const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-project-" });
-      const worktreesParent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-worktrees-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-base-" });
+      const project = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-project-" });
+      const worktreesParent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-worktrees-" });
       const bound = `${worktreesParent}/bound`;
       const deleted = `${worktreesParent}/deleted`;
-      const unbound = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-unbound-" });
-      const claimed = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-claimed-" });
+      const unbound = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-unbound-" });
+      const claimed = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-claimed-" });
 
       yield* Effect.gen(function* () {
         const git = yield* GitVcsDriver.GitVcsDriver;
@@ -336,9 +336,7 @@ describe("ReviewService", () => {
                 { worktreePath: bound },
                 { worktreePath: claimed },
                 { worktreePath: deleted, deleted: true },
-                // A relative path would resolve against the server's own cwd.
                 { worktreePath: "t2-review-relative" },
-                // A filesystem root would make every folder look bound.
                 { worktreePath: "/" },
               ],
             }),

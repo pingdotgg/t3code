@@ -7,9 +7,9 @@ export default defineConfig({
       build: {
         command:
           "node scripts/stage-install-scripts.mjs && astro build && node scripts/copy-docs.mjs",
-        dependsOn: ["@t3tools/docs#build"],
-        // Vite+ passes a cached task only the env it lists. stats.ts reads both.
-        cache: { env: ["T3CODE_GITHUB_STARS"], untrackedEnv: ["GITHUB_TOKEN"] },
+        dependsOn: ["@t2code/docs#build"],
+        // Vite+ withholds *_TOKEN from cached tasks; the star count in stats.ts needs it.
+        cache: { untrackedEnv: ["GITHUB_TOKEN"] },
       },
       // `astro check` regenerates .astro/*.d.ts and then reads them, which
       // keeps a task out of the cache. Its real inputs are tracked as usual.

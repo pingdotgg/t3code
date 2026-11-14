@@ -74,7 +74,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { codexSoundDeliveryFailure, codexSoundResult, codexSoundText, isCodexSoundTool, saveCodexSound, type CodexSoundClip } from "../../provider/CodexSound.ts";
 import { codexDecodedAudioBudget, codexDecodedAudioBytes } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext, buildCodexDeveloperInstructions } from "../../provider/CodexDeveloperInstructions.ts";
+import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import { describeMcpElicitation, persistableCodexMcpTool, toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
 import { codexHomeLaunchArgs, materializeCodexShadowHome, resolveCodexHomeLayout, withCodexSqliteHome } from "../../provider/Drivers/CodexHomeLayout.ts";
 import { boundProviderEventForLogging, shouldPersistProviderEvent } from "../../provider/EventNdjsonLogger.ts";

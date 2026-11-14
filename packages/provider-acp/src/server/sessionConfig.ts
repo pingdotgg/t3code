@@ -68,12 +68,8 @@ export function parseSessionModeState(
 
 export const ACP_SESSION_MODE_OPTION_ID = "_t2/session-mode";
 
-/**
- * Agents use it for a real choice (GitHub Copilot's default agent), but T2
- * option IDs must be non-empty. The ACP adapter maps it back to `""` before
- * applying a selection.
- */
-export const ACP_EMPTY_OPTION_VALUE = "_t2/empty";
+/** Encodes a valid empty ACP choice as a non-empty T3 ID; map back before applying. */
+export const ACP_EMPTY_OPTION_VALUE = "_t3/empty";
 
 const MAX_OPTION_DESCRIPTORS = 16;
 const MAX_OPTION_CHOICES = 64;
@@ -166,8 +162,7 @@ export function acpProviderOptionDescriptors(input: {
   let hasModeCategory = false;
 
   for (const option of input.configOptions ?? []) {
-    // "model" options surface as the model list; "collaboration_mode" options
-    // are driven by T2's own plan/build interaction mode in the ACP adapter.
+    // Model and collaboration_mode choices use T3 model and interaction controls.
     if (option.category === "model" || option.category === "collaboration_mode") {
       continue;
     }

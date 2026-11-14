@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
-    "@t3tools/docs": "workspace:*",
+    "@t2code/docs": "workspace:*",
     "@types/matter-js": "^0.20.0",
     "@vercel/config": "^0.3.0",
     "typescript": "~6.0.3"

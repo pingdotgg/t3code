@@ -1,10 +1,8 @@
 #!/usr/bin/env node
-// The `@t2code/cli` npm package. Downloads this version's CLI archive from the GitHub
-// Release into <T2 home>/runtime/versions/<version> (the folder the install
-// scripts and `t2code update` use), verifies it against the release's SHA256SUMS,
-// then runs it. `dist/bin.mjs` re-enters here for background services
-// installed before 0.0.41, which start the npm package with Node and talk to
-// it over an IPC channel.
+// The `@t2code/cli` npm package. Downloads this version's CLI archive from the
+// GitHub Release into <T2 home>/runtime/versions/<version>, verifies it against
+// the release's SHA256SUMS, then runs it. `dist/bin.mjs` re-enters here for
+// pre-0.0.41 background services, which start the package with Node over IPC.
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";

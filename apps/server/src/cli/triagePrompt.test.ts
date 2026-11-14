@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The triage fixture writes prompt files through Node filesystem APIs.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -16,8 +16,7 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
 });
 
 it("launch prompt stays a single argv-safe line naming the prompt file", () => {
-  // The launch argument goes through cmd.exe on Windows (.cmd shims), which
-  // cannot carry newlines; the playbook itself must stay on disk.
+  // Windows .cmd shims cannot carry multiline argv.
   const launch = buildTriageLaunchPrompt(String.raw`C:\Users\a b\.t2\userdata\triage\x\prompt.md`);
   assert.notInclude(launch, "\n");
   assert.include(launch, String.raw`C:\Users\a b\.t2\userdata\triage\x\prompt.md`);
@@ -58,8 +57,6 @@ it("context file carries every path the playbook depends on", () => {
 });
 
 it("context file labels the CLI version as the CLI's, not the user's build", () => {
-  // `npx @t2code/cli triage` can resolve a different `@t2code/cli` than the app the bug
-  // happened on (#13337), so the agent must not read it as the user's version.
   const context = buildTriageContext({
     generatedAt: "2026-09-24T00:00:00.000Z",
     cliVersion: "0.0.42",

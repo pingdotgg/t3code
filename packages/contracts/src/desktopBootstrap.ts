@@ -13,16 +13,11 @@ export const DesktopBackendBootstrap = Schema.Struct({
   mode: Schema.Literal("desktop"),
   noBrowser: Schema.Boolean,
   port: PortSchema,
-  // Omitted when the desktop launches the backend inside WSL, since the
-  // Windows-side baseDir maps to /mnt/c/... and the Linux side should use its
-  // own home directory instead.
+  // Omit in WSL to use the Linux home instead of the mapped Windows directory.
   t2Home: Schema.optional(Schema.String),
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
-  // Present when the desktop rotates the renderer's bootstrap token: the
-  // backend derives the accepted tokens from this secret instead of trusting
-  // `desktopBootstrapToken` for its whole run. See
-  // `@t2code/shared/desktopBootstrapToken`.
+  // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @t2code/shared/desktopBootstrapToken.
   desktopBootstrapSecret: Schema.optionalKey(Schema.String),
   // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready; see @t3tools/shared/desktopReadinessProof.
   desktopReadinessSecret: Schema.optionalKey(Schema.String),
@@ -44,10 +39,7 @@ export const DesktopBackendBootstrap = Schema.Struct({
 
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
 
-/** Written to `<t2Home>/runtime` just before the desktop app stops its
-    backend to install an update. The updated app starts a new backend right
-    away, so a backend that sees a fresh marker at shutdown keeps its managed
-    tunnel. */
+/** Written to `<t2Home>/runtime` before update shutdown so the backend retains its managed tunnel. */
 export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";
 
 export const DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE = "desktop-update-in-progress";

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { omitLocalVisibleTurnItems } from "@t2code/shared/orchestrationV2BoundedSnapshot";
+import { dedupeSnapshotBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 
 import { extendsPrefix } from "./assistantStreaming.ts";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";

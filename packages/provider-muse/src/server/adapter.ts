@@ -1841,8 +1841,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           const config = mcpSession
             ? {
                 mcpServers: {
-                  // Muse defaults to "required", which fails the whole run when T2's
-                  // tools cannot be reached. The agent should still work without them.
+                  // Muse's required default fails runs if T2 tools are unreachable; make them optional.
                   "t2-code": {
                     transport: "streamableHttp",
                     mode: "optional",
@@ -2405,8 +2404,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 }),
             ),
           ),
-        // Muse rejects forks at completed-turn boundaries (InvalidCut), so T2 uses
-        // portable context handoff for forks and does not rewind Muse conversations.
+        // Muse rejects completed-turn forks with InvalidCut; use portable handoff without rewinding.
         rollbackThread: (args) =>
           Effect.fail(
             new ProviderAdapter.ProviderAdapterRollbackThreadError({

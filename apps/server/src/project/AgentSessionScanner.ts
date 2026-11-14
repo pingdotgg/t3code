@@ -996,14 +996,10 @@ function createClaudeHistoryWindow() {
 }
 
 /**
- * T2 Code runs its own agent sessions inside disposable worktrees. Their
- * transcripts look exactly like user sessions, but re-importing the app's own
- * sandboxes as projects is never right. Matches this server's configured
- * worktrees directory, which also catches sandboxes from other T2 homes on
- * the same machine. Separators
- * are normalized (and, on Windows, case folded) so the prefix match holds
- * there too. Callers check both the recorded spelling and its realpath so a
- * symlink into the worktrees directory cannot bypass the filter.
+ * T2 Code runs its own agent sessions in disposable worktrees; re-importing
+ * those transcripts as projects is never right. Matches this server's
+ * worktrees directory with normalized separators (Windows folds case), and
+ * callers also check the realpath so a symlink cannot bypass the filter.
  */
 function normalizeForWorktreeMatch(value: string, caseFold: boolean): string {
   const normalized = `${value.replaceAll("\\", "/")}/`;

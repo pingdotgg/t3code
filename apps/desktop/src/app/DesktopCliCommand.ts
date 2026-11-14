@@ -29,11 +29,9 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-command");
 
 // Settings → Install `t2code` command, like VS Code's "Install 'code' command".
-// The app's launcher (see DesktopCliShim) lives in the T2 home and is off PATH
-// by default. Installing links it into a folder on the user's PATH, or on
-// Windows adds the launcher's folder to the user's PATH. Removing undoes only
-// what installing did: a link that points at one of the app's launchers, or a
-// PATH entry the app recorded adding.
+// The app's launcher (see DesktopCliShim) lives in the T2 home, off PATH by
+// default. Installing links it onto the user's PATH; removing undoes exactly
+// what installing did: a link to an app launcher, or a PATH entry we recorded.
 
 export class DesktopCliCommandError extends Schema.TaggedError<DesktopCliCommandError>()(
   "DesktopCliCommandError",
@@ -355,10 +353,10 @@ export const make = Effect.gen(function* () {
           : call(userPathStore),
       catch: () => "NativeFailed" as const,
     });
-  // Explicit, so an inherited T3_SET=1 can never turn a read into a PATH write.
+  // Explicit, so an inherited T2_SET=1 can never turn a read into a PATH write.
   const readUserPath = native((store) => store.read()).pipe(
     Effect.catch(() =>
-      powershell({ T3_SET: "0" }).pipe(
+      powershell({ T2_SET: "0" }).pipe(
         Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
       ),
     ),

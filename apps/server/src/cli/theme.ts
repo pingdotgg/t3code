@@ -5,7 +5,6 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 import { EnvironmentThemeFile, EnvironmentThemeId, environmentThemeFileHasColors } from "@t2code/contracts/server";
-import { envStringConfig } from "@t2code/shared/legacyEnvConfig";
 import { fromJsonStringPretty, fromLenientJson } from "@t2code/shared/schemaJson";
 import { themeCssLoadsRemoteFiles } from "@t2code/shared/themeCss";
 import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t2code/shared/themePalettes";
@@ -181,7 +180,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
   }
 }
 
-const envT2Home = envStringConfig("T2CODE_HOME").pipe(Config.option);
+const envT2Home = Config.String("T2CODE_HOME").pipe(Config.option);
 const DEV_STATE_PLACEHOLDER_URL = new URL("http://localhost");
 
 const hasLiveServer = (statePath: string) =>
@@ -558,9 +557,7 @@ const themeSetCommand = Command.make("set", {
       }
       const paths = yield* resolveSettingsPaths(flags.baseDir);
 
-      // Path-shaped first, existence second. Deciding on existence alone would
-      // make `t2code theme set ocean` publish ./ocean whenever the cwd happens to
-      // hold a file by that name, instead of selecting the built-in.
+      // A bare theme id must not publish a same-named file that happens to exist in cwd.
       const looksLikePath =
         THEME_JSON_SUFFIX.test(target) ||
         target.includes("/") ||

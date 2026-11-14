@@ -30,43 +30,43 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "T3 Code Docs",
+  title: "T2 Code Docs",
   description:
-    "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
-  github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
+    "How to install, use, and run T2 Code, the open-source control plane for coding agents.",
+  logo: { image: "/logo.svg", text: "Code", href: "https://t2.codes" },
+  github: { owner: "ashutoshpw", repo: "t2code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t3.codes/download", label: "Download" }],
-    // The footer lists GitHub as a text link, like t3.codes.
+    actions: [{ href: "https://t2.codes/download", label: "Download" }],
+    // The footer lists GitHub as a text link, like t2.codes.
     repo: false,
   },
-  // Mirrors the t3.codes footer in apps/marketing/src/layouts/Layout.astro.
+  // Mirrors the t2.codes footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
-    copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
+    copyright: `© ${new Date().getFullYear()} W3 Dev LLC · MIT licensed`,
     links: [
-      { label: "GitHub", href: "https://github.com/pingdotgg/t3code" },
+      { label: "GitHub", href: "https://github.com/ashutoshpw/t2code" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
-      { label: "Download", href: "https://t3.codes/download" },
+      { label: "Download", href: "https://t2.codes/download" },
       {
         label: "iOS app",
-        href: "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
+        href: "https://apps.apple.com/us/app/id6787819824",
       },
       {
         label: "Android app",
-        href: "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
+        href: "https://play.google.com/store/apps/details?id=codes.t2.mobile",
       },
-      { label: "Terms", href: "https://t3.codes/terms-of-service" },
-      { label: "Privacy", href: "https://t3.codes/privacy-policy" },
-      { label: "Security", href: "https://t3.codes/security-policy" },
+      { label: "Terms", href: "https://t2.codes/terms-of-service" },
+      { label: "Privacy", href: "https://t2.codes/privacy-policy" },
+      { label: "Security", href: "https://t2.codes/security-policy" },
     ],
   },
   ai: { openInChat: false },
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t3.codes/docs.
-  deployment: { site: "https://t3.codes", base: "/docs" },
+  // Served from apps/marketing's output at t2.codes/docs.
+  deployment: { site: "https://t2.codes", base: "/docs" },
 });

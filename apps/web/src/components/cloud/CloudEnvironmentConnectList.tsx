@@ -190,9 +190,7 @@ export function CloudEnvironmentConnectRows({
     return false;
   };
 
-  // During onboarding selection a machine saved over another route already
-  // has its own row elsewhere, and selecting it must not add a T2 Connect
-  // route as a side effect, so it is left out here.
+  // Omit machines saved over other routes; onboarding selection must not add a T2 Connect route.
   const isVisibleEnvironment = (environmentId: EnvironmentId) =>
     (only === undefined || environmentId === only) &&
     environmentId !== primaryEnvironmentId &&

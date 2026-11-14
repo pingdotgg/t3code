@@ -1,4 +1,5 @@
 import type { PullRequestCheck } from "@t2code/contracts/pullRequest";
+import { pullRequestChecksRefreshIntervalMs } from "@t2code/client-runtime/pull-request-checks";
 
 import { useLiveRefresh } from "./useLiveRefresh";
 
