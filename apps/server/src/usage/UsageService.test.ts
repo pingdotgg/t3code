@@ -1534,7 +1534,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("reads the Cursor account of an API key or T3 sign-in instead of a CLI login", () =>
+  it.effect("reads the Cursor account of an API key or T2 sign-in instead of a CLI login", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
       const signIn = new TextEncoder().encode(
@@ -1719,7 +1719,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("reads Antigravity history from the default instance's T3-managed profile", () =>
+  it.effect("reads Antigravity history from the default instance's T2-managed profile", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
       const prefix = "usage-service-antigravity-default-profile-test";
@@ -1759,8 +1759,42 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("keeps Antigravity history from a removed instance's T2-managed profile", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const prefix = "usage-service-antigravity-removed-profile-test";
+      const stateDir = NodePath.join(home, prefix, "userdata");
+      const conversations = NodePath.join(
+        stateDir,
+        "providers",
+        "antigravity",
+        // sha256("antigravity-2"), a profile whose instance is no longer in providerInstances.
+        "97f81140feefaccf1e7435718682af520bf6d1a03bfba6ea2eed5c2cabf8be73",
+        "antigravity-acp",
+        "conversations",
+      );
+      yield* Effect.promise(() => writeAntigravityStep(conversations));
+      yield* Effect.gen(function* () {
+        assert.notProperty(settings.providerInstances, "antigravity-2");
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const root = yield* Effect.promise(() => NodeFSP.realpath(conversations));
+        assert.strictEqual(
+          summary.buckets
+            .filter((bucket) => bucket.provider === "antigravity" && bucket.sourcePath === root)
+            .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+          7,
+        );
+      }).pipe(
+        Effect.provide(
+          layerService({ prefix, home, settings: withDefaultInstances(settings, "antigravity") }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
-    "does not count a denied Antigravity instance's T3-managed profile beside an allowed one",
+    "does not count a denied Antigravity instance's T2-managed profile beside an allowed one",
     () =>
       Effect.gen(function* () {
         const { settings, home } = yield* setup;

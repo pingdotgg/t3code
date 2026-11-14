@@ -35,9 +35,9 @@ export function FileExplorerPane({
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
   const [responsiveDefaultWidth, setResponsiveDefaultWidth] = useState(defaultWidth);
   const { width, setWidth, handlers } = useResizableWidth({
-    storageKey,
-    defaultWidth: responsiveDefaultWidth,
-    minWidth,
+    storageKey: "t2code.fileExplorerWidth",
+    defaultWidth: 256,
+    minWidth: MIN_WIDTH,
     maxWidth,
     edge: "left",
   });

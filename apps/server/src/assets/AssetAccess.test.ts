@@ -358,8 +358,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-root-" });
-      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-outside-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-download-root-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t2-download-outside-" });
       for (const name of [
         "data.csv",
         "report.docx",
@@ -456,7 +456,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-media-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-draft-media-" });
       for (const [name, mimeType] of [
         ["video.mp4", "video/mp4"],
         ["audio.wav", "audio/wav"],
@@ -504,7 +504,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-boundary-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-draft-boundary-" });
         const root = path.join(directory, "workspace");
         yield* fs.makeDirectory(root);
         for (const name of ["video.mp4", "audio.wav", "secret.txt"]) {
@@ -538,7 +538,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-linked-folder-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-linked-folder-" });
         const root = path.join(directory, "workspace");
         const outside = path.join(directory, "files");
         yield* fs.makeDirectory(root);
@@ -710,7 +710,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-link-" }));
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t2-link-" }));
         yield* fs.writeFileString(path.join(root, "page.xhtml"), "<html/>");
         yield* fs.writeFileString(path.join(root, "real.pdf"), "%PDF-1.4");
         const link = path.join(root, "report.pdf");
@@ -753,7 +753,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       yield* fs.makeDirectory(config.secretsDir, { recursive: true });
       yield* fs.writeFile(stateFile, new Uint8Array(32).fill(7));
       yield* fs.writeFileString(config.dbPath, "SQLite format 3");
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-state-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-media-state-" });
       const alias = path.join(root, "alias");
       yield* fs.symlink(stateFile, alias);
       const threadId = ThreadId.make("thread-1");
@@ -1153,7 +1153,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-revision-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-asset-revision-" });
       const pages = path.join(root, "pages");
       yield* fileSystem.makeDirectory(pages);
       // Coarse kernel clocks can stamp two quick same-size writes alike, so each edit gets its own mtime.
@@ -1300,7 +1300,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-asset-image-workspace-",
+        prefix: "t2-asset-image-workspace-",
       });
       const assetsDirectory = path.join(root, "assets");
       yield* fileSystem.makeDirectory(assetsDirectory, { recursive: true });

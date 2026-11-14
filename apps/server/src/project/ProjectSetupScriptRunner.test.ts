@@ -44,7 +44,7 @@ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
+import * as T2ProjectFileLoader from "./T2ProjectFileLoader.ts";
 
 const threadId = "thread-1";
 const terminalId = "setup-setup";
@@ -258,7 +258,7 @@ const makeHarness = Effect.fn(function* (options: {
                 Layer.provide(
                   Layer.mergeAll(
                     layerWorkspacePaths,
-                    T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
+                    T2ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
                     NodeServices.layer,
                   ),
                 ),
