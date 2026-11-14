@@ -234,7 +234,6 @@ describe("DesktopLinuxUrlHandler", () => {
 
       return Effect.gen(function* () {
         yield* runRegister(recorded);
-
         assert.deepEqual(recorded.directories, ["/home/alice/.local/share/applications"]);
         assert.equal(recorded.files.length, 1);
         assert.equal(

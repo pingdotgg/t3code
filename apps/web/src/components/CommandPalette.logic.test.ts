@@ -5,6 +5,124 @@ import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import { buildProjectActionItems, buildThreadActionItems, filterCommandPaletteGroups, reduceCommandPaletteUiState, resolveAddProjectEntry, createCommandPaletteSearchState, reduceCommandPaletteSearchState, type CommandPaletteUiState } from "./CommandPalette.logic";
 
+describe("buildCommandPaletteProjectMetadata", () => {
+  const localEnvironmentId = EnvironmentId.make("environment-local");
+  const remoteEnvironmentId = EnvironmentId.make("environment-build-box");
+  const locations = new Map([
+    [localEnvironmentId, { kind: "local" as const, label: "Local", machine: "laptop" as const }],
+    [
+      remoteEnvironmentId,
+      { kind: "remote" as const, label: "Build box", machine: "server" as const },
+    ],
+  ]);
+
+  it("makes every member environment and path searchable", () => {
+    const metadata = buildCommandPaletteProjectMetadata({
+      projects: [
+        {
+          environmentId: localEnvironmentId,
+          title: "T2 Code",
+          workspaceRoot: "/Users/theo/Projects/t2code",
+        },
+        {
+          environmentId: remoteEnvironmentId,
+          title: "t2code",
+          workspaceRoot: "/srv/t2code",
+        },
+      ],
+      locationByEnvironmentId: locations,
+    });
+
+    expect(metadata.searchTerms).toEqual([
+      "T2 Code",
+      "/Users/theo/Projects/t2code",
+      "Local",
+      "t2code",
+      "/srv/t2code",
+      "Build box",
+    ]);
+    expect(metadata.environmentLabels).toEqual(["Local", "Build box"]);
+
+    const [filteredGroup] = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "build box",
+      isInSubmenu: false,
+      projectSearchItems: [
+        {
+          kind: "action",
+          value: "project:t2code",
+          title: "T2 Code",
+          searchTerms: metadata.searchTerms,
+          icon: null,
+          run: async () => undefined,
+        },
+      ],
+      threadSearchItems: [],
+    });
+    expect(filteredGroup?.items).toHaveLength(1);
+  });
+
+  it("deduplicates grouped checkouts by environment", () => {
+    const metadata = buildCommandPaletteProjectMetadata({
+      projects: [
+        {
+          environmentId: remoteEnvironmentId,
+          title: "T2 Code",
+          workspaceRoot: "/srv/t2code",
+        },
+        {
+          environmentId: remoteEnvironmentId,
+          title: "T2 Code worktree",
+          workspaceRoot: "/srv/t2code-feature",
+        },
+      ],
+      locationByEnvironmentId: locations,
+    });
+
+    expect(metadata.environmentLabels).toEqual(["Build box"]);
+  });
+
+  it("deduplicates distinct environments with the same label", () => {
+    const secondRemoteEnvironmentId = EnvironmentId.make("environment-build-box-2");
+    const metadata = buildCommandPaletteProjectMetadata({
+      projects: [
+        {
+          environmentId: remoteEnvironmentId,
+          title: "T2 Code",
+          workspaceRoot: "/srv/t2code",
+        },
+        {
+          environmentId: secondRemoteEnvironmentId,
+          title: "T2 Code mirror",
+          workspaceRoot: "/srv/mirror/t2code",
+        },
+      ],
+      locationByEnvironmentId: new Map([
+        [remoteEnvironmentId, { label: "Build box" }],
+        [secondRemoteEnvironmentId, { label: "Build box" }],
+      ]),
+    });
+
+    expect(metadata.environmentLabels).toEqual(["Build box"]);
+  });
+
+  it("uses a human-readable fallback when presentation data is unavailable", () => {
+    const metadata = buildCommandPaletteProjectMetadata({
+      projects: [
+        {
+          environmentId: remoteEnvironmentId,
+          title: "T2 Code",
+          workspaceRoot: "/srv/t2code",
+        },
+      ],
+      locationByEnvironmentId: new Map(),
+    });
+
+    expect(metadata.searchTerms).toContain("Remote");
+    expect(metadata.environmentLabels).toEqual(["Remote"]);
+  });
+});
+
 describe("reduceCommandPaletteUiState", () => {
   it("starts a new session when a shortcut replaces the active mode", () => {
     let state: CommandPaletteUiState = {
@@ -177,15 +295,7 @@ describe("buildThreadActionItems", () => {
     const items = buildThreadActionItems({
       threads: [
         makeThread({ id: parentId, title: "Parent" }),
-        makeThread({
-          id: delegatedId,
-          title: "Delegated task",
-          delegatedFrom: {
-            environmentId: LOCAL_ENVIRONMENT_ID,
-            threadId: parentId,
-            title: "Parent",
-          },
-        }),
+        makeThread({ id: delegatedId, title: "Delegated task" }),
         makeThread({
           id: ThreadId.make("subagent"),
           title: "Subagent",
@@ -205,6 +315,9 @@ describe("buildThreadActionItems", () => {
           },
         }),
       ],
+      delegatedUnderParent: new Set([
+        threadKey({ environmentId: LOCAL_ENVIRONMENT_ID, threadId: delegatedId }),
+      ]),
       projectByKey: new Map(),
       icon: null,
       runThread: async () => undefined,
@@ -344,7 +457,12 @@ describe("buildThreadActionItems", () => {
   });
 });
 
-it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
+it.each([
+  "#10839",
+  "10839",
+  "pingdotgg/t2code#10839",
+  "https://github.com/pingdotgg/t2code/pull/10839",
+])(
   "finds linked threads from PR query %s",
   (query) => {
     const items = buildThreadActionItems({

@@ -107,7 +107,7 @@ function begin(animate = true) {
 function target(pid = 42) {
   return {
     get_pid: () => pid,
-    get_title: () => "T3",
+    get_title: () => "T2",
     get_window_type: () => 0,
     get_frame_rect: () => bounds,
     frame_rect_to_client_rect: (rect) => rect,
@@ -119,7 +119,7 @@ it("activates the caller, flies its frozen capture, and retains the landed image
   shell.windows = [target(99), window];
   const { feedback, started } = begin();
   expect(started).toBe(true);
-  await feedback.activate(":1.23", "T3");
+  await feedback.activate(":1.23", "T2");
   expect(shell.activate).toHaveBeenCalledWith(window, 123);
   const flight = feedback.animate(":1.23", { x: 0.1, y: 0.8, width: 0.2, height: 0.1 });
   const actor = shell.actors[0];
