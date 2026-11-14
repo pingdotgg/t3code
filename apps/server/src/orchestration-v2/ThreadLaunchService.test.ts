@@ -1,38 +1,65 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { CommandId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t2code/contracts";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { CommandId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, ThreadId, GitCommandError, ScheduledTaskId, ServerSettingsError, TextGenerationError } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as AcpRegistrySessions from "../provider/AcpRegistrySessions.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import type * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit, type TaskFoldersTestState } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import type { ProviderInstance } from "@t2code/provider-core/server/driver";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -40,7 +67,7 @@ const modelSelection = {
   model: "gpt-5.1-codex",
 } as const;
 
-const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
@@ -54,6 +81,13 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Overrides merged on top of the real Git workflow service. */
+  readonly gitWorkflow?: Partial<GitWorkflow.GitWorkflowService["Service"]>;
+  /** Replaces the default ManagedProjectFolders stub. */
+  readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
+  /** Overrides ThreadLaunch's own settings read while the rest of the settings keep working. */
+  readonly launchSettings?: ServerSettings.ServerSettingsService["Service"]["getSettings"];
+  readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -75,68 +109,192 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
-  const base = McpToolkitSupport.makeMcpTestBaseLayer({
-    prefix: "t3-launch-test-",
-    name: "thread-launch",
-    baseDir: options.workspaceRoot,
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
-    ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
-  });
-  const overrides = Layer.mergeAll(
-    Layer.effect(
-      ProjectService.ProjectService,
-      Effect.map(ProjectService.ProjectService, (service) =>
-        ProjectService.ProjectService.of({
-          ...service,
-          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-          getByWorkspaceRoot: () => Effect.succeedSome(project),
-        }),
-      ),
-    ),
-    Layer.succeed(
-      ProjectSetupScriptRunner.ProjectSetupScriptRunner,
-      ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
-        runForThread: (input) => {
-          setupCalls.push(input);
-          return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
+  const createWorktreeCalls: Array<
+    Parameters<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>[0]
+  > = [];
+  const renameBranchCalls: Array<
+    Parameters<GitWorkflow.GitWorkflowService["Service"]["renameBranch"]>[0]
+  > = [];
+  const deleteLocalBranchCalls: Array<
+    Parameters<GitWorkflow.GitWorkflowService["Service"]["deleteLocalBranch"]>[0]
+  > = [];
+  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerDb = SqlitePersistence.layerMemory;
+  const layerConfig = ServerConfig.layerTest(options.workspaceRoot, {
+    prefix: "t2-launch-test-",
+  }).pipe(Layer.provide(layerNode));
+  const layerGit = GitVcsDriver.layer.pipe(
+    Layer.provideMerge(layerConfig),
+    Layer.provide(layerNode),
+  );
+  const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
+    Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
+    Layer.provide(layerConfig),
+    Layer.provide(layerNode),
+  );
+  const layerGitWorkflow = GitWorkflow.layerGitOnly.pipe(
+    Layer.provide(layerGit),
+    Layer.provide(layerVcsDriverRegistry),
+    Layer.provide(layerNode),
+  );
+  const layerGitWorkflowTracked = Layer.effect(
+    GitWorkflow.GitWorkflowService,
+    Effect.gen(function* () {
+      const git = yield* GitWorkflow.GitWorkflowService;
+      return {
+        ...git,
+        createWorktree: (input, progress) => {
+          createWorktreeCalls.push(input);
+          return git.createWorktree(input, progress);
         },
+        renameBranch: (input) => {
+          renameBranchCalls.push(input);
+          return git.renameBranch(input);
+        },
+        deleteLocalBranch: (input) => {
+          deleteLocalBranchCalls.push(input);
+          return git.deleteLocalBranch(input);
+        },
+      };
+    }),
+  ).pipe(Layer.provide(layerGitWorkflow));
+  const layerGitWorkflowBound =
+    options.gitWorkflow === undefined
+      ? layerGitWorkflowTracked
+      : Layer.effect(
+          GitWorkflow.GitWorkflowService,
+          Effect.map(GitWorkflow.GitWorkflowService, (git) => ({
+            ...git,
+            ...options.gitWorkflow,
+          })),
+        ).pipe(Layer.provide(layerGitWorkflowTracked));
+  const layerCheckpointStore = CheckpointStore.layer.pipe(
+    Layer.provide(layerGit),
+    Layer.provide(layerVcsDriverRegistry),
+    Layer.provide(layerNode),
+  );
+  const layerTerminalManager = Layer.effect(
+    TerminalManager.TerminalManager,
+    Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+      TerminalManager.makeWithOptions({
+        logsDir: config.terminalLogsDir,
+        ptyAdapter: { spawn: () => Effect.die("unused pty") },
       }),
     ),
-    Layer.effect(
-      TextGeneration.TextGeneration,
-      Effect.map(TextGeneration.TextGeneration, (service) =>
-        TextGeneration.TextGeneration.of({
-          ...service,
-          generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
-          generateBranchName:
-            options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
-        }),
-      ),
-    ),
+  ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(layerConfig), Layer.provide(layerNode));
+  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
+  const layerLaunchSettings =
+    options.launchSettings === undefined
+      ? Layer.empty
+      : Layer.mock(ServerSettings.ServerSettingsService)({ getSettings: options.launchSettings });
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "thread-launch" },
+    ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [codexAdapter]),
+    {
+      databaseLayer: layerDb,
+      runEffectWorker: false,
+      ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+    },
+  );
+  const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
+  const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDb));
+  const layerProjections = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(layerDb),
+  );
+  const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
+    Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
+  );
+  const layerWorktreeSetup = WorktreeSetupTracker.layer;
+  const layerExternal = Layer.mergeAll(
+    layerWorktreeSetup,
+    layerGit,
+    layerGitWorkflowBound,
+    layerCheckpointStore,
+    layerTerminalManager,
+    layerServerSettings,
+    ProviderRegistry.layerEmpty,
+    Layer.succeed(ProjectCloneTracker.ProjectCloneTracker, {
+      start: () => Effect.die("unused"),
+      cancel: () => Effect.succeed(false),
+      retry: () => Effect.succeed(false),
+      discard: () => Effect.void,
+      get: () => Effect.succeed(null),
+      stream: Stream.empty,
+    }),
+    Layer.succeed(ProjectService.ProjectService, {
+      create: () => Effect.die("unused"),
+      bootstrap: () => Effect.die("unused"),
+      update: () => Effect.die("unused"),
+      finishClone: () => Effect.die("unused"),
+      delete: () => Effect.die("unused"),
+      listPage: () => Effect.die("unused"),
+      getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+      getByWorkspaceRoot: () => Effect.succeedSome(project),
+      workspaceScanDirectory: () => Effect.die("unused"),
+      snapshot: Effect.die("unused"),
+      getShell: () => Effect.die("unused"),
+      listShells: () => Effect.die("unused"),
+      topologyRevision: Effect.succeed(0),
+    }),
+    Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+      runForThread: (input) => {
+        setupCalls.push(input);
+        return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
+      },
+    }),
+    Layer.succeed(TextGeneration.TextGeneration, {
+      generateTranscriptionPostProcessing: () => Effect.die("unused"),
+      generateCommitMessage: () => Effect.die("unused"),
+      generatePrContent: () => Effect.die("unused"),
+      generateReviewGuide: () => Effect.die("unused"),
+      generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
+      generateBranchName:
+        options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
+    }),
     options.taskFolders ??
       layerTaskFoldersWithGit({
         workspaceRoot: options.workspaceRoot,
         trackedFolders: [],
         thread: null,
-      }).pipe(Layer.orDie),
-    Layer.effect(
-      ManagedProjectFolders.ManagedProjectFolders,
-      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
-        ManagedProjectFolders.ManagedProjectFolders.of({
-          ...service,
-          scratchRoot: Effect.succeedNone,
-          settledScratchRoot: Effect.succeedNone,
-          isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
-          namedProjectsRoot: "/projects",
-        }),
-      ),
+      }).pipe(Layer.provide(layerGit), Layer.orDie),
+    options.managedFolders ??
+      Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+        scratchRoot: Effect.succeedNone,
+        settledScratchRoot: Effect.succeedNone,
+        ensureScratchProject: Effect.die("unused"),
+        isScratchProject: () => Effect.succeed(false),
+        folderForThread: () => Effect.succeedNone,
+        namedProjectsRoot: "/projects",
+        createNamedProject: () => Effect.die("unused"),
+      }),
+  );
+  const layerLaunch = ThreadLaunch.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerOrchestrator,
+        layerExternal,
+        layerThreadManagement,
+        layerReceipts,
+        layerProjections,
+        IdAllocator.layer,
+        layerLaunchSettings,
+      ).pipe(Layer.provideMerge(layerNode)),
     ),
-  ).pipe(Layer.provideMerge(base));
-  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
+  );
   return {
     setupCalls,
-    layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
+    createWorktreeCalls,
+    renameBranchCalls,
+    deleteLocalBranchCalls,
+    layerDb,
+    layer: Layer.mergeAll(
+      layerLaunch,
+      layerThreadManagement,
+      layerOutbox,
+      layerOrchestrator,
+      layerExternal,
+    ).pipe(Layer.provideMerge(layerNode)),
   };
 };
 
@@ -469,10 +627,10 @@ it.live(
         const path = yield* Path.Path;
         const ran = path.join(tmp, "ran");
         yield* fs.writeFileString(
-          path.join(repo, "t3.json"),
+          path.join(repo, "t2.json"),
           JSON.stringify({
             worktreeLayout: {
-              create: `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
+              create: `echo create >> "${ran}" && git worktree add -q -b "$T2_WORKTREE_BRANCH" "$T2_WORKTREE_PROJECT_PATH"`,
             },
           }),
         );
@@ -482,7 +640,7 @@ it.live(
           thread: null,
         };
         const layerGit = GitVcsDriver.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "t3-launch-layout-" })),
+          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "t2-launch-layout-" })),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
         const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
@@ -854,7 +1012,7 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {
-      const temporaryBranch = "t3code/0b5e7a1c-3f2d-4e8a-9b6c-1d2e3f4a5b6c";
+      const temporaryBranch = "t2code/0b5e7a1c-3f2d-4e8a-9b6c-1d2e3f4a5b6c";
       const command = (args: ReadonlyArray<string>) =>
         git.execute({ operation: "launch-test", cwd: repo, args });
       yield* command(["branch", "feature/idle"]);
@@ -1048,3 +1206,1090 @@ it.live(
       }),
     ),
 );
+
+it.live("re-bases a stored base that no longer exists on the remote default branch", () =>
+  withGitRepo("launch-base-fallback-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const command = repoCommands(git, repo);
+      const remote = `${tmp}/remote.git`;
+      yield* command(["branch", "beta"]);
+      yield* command(["init", "--bare", remote]);
+      yield* command(["remote", "add", "origin", remote]);
+      yield* command(["push", "-u", "origin", "beta"]);
+      yield* command(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"]);
+      const remoteHead = (yield* command(["rev-parse", "beta"])).stdout.trim();
+      yield* command(["checkout", "--detach"]);
+      yield* command(["commit", "--allow-empty", "-m", "local only"]);
+
+      const projection = yield* launchFromBase(makeLaunchFixture({ workspaceRoot: repo }), "main");
+      assert.equal(
+        (yield* repoCommands(
+          git,
+          projection.thread.worktreePath!,
+        )(["rev-parse", "HEAD"])).stdout.trim(),
+        remoteHead,
+      );
+    }),
+  ),
+);
+
+it.live("keeps a `:/` commit-search base instead of re-basing", () =>
+  withGitRepo("launch-base-fallback-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const command = repoCommands(git, repo);
+      yield* command(["commit", "--allow-empty", "-m", "searched base"]);
+      const searchedHead = (yield* command(["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(["commit", "--allow-empty", "-m", "later work"]);
+
+      const projection = yield* launchFromBase(
+        makeLaunchFixture({ workspaceRoot: repo }),
+        ":/searched",
+      );
+      assert.equal(
+        (yield* repoCommands(
+          git,
+          projection.thread.worktreePath!,
+        )(["rev-parse", "HEAD"])).stdout.trim(),
+        searchedHead,
+      );
+    }),
+  ),
+);
+
+it.live("skips a stale tracking ref when the remote reports the base branch is gone", () =>
+  withGitRepo("launch-base-fallback-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const command = repoCommands(git, repo);
+      yield* command(["commit", "--allow-empty", "-m", "stale point"]);
+      const staleHead = (yield* command(["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(["commit", "--allow-empty", "-m", "current work"]);
+      const betaHead = (yield* command(["rev-parse", "HEAD"])).stdout.trim();
+      // The deleted remote branch leaves its tracking ref (and origin/HEAD) behind.
+      yield* command(["update-ref", "refs/remotes/origin/gone", staleHead]);
+      yield* command(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone"]);
+
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        gitWorkflow: {
+          // A completed fetch that found no branch, as when the branch was deleted.
+          fetchWorktreeBaseCommit: () => Effect.succeed(null),
+          resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+        },
+      });
+      const projection = yield* launchFromBase(fixture, "main");
+      assert.equal(
+        (yield* repoCommands(
+          git,
+          projection.thread.worktreePath!,
+        )(["rev-parse", "HEAD"])).stdout.trim(),
+        betaHead,
+      );
+    }),
+  ),
+);
+
+it.live("fetches the origin base from the remote it already resolved", () =>
+  withGitRepo("launch-resolved-remote-", ({ repo }) => {
+    let fetchInput: Deferred.Deferred<unknown> | null = null;
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      gitWorkflow: {
+        resolveWorktreeBaseRemote: () =>
+          Effect.succeed({ remoteName: "origin", branchName: "main" }),
+        fetchWorktreeBaseCommit: (input) =>
+          Deferred.succeed(fetchInput!, input).pipe(Effect.as(null)),
+      },
+    });
+    return Effect.gen(function* () {
+      fetchInput = yield* Deferred.make<unknown>();
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(
+        launchInput({
+          command: "command:launch:resolved-remote",
+          thread: "thread:launch:resolved-remote",
+          workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
+        }),
+      );
+      assert.deepEqual(yield* Deferred.await(fetchInput), {
+        cwd: repo,
+        refName: "main",
+        remote: { remoteName: "origin", branchName: "main" },
+      });
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("names the missing base branch when a worktree cannot be created from it", () =>
+  withGitRepo("launch-missing-base-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const error = yield* launches
+          .checkWorktreeBase({
+            projectId,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: "master",
+              startFromOrigin: false,
+            },
+          })
+          .pipe(Effect.flip);
+        if (error._tag !== "ThreadLaunchBaseRefError") {
+          assert.fail(`expected ThreadLaunchBaseRefError, got ${error._tag}`);
+        }
+        assert.equal(
+          error.message,
+          `Base ref "master" does not resolve to a commit in project "Project" (${repo}).`,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("leaves uncertain Git detection failures to workspace preparation", () =>
+  withGitRepo("launch-uncertain-git-", ({ repo }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      gitWorkflow: {
+        repositoryRoot: () =>
+          Effect.fail(
+            new GitCommandError({
+              operation: "detect-repository",
+              command: "git",
+              cwd: repo,
+              detail: "Detection failed.",
+            }),
+          ),
+        hasCommit: () => Effect.succeed(true),
+      },
+    });
+    return ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) =>
+        launches.checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
+        }),
+      ),
+      Effect.provide(fixture.layer),
+    );
+  }),
+);
+
+it.effect.each([
+  { name: "is missing", baseRef: "t2/renamed", startFromOrigin: false, origin: true },
+  {
+    name: "has no origin to come from",
+    baseRef: "t2/renamed",
+    startFromOrigin: true,
+    origin: false,
+  },
+  {
+    name: "was deleted on its remote",
+    baseRef: "origin/development",
+    startFromOrigin: true,
+    origin: true,
+  },
+  {
+    name: "is a previous checkout there never was",
+    baseRef: "-",
+    startFromOrigin: false,
+    origin: true,
+  },
+])("refuses a new worktree whose base ref $name", (testCase) =>
+  Effect.gen(function* () {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: "/repo",
+      gitWorkflow: {
+        repositoryRoot: () => Effect.succeed("/repo"),
+        hasCommit: ({ refName }) => Effect.succeed(refName === "HEAD"),
+        fetchWorktreeBaseCommit: () => Effect.succeed(null),
+        resolveWorktreeBaseRemote: () =>
+          Effect.succeed(testCase.origin ? { remoteName: "origin", branchName: "main" } : null),
+        hasRefNamed: () => Effect.succeed(false),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const error = yield* launches
+        .checkWorktreeBase({
+          projectId,
+          workspaceStrategy: {
+            type: "worktree",
+            baseRef: testCase.baseRef,
+            startFromOrigin: testCase.startFromOrigin,
+          },
+        })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "ThreadLaunchBaseRefError",
+        projectId,
+        baseRef: testCase.baseRef,
+      });
+      assert.equal(
+        error.message,
+        `Base ref "${testCase.baseRef}" does not resolve to a commit in project "Project" (/repo).`,
+      );
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("accepts a base ref only a selected repository inside a Git project folder has", () =>
+  Effect.gen(function* () {
+    const app = "/repo/app";
+    const fixture = makeLaunchFixture({
+      workspaceRoot: "/repo",
+      gitWorkflow: {
+        repositoryRoot: () => Effect.succeed("/repo"),
+        hasCommit: ({ cwd, refName }) =>
+          Effect.succeed(refName === "HEAD" || (cwd === app && refName === "origin/release")),
+        fetchWorktreeBaseCommit: () => Effect.succeed(null),
+        resolveWorktreeBaseRemote: () => Effect.succeed(null),
+        hasRefNamed: ({ cwd }) => Effect.succeed(cwd === app),
+      },
+      taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+        plan: () =>
+          Effect.succeed({
+            projectId,
+            projectRoot: "/repo",
+            projectIsRepository: true,
+            anchor: "/repo",
+            repositories: [{ path: app, name: "app" }],
+            trackedRepositories: [app],
+            laysOutFolder: false,
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.checkWorktreeBase({
+        projectId,
+        workspaceStrategy: {
+          type: "worktree",
+          baseRef: "origin/release",
+          startFromOrigin: true,
+          branch: "fix/example",
+          repositories: [{ path: app }],
+        },
+      });
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
+  "refuses a new worktree branch $requested that collides with branch $blocking",
+  (testCase) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: "/repo",
+        gitWorkflow: {
+          repositoryRoot: () => Effect.succeed("/repo"),
+          hasCommit: () => Effect.succeed(true),
+          listLocalBranchNames: () => Effect.succeed(["main", "werkstatt", "foo/bar"]),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const workspace = {
+          type: "worktree" as const,
+          baseRef: "main",
+          branch: testCase.requested,
+        };
+        const commandId = CommandId.make("launch:branch-conflict");
+        const check = (branch: string) =>
+          launches.checkWorktreeBase({
+            commandId,
+            projectId,
+            workspaceStrategy: { ...workspace, branch },
+          });
+        yield* check("werkstatt-baseline");
+        const error = yield* check(testCase.requested).pipe(Effect.flip);
+        assert.deepInclude(error, {
+          _tag: "ThreadLaunchBranchConflictError",
+          branch: testCase.requested,
+          conflictingBranch: testCase.blocking,
+        });
+        yield* launches.launch(
+          launchInput({ command: commandId, thread: "thread:branch-conflict", workspace }),
+        );
+        yield* check(testCase.requested);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+const worktreeStrategy = { type: "worktree", baseRef: "main", startFromOrigin: true } as const;
+
+function scheduledTaskInput(id: string, targetProjectId: ProjectId) {
+  return {
+    id: ScheduledTaskId.make(id),
+    title: "Daily summary",
+    prompt: "Summarize the day.",
+    enabled: false,
+    schedule: { type: "interval" as const, everyMs: 60_000 },
+    projectId: targetProjectId,
+    threadId: null,
+    workspaceStrategy: worktreeStrategy,
+    modelSelection,
+    runtimeMode: "full-access" as const,
+    interactionMode: "default" as const,
+  };
+}
+
+it.effect(
+  "returns no dispatched thread when sending an automation to a missing thread fails",
+  () => {
+    const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+    const layerScheduledTasks = ScheduledTasks.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          fixture.layer,
+          fixture.layerDb,
+          NodeCrypto.layer,
+          Scheduler.layer,
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch(
+        launchInput({ command: "command:missing", thread: "thread:missing" }),
+      );
+      const { task } = yield* tasks.upsert({
+        title: "Daily audit",
+        prompt: "Audit performance and crashes.",
+        enabled: false,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* threads.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:missing:delete"),
+        threadId,
+      });
+      const result = yield* tasks.runNow({ id: task.id });
+      assert.equal(result.task.lastRunStatus, "failed");
+      assert.isNull(result.threadId);
+      assert.equal(result.task.threadId, threadId);
+    }).pipe(Effect.provide(Layer.mergeAll(fixture.layer, fixture.layerDb, layerScheduledTasks)));
+  },
+);
+
+it.effect("a run that was not asked for a result rejects a submission", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:no-output:launch",
+        thread: "thread:no-output",
+        message: "Just talk",
+      }),
+    );
+    const rejected = yield* threads
+      .submitRunOutput({
+        threadId: launched.threadId,
+        commandId: CommandId.make("command:no-output:submit"),
+        json: "{}",
+      })
+      .pipe(Effect.flip);
+    assert.include(rejected.message, "not asked for a result");
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.effect.each([" /COMPACT "])(
+  "uses the first conversation message for a title after %s",
+  (nativeCommand) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const launched = yield* launches.launch({
+          ...launchInput({
+            command: "compact-title",
+            thread: "compact-title-thread",
+            message: nativeCommand,
+          }),
+          generateTitle: true,
+        });
+        assert.isUndefined(
+          (yield* threads.getThreadProjection(launched.threadId)).thread.titleRegeneration,
+        );
+        assert.isNull((yield* threads.getThreadProjection(launched.threadId)).thread.lastVisitedAt);
+        assert.isFalse(
+          (yield* outbox.listByCommandId(CommandId.make("compact-title"))).some(
+            (effect) => effect.request.type === "thread-title.generate",
+          ),
+        );
+        const commandId = CommandId.make("compact-title-conversation");
+        const messageId = MessageId.make("compact-title-conversation-message");
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId,
+          threadId: launched.threadId,
+          messageId,
+          createdBy: "user",
+          creationSource: "web",
+          text: "Fix the failing parser",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+        });
+        assert.equal(
+          (yield* threads.getThreadProjection(launched.threadId)).thread.titleRegeneration
+            ?.requestId,
+          commandId,
+        );
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(commandId))
+            .filter((effect) => effect.request.type === "thread-title.generate")
+            .map((effect) => effect.request),
+          [{ type: "thread-title.generate", kind: { type: "initial", messageId } }],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.live(
+  "starts a worktree with the default temporary name when settings secrets cannot be read",
+  () =>
+    withGitRepo("launch-settings-fallback-", ({ repo }) => {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        launchSettings: Effect.fail(
+          new ServerSettingsError({ settingsPath: "/settings.json", operation: "read-secret" }),
+        ),
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "settings-fallback",
+            thread: "settings-fallback-thread",
+            message: "Fix the parser",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const projection = yield* preparationSettled(launched.threadId);
+        assert.equal(projection.runs[0]?.status, "starting");
+        assert.match(projection.thread.branch!, /^t2code\/[0-9a-f]{8}$/);
+        assert.equal(fixture.createWorktreeCalls[0]?.newRefName, projection.thread.branch);
+        assert.equal(fixture.setupCalls.length, 1);
+        assert.equal(fixture.renameBranchCalls.length, 0);
+        assert.isFalse(projection.turnItems.some((item) => item.type === "error"));
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("runs a Scratch scheduled task saved with a worktree in its own folder", () => {
+  const claimed: Array<ThreadId> = [];
+  const fixture = makeLaunchFixture({
+    workspaceRoot: "/scratch",
+    managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: (id) => Effect.succeed(id === projectId),
+      folderForThread: (input) =>
+        Effect.sync(() => {
+          if (input.projectId !== projectId) return Option.none();
+          claimed.push(input.threadId);
+          return Option.some(`/scratch/folder-${claimed.length}`);
+        }),
+    }),
+  });
+  const layerScheduledTasks = ScheduledTasks.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        fixture.layer,
+        fixture.layerDb,
+        NodeCrypto.layer,
+        Scheduler.layer,
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        ManagedPolicy.layerTest(),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const tasks = yield* ScheduledTasks.ScheduledTaskService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const sql = yield* SqlClient.SqlClient;
+    const { task } = yield* tasks.upsert(
+      scheduledTaskInput("scheduled-task:scratch-stored", projectId),
+    );
+    // Tasks saved before Scratch was coerced still hold a worktree strategy.
+    yield* sql`
+      UPDATE scheduled_tasks
+      SET workspace_strategy_json = ${JSON.stringify(worktreeStrategy)}
+      WHERE task_id = ${task.id}
+    `;
+    const ran = yield* tasks.runNow({ id: task.id });
+    assert.equal(ran.task.lastRunStatus, "succeeded");
+    const [thread] = yield* threads.listProjectThreads({ projectId, includeSubagents: false });
+    assert.isDefined(thread);
+    const projection = yield* preparationSettled(thread!.id);
+    assert.equal(projection.runs[0]?.status, "starting");
+    assert.equal(projection.thread.worktreePath, "/scratch/folder-1");
+    assert.deepEqual(projection.runs[0]?.workspacePreparation, {
+      type: "existing_worktree",
+      worktreePath: "/scratch/folder-1",
+    });
+    assert.equal(fixture.setupCalls[0]?.worktreePath, "/scratch/folder-1");
+    assert.equal(fixture.createWorktreeCalls.length, 0);
+  }).pipe(Effect.provide(Layer.mergeAll(fixture.layer, fixture.layerDb, layerScheduledTasks)));
+});
+
+it.live("does not release a prepared run after the project disables its provider", () =>
+  withGitRepo("launch-disable-during-setup-", ({ repo }) =>
+    Effect.gen(function* () {
+      const setupEntered = yield* Deferred.make<void>();
+      const allowSetup = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(allowSetup)),
+            Effect.as({ status: "no-script" as const }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:disable-during-preparation",
+            thread: "thread:launch:disable-during-preparation",
+            message: "Prepare a worktree",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* Deferred.await(setupEntered);
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+          },
+        });
+        yield* Deferred.succeed(allowSetup, undefined);
+        const projection = yield* preparationSettled(launched.threadId);
+        assert.equal(projection.runs[0]?.status, "failed");
+        const effects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
+          CommandId.make("command:launch:disable-during-preparation:release"),
+        );
+        assert.isFalse(
+          effects.some(
+            (effect) =>
+              effect.request.type === "provider-turn.start" &&
+              effect.request.runId === launched.projection.runs[0]?.id,
+          ),
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+it.effect("rejects a server-allocated launch replay with a mismatching thread id", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const { threadId: _unusedThreadId, ...rest } = launchInput({
+      command: "command:launch:allocated-mismatch",
+      thread: "unused",
+      message: "Mismatch",
+    });
+    const first = yield* launches.launch(rest);
+    const failed = yield* launches
+      .launch({
+        ...rest,
+        threadId: ThreadId.make("thread:launch:allocated-mismatch"),
+      })
+      .pipe(Effect.flip);
+    assert.notEqual(first.threadId, ThreadId.make("thread:launch:allocated-mismatch"));
+    if (failed._tag !== "ThreadLaunchError") {
+      assert.fail(`expected ThreadLaunchError, got ${failed._tag}`);
+    }
+    assert.equal(failed.operation, "create-thread");
+    assert.include(String(failed.cause), "cannot be replayed");
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.effect("does not treat an unrelated accepted command receipt as a launch", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const threadId = ThreadId.make("thread:launch:unrelated-receipt");
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:launch:unrelated-receipt:create"),
+      threadId,
+      projectId,
+      title: "Existing",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:launch:unrelated-receipt"),
+      threadId,
+      expectedEmpty: true,
+    });
+    const { threadId: _unusedThreadId, ...rest } = launchInput({
+      command: "command:launch:unrelated-receipt",
+      thread: "unused",
+      message: "Should not become a launch",
+    });
+    const failed = yield* launches.launch(rest).pipe(Effect.flip);
+    if (failed._tag !== "ThreadLaunchError") {
+      assert.fail(`expected ThreadLaunchError, got ${failed._tag}`);
+    }
+    assert.equal(failed.operation, "create-thread");
+    assert.include(String(failed.cause), "cannot be replayed");
+    const projection = yield* threads.getThreadProjection(threadId);
+    assert.equal(projection.messages.length, 0);
+    assert.equal(projection.runs.length, 0);
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.live("does not let a failing same-command caller strand a concurrent durable launch", () =>
+  withGitRepo("launch-failed-owner-race-", ({ repo }) =>
+    Effect.gen(function* () {
+      const setupEntered = yield* Deferred.make<void>();
+      const allowSetup = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(allowSetup)),
+            Effect.as({ status: "no-script" as const }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const command = "command:launch:failed-owner-race";
+        const [failed, launched] = yield* Effect.all(
+          [
+            launches
+              .launch({
+                ...launchInput({
+                  command,
+                  thread: "thread:launch:failed-owner-race",
+                  message: "This invalid reuse fails",
+                  workspace: { type: "worktree", baseRef: "main" },
+                }),
+                reuseExistingThread: true,
+              })
+              .pipe(Effect.exit),
+            launches.launch(
+              launchInput({
+                command,
+                thread: "thread:launch:successful-peer",
+                message: "This peer persists",
+                workspace: { type: "worktree", baseRef: "main" },
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.isTrue(Exit.isFailure(failed));
+        assert.equal(launched.projection.runs[0]?.status, "preparing");
+        const entered = yield* Deferred.await(setupEntered).pipe(
+          Effect.timeoutOption(Duration.seconds(2)),
+        );
+        assert.isTrue(Option.isSome(entered));
+        assert.equal(fixture.setupCalls.length, 1);
+        yield* Deferred.succeed(allowSetup, undefined);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+it.effect("reports one concurrent same-command launch as new and the rest as resumed", () =>
+  Effect.gen(function* () {
+    // Both launches read no receipt before either one claims the thread.
+    const arrived = yield* Ref.make(0);
+    const bothRead = yield* Deferred.make<void>();
+    const fixture = makeLaunchFixture({
+      workspaceRoot: "/repo",
+      managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+        folderForThread: () =>
+          Ref.updateAndGet(arrived, (count) => count + 1).pipe(
+            Effect.tap((count) =>
+              count === 2 ? Deferred.succeed(bothRead, undefined) : Effect.void,
+            ),
+            Effect.andThen(Deferred.await(bothRead)),
+            Effect.as(Option.none()),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const input = launchInput({
+        command: "command:launch:concurrent-resumed",
+        thread: "thread:launch:concurrent-resumed",
+      });
+      const results = yield* Effect.all([launches.launch(input), launches.launch(input)], {
+        concurrency: "unbounded",
+      });
+      assert.deepEqual(results.map((result) => result.resumed).sort(), [false, true]);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect(
+  "does not report a retry as resumed when the earlier attempt only claimed the thread",
+  () =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const input = launchInput({
+          command: "command:launch:claimed-only",
+          thread: "thread:launch:claimed-only",
+          message: "Counted once",
+        });
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: input.commandId,
+          threadId: input.threadId!,
+          projectId: input.projectId,
+          title: input.title,
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          branch: null,
+          worktreePath: null,
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+        });
+        const retried = yield* launches.launch(input);
+        assert.isFalse(retried.resumed);
+        assert.isTrue((yield* launches.launch(input)).resumed);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("imports a native ACP session again after its T2 thread is deleted", () => {
+  const instanceId = ProviderInstanceId.make("acpRegistry");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const fixture = makeLaunchFixture({
+    workspaceRoot: "/repo",
+    adapters: [{ ...codexAdapter, instanceId, driver }],
+    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
+  });
+  const instance = {
+    driverKind: driver,
+    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
+    acpSessionManagement: {},
+  } as unknown as ProviderInstance;
+  const importLayer = AcpRegistrySessions.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        fixture.layer,
+        fixture.layerDb,
+        NodeCrypto.layer,
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: () => Effect.succeed(instance),
+        }),
+        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
+          withSessionMutation: (effect) => effect,
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
+          importNativeHistory: () => Effect.succeed(1),
+        }),
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const input = { projectId, instanceId, sessionId: "native-session-kept-after-delete" };
+    const first = yield* sessions.importSession(input);
+    yield* threads.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("command:delete-imported-session"),
+      threadId: first.threadId,
+    });
+    assert.isNull(yield* threads.getThreadShell(first.threadId));
+    assert.isNull(yield* sessions.findOwner({ driver, instanceId, sessionId: input.sessionId }));
+
+    const second = yield* sessions.importSession(input).pipe(
+      Effect.match({
+        onFailure: (error) => error.message,
+        onSuccess: (result) => result.imported,
+      }),
+    );
+    assert.strictEqual(second, true);
+  }).pipe(Effect.provide(importLayer));
+});
+
+it.effect("does not report a native ACP session as imported when its history read fails", () => {
+  const instanceId = ProviderInstanceId.make("acpRegistry");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const fixture = makeLaunchFixture({
+    workspaceRoot: "/repo",
+    adapters: [{ ...codexAdapter, instanceId, driver }],
+    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
+  });
+  const instance = {
+    driverKind: driver,
+    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
+    acpSessionManagement: {},
+  } as unknown as ProviderInstance;
+  const importLayer = AcpRegistrySessions.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        fixture.layer,
+        fixture.layerDb,
+        NodeCrypto.layer,
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: () => Effect.succeed(instance),
+        }),
+        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
+          withSessionMutation: (effect) => effect,
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
+          importNativeHistory: () =>
+            Effect.fail(new Cause.TimeoutError("History temporarily unavailable")),
+        }),
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+    const reported = yield* sessions
+      .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
+      .pipe(
+        Effect.match({
+          onFailure: () => "failed",
+          onSuccess: (result) => (result.imported ? "imported" : "not imported"),
+        }),
+      );
+    assert.notStrictEqual(reported, "imported");
+  }).pipe(Effect.provide(importLayer));
+});
+
+it.live("stops an in-flight branch rename when tracked setup is cancelled", () =>
+  withGitRepo("launch-cancel-renaming-", ({ repo }) =>
+    Effect.gen(function* () {
+      const setupEntered = yield* Deferred.make<void>();
+      const branchNameStarted = yield* Deferred.make<void>();
+      const allowBranchName = yield* Deferred.make<void>();
+      const branchNameInterrupted = yield* Deferred.make<void>();
+      const renameAttempted = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        gitWorkflow: {
+          renameBranch: (input) =>
+            Deferred.succeed(renameAttempted, undefined).pipe(
+              Effect.as({ branch: input.newBranch }),
+            ),
+        },
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
+        generateBranchName: () =>
+          Deferred.succeed(branchNameStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(allowBranchName)),
+            Effect.as({ branch: "generated-branch" }),
+            Effect.onInterrupt(() => Deferred.succeed(branchNameInterrupted, undefined)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:cancel-renaming",
+            thread: "thread:cancel-renaming",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* Deferred.await(setupEntered);
+        yield* Deferred.await(branchNameStarted);
+        assert.isTrue(yield* tracker.cancel(launched.threadId));
+        yield* Deferred.succeed(allowBranchName, undefined);
+        yield* Effect.raceFirst(
+          Deferred.await(branchNameInterrupted),
+          Deferred.await(renameAttempted),
+        );
+        assert.isTrue(
+          yield* Deferred.isDone(branchNameInterrupted),
+          "the cancelled setup's branch rename kept running",
+        );
+        assert.equal(fixture.renameBranchCalls.length, 0);
+        assert.isNull((yield* threads.getThreadProjection(launched.threadId)).thread.worktreePath);
+        assert.equal(
+          fixture.deleteLocalBranchCalls[0]?.refName,
+          fixture.createWorktreeCalls[0]?.newRefName,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+it.live("tells the thread when its worktree branch could not be renamed", () =>
+  withGitRepo("launch-rename-fails-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateBranchName",
+              detail: "Failed to spawn Codex CLI process",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:rename-fails",
+            thread: "thread:rename-fails",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* tracker.stream({ threadId: launched.threadId }).pipe(
+          Stream.filter((snapshot) => snapshot?.phase === "done"),
+          Stream.runHead,
+        );
+        const projection = yield* threads.getThreadProjection(launched.threadId);
+        const notice = projection.turnItems.find((item) => item.type === "system_notice");
+        assert.equal(
+          notice?.type === "system_notice" ? notice.runId : null,
+          projection.runs[0]?.id,
+        );
+        assert.include(
+          notice?.type === "system_notice" ? notice.message : "",
+          `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Failed to spawn Codex CLI process`,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+it.effect(
+  "gives a worktree child the repositories of its parent's task folder, or refuses none",
+  () =>
+    Effect.gen(function* () {
+      const workspaceRoot = "/repo";
+      const plans: Array<ReadonlyArray<{ readonly path: string }> | undefined> = [];
+      const planOf = (repositories: ReadonlyArray<string>) => ({
+        projectId,
+        projectRoot: workspaceRoot,
+        projectIsRepository: false,
+        anchor: workspaceRoot,
+        repositories: repositories.map((path) => ({ name: path, path })),
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/repo/r${index}`),
+        laysOutFolder: false,
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot,
+        taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+          find: (target) =>
+            Effect.succeed(
+              target === "/task/repo"
+                ? {
+                    root: "/task",
+                    projectId,
+                    projectRoot: workspaceRoot,
+                    anchor: "/",
+                    projectPath: "/task/repo",
+                    projectIsWorktree: false,
+                    repositories: [
+                      { repositoryPath: "/repo/r1", worktreePath: "/task/repo/r1", name: "r1" },
+                    ],
+                  }
+                : null,
+            ),
+          plan: (input) =>
+            Effect.sync(() => {
+              plans.push(input.repositories);
+              return planOf((input.repositories ?? []).map((repository) => repository.path));
+            }),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        assert.deepEqual(
+          yield* launches.childWorktreeRepositories({
+            projectId,
+            parentWorktreePath: "/task/repo",
+          }),
+          [{ path: "/repo/r1" }],
+        );
+        // Nine repositories are more than the default takes, so a parent outside a task folder gets an error.
+        const refused = yield* launches
+          .childWorktreeRepositories({ projectId, parentWorktreePath: null })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "9 repositories");
+        assert.deepEqual(plans, [[{ path: "/repo/r1" }], undefined]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("replays an accepted send after the project disables the instance", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t2-send-retry-" }).pipe(
+    Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  );
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const created = yield* launches.launch(
+      launchInput({
+        command: "command:send:retry-setup",
+        thread: "thread:send:retry-after-disable",
+      }),
+    );
+
+    const sendInput = {
+      commandId: CommandId.make("command:send:retry-after-disable"),
+      projectId,
+      threadId: created.threadId,
+      messageId: MessageId.make("message:send:retry-after-disable"),
+      text: "Hello again",
+      attachments: [],
+      mode: "auto" as const,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+    };
+    const first = yield* ThreadMessageIntake.sendToThread(sendInput);
+
+    yield* settings.updateSettings({
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+      },
+    });
+
+    // A replay answers from the accepted receipt instead of refusing on the disabled instance.
+    const retry = yield* ThreadMessageIntake.sendToThread(sendInput);
+    assert.equal(retry.message.id, first.message.id);
+  }).pipe(Effect.provide(Layer.mergeAll(fixture.layer, fixture.layerDb, layerFiles)));
+});

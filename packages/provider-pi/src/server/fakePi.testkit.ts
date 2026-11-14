@@ -15,9 +15,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } from "./adapter.ts";
 import {
-  PI_T3_COMPACTION_POINT_COMMAND,
-  PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_SERVICE_TIER_COMMAND,
+  PI_T2_COMPACTION_POINT_COMMAND,
+  PI_T2_PREPARED_COMPACTION_COMMAND,
+  PI_T2_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
 
@@ -211,11 +211,11 @@ export interface FakePiOptions {
   readonly onExtensionUiResponse?: (record: PiRpcRecord, emit: EmitFn) => Effect.Effect<void>;
 }
 
-const SERVICE_TIER_CMD = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+const SERVICE_TIER_CMD = `/${PI_T2_SERVICE_TIER_COMMAND}`;
 const EXTENSION_CMDS = [
   SERVICE_TIER_CMD,
-  `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
-  `/${PI_T3_COMPACTION_POINT_COMMAND}`,
+  `/${PI_T2_PREPARED_COMPACTION_COMMAND}`,
+  `/${PI_T2_COMPACTION_POINT_COMMAND}`,
 ];
 
 export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOptions = {}) {

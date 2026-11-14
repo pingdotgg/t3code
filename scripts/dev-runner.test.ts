@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
-import { checkPortAvailabilityOnHosts, createDevRunnerEnv, devPortProbeHosts, findFirstAvailableOffset, isBrowserAllowedPort, resolveModePortOffsets, resolveOffset, runDevRunnerWithInput } from "./dev-runner.ts";
+import { checkPortAvailabilityOnHosts, createDevRunnerEnv, findFirstAvailableOffset, getDevRunnerModeArgs, isBrowserAllowedPort, resolveModePortOffsets, resolveOffset, runDevRunnerWithInput } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
 const netServiceLayer = Layer.succeed(NetService.NetService, {
@@ -1481,7 +1481,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             );
             assert.deepStrictEqual(spawned.at(-1), [
               "run",
-              "--filter=t2",
+              "--filter=@t2code/cli",
               "dev",
               ...devServerInput.runArgs,
             ]);

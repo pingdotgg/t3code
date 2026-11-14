@@ -62,7 +62,7 @@ function thinkingDescriptor(
 }
 
 // Pi has no service tier concept; provider extensions advertise `serviceTiers` on a model.
-// T3's injected extension sends the chosen id as `service_tier`, or Anthropic's Fast as `speed`.
+// T2's injected extension sends the chosen id as `service_tier`, or Anthropic's Fast as `speed`.
 function serviceTierDescriptor(model: unknown): ProviderOptionDescriptor | undefined {
   const tiers =
     recordField(model, "serviceTiers") ??

@@ -157,7 +157,7 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-import { completeQueuedMessageDelivery, prepareQueuedMessageAttachments, restoreRejectedQueuedMessage } from "./threadOutboxDelivery";
+import { completeQueuedMessageDelivery, prepareQueuedMessageAttachments, restoreRejectedQueuedMessage } from "./use-thread-outbox-drain";
 
 function queuedMessage(input: {
   readonly messageId: string;

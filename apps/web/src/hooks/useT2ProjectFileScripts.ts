@@ -1,7 +1,6 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { T2_PROJECT_FILE_NAME, type T2ProjectFile, type T2ProjectFileScript } from "@t2code/contracts/t2ProjectFile";
 import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
-import { useMemo } from "react";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 

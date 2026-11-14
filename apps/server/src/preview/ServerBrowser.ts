@@ -549,7 +549,7 @@ const titleChange = (reported: string) =>
     .replace("__binding__", TITLE_BINDING)
     .replace("__reported__", () => JSON.stringify(reported));
 
-const CLIPBOARD_WORLD = "t3-preview-clipboard";
+const CLIPBOARD_WORLD = "t2-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
 

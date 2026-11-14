@@ -1,4 +1,4 @@
-import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, COMPACT_THREAD_CACHE_SCHEMA_VERSION, type ConnectionPersistenceError, StoredOrchestrationThreadSnapshot } from "@t2code/client-runtime/platform";
+import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, COMPACT_THREAD_CACHE_SCHEMA_VERSION, type ConnectionPersistenceError, StoredOrchestrationThreadSnapshot, ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t2code/client-runtime/platform";
 import { CommandId, EnvironmentId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot, OrchestrationV2ThreadDetailSnapshot } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -450,6 +451,349 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("round-trips V5 exactly and restores shared items before returning to a consumer", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const original = threadSnapshotWithItems();
+      const local = original.projection.visibleTurnItems[1]!;
+      const inherited = original.projection.visibleTurnItems[0]!;
+      const synthetic = { ...local.item, id: TurnItemId.make("synthetic-notice"), ordinal: 12 };
+      const fork = {
+        id: TurnItemId.make("fork-marker"),
+        threadId: THREAD_ID,
+        runId: null,
+        nodeId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed" as const,
+        title: null,
+        startedAt: null,
+        completedAt: NOW,
+        updatedAt: NOW,
+        type: "fork" as const,
+        source: {
+          type: "run" as const,
+          threadId: ThreadId.make("parent-thread"),
+          runId: RunId.make("parent-run"),
+        },
+        targetThreadId: THREAD_ID,
+      };
+      const snapshot = {
+        ...original,
+        projection: {
+          ...original.projection,
+          turnItems: [local.item, synthetic, original.projection.turnItems[1]!],
+          visibleTurnItems: [
+            { ...local, position: 0 },
+            {
+              ...inherited,
+              position: 1,
+              sourceItemId: local.sourceItemId,
+              item: { ...inherited.item, id: local.item.id },
+            },
+            {
+              ...local,
+              position: 2,
+              visibility: "synthetic" as const,
+              sourceItemId: synthetic.id,
+              item: synthetic,
+            },
+            {
+              position: 3,
+              visibility: "synthetic" as const,
+              sourceThreadId: fork.source.threadId,
+              sourceItemId: fork.id,
+              item: fork,
+            },
+          ],
+        },
+      };
+      yield* store.saveThread(ENVIRONMENT_ID, snapshot);
+      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+      const encoded = JSON.parse(memory.values.get(id)!);
+      expect(encoded.schemaVersion).toBe(6);
+      expect(memory.schemaVersions.get(id)).toBe(6);
+      expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(true);
+      expect(encoded.snapshot.turnItemCount).toBe(3);
+      expect(encoded.snapshot.visibleTurnItemCount).toBe(4);
+      expect(encoded.snapshot.projection.turnItems.map((item: { id: string }) => item.id)).toEqual([
+        "hidden-notice",
+      ]);
+
+      const duplicate = JSON.parse(memory.values.get(id)!);
+      duplicate.snapshot.projection.visibleTurnItems.push({
+        ...duplicate.snapshot.projection.visibleTurnItems[1],
+        position: 4,
+      });
+      duplicate.snapshot.visibleTurnItemCount += 1;
+      memory.values.set(id, JSON.stringify(duplicate));
+      expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
+      expect(memory.values.has(id)).toBe(false);
+      expect(memory.removed).toEqual([id]);
+      yield* store.saveThread(ENVIRONMENT_ID, snapshot);
+
+      const loaded = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
+      expect(loaded).toEqual(snapshot);
+      expect(loaded).not.toHaveProperty("turnItemsOmitLocalVisible");
+      expect(loaded).not.toHaveProperty("turnItemCount");
+      expect(loaded).not.toHaveProperty("visibleTurnItemCount");
+      expect(loaded.projection.turnItems[0]).toBe(loaded.projection.visibleTurnItems[0]!.item);
+      expect(loaded.projection.turnItems[1]).toBe(loaded.projection.visibleTurnItems[2]!.item);
+      expect(snapshot.projection.turnItems).toHaveLength(3);
+    }),
+  );
+
+  it.effect("keeps a full projection when visible rows cannot reproduce the original items", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const original = threadSnapshotWithItems();
+      const local = original.projection.turnItems[0]!;
+      for (const turnItems of [
+        [{ ...local }, original.projection.turnItems[1]!],
+        [{ ...local, message: "Newer than the visible row." }, original.projection.turnItems[1]!],
+        original.projection.turnItems.toReversed(),
+      ]) {
+        const snapshot = { ...original, projection: { ...original.projection, turnItems } };
+        yield* store.saveThread(ENVIRONMENT_ID, snapshot);
+        const raw = memory.values.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))!;
+        const encoded = JSON.parse(raw);
+        expect(encoded.schemaVersion).toBe(6);
+        expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(false);
+        expect(encoded.snapshot.turnItemCount).toBe(2);
+        expect(encoded.snapshot.projection.turnItems).toHaveLength(2);
+        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
+          snapshot,
+        );
+      }
+    }),
+  );
+
+  it.effect("round-trips V2 shell and thread DateTime fields with the shared cache schema", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+
+      const origin = {
+        serverVersion: "1.0.0",
+        databaseMigration: 70,
+        omitIdleSubagents: true,
+        omitOlderSettled: false,
+        snapshotAt: 1_800_000_000_000,
+      };
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
+
+      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+      const thread = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
+
+      expect(shell.origin).toEqual(origin);
+
+      expect(DateTime.formatIso(shell.threads[0]!.updatedAt)).toBe("2026-07-29T12:00:00.000Z");
+      expect(DateTime.formatIso(shell.threads[0]!.latestUserMessageAt!)).toBe(
+        "2026-07-29T12:00:00.000Z",
+      );
+      expect(DateTime.formatIso(shell.threads[0]!.titleRegeneration!.startedAt)).toBe(
+        "2026-07-29T12:00:00.000Z",
+      );
+      expect(DateTime.formatIso(shell.threads[0]!.activityRunStartedAt!)).toBe(
+        "2026-07-29T12:00:00.000Z",
+      );
+      expect(DateTime.formatIso(shell.threads[0]!.unsettledAt!)).toBe("2026-07-29T12:00:00.000Z");
+      expect(DateTime.formatIso(thread.projection.thread.updatedAt)).toBe(
+        "2026-07-29T12:00:00.000Z",
+      );
+      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(
+        ORCHESTRATION_CACHE_SCHEMA_VERSION,
+      );
+      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(
+        COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+      );
+    }),
+  );
+
+  it.effect("returns cached threads before their pull request links, which load after", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const link: ThreadPullRequestLink = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 42,
+        url: "https://github.com/pingdotgg/t2code/pull/42",
+        source: "agent",
+        linkedAt: "2026-07-29T12:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      };
+      const linked = { ...SHELL_SNAPSHOT.threads[0]!, pullRequests: [link] };
+      const unlinked = { ...SHELL_SNAPSHOT.threads[0]!, id: ThreadId.make("thread-2") };
+      yield* store.saveShell(ENVIRONMENT_ID, {
+        ...SHELL_SNAPSHOT,
+        threads: [linked, unlinked],
+      });
+
+      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+      expect(shell.threads.map((thread) => thread.pullRequests)).toEqual([undefined, undefined]);
+      const links = yield* Effect.forkChild(shell.loadPullRequests!);
+      yield* TestClock.adjust("1 millis");
+      expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
+    }),
+  );
+
+  it.effect("keeps cached threads when their pull request links cannot be read", () => {
+    const messages: Array<unknown> = [];
+    const logger = Logger.make(({ message }) => {
+      messages.push(message);
+    });
+    return Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const link: ThreadPullRequestLink = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 5,
+        url: "https://github.com/pingdotgg/t2code/pull/5",
+        source: "agent",
+        linkedAt: "2026-07-29T12:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      };
+      const readable = {
+        ...SHELL_SNAPSHOT.threads[0]!,
+        id: ThreadId.make("thread-2"),
+        pullRequests: [link],
+      };
+      yield* store.saveShell(ENVIRONMENT_ID, {
+        ...SHELL_SNAPSHOT,
+        threads: [SHELL_SNAPSHOT.threads[0]!, readable],
+      });
+      const id = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
+      const payload = JSON.parse(memory.values.get(id)!);
+      payload.snapshot.threads[0].pullRequests = [{ number: -1 }];
+      memory.values.set(id, JSON.stringify(payload));
+
+      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+      expect(shell.threads.map((thread) => thread.id)).toEqual([THREAD_ID, readable.id]);
+      const links = yield* Effect.forkChild(shell.loadPullRequests!);
+      yield* TestClock.adjust("1 millis");
+      expect([...(yield* Fiber.join(links))]).toEqual([[readable.id, [link]]]);
+      expect(messages).toHaveLength(1);
+      expect(memory.removed).toEqual([]);
+    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+  });
+
+  it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
+    Effect.gen(function* () {
+      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+      const overtake = Effect.fn("overtake")(function* (
+        later: (
+          store: Effect.Success<ReturnType<typeof make>>,
+        ) => Effect.Effect<void, ConnectionPersistenceError>,
+      ) {
+        const memory = makeDatabase();
+        const store = yield* make().pipe(
+          Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+        );
+        const older = yield* store
+          .saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(1))
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* later(store);
+        yield* Fiber.join(older);
+        return { memory, store };
+      });
+
+      const removed = yield* overtake((store) => store.removeThread(ENVIRONMENT_ID, THREAD_ID));
+      expect(removed.memory.values.has(id)).toBe(false);
+      const cleared = yield* overtake((store) => store.clear(ENVIRONMENT_ID));
+      expect(cleared.memory.values.has(id)).toBe(false);
+      const replaced = yield* overtake((store) =>
+        store.saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 }),
+      );
+      const kept = yield* replaced.store.loadThread(ENVIRONMENT_ID, THREAD_ID);
+      expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
+    }),
+  );
+
+  it.effect("removes the older copy of a thread that grew past the cache limit", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
+      expect(memory.values.has(id)).toBe(true);
+      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
+      expect(memory.values.has(id)).toBe(false);
+      expect(memory.removed).toEqual([id]);
+    }),
+  );
+
+  it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const scrollOwner = {};
+      setListScrolling(true, scrollOwner);
+      try {
+        const shellSave = yield* store
+          .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const olderThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 1 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const newerThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        yield* Effect.yieldNow;
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(false);
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(false);
+
+        setListScrolling(false, scrollOwner);
+        yield* Fiber.join(shellSave);
+        yield* Fiber.join(olderThreadSave);
+        yield* Fiber.join(newerThreadSave);
+
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+        const kept = yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID);
+        expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
+      } finally {
+        setListScrolling(false, scrollOwner);
+      }
+    }),
+  );
+
+  it.effect("deletes a corrupt cache record and treats it as a miss", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "vcs-refs", "/repo");
+      memory.values.set(id, "{not-json");
+
+      expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/repo")).toEqual(Option.none());
+      expect(memory.removed).toEqual([id]);
+    }),
+  );
+});
   it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -547,103 +891,3 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("returns cached threads before their pull request links, which load after", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const link: ThreadPullRequestLink = {
-        host: "github.com",
-        repository: "pingdotgg/t2code",
-        number: 42,
-        url: "https://github.com/pingdotgg/t2code/pull/42",
-        source: "agent",
-        linkedAt: "2026-07-29T12:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      };
-      const linked = { ...SHELL_SNAPSHOT.threads[0]!, pullRequests: [link] };
-      const unlinked = { ...SHELL_SNAPSHOT.threads[0]!, id: ThreadId.make("thread-2") };
-      yield* store.saveShell(ENVIRONMENT_ID, {
-        ...SHELL_SNAPSHOT,
-        threads: [linked, unlinked],
-      });
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      expect(shell.threads.map((thread) => thread.pullRequests)).toEqual([undefined, undefined]);
-      const links = yield* Effect.forkChild(shell.loadPullRequests!);
-      yield* TestClock.adjust("1 millis");
-      expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
-    }),
-  );
-
-  it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
-    Effect.gen(function* () {
-      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-      const overtake = Effect.fn("overtake")(function* (
-        later: (
-          store: Effect.Success<ReturnType<typeof make>>,
-        ) => Effect.Effect<void, ConnectionPersistenceError>,
-      ) {
-        const memory = makeDatabase();
-        const store = yield* make().pipe(
-          Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-        );
-        const older = yield* store
-          .saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(1))
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* later(store);
-        yield* Fiber.join(older);
-        return { memory, store };
-      });
-
-      const removed = yield* overtake((store) => store.removeThread(ENVIRONMENT_ID, THREAD_ID));
-      expect(removed.memory.values.has(id)).toBe(false);
-      const cleared = yield* overtake((store) => store.clear(ENVIRONMENT_ID));
-      expect(cleared.memory.values.has(id)).toBe(false);
-      const replaced = yield* overtake((store) =>
-        store.saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 }),
-      );
-      const kept = yield* replaced.store.loadThread(ENVIRONMENT_ID, THREAD_ID);
-      expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
-    }),
-  );
-
-  it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const scrollOwner = {};
-      setListScrolling(true, scrollOwner);
-      try {
-        const shellSave = yield* store
-          .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        const olderThreadSave = yield* store
-          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 1 })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        const newerThreadSave = yield* store
-          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-
-        yield* Effect.yieldNow;
-        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(false);
-        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(false);
-
-        setListScrolling(false, scrollOwner);
-        yield* Fiber.join(shellSave);
-        yield* Fiber.join(olderThreadSave);
-        yield* Fiber.join(newerThreadSave);
-
-        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
-        const kept = yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID);
-        expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
-      } finally {
-        setListScrolling(false, scrollOwner);
-      }
-    }),
-  );
-});

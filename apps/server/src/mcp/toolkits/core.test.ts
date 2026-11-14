@@ -137,7 +137,7 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
 const layerCoreSupport = (options: CoreSupportOptions = {}) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     ...(options.adapterRegistry ? { adapterRegistry: options.adapterRegistry } : {}),
-    prefix: options.prefix ?? "t3-mcp-core-",
+    prefix: options.prefix ?? "t2-mcp-core-",
     name: "mcp-core",
     environmentDescriptor: {
       environmentId,
@@ -1408,6 +1408,47 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "t2_thread_list settled:false with an empty statuses list lists the unsettled threads",
+    () => {
+      const unsettled = McpToolAccessTestkit.liveThreadShell(ThreadId.make("unsettled-thread"));
+      const settledShell = {
+        ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("settled-thread")),
+        settledOverride: "settled",
+      } as const;
+      return Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const result = yield* server
+          .callTool({
+            name: "t2_thread_list",
+            arguments: { projectId: unsettled.projectId, settled: false, statuses: [] },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              clientScope("full-access"),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(result.isError).toBe(false);
+        expect(result.structuredContent).toMatchObject({
+          threads: [{ threadId: unsettled.id, settled: false }],
+          total: 1,
+        });
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorServer({
+            wrapThreads: () => ({
+              listProjectThreads: () => Effect.succeed([unsettled, settledShell]),
+              getShellSnapshot: () =>
+                Effect.succeed({ threads: [unsettled, settledShell] } as never),
+            }),
+          }),
+        ),
+      );
+    },
   );
 });
 

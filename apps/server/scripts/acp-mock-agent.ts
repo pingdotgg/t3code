@@ -49,7 +49,7 @@ const failDeleteSession = process.env.T2_ACP_FAIL_DELETE_SESSION === "1";
 const advertisedAuthMethodId = process.env.T2_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
-const requiresAuthentication = process.env.T3_ACP_REQUIRE_AUTH === "1";
+const requiresAuthentication = process.env.T2_ACP_REQUIRE_AUTH === "1";
 const sessionId = "mock-session-1";
 
 let currentModeId = antigravityProfile ? (process.env.T2_ACP_INITIAL_MODE ?? "default") : "ask";
@@ -270,7 +270,7 @@ const program = Effect.gen(function* () {
       }
       return {
         protocolVersion: 2,
-        info: { name: "t3-acp-mock-agent", version: agentVersion },
+        info: { name: "t2-acp-mock-agent", version: agentVersion },
         _meta: { modelState: modelState() },
         capabilities: {
           session: {
@@ -656,8 +656,8 @@ const program = Effect.gen(function* () {
   yield* agent.handleUnknownExtRequest((method) => {
     if (method === "_test/environment") {
       return Effect.succeed({
-        inherited: process.env.T3_ACP_RUNTIME_AMBIENT === "sentinel",
-        explicit: process.env.T3_ACP_RUNTIME_EXPLICIT === "kept",
+        inherited: process.env.T2_ACP_RUNTIME_AMBIENT === "sentinel",
+        explicit: process.env.T2_ACP_RUNTIME_EXPLICIT === "kept",
       });
     }
     if (method === "_test/finish-cancel") {

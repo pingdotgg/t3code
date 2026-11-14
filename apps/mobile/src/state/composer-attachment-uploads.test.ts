@@ -199,7 +199,7 @@ import { composerAttachmentUploadRequests, composerAttachmentUploadsAtom, create
 import { confirmThreadOutboxMessageQueued, enqueueThreadOutboxMessage, flattenQueuedThreadMessages, flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import * as drafts from "./use-composer-drafts";
-import { prepareQueuedMessageAttachments } from "./threadOutboxDelivery";
+import { prepareQueuedMessageAttachments } from "./use-thread-outbox-drain";
 
 const environmentId = EnvironmentId.make("environment-1");
 const draftKey = "environment-1:thread-1";

@@ -393,25 +393,19 @@ export const make = Effect.gen(function* () {
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    setEnvironmentLabel: (label) => Ref.set(environmentLabel, label),
-    getDescriptor: Effect.gen(function* () {
-      const customLabel = yield* Ref.get(environmentLabel);
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
-          concurrency: "unbounded",
-        });
-      return {
-        ...baseDescriptor,
-        label: customLabel || name || machineLabel,
-        platform: {
-          os: platformOs(hostPlatform),
-          arch: platformArch(hostArchitecture),
-          ...(machine === null ? {} : { machine }),
-        },
-        ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
-      };
-    }),
+    setEnvironmentLabel: Effect.fn("ServerEnvironment.setEnvironmentLabel")((label) =>
+      Ref.set(environmentLabel, label),
+    ),
+    getDescriptor: Effect.all({
+      agentActivityPublishing,
+      customLabel: Ref.get(environmentLabel),
+    }).pipe(
+      Effect.map(({ agentActivityPublishing, customLabel }) => ({
+        ...descriptor,
+        label: customLabel || descriptor.label,
+        capabilities: { ...descriptor.capabilities, agentActivityPublishing },
+      })),
+    ),
   });
 });
 

@@ -630,14 +630,20 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "guest-links",
     title: msg("Guest links"),
     to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+    scope: "environment",
+    searchTerms: [msg("beta share guest invite link teammate watch t2 connect tunnel")],
+  },
+  {
+    id: "app-rail",
+    title: msg("App rail"),
+    to: "/settings/general",
+    searchTerms: [msg("sidebar rail navigation pull requests usage settings dock")],
   },
   {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",
-    scope: "environment-defaults",
+    scope: "environment",
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
@@ -646,7 +652,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     // Shown only while workflows are on, so search lands on the switch that turns them on.
     targetId: "workflows-beta",
-    scope: "environment-defaults",
+    scope: "environment",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {

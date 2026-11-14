@@ -8,6 +8,7 @@ import type { GuestStreamEvent } from "@t2code/contracts/guestStream";
 import type { OrchestrationV2ThreadHistoryPage, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { GuestShareId } from "@t2code/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";

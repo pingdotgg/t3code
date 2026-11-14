@@ -3,7 +3,6 @@ import { CommandId, EventId, MessageId, ProjectId, ProviderThreadId, RunId, Sche
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";

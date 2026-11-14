@@ -40,7 +40,7 @@ import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDet
 import { PI_PROVIDER } from "./adapter.ts";
 import { FAKE_SESSION_FILE, type FakePi, PI_COMPACTING_PROMPT_ERROR, PI_INSTANCE_ID, at, makeFakeChildHandle, makeFakePi, makeFakePiAdapter, makeSessionTreeFake, pi, piRef, recordedIdleState, sessionMessage, textResult } from "./fakePi.testkit.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_COMPACTION_POINT_COMMAND, PI_T3_COMPACTION_POINT_STATUS, PI_T3_PREPARED_COMPACTION_COMMAND, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import { PI_T2_COMPACTION_POINT_COMMAND, PI_T2_COMPACTION_POINT_STATUS, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
 const layerTest = AdapterHarness.testLayer();
@@ -632,7 +632,7 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "stops provider-initiated work that has no T3 turn owner",
+    "stops provider-initiated work that has no T2 turn owner",
     Effect.gen(function* () {
       const { fake, harness } = yield* openPi();
       yield* fake.emit(pi.agentStart);
@@ -707,7 +707,7 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "injects the T3 MCP extension and bearer when a session exists",
+    "injects the T2 MCP extension and bearer when a session exists",
     Effect.gen(function* () {
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-pi-mcp"),
@@ -721,15 +721,15 @@ describe("PiAdapter", () => {
       const { fake } = yield* openPiSession();
       const { args, env } = fake.lastSpawn();
       const extensions = args.flatMap((arg, i) => (arg === "--extension" ? [args[i + 1]] : []));
-      assert.isTrue(extensions.some((file) => file?.endsWith("pi-t3-mcp-extension.ts")));
+      assert.isTrue(extensions.some((file) => file?.endsWith("pi-t2-mcp-extension.ts")));
       assert.notInclude(args, "--no-extensions");
       // A thread's long-lived process keeps Pi's startup model refresh unless the user opts out.
       assert.notInclude(args, "--offline");
       assert.isUndefined(env.PI_OFFLINE);
       assert.deepInclude(env, {
-        T3_MCP_URL: "http://127.0.0.1:43123/mcp",
-        T3_MCP_BEARER_TOKEN: "secret-pi-token",
-        T3_PI_RUNTIME_MODE: "full-access",
+        T2_MCP_URL: "http://127.0.0.1:43123/mcp",
+        T2_MCP_BEARER_TOKEN: "secret-pi-token",
+        T2_PI_RUNTIME_MODE: "full-access",
         T2CODE_THREAD_ID: THREAD_ID,
       });
     }),
@@ -1119,7 +1119,7 @@ describe("PiAdapter", () => {
 
       assert.deepEqual(fake.promptServiceTiers, ["priority", "priority", "ultrafast", null, null]);
       assert.deepEqual(fake.promptThinkingLevels, ["high", "high", "high", "high", "high"]);
-      const tierCmd = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+      const tierCmd = `/${PI_T2_SERVICE_TIER_COMMAND}`;
       assert.deepEqual(
         fake
           .allRequests()
@@ -3349,7 +3349,7 @@ describe("PiAdapter", () => {
       assert.lengthOf(extensions, 2);
       // OpenAI keys its cache on the session id, so the copy's requests carry the live one.
       assert.equal(
-        forkFake.lastSpawn().env["T3_PI_CACHE_SESSION_ID"],
+        forkFake.lastSpawn().env["T2_PI_CACHE_SESSION_ID"],
         "00000000-0000-4000-8000-000000000002",
       );
       assert.isTrue(extensions.some((arg) => arg.endsWith("suggestion-guard.ts")));
@@ -3382,14 +3382,14 @@ describe("PiAdapter", () => {
       ].join("\n");
       yield* fs.writeFileString(sessionFile, live);
 
-      const prepCmd = `/${PI_T3_PREPARED_COMPACTION_COMMAND}`;
+      const prepCmd = `/${PI_T2_PREPARED_COMPACTION_COMMAND}`;
       let rejectHandOff = false;
       const fake = yield* makeFakePi({
         override: (req, res) =>
           Effect.succeed(
             rejectHandOff && String(req["message"]).startsWith(`${prepCmd} `)
               ? { ...res, data: { disposition: "ignored" } }
-              : req["message"] === `/${PI_T3_COMPACTION_POINT_COMMAND}`
+              : req["message"] === `/${PI_T2_COMPACTION_POINT_COMMAND}`
                 ? { ...res, success: false, error: "busy" }
                 : res,
           ),
@@ -3488,7 +3488,7 @@ describe("PiAdapter", () => {
       assert.isUndefined(yield* thresh());
       yield* beginTurn(thread, fake);
       const reportPoint = (point: { model: string; tokens: number; cleared?: boolean }) =>
-        fake.emit(pi.status(PI_T3_COMPACTION_POINT_STATUS, JSON.stringify(point)));
+        fake.emit(pi.status(PI_T2_COMPACTION_POINT_STATUS, JSON.stringify(point)));
       const reportUsage = Effect.fn("PiTest.reportUsage")(function* (totalTokens: number) {
         const fresh = afterEvents(harness);
         yield* fake.emit({
@@ -3508,7 +3508,7 @@ describe("PiAdapter", () => {
       assert.equal(yield* thresh(), 200_000 - 16_384);
       assert.isUndefined(yield* thresh(`${dir}/other.jsonl`));
       assert.isTrue(
-        fake.allRequests().some((r) => r["message"] === `/${PI_T3_COMPACTION_POINT_COMMAND}`),
+        fake.allRequests().some((r) => r["message"] === `/${PI_T2_COMPACTION_POINT_COMMAND}`),
       );
 
       // Extension-registered model: copy runs without extensions, so it is tried once.

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - writes a WebSocket close frame before the handler returns.
 import {
   AuthPreviewOperateScope,
   DESKTOP_BROWSER_HOST_REFUSED_CLOSE_CODE,
@@ -67,9 +66,9 @@ const makeHandler = Effect.fnUntraced(function* (
             .pipe(Effect.ignore),
         })
         .pipe(
-          Effect.map(Option.some),
+          Effect.asSome,
           Effect.catchTags({
-            DesktopBrowserHostUnavailableError: () => Effect.succeed(Option.none()),
+            DesktopBrowserHostUnavailableError: () => Effect.succeedNone,
           }),
         );
       if (Option.isNone(session)) {
