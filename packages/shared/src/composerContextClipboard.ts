@@ -34,7 +34,8 @@ export function decodeComposerContextClipboardHtml(
   if (!html || html.length > MAX_FRAGMENT_CHARS * 9 + HTML_WRAPPER_SLACK_CHARS) return null;
   // `encodeURIComponent` leaves `'` as is, so each quote style must end only at its own quote.
   const match = /data-t2-context-fragment=(?:"([^"]+)"|'([^']+)')/.exec(html);
-  const encoded = match?.[1] ?? match?.[2];  if (!encoded) return null;
+  const encoded = match?.[1] ?? match?.[2];
+  if (!encoded) return null;
   try {
     return decodeComposerContextFragment(decodeURIComponent(encoded));
   } catch {

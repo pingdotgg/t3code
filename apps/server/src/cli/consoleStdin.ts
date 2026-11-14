@@ -75,7 +75,7 @@ export function attachConsoleStdin(overrides?: Partial<ConsoleStdinIo>): number 
     stdinMissing: isMissingInput(0, io),
     stdoutIsConsole: io.isatty(1),
   });
-  // The launcher marker must not propagate to child shells or t3 processes.
+  // The launcher marker must not propagate to child shells or t2 processes.
   delete io.env.T2CODE_DESKTOP_CLI_LAUNCHER;
   if (!needed) return undefined;
   let fd: number;

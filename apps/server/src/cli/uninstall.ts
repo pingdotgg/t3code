@@ -60,7 +60,7 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   readonly versionsDir: string;
 }) {
   const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return undefined;
+  if (input.launchedAs === undefined) return [];
   if (platform === "win32") {
     const shimPath = yield* findWindowsShim(input.launchedAs);
     if (shimPath === undefined) return undefined;

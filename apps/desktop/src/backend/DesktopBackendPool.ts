@@ -52,7 +52,7 @@
 // Browser validation (2026-05-17, dev:desktop with wslBackendEnabled=true,
 // wslDistro="Ubuntu"):
 //   - Two backends listening on distinct loopback ports
-//     (server.log: 13773 primary, 13774 wsl).
+//     (server.log: 13772 primary, 13774 wsl).
 //   - Per-instance log files: server-child.log + server-child-wsl_Ubuntu.log.
 //   - Distinct environment ids reported by each backend's
 //     /.well-known/t2/environment (Windows vs Linux platform).
@@ -79,11 +79,8 @@
 //   10. CommandPalette enables file-manager picker for desktop-local
 //       envs, routes pickFolder by env id. (38e8477a)
 
-import {
-  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t3tools/contracts/desktopBootstrap";
-import * as NetService from "@t3tools/shared/Net";
+import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts/desktopBootstrap";
+import * as NetService from "@t2code/shared/Net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -376,7 +373,7 @@ export const layer = Layer.effect(
           : Effect.succeed(DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null))
         ).pipe(
           Effect.flatMap((message) =>
-            electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message),
+            electronDialog.showErrorBox(m(msg("This T2 home is unavailable")), message),
           ),
           Effect.andThen(electronApp.quit),
         ),

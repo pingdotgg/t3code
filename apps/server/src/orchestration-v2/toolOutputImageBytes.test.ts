@@ -79,7 +79,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const mcpImage = { type: "image", data: PADDED_BASE64, mimeType: "image/jpeg" };
     const item = toolItem(
       { content: [{ type: "text", text: "captured" }, claudeImage, mcpImage] },
-      "mcp__t3-code__device_screenshot",
+      "mcp__t2-code__device_screenshot",
     );
 
     const stripped = stripUnservedToolOutputImageBytes(item);
