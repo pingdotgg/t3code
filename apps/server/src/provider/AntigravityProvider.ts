@@ -67,7 +67,7 @@ const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
   (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
 
-const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
+const PublishingUsage = Context.Reference<boolean>("t2/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
 });
 
@@ -321,7 +321,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
         message: settings.enabled
           ? "Checking Antigravity availability."
-          : "Antigravity is disabled in T3 Code settings.",
+          : "Antigravity is disabled in T2 Code settings.",
       },
     }),
     setup: { canAuthenticate: true, canInstall: options.canInstall ?? true },

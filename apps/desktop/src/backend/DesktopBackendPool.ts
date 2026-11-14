@@ -109,7 +109,7 @@ export class DesktopBackendPool extends Context.Service<
       id: BackendInstanceId,
     ) => Effect.Effect<void, DesktopBackendPoolCannotUnregisterPrimaryError>;
   }
->()("@t3tools/desktop/backend/DesktopBackendPool") {}
+>()("@t2code/desktop/backend/DesktopBackendPool") {}
 
 export type BackendInstanceFactoryRequirements =
   | FileSystem.FileSystem
@@ -220,7 +220,7 @@ export const layer = Layer.effect(
           );
           yield* electronDialog.showErrorBox(
             m(msg("WSL backend is still unavailable")),
-            `${reason}\n\n${m(msg("T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
+            `${reason}\n\n${m(msg("T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
           );
           yield* appSettings.useWindowsForLaunch;
           return true;
@@ -231,7 +231,7 @@ export const layer = Layer.effect(
         });
         yield* electronDialog.showErrorBox(
           m(msg("WSL backend couldn't start")),
-          `${reason}\n\n${m(msg("Falling back to the Windows backend so T3 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed."))}`,
+          `${reason}\n\n${m(msg("Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed."))}`,
         );
         // Clear wslOnly too so enabling WSL cannot restore a failed mode.
         // If this write fails, include the permanent fallback in the next settings save.

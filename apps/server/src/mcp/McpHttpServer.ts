@@ -141,7 +141,11 @@ const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
     Option.map((url) => `${url.origin}/.well-known/oauth-protected-resource/mcp`),
   );
 
-/** Launched agents cannot open OAuth browsers; OAuth would mint credentials outliving their session. */
+/**
+ * Agents T2 Code launched carry a registry token and must never be sent into an
+ * OAuth flow when it dies: they cannot open a browser, and a sign-in would mint
+ * a credential that outlives their session.
+ */
 const unauthorized = (input: {
   readonly request: HttpServerRequest.HttpServerRequest;
   readonly presentedToken: boolean;
@@ -162,7 +166,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T3 Code MCP credential is required.",
+      message: "A valid T2 Code MCP credential is required.",
     },
     {
       status: 401,
@@ -1752,7 +1756,7 @@ export const layerInProcessMcpServer = McpServer.middleware<{
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
-    name: "T3 Code",
+    name: "T2 Code",
     version: packageJson.version,
     path: MCP_HTTP_PATH,
     protocols: mcpProtocols,
