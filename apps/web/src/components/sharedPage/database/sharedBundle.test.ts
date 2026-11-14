@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the viewer's own source files.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the viewer's own source files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -14,6 +14,9 @@ const ALLOWED_DATABASE_IMPORTS = new Set([
   "~/spaces/databases/primitives/TextRuns",
   "~/spaces/databases/primitives/colors",
   "~/spaces/databases/primitives/coverSource",
+  "~/spaces/databases/chart/ChartSvg",
+  "~/spaces/databases/chart/chartColors",
+  "~/spaces/databases/form/FormFields",
 ]);
 const FORBIDDEN = [
   /\/rpc\//,

@@ -96,8 +96,10 @@ export const run = Effect.fn("SpacesDatabases.query")(function* (input: {
     } satisfies C.SpaceDatabaseQueryResult;
   }
 
-  const limit = request.limit ?? DEFAULT_LIMIT;
-  yield* ensureDatabaseLimit("maxQueryRows", limit);
+  const preview = request.include?.preview ?? 0;
+  const requested = request.limit ?? DEFAULT_LIMIT;
+  yield* ensureDatabaseLimit("maxQueryRows", requested);
+  const limit = preview > 0 ? Math.min(requested, C.SPACE_FEED_WINDOW_ROWS) : requested;
   const after =
     request.cursor === undefined
       ? undefined
@@ -110,14 +112,12 @@ export const run = Effect.fn("SpacesDatabases.query")(function* (input: {
         );
   const total = wantTotal ? yield* Rows.total(plan) : undefined;
   const aggregates = wantAggregates
-    ? yield* Effect.gen(function* () {
-        const totalOf = new Map([
-          [Aggregates.bucketId(null, null), total ?? (yield* Rows.total(plan))],
-        ]);
-        return (yield* Aggregates.aggregates(plan, 0, e.aggregates, totalOf))(
-          Aggregates.bucketId(null, null),
-        );
-      })
+    ? (yield* Aggregates.aggregates(
+        plan,
+        0,
+        e.aggregates,
+        new Map([[Aggregates.bucketId(null, null), total ?? (yield* Rows.total(plan))]]),
+      ))(Aggregates.bucketId(null, null))
     : undefined;
   const page = yield* Rows.page(
     plan,
@@ -127,7 +127,7 @@ export const run = Effect.fn("SpacesDatabases.query")(function* (input: {
       ...(total === undefined ? {} : { total }),
       ...(aggregates ? { aggregates } : {}),
     }),
-    { cover: request.include?.cover === true },
+    { cover: request.include?.cover === true, preview },
   );
   return {
     ...base,
