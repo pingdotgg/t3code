@@ -114,9 +114,7 @@ function PullRequestRowImpl({
       data-pull-request-key={statsKey}
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
-        selected
-          ? "bg-accent text-accent-foreground [--contrast-muted-foreground:var(--contrast-accent-foreground)]"
-          : "hover:bg-accent/60",
+        selected ? "bg-accent" : "hover:bg-accent/60",
       )}
     >
       <button
@@ -131,7 +129,12 @@ function PullRequestRowImpl({
         onBlur={(event) => {
           if (!event.currentTarget.matches(":hover")) onIntent?.(null);
         }}
-        className={cn(PULL_REQUEST_ROW_CLASS, PULL_REQUEST_PAGE_ROW_CLASS)}
+        className={cn(
+          PULL_REQUEST_ROW_CLASS,
+          PULL_REQUEST_PAGE_ROW_CLASS,
+          selected &&
+            "text-accent-foreground [--contrast-muted-foreground:var(--contrast-accent-foreground)]",
+        )}
       >
         <PullRequestRowGlyph
           state={entry.state}
