@@ -15,7 +15,22 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => useIsFocusedMock(),
 }));
 vi.mock("./AndroidScreenHeader.android", () => ({
-  AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
+  AndroidScreenHeader: (props: {
+    readonly title: string;
+    readonly actions?: ReadonlyArray<{
+      readonly accessibilityLabel: string;
+      readonly overflowOnly?: boolean;
+    }>;
+  }) => (
+    <h1>
+      {props.title}
+      {props.actions?.map((action) => (
+        <button key={action.accessibilityLabel} data-overflow={action.overflowOnly === true}>
+          {action.accessibilityLabel}
+        </button>
+      ))}
+    </h1>
+  ),
 }));
 vi.mock("./WorkspaceAppBar.android", () => ({
   useHasWorkspaceAppBar: () => false,
@@ -63,6 +78,7 @@ function render(node: ReactNode) {
 }
 
 afterEach(() => {
+  navigation.available = false;
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
 });

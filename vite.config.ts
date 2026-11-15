@@ -621,6 +621,12 @@ export default defineConfig({
         rules: { "t2code/no-mock-soup-in-tests": "error" },
       },
       {
+        files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
+        // Users still pick their own project icon from the full Lucide set.
+        excludeFiles: ["apps/web/src/projectIconOptions.ts"],
+        rules: { "t2code/no-sparkles-icon": "error" },
+      },
+      {
         files: ["apps/server/src/**"],
         excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
         rules: { "t2code/no-throw-in-effect-generator": "error" },
