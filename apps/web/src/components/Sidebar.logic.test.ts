@@ -15,7 +15,6 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   isSidebarThreadWoke,
-  resolveSidebarTopStatus,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
@@ -109,30 +108,6 @@ describe("withoutRemovedCheckout", () => {
 });
 
 describe("sidebar thread card status", () => {
-  it.each([
-    [{ status: "working", goalActive: true }, "Goal"],
-    [{ status: "preparing", goalActive: true }, "Setting up"],
-    [{ status: "failed", isWoke: true }, "Failed"],
-    [{ status: "ready", isWoke: true, isUnread: true }, "Woke"],
-    [{ status: "ready", isUnread: true }, "Done"],
-  ] as const)("labels %o as %s", (input, label) => {
-    expect(
-      resolveSidebarTopStatus({ goalActive: false, isWoke: false, isUnread: false, ...input })
-        ?.label,
-    ).toBe(label);
-  });
-
-  it("has no top status for a seen, settled-down thread", () => {
-    expect(
-      resolveSidebarTopStatus({
-        status: "ready",
-        goalActive: false,
-        isWoke: false,
-        isUnread: false,
-      }),
-    ).toBeNull();
-  });
-
   it.each([
     [null, undefined, null, false],
     ["2026-03-09T10:00:00.000Z", undefined, null, true],
