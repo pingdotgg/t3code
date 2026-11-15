@@ -1,8 +1,10 @@
+import { ThreadDetailsIssueRows } from "./ThreadDetailsIssueRows";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PullRequestCheck } from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t2code/contracts";
 import { DraftId } from "~/composerDraftStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
@@ -128,7 +130,6 @@ vi.mock(import("../ui/toast"), async (original) => {
 
 import { act, render as renderUi } from "../../../test/render";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
@@ -141,7 +142,7 @@ const scratchProject = {
   id: ProjectId.make("scratch"),
   environmentId: EnvironmentId.make("environment"),
   title: "No project",
-  workspaceRoot: "/home/user/.t3/scratch",
+  workspaceRoot: "/home/user/.t2/scratch",
   scripts: [],
 };
 const repositoryProject = {
@@ -218,6 +219,46 @@ it("merges with the last selected merge method", async () => {
   );
 });
 
+it("requires a new merge click after passing checks become pending and pass again", async () => {
+  await using screen = await setup();
+  const { container } = screen;
+  const render = () => (
+    <ThreadDetailsPrRow
+      environmentId={EnvironmentId.make("environment")}
+      pr={null}
+      number={1}
+      status={null}
+      project={repositoryProject}
+      label="Test PR"
+      onOpen={vi.fn()}
+    />
+  );
+  const clickMerge = async () =>
+    await act(async () => {
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Merge")!
+        .click();
+    });
+  const dialogs = () => [...document.querySelectorAll('[role="alertdialog"]')];
+
+  await act(async () => await screen.rerender(render()));
+  await clickMerge();
+  expect(dialogs()).toHaveLength(1);
+  await act(async () => {
+    state.status = "pending";
+    await screen.rerender(render());
+  });
+  expect(dialogs()).toHaveLength(0);
+  await act(async () => {
+    state.status = "success";
+    await screen.rerender(render());
+  });
+  expect(dialogs()).toHaveLength(0);
+  await clickMerge();
+  expect(dialogs()).toHaveLength(1);
+  expect(state.perform).not.toHaveBeenCalled();
+});
+
 async function setup() {
   state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.checkoutError = null;
@@ -240,7 +281,6 @@ async function setup() {
   state.pullRequests = [];
   state.projectMergeMethods = {};
   useComposerDraftStore.getState().clearComposerContent(threadRef);
-  removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
   return renderUi(null);
 }
@@ -269,13 +309,6 @@ it("adds the failing checks to a given composer instead of opening a new thread"
     "https://github.com/owner/repo/pull/1",
   );
 });
-
-const repositoryClone = {
-  ...repositoryProject,
-  id: ProjectId.make("clone"),
-  workspaceRoot: "/work/clone",
-};
-
 it.each([
   {
     name: "the thread's own project when it holds the repository too",

@@ -1716,7 +1716,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "access-settings",
     searchTerms: [
-      msg("t3 connect devices approve deny trust revoke pairing code security account"),
+      msg("t2 connect devices approve deny trust revoke pairing code security account"),
     ],
     cloudOnly: true,
     managedTunnelOnly: true,

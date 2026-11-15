@@ -392,6 +392,7 @@ function ConnectionsSettingsContent({
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
   const canRenamePrimary = useEnvironmentScope(primaryEnvironmentId, AuthOrchestrationOperateScope);
+  const canWritePrimary = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
   const environmentLabels = environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: environment.label,
@@ -1565,6 +1566,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               environmentId={primaryEnvironmentId}
               canReadRelay={canReadRelay}
               canManageRelay={canManageRelay}
+              connectDeviceApproval={
+                primaryServerConfig?.settings.requireConnectDeviceApproval === undefined
+                  ? null
+                  : {
+                      required: primaryServerConfig.settings.requireConnectDeviceApproval,
+                      canManage: canWritePrimary,
+                    }
+              }
             />
           ) : null}
         </SettingsSection>

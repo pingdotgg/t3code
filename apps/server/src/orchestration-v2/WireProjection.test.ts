@@ -1,14 +1,15 @@
 import { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, ContextHandoffId, ProviderThreadId, NodeId, EventId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import { type OrchestrationV2DomainEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem, OrchestrationV2TurnItemJson } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ProviderSessionId, type OrchestrationV2StoredEvent } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { restoreSubagentBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
-import { compactHistoryPageForWire, capProjectionCheckpointFilesForWire, compactThreadStreamItemForWire, makeLiveBodyDeduper, projectTurnItemForWire, projectTurnItemForDetail, projectDomainEventForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
+import { capProjectionCheckpointFilesForWire, makeLiveBodyDeduper, projectTurnItemForWire, projectTurnItemForDetail, projectDomainEventForWire, projectStoredEventForWire } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
+import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t2code/shared/toolOutput";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
@@ -59,6 +60,24 @@ describe("orchestration V2 wire projection", () => {
     };
     expect(JSON.stringify(projectDomainEventForWire(event))).not.toContain(item.summary);
     expect(item.summary).toBe("PRIVATE_HANDOFF_TRANSCRIPT");
+  });
+
+  it("preserves image metadata through wire and JSON contracts while redacting output", () => {
+    const item = {
+      ...base,
+      toolName: "Read",
+      input: { file_path: "/workspace/reference.png" },
+      viewedImagePath: "/workspace/reference.png",
+      output: { data: "private-image-data" },
+    } satisfies OrchestrationV2TurnItem;
+    const projected = projectTurnItemForWire(item);
+    const live = decodeTurnItem(projected);
+    const encoded = encodeTurnItemJson(live);
+    const json = decodeTurnItemJson(encoded);
+    const decoded = decodeTurnItem(json);
+    expect(decoded).toMatchObject({ viewedImagePath: "/workspace/reference.png" });
+    expect(decoded).not.toHaveProperty("output");
+    expect(item.output.data).toBe("private-image-data");
   });
 
   it("keeps transcript bodies out of shell rows", () => {
@@ -122,6 +141,24 @@ describe("orchestration V2 wire projection", () => {
     expect(item.output).toEqual({ ok: true });
   });
 
+  it("keeps a thread read's title and link beside a large omitted result", () => {
+    const thread = {
+      threadId: "thread-1",
+      title: "Recorded title",
+      link: "[Recorded title](t2-thread://v2/linked-environment/thread-1)",
+    };
+    const item = {
+      ...base,
+      toolName: "mcp__t2-code__t2_thread_read",
+      output: [{ type: "text", text: JSON.stringify({ thread, items: ["x".repeat(24_000)] }) }],
+    };
+    expect(projectTurnItemForWire(item)).toEqual({
+      ...item,
+      output: { thread },
+      outputOmitted: true,
+    });
+  });
+
   it("uses encoded JSON bytes for strings near the dynamic-value limit", () => {
     const small = '"'.repeat(8_191);
     const large = '"'.repeat(8_192);
@@ -168,6 +205,37 @@ describe("orchestration V2 wire projection", () => {
     expect(projectTurnItemForWire(short)).toBe(short);
   });
 
+  it("truncates detail at a UTF-8 boundary without changing the source", () => {
+    const marker = "\n… output truncated for transport";
+    const prefixBytes = 32_768 - Buffer.byteLength(marker);
+    const progress = "a".repeat(prefixBytes - 1) + "😀" + "x".repeat(100_000);
+    const item = {
+      ...base,
+      type: "subagent" as const,
+      subagentId: NodeId.make("child-agent"),
+      origin: "app_owned" as const,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "漢".repeat(12_000),
+      result: null,
+      progress,
+    };
+    const projected = projectTurnItemForWire(item);
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+    expect(
+      Buffer.byteLength(projected.type === "subagent" ? projected.prompt : ""),
+    ).toBeLessThanOrEqual(32_768);
+    expect(projected.type === "subagent" ? projected.progress : null).toBe(
+      "a".repeat(prefixBytes - 1) + marker,
+    );
+    expect(item.progress).toBe(progress);
+
+    const literal = "a".repeat(prefixBytes - 3) + "\uFFFD";
+    const withLiteral = projectTurnItemForWire({ ...item, progress: literal + "x".repeat(100) });
+    expect(withLiteral.type === "subagent" ? withLiteral.progress : null).toBe(literal + marker);
+  });
+
   it("leaves a screenshot's bytes out of the fetched tool output", () => {
     const data = "A".repeat(600_000);
     const item = {
@@ -184,7 +252,7 @@ describe("orchestration V2 wire projection", () => {
     });
     expect(item.output.content[0]?.source.data).toBe(data);
 
-    const t3McpApp = {
+    const t2McpApp = {
       attachmentId: "app-html",
       server: "repro",
       tool: "chart",
@@ -195,12 +263,12 @@ describe("orchestration V2 wire projection", () => {
       ...item,
       toolName: "repro.chart",
       output: {
-        t3McpApp,
+        t2McpApp,
         result: { content: [text, { type: "image", mimeType: "image/png", data }] },
       },
     };
     expect(projectTurnItemForDetail(appItem)).toMatchObject({
-      output: { t3McpApp, result: { content: [text, { type: "image", mimeType: "image/png" }] } },
+      output: { t2McpApp, result: { content: [text, { type: "image", mimeType: "image/png" }] } },
     });
     const largeOutput = projectTurnItemForDetail(appItem);
     expect(
@@ -208,7 +276,7 @@ describe("orchestration V2 wire projection", () => {
     ).not.toContain(data);
 
     const smallApp = {
-      t3McpApp,
+      t2McpApp,
       result: { content: [text, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }] },
     };
     expect(projectTurnItemForDetail({ ...appItem, output: smallApp })).toMatchObject({
@@ -217,7 +285,7 @@ describe("orchestration V2 wire projection", () => {
 
     const forged = projectTurnItemForDetail({
       ...appItem,
-      output: { t3McpApp: { ...t3McpApp, resourceUri: data }, result: { content: [text] } },
+      output: { t2McpApp: { ...t2McpApp, resourceUri: data }, result: { content: [text] } },
     });
     expect(
       JSON.stringify(forged.type === "dynamic_tool" ? forged.output : null).length,
@@ -291,20 +359,20 @@ describe("orchestration V2 wire projection", () => {
     });
   });
 
-  it.each(["logs/app.log:12: Error: ENOENT: no such file or directory"])(
-    "trusts a zero exit code over failure text in the output: %s",
-    (output) => {
-      const projected = projectTurnItemForWire({
-        ...base,
-        type: "command_execution" as const,
-        input: "rg -n error logs fixtures",
-        output,
-        exitCode: 0,
-      });
-      expect(projected).not.toHaveProperty("outputIndicatesFailure");
-      expect(projected).toMatchObject({ exitCode: 0, outputOmitted: true });
-    },
-  );
+  it.each([
+    "logs/app.log:12: Error: ENOENT: no such file or directory",
+    "fixtures/ci.txt:3: Process exited with exit code 2",
+  ])("trusts a zero exit code over failure text in the output: %s", (output) => {
+    const projected = projectTurnItemForWire({
+      ...base,
+      type: "command_execution" as const,
+      input: "rg -n error logs fixtures",
+      output,
+      exitCode: 0,
+    });
+    expect(projected).not.toHaveProperty("outputIndicatesFailure");
+    expect(projected).toMatchObject({ exitCode: 0, outputOmitted: true });
+  });
 
   it("omits inline file bodies but preserves file identity and change counts", () => {
     const item = {
@@ -361,6 +429,38 @@ describe("orchestration V2 wire projection", () => {
     expect(JSON.stringify(projected)).not.toContain("PRIVATE_BODY");
     expect(event.payload.output).toBe(output);
     expect(projectDomainEventForWire(projected)).toEqual(projected);
+  });
+
+  it("shares one wire projection per stored event", () => {
+    const tool: OrchestrationV2StoredEvent = {
+      sequence: 1,
+      commandId: null,
+      event: {
+        id: EventId.make("shared-tool-event"),
+        type: "turn-item.updated",
+        threadId: base.threadId,
+        occurredAt: base.updatedAt,
+        payload: { ...base, output: { content: [{ type: "text", text: "PRIVATE_BODY" }] } },
+      },
+    };
+    const projected = projectStoredEventForWire(tool);
+    expect(projected).toEqual({ ...tool, event: projectDomainEventForWire(tool.event) });
+    expect(projectStoredEventForWire(tool)).toBe(projected);
+    const detached: OrchestrationV2StoredEvent = {
+      sequence: 2,
+      commandId: null,
+      event: {
+        id: EventId.make("detached-event"),
+        type: "provider-session.detached",
+        threadId: base.threadId,
+        occurredAt: base.updatedAt,
+        payload: {
+          providerSessionId: ProviderSessionId.make("session"),
+          detachedAt: base.updatedAt,
+        },
+      },
+    };
+    expect(projectStoredEventForWire(detached)).toBe(detached);
   });
 });
 
@@ -473,7 +573,6 @@ describe("live body deduper", () => {
     const first = reply(1, "a");
     expect([first, message(2, "a")].map(makeLiveBodyDeduper())[0]).toBe(first);
   });
-
   it("tracks message text-deltas so a subsequent fallback reply still omits duplicated text", () => {
     const dedupe = makeLiveBodyDeduper();
     const delta: OrchestrationV2ThreadStreamItem = {
@@ -496,7 +595,6 @@ describe("live body deduper", () => {
       textOmitted: true,
     });
   });
-
   it("forgets tracked message text if a text-delta offset mismatches", () => {
     const dedupe = makeLiveBodyDeduper();
     const mismatched: OrchestrationV2ThreadStreamItem = {
@@ -513,8 +611,9 @@ describe("live body deduper", () => {
 
     expect(delivered[2]).toBe(fallbackReply);
   });
-});
 
+
+});
 describe("compactItemBodies wire projection", () => {
   const at = base.updatedAt;
   const { toolName: _toolName, input: _input, ...itemBase } = base;
@@ -962,3 +1061,4 @@ describe("compactItemBodies wire projection", () => {
     expect(clientItem.resultOmitted).toBe(true);
   });
 });
+

@@ -583,7 +583,7 @@ describe("CursorAdapter", () => {
       let nextRunStatus: "finished" | "error" = "finished";
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
       let createdAgents = 0;
-      let teamBlocksT3 = false;
+      let teamBlocksT2 = false;
       let outage = false;
 
       const setDeviceAccess = (device: boolean) =>
@@ -614,7 +614,7 @@ describe("CursorAdapter", () => {
                 sentServers.push(input.options?.mcpServers);
                 // Team policy covers both the agent's and turn's servers and wraps in UnknownAgentError.
                 if (
-                  teamBlocksT3 &&
+                  teamBlocksT2 &&
                   [openInput.options.mcpServers, input.options?.mcpServers].some(
                     (set) => set?.["t2-code"],
                   )
@@ -811,7 +811,7 @@ describe("CursorAdapter", () => {
       );
 
       // A team MCP policy blocks T2's server; an outage retry leaves the block to be found next turn.
-      teamBlocksT3 = true;
+      teamBlocksT2 = true;
       outage = true;
       yield* Effect.flip(send(false, false));
       assert.deepEqual(yield* send(false, false), told(false, false, true));

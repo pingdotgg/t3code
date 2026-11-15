@@ -261,6 +261,7 @@ const layerServeConfig = (host: string) =>
         ServerEnvironment.ServerEnvironment.of({
           getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
           getDescriptor: Effect.die("unused"),
+          setEnvironmentLabel: () => Effect.void,
         }),
       ),
     ),

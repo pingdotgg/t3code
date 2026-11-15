@@ -102,7 +102,7 @@ export default mergeConfig(
       plugins: [
         {
           // Every server module reads its version from this manifest import.
-          name: "t3code:build-version",
+          name: "t2code:build-version",
           load(id) {
             if (NodePath.resolve(id) !== serverManifestPath) return;
             return {

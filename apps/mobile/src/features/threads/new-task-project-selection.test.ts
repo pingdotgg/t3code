@@ -1,18 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
-import {
-  filterProjectScopes,
-  getProjectScopeSelectionTarget,
-  isSameRepository,
-  newTaskDestination,
-  newTaskListEnvironmentId,
-  resolveDraftProjectSelection,
-  resolveEnvironmentProjectMatch,
-  resolveNewTaskScratchOption,
-} from "./new-task-project-selection";
+import { filterProjectScopes, getProjectScopeSelectionTarget, isSameRepository, newTaskDestination, newTaskListEnvironmentId, resolveDraftProjectSelection, resolveEnvironmentProjectMatch, resolveNewTaskScratchOption } from "./new-task-project-selection";
 
 function makeProject(
   id: string,
@@ -90,7 +81,6 @@ describe("filterProjectScopes", () => {
     expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
   });
 });
-
 describe("newTaskListEnvironmentId", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");
@@ -103,6 +93,38 @@ describe("newTaskListEnvironmentId", () => {
     expect(newTaskListEnvironmentId(disabled, environments)).toBeNull();
     expect(newTaskListEnvironmentId(EnvironmentId.make("removed"), environments)).toBeNull();
     expect(newTaskListEnvironmentId(enabled, environments)).toBe(enabled);
+  });
+});
+
+
+describe("newTaskFilteredProject", () => {
+  it("never starts in an archived copy of the filtered project", () => {
+    const mac = { ...makeProject("t2code", "mac"), archivedAt: "2026-01-01T00:00:00.000Z" };
+    const server = makeProject("t2code", "server");
+    expect(
+      newTaskFilteredProject(
+        makeScope([mac, server]),
+        null,
+        new Set([mac.environmentId, server.environmentId]),
+        { environmentId: "mac", projectId: "t2code" },
+      ),
+    ).toEqual({ environmentId: "server", projectId: "t2code" });
+  });
+
+  it("prefers the remembered copy of the filtered project", () => {
+    const mac = makeProject("t2code", "mac");
+    const server = makeProject("t2code", "server");
+    const connected = new Set([mac.environmentId, server.environmentId]);
+    const filtered = (last?: { readonly environmentId: string; readonly projectId: string }) =>
+      newTaskFilteredProject(makeScope([mac, server]), null, connected, last);
+    expect(filtered({ environmentId: "server", projectId: "t2code" })).toEqual({
+      environmentId: "server",
+      projectId: "t2code",
+    });
+    expect(filtered({ environmentId: "server", projectId: "other" })).toEqual({
+      environmentId: "mac",
+      projectId: "t2code",
+    });
   });
 });
 

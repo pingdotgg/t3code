@@ -8,6 +8,7 @@ import { makeStreamingTimelineFixture, makeStreamingWorkTimelineFixture, withStr
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { computeStableMessagesTimelineRows, deriveMessagesTimelineRows, liveAnswerPreview, deriveMessagesTimelineRowsWithState, type MessagesTimelineRow, workEntryDisplayLabel, workEntryIsVisibleInGroup } from "./MessagesTimeline.logic";
+import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(

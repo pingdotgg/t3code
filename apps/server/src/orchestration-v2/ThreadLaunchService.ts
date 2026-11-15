@@ -787,18 +787,17 @@ const make = Effect.gen(function* () {
       let branch: string | null;
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
-        const { worktreeBranchPrefix } = yield* serverSettings.getSettings;
-        branch = buildTemporaryWorktreeBranchName(
-          () => uuid.replaceAll("-", ""),
-          worktreeBranchPrefix,
-        );
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
           Effect.orElseSucceed(() => null),
         );
-        if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
+        branch = buildTemporaryWorktreeBranchName(
+          () => uuid.replaceAll("-", ""),
+          settings?.worktreeBranchPrefix,
+        );
+        if (settings?.branchNamingMode === "static") {
           branch = formatGeneratedBranchName(branch.slice(-8), {
-            mode: settings.branchNamingMode,
+            mode: "static",
             prefix:
               settings.branchNamePrefix === WORKTREE_BRANCH_PREFIX
                 ? settings.worktreeBranchPrefix

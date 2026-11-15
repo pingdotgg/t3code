@@ -3,16 +3,16 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NetService from "@t2code/shared/Net";
 import { expect } from "e2e";
 
-import { T2_HOME } from "../e2e.config.ts";
+import { APP_DIR, T2_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Removing an environment closes the in-app notifications it raised",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo");
-    const primaryThread = await t3.thread({
+  async ({ t2, app, screen, browser }) => {
+    const project = await t2.project("demo");
+    const primaryThread = await t2.thread({
       project,
       title: "Finished here",
       messages: ["first"],
@@ -29,7 +29,7 @@ test(
         messages: ["first"],
       });
 
-      await t3.open("/settings/general");
+      await t2.open("/settings/general");
       await screen.getByRole("switch", "In-app notifications").check();
       await app.open("/settings/connections");
       await screen.getByRole("button", "List", { exact: true }).tap();

@@ -23,7 +23,7 @@ const shared = {
   ],
 };
 
-const ThemeReadTool = Tool.make("t3_theme_read", {
+const ThemeReadTool = Tool.make("t2_theme_read", {
   ...shared,
   description:
     "Read T2 Code's own themes, sidebar row layout, and the guide to change them: color roles, CSS selectors, row items. Call before `t2_theme_set`.",
@@ -52,7 +52,7 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-const ThemeSetTool = Tool.make("t3_theme_set", {
+const ThemeSetTool = Tool.make("t2_theme_set", {
   ...shared,
   description:
     "Restyle T2 Code itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. `sidebarRowLayout` arranges thread rows in the sidebar and mobile list; see `t2_theme_read`'s guide. Live full-access or default caller thread only.",

@@ -113,8 +113,8 @@ it.layer(layerTest)("service commands", (it) => {
     {
       label: "a quoted multiline value",
       installed: false,
-      env: 'CUSTOM="first\nT3CODE_LAN=example\nlast"\n',
-      expected: 'CUSTOM="first\nT3CODE_LAN=example\nlast"\nT3CODE_LAN=false\n',
+      env: 'CUSTOM="first\nT2CODE_LAN=example\nlast"\n',
+      expected: 'CUSTOM="first\nT2CODE_LAN=example\nlast"\nT2CODE_LAN=false\n',
     },
   ])("install keeps $label off the local network only when it is new", (input) =>
     Effect.gen(function* () {

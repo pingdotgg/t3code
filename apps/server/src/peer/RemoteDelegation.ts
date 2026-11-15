@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type * as Tool from "effect/ai/Tool";
+import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t2code/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 

@@ -18,7 +18,7 @@ const LOCKED_RENAME_RETRIES = 20;
 const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
-export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+export const ATOMIC_WRITE_TEMP_PREFIX = "t2-write-";
 
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
