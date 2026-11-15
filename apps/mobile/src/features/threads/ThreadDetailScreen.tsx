@@ -47,6 +47,7 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { isProviderNativeSubagentThread, type OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
 import type { UsageLimitsReport } from "@t2code/contracts/providerUsageLimits";
 import type { ServerConfig as T2ServerConfig } from "@t2code/contracts/server";
+import type { ProviderInteractionMode } from "@t2code/contracts";
 import { appendCodexArtifactTemplateUsePrompt, type CodexArtifactTemplate } from "@t2code/shared/codexArtifactTemplates";
 import { declinePendingApprovals, sendApprovalFeedback, type ApprovalResponder, type ThreadUserInputQuestion } from "@t2code/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";
@@ -241,6 +242,7 @@ export interface ThreadDetailScreenProps {
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
+  readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
   readonly onRespondToApproval: ApprovalResponder;
   readonly onSelectUserInputOption: (
     requestId: RuntimeRequestId,
@@ -2275,6 +2277,7 @@ function ThreadDetailBody(
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
+                        onUpdateInteractionMode={props.onUpdateThreadInteractionMode}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

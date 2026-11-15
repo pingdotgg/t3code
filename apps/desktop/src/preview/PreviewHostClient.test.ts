@@ -74,11 +74,13 @@ const makeHarness = Effect.gen(function* () {
     detach: () => undefined,
     loadFailed: () => undefined,
     setShown: () => undefined,
+    setCaptureDrawn: () => undefined,
     humanStartedDownload: () => false,
     agentLedPage: () => false,
     placeDownload: () => false,
     pointers: Stream.empty,
     painting: Stream.empty,
+    viewerSizes: Stream.empty,
   };
   const client = yield* PreviewHostClient.PreviewHostClient.pipe(
     Effect.provide(
