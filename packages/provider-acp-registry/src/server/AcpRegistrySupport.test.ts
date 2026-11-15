@@ -614,7 +614,7 @@ describe("AcpRegistrySupport", () => {
     });
   });
 
-  it.effect("installs into T3 home a package and launches its exposed command", () => {
+  it.effect("installs into T2 home a package and launches its exposed command", () => {
     const agent = makeAgent({
       npx: { package: "@example/acp@V1.2.3", args: ["--stdio"] },
     });
@@ -1849,7 +1849,6 @@ describe("AcpRegistrySupport", () => {
       ),
     );
   });
-
 
   it.effect("falls back to a valid cached registry index when refresh fails", () => {
     const agent = makeAgent({

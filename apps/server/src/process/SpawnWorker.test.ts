@@ -11,9 +11,15 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import * as SpawnWorker from "./SpawnWorker.ts";
+
+const envChdir = vi.hoisted(() => ({ supported: true }));
+vi.mock("@t2code/shared/envTrampoline", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t2code/shared/envTrampoline")>()),
+  supportsEnvChdir: () => Promise.resolve(envChdir.supported),
+}));
 
 const layer = SpawnWorker.layer.pipe(Layer.provide(NodeServices.layer));
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) =>
@@ -22,6 +28,33 @@ const node = (script: string, args: ReadonlyArray<string> = [], options = {}) =>
   ChildProcess.make(process.execPath, ["-e", script, ...args], options);
 
 describe("SpawnWorker", () => {
+  it.live("runs children on a launcher thread where the server thread would wait on them", () =>
+    Effect.gen(function* () {
+      for (const [platform, hasEnvChdir, onServerThread] of [
+        ["win32", true, false],
+        ["linux", true, true],
+        ["linux", false, false],
+      ] as const) {
+        envChdir.supported = hasEnvChdir;
+        const launched = Effect.gen(function* () {
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const child = yield* spawner.spawn(
+            node("process.stdout.write('ready');process.stdin.resume()"),
+          );
+          expect(yield* child.stdout.pipe(Stream.take(1), text)).toBe("ready");
+          // The thread that called spawn owns the native process handle.
+          expect(process.getActiveResourcesInfo().includes("ProcessWrap")).toBe(onServerThread);
+          expect(yield* child.isRunning).toBe(true);
+        });
+        yield* launched.pipe(
+          Effect.scoped,
+          Effect.provide(SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer))),
+          Effect.provideService(HostProcess.Platform, platform),
+        );
+      }
+    }),
+  );
+
   it.live("preserves stdin, large output, env, cwd, literal args and additional descriptors", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

@@ -3,33 +3,10 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  CommandId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, CommandId, EventId, MessageId, NodeId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent, OrchestrationV2ExecutionNode, OrchestrationV2ProviderThread, OrchestrationV2RuntimeRequest, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -66,24 +43,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import {
-  makeDynamicToolItem,
-  makeMessage,
-  makeNode,
-  makeProviderSession,
-  makeProviderThread,
-  makeRun,
-  makeThread,
-  makeTurnItem,
-  messageUpdatedEvent,
-  nodeUpdatedEvent,
-  providerThreadUpdatedEvent,
-  runEvent,
-  TEST_PROVIDER_DRIVER,
-  TEST_PROVIDER_INSTANCE_ID,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeDynamicToolItem, makeMessage, makeNode, makeProviderSession, makeProviderThread, makeRun, makeThread, makeTurnItem, messageUpdatedEvent, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const {
@@ -435,7 +395,7 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
       events: question({ request: "resolved", node: "completed", item: "completed" }),
     });
     const stored = yield* sink.write({
-      guardPendingRequestCancellations: true,
+      guardPendingUserInputCancellations: true,
       events: staleCancellation,
     });
     assert.deepEqual(stored, []);

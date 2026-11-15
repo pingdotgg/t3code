@@ -6,7 +6,18 @@ import { createBrowseNavigationCoordinator, filterFilesystemBrowseEntries, getFi
 const SPLIT_SCOPES_SERVER = { serverUpdateScope: "environment:maintain" } as const;
 
 describe("filesystem read access", () => {
-  it.each([true])(
+  it("waits for the initial catalog before declaring a missing environment disconnected", () => {
+    expect(
+      resolveFilesystemReadAccess({
+        isCatalogReady: false,
+        connection: null,
+        session: null,
+        sessionError: null,
+      }),
+    ).toEqual({ canReadFiles: false, isPending: true, error: null });
+  });
+
+  it.each([false, true])(
     "preserves a cached file grant offline with catalog ready=%s",
     (isCatalogReady) => {
       const input = {
@@ -70,6 +81,17 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowsePath("C:\\Users\\test", "MacIntel").isBrowsing).toBe(false);
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
+  });
+
+  it("browses up from a double-slash POSIX path but stops at a Windows share", () => {
+    expect(getFilesystemBrowsePath("//tmp/scout-first/", "Linux")).toMatchObject({
+      parentPath: "/tmp/",
+      canBrowseUp: true,
+    });
+    expect(getFilesystemBrowsePath("//server/share/", "Win32")).toMatchObject({
+      parentPath: null,
+      canBrowseUp: false,
+    });
   });
 
   it("completes Tab like a shell", () => {
@@ -167,6 +189,28 @@ describe("filesystem browse model", () => {
       isComplete: true,
     });
   });
+
+  it("matches folder names stored decomposed, as macOS Finder names them", () => {
+    const entry = { name: "De\u0301veloppement", fullPath: "/Users/me/De\u0301veloppement" };
+    expect(filterFilesystemBrowseEntries([entry], "d\u00e9v")).toEqual({
+      visibleEntries: [entry],
+      exactEntry: null,
+    });
+    expect(filterFilesystemBrowseEntries([entry], "De").visibleEntries).toEqual([entry]);
+    expect(filterFilesystemBrowseEntries([entry], "dévpt").visibleEntries).toEqual([entry]);
+    expect(filterFilesystemBrowseEntries([entry], "D\u00e9veloppement").exactEntry).toBe(entry);
+    // Linux keeps both spellings as separate folders; the one typed exactly wins.
+    const composed = { name: "D\u00e9veloppement", fullPath: "/home/me/D\u00e9veloppement" };
+    expect(filterFilesystemBrowseEntries([entry, composed], "D\u00e9veloppement").exactEntry).toBe(
+      composed,
+    );
+    // Two spellings that both normalize to the query are ambiguous; neither is picked.
+    const angstroms = [
+      { name: "\u212B", fullPath: "/home/me/\u212B" },
+      { name: "A\u030A", fullPath: "/home/me/A\u030A" },
+    ];
+    expect(filterFilesystemBrowseEntries(angstroms, "\u00C5").exactEntry).toBeNull();
+  });
 });
 
 describe("browse navigation", () => {
@@ -195,17 +239,21 @@ describe("browse navigation", () => {
 });
 
 describe("browse entry filtering", () => {
-  const entries = ["my-t3code", "t3code", "cotton", "T3Code-old", ".t3", "docs"].map((name) => ({
+  const entries = ["my-t2code", "t2code", "cotton", "T2Code-old", ".t2", "docs"].map((name) => ({
     name,
     fullPath: `~/code/${name}`,
   }));
   const names = (query: string) =>
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 
+  it("keeps every visible entry in order for an empty query", () => {
+    expect(names("")).toEqual(["my-t2code", "t2code", "cotton", "T2Code-old", "docs"]);
+  });
+
   it("matches substrings and subsequences, best match first", () => {
-    expect(names("code")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
-    expect(names("t3c")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
-    expect(names("tcd")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
+    expect(names("code")).toEqual(["t2code", "T2Code-old", "my-t2code"]);
+    expect(names("t2c")).toEqual(["t2code", "T2Code-old", "my-t2code"]);
+    expect(names("tcd")).toEqual(["t2code", "T2Code-old", "my-t2code"]);
     expect(names("xyz")).toEqual([]);
   });
 
@@ -216,5 +264,24 @@ describe("browse entry filtering", () => {
       decomposed,
     );
     expect(filterFilesystemBrowseEntries(composed, "cafe\u0301").visibleEntries).toEqual(composed);
+  });
+
+  it("ranks a word-start match in a long name above any substring match", () => {
+    const longName = `${"a".repeat(240)}-foo`;
+    const folders = [
+      { name: "xfoo", fullPath: "~/xfoo" },
+      { name: longName, fullPath: "~/long" },
+    ];
+    expect(
+      filterFilesystemBrowseEntries(folders, "foo").visibleEntries.map((entry) => entry.name),
+    ).toEqual([longName, "xfoo"]);
+  });
+
+  it("shows dot folders only when the query starts with a dot", () => {
+    expect(names("t3")).not.toContain(".t2");
+    expect(filterFilesystemBrowseEntries(entries, ".t2")).toEqual({
+      visibleEntries: [entries[4]],
+      exactEntry: entries[4],
+    });
   });
 });
