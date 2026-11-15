@@ -100,7 +100,10 @@ vi.mock("gt-react-native", async (importOriginal) => {
 });
 vi.mock("@t2code/client-runtime/state/context-window", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t2code/client-runtime/state/context-window")>()),
-  shouldCompactBeforeSend: () => state.compactDue,
+  compactBeforeSendTokens: (input: { readonly selection: ModelSelection; readonly now: string }) =>
+    input.selection.model === state.compactModel && input.now >= state.compactDueAt
+      ? 248_000
+      : null,
 }));
 vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../lib/attachmentUpload", async () => {
@@ -343,6 +346,33 @@ describe("mobile task permissions", () => {
     expect(state.draft.text).toBe("Edited locally");
   });
 
+  it("keeps the draft and blocks messages and commands while the workspace is missing", async () => {
+    state.grantedEnvironments.add("secondary");
+    const composer = useThreadComposerState({ ...NO_SIDE_CHATS, workspaceMissing: true });
+    expect(await composer.onSendMessage()).toBeNull();
+    expect(await composer.onSendCommand("/goal clear")).toBeNull();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps an armed fresh session for the message after an approval redirect", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.freshPending = true;
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage(undefined, async () => true)).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ freshContext: true }),
+      expect.anything(),
+    );
+    expect(state.setFreshPending).not.toHaveBeenCalled();
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ freshContext: true }),
+      expect.anything(),
+    );
+    expect(state.setFreshPending).toHaveBeenCalledWith("secondary:thread", false);
+  });
+
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {
     state.grantedEnvironments.add("secondary");
     state.projection = {
@@ -377,6 +407,7 @@ describe("mobile task permissions", () => {
     await unannounced.onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ compactBeforeSend: true }),
+      expect.anything(),
     );
     state.compactDueAt = "";
     const composer = useThreadComposerState(NO_SIDE_CHATS);
@@ -384,6 +415,7 @@ describe("mobile task permissions", () => {
     await composer.onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ compactBeforeSend: true }),
+      expect.anything(),
     );
     // A model picked after the last render still decides the send.
     state.draft = {
@@ -393,6 +425,7 @@ describe("mobile task permissions", () => {
     await composer.onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ compactBeforeSend: true }),
+      expect.anything(),
     );
     state.draft = { ...state.draft, modelSelection: undefined };
     composer.compactBeforeSend?.toggleKeepFullHistory();
@@ -404,11 +437,13 @@ describe("mobile task permissions", () => {
     await compactAgain.onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ compactBeforeSend: true }),
+      expect.anything(),
     );
     compactAgain.compactBeforeSend?.toggleKeepFullHistory();
     await useThreadComposerState(NO_SIDE_CHATS).onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ compactBeforeSend: true }),
+      expect.anything(),
     );
     // Keeping covers one send, as on web.
     expect(useThreadComposerState(NO_SIDE_CHATS).compactBeforeSend?.keepFullHistory).toBe(false);
@@ -416,8 +451,12 @@ describe("mobile task permissions", () => {
     await composer.onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ compactBeforeSend: true }),
+      expect.anything(),
     );
-    expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ freshContext: true }),
+      expect.anything(),
+    );
   });
 
   it("starts a side chat for /side instead of sending to the thread", async () => {

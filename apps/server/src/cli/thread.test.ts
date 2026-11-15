@@ -606,9 +606,9 @@ it.effect(
       });
       const withSession = provideToolSession((tool, args) => {
         switch (tool) {
-          case "t3_project_list":
+          case "t2_project_list":
             return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
-          case "t3_thread_launch":
+          case "t2_thread_launch":
             return Effect.succeed({
               structuredContent: { threadId, projectId: args.projectId, runId: null },
             });
@@ -707,7 +707,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-dead-server-" });
     const state = yield* makePersistedServerRuntimeState({
       config: { host: "127.0.0.1", devUrl: undefined },
-      port: 3_773,
+      port: 3_772,
     });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
@@ -733,7 +733,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   ),
@@ -792,7 +792,7 @@ it.effect("--wait lasts until background work the agent waits on wakes it and th
   Effect.gen(function* () {
     const wakeRun = RunId.make("run-2");
     const { tools, calls } = scriptedTools({
-      t3_thread_wait: [
+      t2_thread_wait: [
         { threadId, runId, status: "completed", timedOut: false },
         {
           threadId,
@@ -805,13 +805,13 @@ it.effect("--wait lasts until background work the agent waits on wakes it and th
         },
       ],
       // The wake run starts from a notification, which the messages view leaves out.
-      t3_thread_read: laterRunReads(wakeRun, []),
+      t2_thread_read: laterRunReads(wakeRun, []),
     });
 
     const outcome = yield* waitForRun(tools, threadId, runId, true);
 
     assert.deepStrictEqual(
-      calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args),
+      calls.filter((entry) => entry.tool === "t2_thread_wait").map((entry) => entry.args),
       [
         { threadId, runId, timeoutMs: 15_000 },
         { threadId, runId, timeoutMs: 15_000, untilDelegatedWorkSettled: true },
@@ -842,7 +842,7 @@ it.effect(
         { thread: {}, items: [], nextPosition: null, hasMore: false },
       ];
       const { tools } = scriptedTools({
-        t3_thread_wait: [
+        t2_thread_wait: [
           { threadId, runId, status: "completed", timedOut: false },
           { threadId, runId, status: "completed", timedOut: true },
           // The work ended, and the run it wakes is not recorded yet.
@@ -861,7 +861,7 @@ it.effect(
             resultRun: { runId: wakeRun, status: "completed" },
           },
         ],
-        t3_thread_read: [
+        t2_thread_read: [
           ownOnly,
           { thread: { pendingRequestCount: 0 } },
           ownOnly,
@@ -887,7 +887,7 @@ it.effect(
     Effect.gen(function* () {
       const sentRun = RunId.make("run-2");
       const { tools } = scriptedTools({
-        t3_thread_wait: [
+        t2_thread_wait: [
           { threadId, runId, status: "completed", timedOut: false },
           {
             threadId,
@@ -898,7 +898,7 @@ it.effect(
             output: { head: "abc" },
           },
         ],
-        t3_thread_read: laterRunReads(sentRun, [{ runId: sentRun, type: "user_message" }]),
+        t2_thread_read: laterRunReads(sentRun, [{ runId: sentRun, type: "user_message" }]),
       });
 
       assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId, true), {
@@ -1383,7 +1383,7 @@ it.live("resolves a path inside a git worktree of the project's repository to th
       identifier = ".",
     ) =>
       resolveProject(
-        scriptedTools({ t3_project_list: [{ projects, nextCursor: null }] }).tools,
+        scriptedTools({ t2_project_list: [{ projects, nextCursor: null }] }).tools,
         identifier,
       ).pipe(Effect.provideService(HostProcess.WorkingDirectory, workingDirectory));
 
