@@ -115,7 +115,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { attachmentIdsOwnedByThread, threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -8357,12 +8357,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         return [
           ...new Set([
-            ...(yield* unshownRunAttachmentIds(
-              threadId,
-              options?.includeShownByLiveFork ? -1 : afterRun(own.with_fork),
-              Number.MAX_SAFE_INTEGER,
-            )),
-            ...guestFiles.map((row) => row.id),
+            ...attachmentIdsOwnedByThread(threadId, [
+              ...(yield* unshownRunAttachmentIds(
+                threadId,
+                options?.includeShownByLiveFork ? -1 : afterRun(own.with_fork),
+                Number.MAX_SAFE_INTEGER,
+              )),
+              ...guestFiles.map((row) => row.id),
+            ]),
             ...released.flat(),
           ]),
         ];
