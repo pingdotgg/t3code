@@ -77,7 +77,7 @@ it("skips public and container addresses for a private-network listener", () => 
       privateNetworkOnly: true,
       platform: "linux",
     }),
-  ).toBe("http://127.0.0.1:3773");
+  ).toBe("http://127.0.0.1:3772");
 });
 
 it("pairs over a br-* host bridge only when no other LAN address exists", () => {
@@ -135,12 +135,12 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
 
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
-  expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
-  expect(resolveHeadlessConnectionString("::", 3773, options)).toBe("http://[::1]:3773");
-  expect(resolveLocalOrigin(undefined, 3773)).toBe("http://127.0.0.1:3773");
-  expect(resolveLocalOrigin("0.0.0.0", 3773)).toBe("http://127.0.0.1:3773");
-  expect(resolveLocalOrigin("[::]", 3773)).toBe("http://[::1]:3773");
-  expect(resolveLocalOrigin("192.168.1.42", 3773)).toBe("http://192.168.1.42:3773");
+  expect(resolveHeadlessConnectionString(undefined, 3772, options)).toBe("http://127.0.0.1:3772");
+  expect(resolveHeadlessConnectionString("::", 3772, options)).toBe("http://[::1]:3772");
+  expect(resolveLocalOrigin(undefined, 3772)).toBe("http://127.0.0.1:3772");
+  expect(resolveLocalOrigin("0.0.0.0", 3772)).toBe("http://127.0.0.1:3772");
+  expect(resolveLocalOrigin("[::]", 3772)).toBe("http://[::1]:3772");
+  expect(resolveLocalOrigin("192.168.1.42", 3772)).toBe("http://192.168.1.42:3772");
 });
 
 it("prefers a LAN address over a tailnet one for a private-network pairing URL", () => {
