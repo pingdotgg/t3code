@@ -106,6 +106,11 @@ export class LocalInstaller extends NodeEvents.EventEmitter {
 export const SWAP_SCRIPT = `
 pid="$1"; target="$2"; staged="$3"; backup="$4"; log="$5"; reopen="\${6:-open}"; tick="\${7:-0.5}"
 note() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$log"; }
+if [ ! -d "$staged" ]; then
+  note "Prepared update is missing; keeping the installed app"
+  $reopen "$target"
+  exit 1
+fi
 note "Waiting for T3 Code (pid $pid) to quit"
 i=0
 while kill -0 "$pid" 2>/dev/null; do
@@ -180,7 +185,7 @@ export function macLocalInstallerHost(input: {
         backups,
         `${NodePath.basename(input.appBundle, ".app")}-before-${version}.app`,
       );
-      NodeChildProcess.spawn(
+      const helper = NodeChildProcess.spawn(
         "/bin/sh",
         [
           "-c",
@@ -193,7 +198,9 @@ export function macLocalInstallerHost(input: {
           NodePath.join(input.directory, "install.log"),
         ],
         { detached: true, stdio: "ignore" },
-      ).unref();
+      );
+      await NodeEvents.EventEmitter.once(helper, "spawn");
+      helper.unref();
       input.quit();
     },
   };

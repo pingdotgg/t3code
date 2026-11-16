@@ -17,7 +17,9 @@ import {
 import { formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { collectLimitAccounts, formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimits";
 import { ChevronDownIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -132,6 +134,28 @@ function EnvironmentOverview({
   const connected = environment?.connection.phase === "connected";
   const canReadUsage = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
   const canReadTasks = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRefreshProviders = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(environmentId),
+  );
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const refreshLimits = (automatic = false) => {
+    if (!connected || !canRefreshProviders) return;
+    return refreshUsageLimits(
+      environmentId,
+      () => refreshProviders({ environmentId, input: {} }),
+      automatic,
+    );
+  };
+  const refreshLimitsAutomatically = useEffectEvent(() => {
+    void refreshLimits(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh external quotas on reconnect and minute ticks; shared throttling limits requests
+  useEffect(() => {
+    if (connected && canRefreshProviders && environmentId && now) refreshLimitsAutomatically();
+  }, [environmentId, connected, canRefreshProviders, now]);
+
   const usage = useEnvironmentQuery(
     connected && canReadUsage
       ? serverEnvironment.usageSummary({ environmentId, input: usageWindow })
@@ -265,7 +289,7 @@ function EnvironmentOverview({
     ],
   } satisfies DesktopMenuBarSummary);
   // The footer is always mounted, so it alone feeds the macOS menu bar dropdown.
-  // oxlint-disable-next-line t3code/react-effect-budget -- syncs with the Electron menu bar
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs with the Electron menu bar
   useEffect(() => {
     if (!compact) return;
     void window.desktopBridge?.setMenuBarSummary?.(
@@ -277,9 +301,12 @@ function EnvironmentOverview({
     <Button
       size="icon-xs"
       variant="ghost"
-      aria-label="Refresh token usage"
+      aria-label="Refresh usage and provider limits"
       disabled={!connected || !canReadUsage || usage.isPending}
-      onClick={usage.refresh}
+      onClick={() => {
+        usage.refresh();
+        void refreshLimits();
+      }}
     >
       <RefreshCwIcon />
     </Button>

@@ -8,7 +8,7 @@ import {
   type ConnectedAppSignInInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -65,7 +65,7 @@ export class ConnectedApps extends Context.Service<
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const crypto = yield* Crypto.Crypto;
+  const crypto = yield* SecureRandom.SecureRandom;
   const client = yield* ConnectedAppClient.ConnectedAppClient;
   const lock = yield* Semaphore.make(1);
   const read = Effect.fn("ConnectedApps.read")(
@@ -73,7 +73,11 @@ const make = Effect.gen(function* () {
       const bytes = yield* secrets.get("connected-apps.json");
       return Option.isNone(bytes)
         ? []
-        : yield* Effect.try(() => decodeApps(new TextDecoder().decode(bytes.value)));
+        : yield* Effect.try({
+            try: () => decodeApps(new TextDecoder().decode(bytes.value)),
+            catch: (cause) =>
+              new ConnectedAppError({ message: "Could not decode connected apps.", cause }),
+          });
     },
     Effect.mapError(
       (cause) => new ConnectedAppError({ message: "Could not read connected apps.", cause }),

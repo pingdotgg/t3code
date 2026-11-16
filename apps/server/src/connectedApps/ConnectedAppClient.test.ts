@@ -5,6 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as ConnectedAppClient from "./ConnectedAppClient.ts";
 
+class TestServerError extends Schema.TaggedError<TestServerError>()("TestServerError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
 const decodeRequest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -14,8 +19,8 @@ const decodeRequest = Schema.decodeUnknownSync(
   ),
 );
 const fixture = Effect.acquireRelease(
-  Effect.tryPromise(
-    () =>
+  Effect.tryPromise({
+    try: () =>
       new Promise<{ server: NodeHttp.Server; origin: string }>((resolve, reject) => {
         const server = NodeHttp.createServer((request, response) => {
           const origin = `http://${request.headers.host}`;
@@ -103,13 +108,14 @@ const fixture = Effect.acquireRelease(
         server.listen(0, "127.0.0.1", () => {
           const address = server.address();
           if (!address || typeof address === "string") {
-            reject(new Error("Expected a TCP fixture"));
+            reject(new TestServerError({ message: "Expected a TCP fixture" }));
             return;
           }
           resolve({ server, origin: `http://127.0.0.1:${address.port}` });
         });
       }),
-  ),
+    catch: (cause) => new TestServerError({ message: "Could not start MCP test server", cause }),
+  }),
   ({ server }) =>
     Effect.promise(
       () =>

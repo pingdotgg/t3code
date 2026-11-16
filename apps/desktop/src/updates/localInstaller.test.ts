@@ -123,13 +123,36 @@ it("forces a stalled app to quit, then swaps in the new build and logs each step
     "true",
     "0.01",
   ]);
-  const [code] = await NodeEvents.once(swap, "exit");
+  const [code] = await NodeEvents.EventEmitter.once(swap, "exit");
   expect(code).toBe(0);
-  expect(app.signalCode ?? (await NodeEvents.once(app, "exit"))[1]).toBe("SIGKILL");
+  expect(app.signalCode ?? (await NodeEvents.EventEmitter.once(app, "exit"))[1]).toBe("SIGKILL");
   expect(await NodeFSP.readFile(NodePath.join(target, "version"), "utf8")).toBe("new");
   expect(await NodeFSP.readFile(NodePath.join(backup, "version"), "utf8")).toBe("old");
   const steps = await NodeFSP.readFile(log, "utf8");
   expect(steps).toContain("asking it to stop");
   expect(steps).toContain("forcing it to quit");
   expect(steps).toContain("Installed .T3 Code Update-0.0.200.app");
+});
+
+it("keeps the installed app when the staged bundle is missing", async () => {
+  await using files = await fixture();
+  const target = NodePath.join(files.directory, "T3 Code.app");
+  const staged = NodePath.join(files.directory, "missing.app");
+  const backup = NodePath.join(files.directory, "backup.app");
+  await NodeFSP.mkdir(target);
+  await NodeFSP.writeFile(NodePath.join(target, "version"), "old");
+  const swap = NodeChildProcess.spawn("/bin/sh", [
+    "-c",
+    SWAP_SCRIPT,
+    "t3-local-update",
+    "99999999",
+    target,
+    staged,
+    backup,
+    NodePath.join(files.directory, "install.log"),
+    "true",
+  ]);
+  const [code] = await NodeEvents.EventEmitter.once(swap, "exit");
+  expect(code).toBe(1);
+  expect(await NodeFSP.readFile(NodePath.join(target, "version"), "utf8")).toBe("old");
 });

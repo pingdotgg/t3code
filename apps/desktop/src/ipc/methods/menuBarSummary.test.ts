@@ -86,7 +86,7 @@ const run = (
       } as unknown as DesktopWindow.DesktopWindow["Service"]),
     ),
     Effect.provide(
-      DesktopIpc.layer({
+      DesktopIpc.layerTest({
         handle: (channel, handler) => {
           handlers.set(channel, handler);
         },
