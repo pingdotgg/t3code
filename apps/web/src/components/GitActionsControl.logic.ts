@@ -1,3 +1,5 @@
+import { getStackRestackRequired, getStackPushLabel } from "@t3tools/client-runtime/state/vcs";
+import type { GitStackStatusResult } from "@t3tools/contracts";
 import type {
   GitRunStackedActionResult,
   GitStackedAction,
@@ -191,11 +193,13 @@ export function buildMenuItems(
   gitStatus: VcsStatusResult | null,
   isBusy: boolean,
   hasPrimaryRemote = true,
+  stack?: GitStackStatusResult | null,
   resolve: MessageResolver = mSource,
 ): GitActionMenuItem[] {
   if (!gitStatus) return [];
   const terminology = changeRequestTerminologyFor(gitStatus);
 
+  const needsRestack = getStackRestackRequired(gitStatus, stack);
   const hasBranch = gitStatus.refName !== null;
   const needsFeatureBranch = !hasBranch || gitStatus.isDefaultRef;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
@@ -209,7 +213,9 @@ export function buildMenuItems(
   const canPush =
     !isBusy &&
     hasPrimaryRemote &&
-    (needsFeatureBranch ? hasFeatureChanges : gitStatus.aheadCount > 0 || hasChanges) &&
+    (needsFeatureBranch
+      ? hasFeatureChanges
+      : gitStatus.aheadCount > 0 || hasChanges || needsRestack) &&
     (needsFeatureBranch ||
       (isBehind
         ? !hasChanges && gitStatus.hasUpstream
@@ -260,7 +266,7 @@ export function buildMenuItems(
 
   const pushItem: GitActionMenuItem = {
     id: "push",
-    label: hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`),
+      label: getStackPushLabel(gitStatus, stack, "commit_push", hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`)),
     action: "commit_push",
     ...(needsFeatureBranch ? { featureBranch: true } : {}),
     disabled: !canPush,
@@ -279,11 +285,11 @@ export function buildMenuItems(
     pushItem,
     {
       id: "pr",
-      label: hasChanges
+      label: getStackPushLabel(gitStatus, stack, "commit_push_pr", hasChanges
         ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`)
         : needsFeatureBranch || !gitStatus.hasUpstream || gitStatus.aheadCount > 0
           ? resolve(msg`Push & create ${{ shortLabel: terminology.shortLabel }}`)
-          : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
+          : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`)),
       action: "commit_push_pr",
       ...(needsFeatureBranch ? { featureBranch: true } : {}),
       disabled: !canCreatePr,
@@ -419,6 +425,7 @@ export function resolveQuickAction(
   isBusy: boolean,
   isDefaultRef = false,
   hasPrimaryRemote = true,
+  stack?: GitStackStatusResult | null,
   resolve: MessageResolver = mSource,
 ): GitQuickAction {
   if (isBusy) {
@@ -442,11 +449,18 @@ export function resolveQuickAction(
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
   const hasOpenPr = gitStatus.pr?.state === "open";
-  const isAhead = gitStatus.aheadCount > 0;
+  const isAhead = gitStatus.aheadCount > 0 || getStackRestackRequired(gitStatus, stack);
   const hasDefaultBranchDelta = (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
   const isBehind = gitStatus.behindCount > 0;
-  const isDiverged = isAhead && isBehind;
+  const isDiverged = gitStatus.aheadCount > 0 && isBehind;
   const terminology = changeRequestTerminologyFor(gitStatus);
+  const pushLabel = getStackPushLabel(gitStatus, stack, "push", "Push");
+  const createPrLabel = getStackPushLabel(
+    gitStatus,
+    stack,
+    "create_pr",
+    `Push & create ${terminology.shortLabel}`,
+  );
 
   if (!hasBranch) {
     return {
@@ -481,7 +495,7 @@ export function resolveQuickAction(
         };
       }
       return {
-        label: resolve(msg({ context: "verb, git action" })`Push`),
+        label: pushLabel,
         disabled: true,
         kind: "show_hint",
         hint: resolve(msg("No local commits to push.")),
@@ -489,23 +503,14 @@ export function resolveQuickAction(
     }
     if (hasOpenPr || isDefaultRef) {
       return {
-        label: resolve(msg({ context: "verb, git action" })`Push`),
+        label: pushLabel,
         disabled: false,
         kind: "run_action",
         action: "push",
       };
     }
     return {
-      label: resolve(
-        msg`Push & create ${select(
-          { term: changeRequestTermKind(terminology) },
-          {
-            mr: "MR",
-            cr: "change request",
-            other: "PR",
-          },
-        )}`,
-      ),
+      label: createPrLabel,
       disabled: false,
       kind: "run_action",
       action: "create_pr",
@@ -514,7 +519,7 @@ export function resolveQuickAction(
 
   if (isDiverged) {
     return {
-      label: resolve(msg("Push")),
+      label: pushLabel,
       disabled: false,
       kind: "open_push_dialog",
     };
@@ -531,23 +536,14 @@ export function resolveQuickAction(
   if (isAhead) {
     if (hasOpenPr || isDefaultRef) {
       return {
-        label: resolve(msg({ context: "verb, git action" })`Push`),
+        label: pushLabel,
         disabled: false,
         kind: "run_action",
         action: "push",
       };
     }
     return {
-      label: resolve(
-        msg`Push & create ${select(
-          { term: changeRequestTermKind(terminology) },
-          {
-            mr: "MR",
-            cr: "change request",
-            other: "PR",
-          },
-        )}`,
-      ),
+      label: createPrLabel,
       disabled: false,
       kind: "run_action",
       action: "create_pr",
@@ -565,7 +561,7 @@ export function resolveQuickAction(
 
   if (hasDefaultBranchDelta && !isDefaultRef) {
     return {
-      label: resolve(
+      label: getStackPushLabel(gitStatus, stack, "create_pr", resolve(
         msg`Create ${select(
           { term: changeRequestTermKind(terminology) },
           {
@@ -574,7 +570,7 @@ export function resolveQuickAction(
             other: "PR",
           },
         )}`,
-      ),
+      )),
       disabled: false,
       kind: "run_action",
       action: "create_pr",

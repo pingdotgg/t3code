@@ -1299,43 +1299,21 @@ function CheckoutGitActionsControl({
       ? gitEnvironment.stackStatus({ environmentId: activeEnvironmentId, input: { cwd: gitCwd } })
       : null,
   );
-  const hasStackDescendants =
-    stackQuery.data?.managed === true &&
-    stackQuery.data.layers.some(
-      (layer, index) => layer.current && index < stackQuery.data!.layers.length - 1,
-    );
   const gitActionMenuItems = buildMenuItems(
     gitStatusForActions,
     isGitActionRunning,
     hasPrimaryRemote,
+    stackQuery.data,
     messages,
-  ).map((item) =>
-    hasStackDescendants && item.id === "push"
-      ? {
-          ...item,
-          label: gitStatusForActions?.hasWorkingTreeChanges
-            ? gt`Commit, restack & push`
-            : gt`Restack & push`,
-        }
-      : item,
   );
-  const initialQuickAction = resolveQuickAction(
+  const quickAction = resolveQuickAction(
     gitStatusForActions,
     isGitActionRunning,
     isDefaultRef,
     hasPrimaryRemote,
+    stackQuery.data,
     messages,
   );
-  const quickAction =
-    hasStackDescendants &&
-    (initialQuickAction.action === "commit_push" || initialQuickAction.action === "push")
-      ? {
-          ...initialQuickAction,
-          label: gitStatusForActions?.hasWorkingTreeChanges
-            ? gt`Commit, restack & push`
-            : gt`Restack & push`,
-        }
-      : initialQuickAction;
   const gitActionProgress = resolveGitActionProgressPresentation(
     workflow?.state === "running"
       ? {
@@ -1612,6 +1590,7 @@ function CheckoutGitActionsControl({
       false,
       status.isDefaultRef,
       status.hasPrimaryRemote,
+      stackQuery.data,
     );
     if (refreshedQuickAction.kind === "open_commit_dialog") {
       setExcludedFiles(new Set());
