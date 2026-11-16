@@ -232,7 +232,8 @@ function EnvironmentOverview({
     items: [
       ...accounts.flatMap((account) =>
         account.limits.windows.map((limit) => ({
-          label: `${accountName(account)} · ${limit.windowDurationMins === 300 ? "5-hour" : limit.label}`,
+          label: limit.windowDurationMins === 300 ? "5-hour" : limit.label,
+          group: accountName(account),
           usedPercent: Math.max(0, Math.min(100, limit.usedPercent)),
           reset: limitResetCountdown(limit, nowMs),
           detail: limitResetTime(limit, timestampFormat, nowMs),

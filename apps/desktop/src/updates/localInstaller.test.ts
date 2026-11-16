@@ -1,10 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - Fixtures exercise the native updater filesystem boundary.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it, vi } from "vite-plus/test";
-import { decodeLocalInstallerManifest, LocalInstaller } from "./localInstaller.ts";
+import { decodeLocalInstallerManifest, LocalInstaller, SWAP_SCRIPT } from "./localInstaller.ts";
 
 async function fixture() {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-local-installer-"));
@@ -92,4 +94,42 @@ it("rejects manifests that escape the local installer directory", async () => {
   for (const artifact of ["../other.dmg", "/other.dmg", "..\\other.dmg", "other.app"]) {
     expect(() => decodeLocalInstallerManifest({ ...data.manifest, artifact })).toThrow();
   }
+});
+
+it("forces a stalled app to quit, then swaps in the new build and logs each step", async () => {
+  await using files = await fixture();
+  const target = NodePath.join(files.directory, "T3 Code.app");
+  const staged = NodePath.join(files.directory, ".T3 Code Update-0.0.200.app");
+  const backup = NodePath.join(files.directory, "backup.app");
+  const log = NodePath.join(files.directory, "install.log");
+  await NodeFSP.mkdir(target);
+  await NodeFSP.writeFile(NodePath.join(target, "version"), "old");
+  await NodeFSP.mkdir(staged);
+  await NodeFSP.writeFile(NodePath.join(staged, "version"), "new");
+  // Stands in for an app whose shutdown hangs: it ignores the polite stop request.
+  const app = NodeChildProcess.spawn(process.execPath, [
+    "-e",
+    "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);",
+  ]);
+  const swap = NodeChildProcess.spawn("/bin/sh", [
+    "-c",
+    SWAP_SCRIPT,
+    "t3-local-update",
+    String(app.pid),
+    target,
+    staged,
+    backup,
+    log,
+    "true",
+    "0.01",
+  ]);
+  const [code] = await NodeEvents.once(swap, "exit");
+  expect(code).toBe(0);
+  expect(app.signalCode ?? (await NodeEvents.once(app, "exit"))[1]).toBe("SIGKILL");
+  expect(await NodeFSP.readFile(NodePath.join(target, "version"), "utf8")).toBe("new");
+  expect(await NodeFSP.readFile(NodePath.join(backup, "version"), "utf8")).toBe("old");
+  const steps = await NodeFSP.readFile(log, "utf8");
+  expect(steps).toContain("asking it to stop");
+  expect(steps).toContain("forcing it to quit");
+  expect(steps).toContain("Installed .T3 Code Update-0.0.200.app");
 });

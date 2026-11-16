@@ -42,7 +42,7 @@ it("groups projects by environment and counts their active agents", () => {
     label: "2 agents working",
     startedAt: start,
   });
-  expect(result[1]).toMatchObject({ environmentId: remote, status: "idle", startedAt: null });
+  expect(result).toHaveLength(1);
 });
 
 it("puts projects needing input first and excludes archived and deleted work", () => {
@@ -65,14 +65,40 @@ it("puts projects needing input first and excludes archived and deleted work", (
   expect(result[1]?.label).toBe("1 agent working");
 });
 
-it("does not present cached work as running when the environment is unavailable", () => {
-  const [result] = summarizeMenuBarProjects([project], [thread()], new Set());
-  expect(result).toMatchObject({
-    status: "offline",
-    label: "Unavailable",
-    startedAt: null,
-    completedAt: null,
+it("leaves out projects whose environment is unavailable", () => {
+  expect(summarizeMenuBarProjects([project], [thread()], new Set())).toEqual([]);
+});
+
+it("shows running work, then only the two most recently finished projects", () => {
+  const finished = (id: string, completedAt: string) => ({
+    project: { ...project, id: ProjectId.make(id), title: id },
+    thread: thread({
+      projectId: ProjectId.make(id),
+      runtime: null,
+      latestRun: {
+        runId: RunId.make(id),
+        status: "completed" as const,
+        requestedAt: start,
+        startedAt: start,
+        completedAt,
+        assistantMessageId: null,
+      },
+    }),
   });
+  const oldest = finished("oldest", "2026-10-27T12:01:00.000Z");
+  const newest = finished("newest", "2026-10-27T12:03:00.000Z");
+  const middle = finished("middle", "2026-10-27T12:02:00.000Z");
+  const idle = { ...project, id: ProjectId.make("idle"), title: "idle" };
+  const result = summarizeMenuBarProjects(
+    [oldest.project, newest.project, middle.project, idle, project],
+    [oldest.thread, newest.thread, middle.thread, thread()],
+    new Set([local]),
+  );
+  expect(result.map((item) => [item.name, item.status])).toEqual([
+    ["T3 Code", "working"],
+    ["newest", "completed"],
+    ["middle", "completed"],
+  ]);
 });
 
 it("reports the most recent finished run and freezes its duration", () => {
@@ -96,7 +122,7 @@ it("reports the most recent finished run and freezes its duration", () => {
   );
   expect(result).toMatchObject({
     status: "completed",
-    label: "Latest run finished",
+    label: "Finished",
     startedAt: start,
     completedAt,
   });
@@ -144,5 +170,5 @@ it("reports approval requests and failed runs", () => {
       [thread({ runtime: null, latestRun: run })],
       new Set([local]),
     )[0],
-  ).toMatchObject({ status: "failed", label: "Latest run failed" });
+  ).toMatchObject({ status: "failed", label: "Failed" });
 });

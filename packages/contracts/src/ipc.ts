@@ -1029,6 +1029,8 @@ export const DesktopMenuBarSummarySchema = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
       label: Schema.String.check(Schema.isMaxLength(200)),
+      /** Limits sharing a group, such as one provider account, render together. */
+      group: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
       action: Schema.Literals(["open-usage", "open-scheduled-tasks"]),
       section: Schema.optionalKey(UsageDisplaySection),
       value: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),

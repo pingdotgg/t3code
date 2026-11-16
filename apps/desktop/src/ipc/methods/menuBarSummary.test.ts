@@ -24,7 +24,7 @@ import { installMenuBarSummary } from "./menuBarSummary.ts";
 
 beforeEach(() => vi.clearAllMocks());
 
-function setup() {
+function setup(contentHeight = 240) {
   const tray = Object.assign(new NodeEvents.EventEmitter(), {
     setTitle: vi.fn(),
     setToolTip: vi.fn(),
@@ -36,7 +36,10 @@ function setup() {
   function makeWindow() {
     let destroyed = false;
     const window = Object.assign(new NodeEvents.EventEmitter(), {
-      webContents: Object.assign(new NodeEvents.EventEmitter(), { setWindowOpenHandler: vi.fn() }),
+      webContents: Object.assign(new NodeEvents.EventEmitter(), {
+        setWindowOpenHandler: vi.fn(),
+        executeJavaScript: vi.fn((_code: string) => Promise.resolve(contentHeight)),
+      }),
       loadURL: vi.fn((_url: string) => Promise.resolve()),
       setBounds: vi.fn(),
       show: vi.fn(),
@@ -120,7 +123,7 @@ it.effect("shows project progress before usage and keeps the expanded panel on s
         windows[0]!.loadURL.mock.lastCall![0]!.split(",").slice(1).join(","),
       );
       expect(html.indexOf('aria-label="Project progress"')).toBeLessThan(
-        html.indexOf('<section class="quotas">'),
+        html.indexOf('aria-label="Usage"'),
       );
       expect(html).toContain("&lt;Project&gt;");
       expect(html).toContain("Building &amp; testing");
@@ -159,14 +162,21 @@ it.effect("opens a bounded panel from the tray, updates it, and releases it on d
       expect(bounds.y).toBeGreaterThanOrEqual(25);
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(900);
       expect(window.show).not.toHaveBeenCalled();
-      window.emit("ready-to-show");
-      expect(window.show).toHaveBeenCalledOnce();
+      window.webContents.emit("did-finish-load");
+      await vi.waitFor(() => expect(window.show).toHaveBeenCalledOnce());
+      expect(window.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ height: 240 }));
       await handler(event, {
         display: { ...DEFAULT_USAGE_DISPLAY_SETTINGS, menuSize: "large" },
         items: [{ label: "Tokens today", value: "1.2K", action: "open-usage" }],
       });
       expect(window.loadURL).toHaveBeenCalledTimes(2);
-      expect(window.setBounds).toHaveBeenCalledWith(expect.objectContaining({ width: 360 }));
+      window.webContents.emit("did-finish-load");
+      await vi.waitFor(() =>
+        expect(window.setBounds).toHaveBeenLastCalledWith(
+          expect.objectContaining({ width: 328, height: 240 }),
+        ),
+      );
+      expect(window.show).toHaveBeenCalledOnce();
     });
     expect(native.Tray).toHaveBeenCalledOnce();
     expect(tray.setTitle).toHaveBeenCalledWith("T3 Code");

@@ -101,20 +101,39 @@ export class LocalInstaller extends NodeEvents.EventEmitter {
   }
 }
 
-// Waits for the app to exit, swaps bundles (restoring on failure), then reopens whichever is in place.
-const SWAP_SCRIPT = `
-pid="$1"; target="$2"; staged="$3"; backup="$4"
+// Waits for the app to exit, escalating if shutdown stalls, swaps bundles (restoring on
+// failure), then reopens whichever is in place. Each step is appended to install.log.
+export const SWAP_SCRIPT = `
+pid="$1"; target="$2"; staged="$3"; backup="$4"; log="$5"; reopen="\${6:-open}"; tick="\${7:-0.5}"
+note() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$log"; }
+note "Waiting for T3 Code (pid $pid) to quit"
 i=0
 while kill -0 "$pid" 2>/dev/null; do
-  i=$((i+1)); [ "$i" -gt 120 ] && { rm -rf "$staged"; exit 1; }
-  sleep 0.5
+  i=$((i+1))
+  [ "$i" -eq 40 ] && { note "Still running after 20s; asking it to stop"; kill -TERM "$pid" 2>/dev/null; }
+  [ "$i" -eq 70 ] && { note "Still running after 35s; forcing it to quit"; kill -KILL "$pid" 2>/dev/null; }
+  [ "$i" -gt 90 ] && { note "T3 Code never quit; update skipped"; rm -rf "$staged"; $reopen "$target"; exit 1; }
+  sleep "$tick"
 done
 rm -rf "$backup"
 if mv "$target" "$backup"; then
-  mv "$staged" "$target" || mv "$backup" "$target"
+  if mv "$staged" "$target"; then note "Installed $(basename "$staged")"; else mv "$backup" "$target"; note "Could not move the new app in; kept the current one"; fi
+else
+  note "Could not move the current app aside; update skipped"
 fi
-open "$target"
+$reopen "$target"
 `;
+
+async function removeOtherStagedUpdates(applications: string, keep: string) {
+  const entries = await NodeFSP.readdir(applications).catch(() => []);
+  await Promise.all(
+    entries
+      .filter((name) => /^\.T3 Code (Update|Staged)-0\.0\.\d+\.app$/.test(name))
+      .map((name) => NodePath.join(applications, name))
+      .filter((path) => path !== keep)
+      .map((path) => NodeFSP.rm(path, { recursive: true, force: true }).catch(() => {})),
+  );
+}
 
 export function macLocalInstallerHost(input: {
   readonly appBundle: string;
@@ -128,6 +147,7 @@ export function macLocalInstallerHost(input: {
     async stage(artifactPath, version) {
       const mountpoint = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-local-update-"));
       const staged = stagedPath(version);
+      await removeOtherStagedUpdates(NodePath.dirname(input.appBundle), staged);
       try {
         await execFile("/usr/bin/hdiutil", [
           "attach",
@@ -170,6 +190,7 @@ export function macLocalInstallerHost(input: {
           input.appBundle,
           stagedApp,
           backup,
+          NodePath.join(input.directory, "install.log"),
         ],
         { detached: true, stdio: "ignore" },
       ).unref();

@@ -23,15 +23,9 @@ type ProgressThread = Pick<
 >;
 type ProgressProject = Pick<EnvironmentProject, "environmentId" | "id" | "title" | "isScratch">;
 type ProjectStatus = NonNullable<DesktopMenuBarSummary["projects"]>[number]["status"];
-const PRIORITY: Record<ProjectStatus, number> = {
-  attention: 0,
-  working: 1,
-  failed: 2,
-  completed: 3,
-  idle: 4,
-  offline: 5,
-};
+const RECENT_FINISHED = 2;
 
+/** Projects with agents running or waiting on you, then the most recently finished few. */
 export function summarizeMenuBarProjects(
   projects: readonly ProgressProject[],
   threads: readonly ProgressThread[],
@@ -45,7 +39,7 @@ export function summarizeMenuBarProjects(
     group.push(thread);
     byProject.set(key, group);
   }
-  return projects
+  const summaries = projects
     .filter((project) => !project.isScratch)
     .map((project) => {
       const projectThreads =
@@ -86,9 +80,9 @@ export function summarizeMenuBarProjects(
                 ? "Waiting"
                 : `${active.length} ${active.length === 1 ? "agent" : "agents"} working`
               : status === "failed"
-                ? "Latest run failed"
+                ? "Failed"
                 : status === "completed"
-                  ? "Latest run finished"
+                  ? "Finished"
                   : "Idle";
       const starts = active
         .map(resolveThreadWorkingStartedAt)
@@ -108,9 +102,19 @@ export function summarizeMenuBarProjects(
           : null,
         completedAt: live && !active.length ? (latest?.latestRun?.completedAt ?? null) : null,
       };
-    })
-    .toSorted((a, b) => PRIORITY[a.status] - PRIORITY[b.status] || a.name.localeCompare(b.name))
-    .slice(0, 50);
+    });
+  const running = summaries
+    .filter((project) => project.status === "attention" || project.status === "working")
+    .toSorted(
+      (a, b) =>
+        Number(b.status === "attention") - Number(a.status === "attention") ||
+        a.name.localeCompare(b.name),
+    );
+  const finished = summaries
+    .filter((project) => project.status === "completed" || project.status === "failed")
+    .toSorted((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
+    .slice(0, RECENT_FINISHED);
+  return [...running, ...finished].slice(0, 50);
 }
 
 export function menuBarProjectDuration(

@@ -12,6 +12,7 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import { SET_MENU_BAR_SUMMARY_CHANNEL } from "../channels.ts";
 import {
+  MENU_BAR_PANEL_WIDTHS,
   menuBarPanelHtml,
   menuBarProjectKey,
   menuBarTitle,
@@ -33,6 +34,7 @@ export const installMenuBarSummary = Effect.fn("desktop.ipc.installMenuBarSummar
   >();
   let unseenFinished = new Set<string>();
   let shownAsNew = new Set<string>();
+  const shown = new WeakSet<Electron.BrowserWindow>();
   const updateTitle = () => {
     if (tray === null || tray.isDestroyed()) return;
     tray.setTitle(menuBarTitle(summary.projects ?? [], unseenFinished.size));
@@ -42,6 +44,23 @@ export const installMenuBarSummary = Effect.fn("desktop.ipc.installMenuBarSummar
     if (panel !== null && !panel.isDestroyed()) panel.destroy();
     panel = null;
     shownAsNew = new Set();
+  };
+  const fitPanel = (window: Electron.BrowserWindow) => {
+    void Promise.resolve(
+      window.webContents.executeJavaScript("document.documentElement.scrollHeight"),
+    )
+      .then((height: unknown) => {
+        if (window.isDestroyed() || typeof height !== "number" || !Number.isFinite(height)) return;
+        const bounds = panelBounds(height);
+        if (bounds) window.setBounds(bounds);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (window.isDestroyed() || window !== panel || shown.has(window)) return;
+        shown.add(window);
+        window.show();
+        window.focus();
+      });
   };
   const loadPanel = (window: Electron.BrowserWindow) => {
     const version = ++loadVersion;
@@ -55,22 +74,26 @@ export const installMenuBarSummary = Effect.fn("desktop.ipc.installMenuBarSummar
         void runPromise(Effect.logWarning("Could not display the menu bar usage panel", error));
       });
   };
-  const panelBounds = () => {
+  /** Until the page reports its real height, estimate from what it will show. */
+  const estimatedHeight = () => {
+    const display = summary.display ?? DEFAULT_USAGE_DISPLAY_SETTINGS;
+    const limits = display.hidden.includes("limits")
+      ? []
+      : summary.items.filter((item) => item.usedPercent !== undefined);
+    const groups = new Set(limits.map((item) => item.group ?? item.label)).size;
+    const stats = summary.items.length - limits.length;
+    const projects = summary.projects === undefined ? 0 : 24 + summary.projects.length * 38;
+    return 48 + projects + 24 + groups * 30 + limits.length * 20 + stats * 24;
+  };
+  const panelBounds = (contentHeight?: number) => {
     if (tray === null || tray.isDestroyed()) return null;
     const anchor = tray.getBounds();
     const { workArea } = Electron.screen.getDisplayMatching(anchor);
     const display = summary.display ?? DEFAULT_USAGE_DISPLAY_SETTINGS;
-    const widths = { compact: 280, comfortable: 320, large: 360 };
-    const width = Math.min(widths[display.menuSize], workArea.width - 16);
-    const quotaCount = display.hidden.includes("limits")
-      ? 0
-      : summary.items.filter((item) => item.usedPercent !== undefined).length;
-    const scale = display.menuSize === "large" ? 0.9 : display.menuSize === "compact" ? 0.6 : 0.75;
-    const projectHeight =
-      summary.projects === undefined ? 0 : 32 + Math.min(summary.projects.length, 3) * 92;
+    const width = Math.min(MENU_BAR_PANEL_WIDTHS[display.menuSize], workArea.width - 16);
     const height = Math.min(
-      Math.round((344 + quotaCount * 160 + projectHeight) * scale),
-      workArea.height - 16,
+      Math.ceil(contentHeight ?? estimatedHeight()),
+      Math.round(workArea.height * 0.8),
     );
     return {
       width,
@@ -119,12 +142,8 @@ export const installMenuBarSummary = Effect.fn("desktop.ipc.installMenuBarSummar
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     panel = window;
-    window.once("ready-to-show", () => {
-      if (!window.isDestroyed()) {
-        window.show();
-        window.focus();
-      }
-    });
+    // Show only once the panel has been sized to its content, so it never jumps.
+    window.webContents.on("did-finish-load", () => fitPanel(window));
     window.on("blur", closePanel);
     window.once("closed", () => {
       if (panel === window) panel = null;
@@ -175,11 +194,8 @@ export const installMenuBarSummary = Effect.fn("desktop.ipc.installMenuBarSummar
             tray.on("right-click", togglePanel);
           }
           updateTitle();
-          if (panel !== null && !panel.isDestroyed()) {
-            const bounds = panelBounds();
-            if (bounds) panel.setBounds(bounds);
-            loadPanel(panel);
-          }
+          // Reloading refits the open panel once the new content has loaded.
+          if (panel !== null && !panel.isDestroyed()) loadPanel(panel);
         }),
     }),
   );

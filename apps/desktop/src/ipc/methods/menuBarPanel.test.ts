@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { menuBarProjectKey, menuBarTitle, nextUnseenFinished } from "./menuBarPanel.ts";
+import {
+  menuBarPanelHtml,
+  menuBarProjectKey,
+  menuBarTitle,
+  nextUnseenFinished,
+} from "./menuBarPanel.ts";
 
 type Status = "working" | "attention" | "failed" | "completed" | "idle" | "offline";
 const project = (name: string, status: Status) => ({ name, status, label: status });
@@ -37,5 +42,47 @@ describe("menu bar alerts", () => {
       "T3 Code · 2 need you",
     );
     expect(menuBarTitle([project("api", "idle")], 0)).toBe("T3 Code");
+  });
+});
+
+describe("menu bar panel", () => {
+  it("combines every provider's limits into one card, with percentages", () => {
+    const html = menuBarPanelHtml({
+      items: [
+        {
+          label: "5-hour",
+          group: "Claude",
+          usedPercent: 23.4,
+          reset: "Resets in 2h 10m",
+          action: "open-usage",
+        },
+        {
+          label: "Weekly",
+          group: "Claude",
+          usedPercent: 91,
+          reset: "Resets in 6d 19h",
+          action: "open-usage",
+        },
+        { label: "5-hour", group: "Codex", usedPercent: 4, action: "open-usage" },
+        { label: "Weekly", group: "Codex", usedPercent: 77, action: "open-usage" },
+        {
+          label: "Usage stop line",
+          section: "ceiling",
+          value: "80%",
+          action: "open-scheduled-tasks",
+        },
+      ],
+    });
+    expect(html.split('class="card limits"')).toHaveLength(2);
+    const cards = html.split('class="provider"').slice(1);
+    expect(cards.map((card) => card.match(/class="provider-name">([^<]*)/)?.[1])).toEqual([
+      "Claude",
+      "Codex",
+    ]);
+    expect(cards[0]!.match(/class="pct">(\d+)%/g)).toEqual(['class="pct">23%', 'class="pct">91%']);
+    expect(cards[0]).toContain(">6d 19h<");
+    expect(cards[0]).toContain('data-level="high"');
+    expect(cards[1]).toContain('data-level="mid"');
+    expect(html).toContain("Usage stop line");
   });
 });

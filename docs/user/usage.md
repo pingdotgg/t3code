@@ -171,10 +171,10 @@ refresh button to update totals from available history. Token costs show the val
 same summary also appears under **T3 Code** in the menu bar while the app is running. The
 menu bar title counts projects that need you and agents that finished since you last opened
 it; for alerts while you are away, turn on **Settings → Notifications**.
-The Mac menu also shows project activity across your environments, including work that needs
-input or approval. Elapsed time starts with the oldest currently active agent in each project;
-when work finishes, the menu shows the latest run's duration. Unavailable environments are marked
-instead of showing cached work as running.
+The Mac menu also lists projects with agents running or waiting for input or approval across
+your environments, followed by the two most recently finished. Elapsed time starts with the
+oldest currently active agent in each project; finished projects show the latest run's duration.
+Each provider's limits share one compact row per window with the percent used and time to reset.
 The bottom panel is hidden on narrow screens; open **T3 Code** or the **Scheduled tasks**
 screen from the sidebar instead.
 
