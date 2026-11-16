@@ -127,7 +127,7 @@ export function ComposerVoiceControl({
     if (conversationRef.current) startListening("converse");
   });
 
-  // oxlint-disable-next-line t3code/react-effect-budget -- speaks the agent's reply through the OS speech engine once its turn ends.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speaks the agent's reply through the OS speech engine once its turn ends.
   useEffect(() => {
     if (pendingReplyId === null) return;
     let active = true;
@@ -140,7 +140,7 @@ export function ComposerVoiceControl({
     };
   }, [pendingReplyId, pendingReplyText]);
 
-  // oxlint-disable-next-line t3code/react-effect-budget -- releases the microphone and speech engine when the composer unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the microphone and speech engine when the composer unmounts.
   useEffect(
     () => () => {
       sessionRef.current?.cancel();
