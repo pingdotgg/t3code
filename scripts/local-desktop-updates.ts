@@ -52,6 +52,12 @@ export async function sourceFingerprint(checkout: string) {
   return hash.digest("hex");
 }
 
+async function sha256File(file: string) {
+  const hash = NodeCrypto.createHash("sha256");
+  for await (const chunk of NodeFS.createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
 export async function publishLocalInstaller(
   directory: string,
   artifactPath: string,
@@ -60,9 +66,7 @@ export async function publishLocalInstaller(
   changes: string[],
 ) {
   const artifact = `T3-Code-local-${version}.dmg`;
-  const hash = NodeCrypto.createHash("sha256");
-  for await (const chunk of NodeFS.createReadStream(artifactPath)) hash.update(chunk);
-  const sha256 = hash.digest("hex");
+  const sha256 = await sha256File(artifactPath);
   await NodeFSP.mkdir(directory, { recursive: true });
   const destination = NodePath.join(directory, artifact);
   await NodeFSP.copyFile(artifactPath, `${destination}.tmp`);
@@ -91,10 +95,139 @@ function run(command: string, args: string[], env = process.env) {
   });
 }
 
+// The build bakes `configPath` into the app as its update source.
+async function buildInstaller(version: string, output: string, configPath: string) {
+  await run(
+    process.execPath,
+    [
+      "scripts/build-desktop-artifact.ts",
+      "--platform",
+      "mac",
+      "--target",
+      "dmg",
+      "--arch",
+      Effect.runSync(HostProcess.Architecture),
+      "--build-version",
+      version,
+      "--output-dir",
+      output,
+    ],
+    {
+      ...process.env,
+      T3CODE_DESKTOP_SIGNED: "false",
+      T3CODE_DESKTOP_LOCAL_UPDATE_CONFIG: configPath,
+    },
+  );
+  const artifact = (await NodeFSP.readdir(output)).find((file) => file.endsWith(".dmg"));
+  if (!artifact) throw new Error("The build produced no macOS installer.");
+  return NodePath.join(output, artifact);
+}
+
+function git(...args: string[]) {
+  return NodeChildProcess.execFileSync("git", args, { cwd: root }).toString().trim();
+}
+
+/** The files a GitHub release needs for shared installs to find and verify a build. */
+export async function writeReleaseFiles(input: {
+  readonly directory: string;
+  readonly installerPath: string;
+  readonly installScript: string;
+  readonly repository: string;
+  readonly version: string;
+  readonly changes: string[];
+}) {
+  const artifact = `T3-Code-Usage-Build-${input.version}-arm64.dmg`;
+  const feed = `https://github.com/${input.repository}/releases/latest/download`;
+  await NodeFSP.mkdir(input.directory, { recursive: true });
+  await NodeFSP.copyFile(input.installerPath, NodePath.join(input.directory, artifact));
+  await NodeFSP.writeFile(
+    NodePath.join(input.directory, "latest.json"),
+    JSON.stringify({
+      version: input.version,
+      artifact,
+      sha256: await sha256File(input.installerPath),
+      changes: input.changes,
+    }),
+  );
+  await NodeFSP.writeFile(
+    NodePath.join(input.directory, "install.sh"),
+    input.installScript.replace("__FEED__", feed),
+  );
+  return ["latest.json", artifact, "install.sh"].map((file) =>
+    NodePath.join(input.directory, file),
+  );
+}
+
+async function release(repository: string | undefined, dryRun: boolean) {
+  if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository))
+    throw new Error("Name the GitHub repository: --release owner/name");
+  if (Effect.runSync(HostProcess.Architecture) !== "arm64")
+    throw new Error("Shared builds are made on Apple Silicon.");
+  if (git("status", "--porcelain")) throw new Error("Commit or stash changes before a release.");
+  const version = `0.0.${Date.now()}`;
+  const directory = NodePath.join(updateDirectory, "releases", version);
+  const output = NodePath.join(directory, "build");
+  await NodeFSP.mkdir(directory, { recursive: true });
+  const configPath = NodePath.join(directory, "local-updates.json");
+  await NodeFSP.writeFile(
+    configPath,
+    JSON.stringify({ feed: `https://github.com/${repository}/releases/latest/download` }),
+  );
+  console.log(`[local-updates] Building shared release ${version}.`);
+  const installerPath = await buildInstaller(version, output, configPath);
+  let previous: string | undefined;
+  try {
+    previous = git("describe", "--tags", "--abbrev=0", "--match", "usage-build-*");
+  } catch {
+    // The first shared release has no earlier tag to compare with.
+  }
+  const changes = git("log", "--format=%s", "-n", "20", previous ? `${previous}..HEAD` : "HEAD")
+    .split("\n")
+    .filter(Boolean);
+  const files = await writeReleaseFiles({
+    directory,
+    installerPath,
+    installScript: await NodeFSP.readFile(
+      NodePath.join(root, "scripts", "install-usage-build.sh"),
+      "utf8",
+    ),
+    repository,
+    version,
+    changes: changes.length ? changes : ["Latest changes"],
+  });
+  await NodeFSP.rm(output, { recursive: true, force: true });
+  if (dryRun) {
+    console.log(`[local-updates] Dry run. Release files are in ${directory}`);
+    return;
+  }
+  const install = `curl -fsSL https://github.com/${repository}/releases/latest/download/install.sh | bash`;
+  await run("gh", [
+    "release",
+    "create",
+    `usage-build-${version}`,
+    "--repo",
+    repository,
+    "--target",
+    git("rev-parse", "HEAD"),
+    "--title",
+    `T3 Code (Usage Build) ${version}`,
+    "--notes",
+    `Install or update on an Apple Silicon Mac:\n\n\`\`\`sh\n${install}\n\`\`\`\n\nInstalled copies offer this build through their Update button.\n\n${changes.map((change) => `- ${change}`).join("\n")}`,
+    ...files,
+  ]);
+  await NodeFSP.rm(directory, { recursive: true, force: true });
+  console.log(`[local-updates] Published. Install with:\n  ${install}`);
+}
+
 async function main() {
   if (Effect.runSync(HostProcess.Platform) !== "darwin")
     throw new Error("Local desktop installers currently require macOS.");
   const once = process.argv.includes("--once");
+  if (process.argv.includes("--release"))
+    return release(
+      process.argv[process.argv.indexOf("--release") + 1],
+      process.argv.includes("--dry-run"),
+    );
   if (process.argv.includes("--install") || process.argv.includes("--uninstall")) {
     const home = Effect.runSync(HostProcess.HomeDirectory);
     const label = `codes.t3.local-updates.${NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 12)}`;
@@ -159,27 +292,7 @@ async function main() {
       const version = `0.0.${Date.now()}`;
       output = NodePath.join(updateDirectory, "builds", version);
       console.log(`[local-updates] Building ${version}.`);
-      await run(
-        process.execPath,
-        [
-          "scripts/build-desktop-artifact.ts",
-          "--platform",
-          "mac",
-          "--target",
-          "dmg",
-          "--arch",
-          Effect.runSync(HostProcess.Architecture),
-          "--build-version",
-          version,
-          "--output-dir",
-          output,
-        ],
-        {
-          ...process.env,
-          T3CODE_DESKTOP_SIGNED: "false",
-          T3CODE_DESKTOP_LOCAL_UPDATE_CONFIG: configPath,
-        },
-      );
+      const installerPath = await buildInstaller(version, output, configPath);
       if ((await sourceFingerprint(root)) !== fingerprint) {
         console.log(
           "[local-updates] Source changed during the build; rebuilding before offering an update.",
@@ -187,18 +300,10 @@ async function main() {
         changed.add("Source changed during build");
         return;
       }
-      const artifact = (await NodeFSP.readdir(output)).find((file) => file.endsWith(".dmg"));
-      if (!artifact) throw new Error("The build produced no macOS installer.");
       const changes = batch.length
         ? batch.slice(0, 20).map((file) => `Updated ${file}`)
         : ["Latest changes from this checkout"];
-      await publishLocalInstaller(
-        updateDirectory,
-        NodePath.join(output, artifact),
-        version,
-        fingerprint,
-        changes,
-      );
+      await publishLocalInstaller(updateDirectory, installerPath, version, fingerprint, changes);
       published = fingerprint;
 
       console.log(

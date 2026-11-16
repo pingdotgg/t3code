@@ -9,6 +9,7 @@ import {
   isLocalBuildInput,
   publishLocalInstaller,
   sourceFingerprint,
+  writeReleaseFiles,
 } from "./local-desktop-updates.ts";
 
 it("watches shipped app sources and excludes build output, docs, and test edits", () => {
@@ -91,5 +92,34 @@ it("detects source edits while ignoring temporary build version alignment", asyn
     expect(await sourceFingerprint(checkout)).not.toBe(original);
   } finally {
     await NodeFSP.rm(checkout, { recursive: true, force: true });
+  }
+});
+
+it("writes a release whose manifest verifies the installer and whose install script reads its feed", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-release-files-"));
+  try {
+    const installerPath = NodePath.join(directory, "build.dmg");
+    await NodeFSP.writeFile(installerPath, "shared build");
+    const files = await writeReleaseFiles({
+      directory: NodePath.join(directory, "release"),
+      installerPath,
+      installScript: 'feed="${T3_USAGE_BUILD_FEED:-__FEED__}"',
+      repository: "someone/t3code",
+      version: "0.0.300",
+      changes: ["Shared builds update themselves"],
+    });
+    const manifest = JSON.parse(await NodeFSP.readFile(files[0]!, "utf8"));
+    expect(manifest).toEqual({
+      version: "0.0.300",
+      artifact: NodePath.basename(files[1]!),
+      sha256: NodeCrypto.createHash("sha256").update("shared build").digest("hex"),
+      changes: ["Shared builds update themselves"],
+    });
+    expect(await NodeFSP.readFile(files[1]!, "utf8")).toBe("shared build");
+    expect(await NodeFSP.readFile(files[2]!, "utf8")).toBe(
+      'feed="${T3_USAGE_BUILD_FEED:-https://github.com/someone/t3code/releases/latest/download}"',
+    );
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
   }
 });

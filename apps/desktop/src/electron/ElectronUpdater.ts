@@ -9,7 +9,12 @@ import { autoUpdater } from "electron-updater";
 import { app } from "electron";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { LocalInstaller, macLocalInstallerHost } from "../updates/localInstaller.ts";
+import {
+  directorySource,
+  feedSource,
+  LocalInstaller,
+  macLocalInstallerHost,
+} from "../updates/localInstaller.ts";
 
 type AutoUpdater = typeof autoUpdater;
 
@@ -203,18 +208,28 @@ export const layer = Layer.effect(
       .pipe(
         Effect.flatMap(
           Schema.decodeUnknownEffect(
-            Schema.fromJsonString(Schema.Struct({ directory: Schema.String })),
+            Schema.fromJsonString(
+              Schema.Union([
+                Schema.Struct({ directory: Schema.String }),
+                Schema.Struct({ feed: Schema.String }),
+              ]),
+            ),
           ),
         ),
       );
-    if (!path.isAbsolute(config.directory))
-      return yield* Effect.die(new Error("Invalid local update directory."));
+    if ("feed" in config ? !config.feed.startsWith("https://") : !path.isAbsolute(config.directory))
+      return yield* Effect.die(new Error("Invalid local update source."));
+    // Feed builds keep downloads, the previous app, and install.log with the app's own data.
+    const directory =
+      "feed" in config
+        ? path.join(app.getPath("userData"), "usage-build-updates")
+        : config.directory;
     const installer = new LocalInstaller(
-      config.directory,
+      "feed" in config ? feedSource(config.feed, directory) : directorySource(config.directory),
       app.getVersion(),
       macLocalInstallerHost({
         appBundle: path.resolve(app.getPath("exe"), "../../.."),
-        directory: config.directory,
+        directory,
         pid: process.pid,
         quit: () => app.quit(),
       }),

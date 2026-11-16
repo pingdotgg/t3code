@@ -205,7 +205,8 @@ Press `Escape` to return to the previous page. Customize these shortcuts in
 On web and desktop, open **T3 Code** at the top of the sidebar or use the bottom panel
 for estimated token costs today and over the last 7 days, reported provider limits, and scheduled tasks. The overview follows
 the current thread's environment, or your primary environment outside a thread. Use the
-refresh button to update totals from available history. Token costs show the value of recorded usage at API prices, not an invoice or additional subscription charges. Missing prices are marked unpriced or as a lower bound. On the macOS desktop app, the
+refresh button to update totals and provider limits. The overview also checks limits
+automatically, at most once every five minutes per connected environment. Token costs show the value of recorded usage at API prices, not an invoice or additional subscription charges. Missing prices are marked unpriced or as a lower bound. On the macOS desktop app, the
 same summary also appears under **T3 Code** in the menu bar while the app is running. The
 menu bar title counts projects that need you and agents that finished since you last opened
 it; for alerts while you are away, turn on **Settings → Notifications**.

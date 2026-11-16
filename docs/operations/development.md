@@ -368,3 +368,13 @@ For a private Mac build that offers checkout changes through Update, run `vp run
 Install the first generated DMG manually, replacing **T3 Code (Usage Build)** in Applications. Subsequent builds appear through the app's existing Update button, which checks every four minutes (or immediately through Check for Updates). Prepare the update, then choose **Open installer**. Quit the app before replacing it, then reopen it. Local installers use a separate path from signed public releases and require installation on the Mac itself.
 
 `vp run dev:updates -- --uninstall` removes the watcher while keeping existing installers. For a foreground watcher, use `vp run dev:updates`; add `-- --once` for one build. This workflow packages the checkout as it stands, including uncommitted changes.
+
+### Distributing the Usage Build
+
+On Apple Silicon, commit the verified changes and run
+`vp run dev:updates --release OrbitGaming21/t3code --dry-run` to build the DMG,
+checksum manifest, and install script without publishing. Omit `--dry-run` to
+publish to the fork after pushing the commit. Shared builds read updates from
+that repository's latest release, rather than a directory on the builder's Mac.
+The release includes the install command. These builds are unsigned; use a signed
+and notarized build for distribution that requires Apple's trusted-app experience.
