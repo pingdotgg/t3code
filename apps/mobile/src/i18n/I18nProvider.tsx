@@ -1,8 +1,8 @@
-import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { localeDirection, resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { createContext, use, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
@@ -23,6 +23,7 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
   pl: () => require("./translations/pl.json"),
   ru: () => require("./translations/ru.json"),
   sv: () => require("./translations/sv.json"),
+  he: () => require("./translations/he.json"),
 };
 
 initializeGT({
@@ -30,6 +31,12 @@ initializeGT({
   locales: [...SUPPORTED_LOCALES],
   loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
 });
+
+const InterfaceDirectionContext = createContext<"ltr" | "rtl">("ltr");
+
+export function useInterfaceDirection() {
+  return use(InterfaceDirectionContext);
+}
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -70,7 +77,12 @@ function DisplayedLocale(props: {
   if (displayedLocale === props.catalogLocale && formattingLocale !== props.formattingLocale) {
     setFormattingLocale(props.formattingLocale);
   }
+  const direction = localeDirection(displayedLocale);
   return (
-    <FormattingLocaleContext value={formattingLocale}>{props.children}</FormattingLocaleContext>
+    <InterfaceDirectionContext value={direction}>
+      <FormattingLocaleContext value={formattingLocale}>
+        <View style={{ flex: 1, direction }}>{props.children}</View>
+      </FormattingLocaleContext>
+    </InterfaceDirectionContext>
   );
 }
