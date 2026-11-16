@@ -188,6 +188,7 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  readonly threadListStuckShelfExpanded?: boolean;
   /** Pipeline parents, as `environmentId:threadId`, that list all their steps. */
   readonly threadListExpandedPipelines?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
@@ -291,6 +292,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListStuckShelfExpanded?: boolean;
     threadListExpandedPipelines?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
@@ -499,6 +501,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         ),
       ),
     ];
+  }
+  if (typeof parsed.threadListStuckShelfExpanded === "boolean") {
+    preferences.threadListStuckShelfExpanded = parsed.threadListStuckShelfExpanded;
   }
   if (Array.isArray(parsed.threadListExpandedPipelines)) {
     preferences.threadListExpandedPipelines = parsed.threadListExpandedPipelines.filter(
