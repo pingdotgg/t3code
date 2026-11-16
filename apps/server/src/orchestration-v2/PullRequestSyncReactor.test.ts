@@ -1175,45 +1175,58 @@ describe("PullRequestSyncReactor", () => {
   );
 });
 
-it.effect.each([false, true])("repairs stored MR links before routing (merged: %s)", (merged) =>
-  Effect.gen(function* () {
-    const oldUrl = "http://git.sewobe.local/jobagent/manager/-/merge_requests/11122";
-    const url = "https://git.sewobe.de/jobagent/manager/-/merge_requests/11122";
-    const fixture = yield* makeHarness({
-      fetch: async (input) =>
-        String(input) === oldUrl
-          ? new Response(null, { status: 301, headers: { location: url } })
-          : new Response(null, { status: 200 }),
-      snapshot: makeSnapshot([
-        makeThread("redirect", {
-          pullRequests: [
-            makeLink(11122, merged ? { state: "merged", mergedAt: NOW } : null, {
-              host: "git.sewobe.local",
-              repository: "jobagent/manager",
-              url: oldUrl,
-            }),
-          ],
-        }),
-      ]),
-      summary: (ref) =>
-        ref.host === "git.sewobe.de"
-          ? Effect.succeed(makeSummary(ref, { url }))
-          : Effect.fail(
-              new PullRequestOperationError({
-                operation: "summary",
-                detail: "Change requests cannot be browsed for this project's host yet.",
+it.effect.each(["open", "merged", "settled"] as const)(
+  "repairs stored MR links before routing on a due or explicit read (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const oldUrl = "http://git.sewobe.local/jobagent/manager/-/merge_requests/11122";
+      const url = "https://git.sewobe.de/jobagent/manager/-/merge_requests/11122";
+      const fixture = yield* makeHarness({
+        fetch: async (input) =>
+          String(input) === oldUrl
+            ? new Response(null, { status: 301, headers: { location: url } })
+            : new Response(null, { status: 200 }),
+        snapshot: makeSnapshot([
+          makeThread("redirect", {
+            settledAt: mode === "settled" ? NOW : null,
+            pullRequests: [
+              makeLink(11122, mode === "merged" ? { state: "merged", mergedAt: NOW } : null, {
+                host: "git.sewobe.local",
+                repository: "jobagent/manager",
+                url: oldUrl,
               }),
-            ),
-    });
-    yield* Effect.gen(function* () {
-      yield* startAndSweep(fixture);
-      const links = yield* Ref.get(fixture.linkCommands);
-      assert.equal(links.length, 1);
-      assert.equal(links[0]?.url, url);
-      assert.equal(links[0]?.redirectFrom?.url, oldUrl);
-      const syncs = yield* Ref.get(fixture.syncCommands);
-      assert.equal(syncs.length, merged ? 0 : 1);
-      if (!merged) assert.equal(syncs[0]?.host, "git.sewobe.de");
-    }).pipe(Effect.provide(fixture.layer));
-  }),
+            ],
+          }),
+        ]),
+        summary: (ref) =>
+          ref.host === "git.sewobe.de"
+            ? Effect.succeed(makeSummary(ref, { url }))
+            : Effect.fail(
+                new PullRequestOperationError({
+                  operation: "summary",
+                  detail: "Change requests cannot be browsed for this project's host yet.",
+                }),
+              ),
+      });
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        if (mode !== "open") {
+          assert.deepEqual(yield* Ref.get(fixture.linkCommands), []);
+          yield* reactor.requestSync({
+            host: "git.sewobe.local",
+            repository: "jobagent/manager",
+            number: 11122,
+          });
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+        }
+        const links = yield* Ref.get(fixture.linkCommands);
+        assert.equal(links.length, 1);
+        assert.equal(links[0]?.url, url);
+        assert.equal(links[0]?.redirectFrom?.url, oldUrl);
+        const syncs = yield* Ref.get(fixture.syncCommands);
+        assert.equal(syncs.length, 1);
+        assert.equal(syncs[0]?.host, "git.sewobe.de");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );

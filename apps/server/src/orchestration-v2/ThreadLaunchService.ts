@@ -56,7 +56,6 @@ import {
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
   resolveAutoBranchName,
-  WORKTREE_BRANCH_PREFIX,
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -819,7 +818,9 @@ const make = Effect.gen(function* () {
         reuseBaseBranch = localRefs.refs.some((ref) => ref.name === baseRef && !ref.worktreePath);
       }
       const generatedTemporaryBranch =
-        input.workspaceStrategy.type === "worktree" && requestedBranch === undefined && !reuseBaseBranch;
+        input.workspaceStrategy.type === "worktree" &&
+        requestedBranch === undefined &&
+        !reuseBaseBranch;
       let branch: string | null;
       if (input.workspaceStrategy.type === "worktree" && reuseBaseBranch) {
         branch = input.workspaceStrategy.baseRef;

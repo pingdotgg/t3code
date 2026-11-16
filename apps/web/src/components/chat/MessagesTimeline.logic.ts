@@ -944,7 +944,7 @@ function deriveSupersededAttemptFolds(
       entry.attempt?.status !== "superseded" ||
       retainedAttemptIds.has(entry.attempt.id) ||
       unfoldedRunIds.has(entry.attempt.runId) ||
-      (entry.kind === "message" && entry.message.role === "user") ||
+      entry.kind === "message" ||
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
       entry.kind === "html-render" ||
       entry.kind === "home-widget" ||

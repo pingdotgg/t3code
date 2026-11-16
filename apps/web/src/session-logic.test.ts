@@ -583,7 +583,7 @@ describe("V2 session presentation", () => {
       expect(commandEntry.entry.projectedItem).toBe(visibleTurnItems[2]);
       expect(commandEntry.entry.structuredPayload).toBe(commandItem);
       expect(commandEntry.entry.command).toBe(commandItem.input);
-      expect(commandEntry.entry.detail).toBeUndefined();
+      expect(commandEntry.entry.detail).toBe(commandItem.input);
     }
     const errorEntry = entries[5];
     expect(errorEntry?.kind).toBe("work");
@@ -880,7 +880,7 @@ describe("V2 session presentation", () => {
     }
     expect(entries[1]?.kind).toBe("work");
     if (entries[1]?.kind === "work") {
-      expect(entries[1].entry.detail).toBeUndefined();
+      expect(entries[1].entry.detail).toBe(fileItem.fileName);
       expect(entries[1].entry.changedFiles).toEqual([fileItem.fileName]);
     }
   });

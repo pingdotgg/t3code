@@ -11,6 +11,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { FetchHttpClient } from "effect/http";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type {

@@ -1587,6 +1587,7 @@ function separateSubagentWakeRunIds(latestRun: ThreadFeedLatestRun | null): Read
  */
 function groupFeedEntriesByRun(
   feed: ReadonlyArray<ThreadFeedEntry>,
+<<<<<<< HEAD:packages/client-runtime/src/work-log/threadFeed.ts
   separateWakeRunIds: ReadonlySet<RunId> = new Set(),
 ): {
   groupsByRunId: Map<RunId, FeedRunGroup>;
@@ -1594,6 +1595,15 @@ function groupFeedEntriesByRun(
   wakeTargetByRunId: ReadonlyMap<RunId, RunId>;
   wakeEntryIds: ReadonlySet<string>;
 } {
+=======
+  latestRun: ThreadFeedLatestRun | null,
+  runlessWorkActive: boolean,
+  feedFailedRunIds: ReadonlySet<RunId>,
+): ReadonlyMap<string, ThreadFeedRunFold> {
+  const terminalAssistantMessageIdByRun = new Map<RunId, string>();
+  const interruptedRunIds = new Set<RunId>();
+  const failedRunIds = new Set(feedFailedRunIds);
+>>>>>>> 643d239af1 (fix: reconcile lifecycle changes after upstream rebase):apps/mobile/src/lib/threadActivity.ts
   const promptIndexByRunId = new Map<RunId, number>();
   for (const [index, entry] of feed.entries()) {
     if (

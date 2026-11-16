@@ -1961,8 +1961,12 @@ function CheckoutGitActionsControl({
               variant="ghost"
               part="row"
               panel
-              disabled={!canWriteSourceControl || isRefreshingQuickAction || isGitActionRunning || quickAction.disabled}
-              title={quickActionDisabledReason ?? undefined}
+              disabled={
+                !canWriteSourceControl ||
+                isRefreshingQuickAction ||
+                isGitActionRunning ||
+                quickAction.disabled
+              }
               onClick={runQuickAction}
             >
               <GitQuickActionIcon quickAction={quickAction} SourceControlIcon={SourceControlIcon} className={THREAD_DETAILS_PANEL_ICON_CLASS} />

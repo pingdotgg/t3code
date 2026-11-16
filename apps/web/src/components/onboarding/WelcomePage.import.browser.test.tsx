@@ -67,9 +67,9 @@ vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
   hasCloudPublicConfig: () => state.cloud,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
+vi.mock(import("../../cloud/connectAuth"), async (original) => ({
   ...(await original()),
-  useAuth: (() => state.auth) as never,
+  useConnectAuth: (() => state.auth) as never,
 }));
 vi.mock(import("../clerk/clerkLoadFailure"), async (original) => ({
   ...(await original()),

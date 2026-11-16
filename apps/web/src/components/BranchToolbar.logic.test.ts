@@ -312,19 +312,20 @@ describe("explicit worktree branch", () => {
       }),
     ).toBe("jm/indiv/juh/ehrungen from development (remote)");
   });
-
 });
 
 describe("worktree branch reuse label", () => {
   it("shows an available branch directly when the worktree will reuse it", () => {
-    expect(resolveBranchTriggerLabel({
-      activeWorktreePath: null,
-      effectiveEnvMode: "worktree",
-      resolvedActiveBranch: "jm/bugfix/existing",
-      resolvedActiveBranchIsRemote: false,
-      startFromOrigin: false,
-      reuseSelectedBranch: true,
-    })).toBe("jm/bugfix/existing");
+    expect(
+      resolveBranchTriggerLabel({
+        activeWorktreePath: null,
+        effectiveEnvMode: "worktree",
+        resolvedActiveBranch: "jm/bugfix/existing",
+        resolvedActiveBranchIsRemote: false,
+        startFromOrigin: false,
+        reuseSelectedBranch: true,
+      }),
+    ).toBe("jm/bugfix/existing");
   });
 });
 
