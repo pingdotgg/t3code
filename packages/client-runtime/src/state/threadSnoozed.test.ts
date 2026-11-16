@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   canSnooze,
   effectiveSnoozed,
+  hasSettleBlockingRun,
   hasUnseenRunFailure,
   resolveSnoozePresets,
   threadWokeAt,
@@ -67,6 +68,20 @@ function makeShell(input: {
           },
   };
 }
+
+describe("hasSettleBlockingRun", () => {
+  it.each([
+    { reason: "running run", run: "running", runtime: "running", blocks: true },
+    { reason: "waiting run", run: "waiting", runtime: "waiting", blocks: true },
+    { reason: "completed run", run: "completed", runtime: "ready", blocks: false },
+    // Background work (a subagent, a PR watch) parks a finished thread at idle.
+    { reason: "parked by background work", run: "completed", runtime: "idle", blocks: false },
+  ])("$reason", ({ run, runtime, blocks }) => {
+    expect(hasSettleBlockingRun({ latestRun: { status: run }, runtime: { status: runtime } })).toBe(
+      blocks,
+    );
+  });
+});
 
 describe("effectiveSnoozed", () => {
   it("defers an existing question until the timer, but wakes for a new question", () => {

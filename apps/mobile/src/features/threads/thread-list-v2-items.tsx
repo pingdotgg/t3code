@@ -33,8 +33,11 @@ import {
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasSettleBlockingRun,
+  type SnoozePreset,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -1386,7 +1389,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
-  const hideSettleAction = swipeActions.primary === "settle" && isThreadWorking(thread);
+  const hideSettleAction = swipeActions.primary === "settle" && hasSettleBlockingRun(thread);
   const snoozePresets =
     swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
       ? props.resolvedSnoozePresets
