@@ -1,6 +1,6 @@
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { asLaunchingThread, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -16,6 +16,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   hasQueuedTurnStart,
+  hasSettleBlockingRun,
   QUEUED_TURN_START_GRACE_MS,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -1123,7 +1124,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
     setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
   }
-  const showSettleButton = props.settlementSupported && !isThreadWorking(thread);
+  const showSettleButton = props.settlementSupported && !hasSettleBlockingRun(thread);
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
   const showCardActions = showSettleButton || showSnoozeButton || hasUnsentDraft;
