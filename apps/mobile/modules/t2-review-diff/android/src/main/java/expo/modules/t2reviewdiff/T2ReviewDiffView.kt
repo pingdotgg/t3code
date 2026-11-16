@@ -1472,8 +1472,6 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
   return (top + bottom) / 2f - (metrics.ascent + metrics.descent) / 2f
 }
 
-// A single-line preview never shows this many characters, so longer text is cut before measuring.
-private const val ELLIPSIZE_MAX_CHARS = 500
 private const val FILE_HEADER_COUNT_GAP_DP = 4f
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {

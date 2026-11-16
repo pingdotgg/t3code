@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { rowTitle } from "@t2code/client-runtime/spaces";
 import { memo } from "react";
 import type { SpaceDatabaseRow, SpacePageId, SpaceRowPreviewBlock } from "@t2code/contracts/spaces";
@@ -61,9 +62,11 @@ function Block({
   readonly block: SpaceRowPreviewBlock;
   readonly marker: string | null;
 }) {
+  const gt = useGT();
+
   if (block.runs.length === 0 && block.type !== "code") {
     if (block.type === "paragraph") return null;
-    return <p className="text-muted-foreground text-xs">{LABELS[block.type] ?? "Block"}</p>;
+    return <p className="text-muted-foreground text-xs">{LABELS[block.type] ?? gt`Block`}</p>;
   }
   const text = <TextRuns runs={block.runs} />;
   switch (block.type) {
@@ -109,6 +112,8 @@ export const FeedCard = memo(function FeedCard({
   timeZone,
   onOpen,
 }: FeedCardProps) {
+  const gt = useGT();
+
   const title = rowTitle(row);
   const blocks = row.preview?.blocks ?? [];
   const numbers = blocks.map((block, at) =>
@@ -135,7 +140,7 @@ export const FeedCard = memo(function FeedCard({
             title === "" && "text-muted-foreground",
           )}
         >
-          {title === "" ? "Untitled" : title}
+          {title === "" ? gt`Untitled` : title}
         </span>
       </button>
       <div className="flex h-11 flex-wrap content-start gap-x-3 gap-y-1 overflow-hidden px-0.5 pt-1 text-muted-foreground text-xs">

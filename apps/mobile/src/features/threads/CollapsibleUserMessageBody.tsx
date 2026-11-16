@@ -1,12 +1,6 @@
 import { T } from "gt-react-native";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Pressable,
-  View,
-  type ColorValue,
-  type LayoutChangeEvent,
-  type ViewInstance,
-} from "react-native";
+import { Pressable, View, type ColorValue, type LayoutChangeEvent, type ViewInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
 
@@ -81,7 +75,7 @@ export function CollapsibleUserMessageBody(props: {
   // outer box without constraining the child's main-axis height; rows never unfold then shrink.
   const clipped = props.collapsible && !props.expanded && tallEnough !== false;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
   useLayoutEffect(() => {
     if (!props.collapsible || tallEnough !== undefined) return;
     const rect = contentRef.current?.getBoundingClientRect();
@@ -124,7 +118,7 @@ export function CollapsibleUserMessageBody(props: {
           onPress={props.onToggle}
           className="mt-1.5 min-h-11 items-end justify-center active:opacity-70"
         >
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
+          <Text className="font-t2-medium text-xs text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}
           </Text>
         </Pressable>

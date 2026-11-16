@@ -1,8 +1,11 @@
+import { useGT } from "gt-react";
 import { Skeleton } from "../components/ui/skeleton";
 
 export function SpaceDocumentSkeleton() {
+  const gt = useGT();
+
   return (
-    <div role="status" aria-label="Loading document" className="space-y-1.5">
+    <div role="status" aria-label={gt`Loading document`} className="space-y-1.5">
       <Skeleton className="h-6 w-full" />
       <Skeleton className="h-6 w-5/6" />
       <Skeleton className="h-6 w-2/3" />

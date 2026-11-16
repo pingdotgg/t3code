@@ -4,12 +4,12 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { VcsStatusResult } from "@t3tools/contracts/git";
-import type { ThreadIssueLink } from "@t3tools/contracts/issue";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { VcsStatusResult } from "@t2code/contracts/git";
+import type { ThreadIssueLink } from "@t2code/contracts/issue";
+import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { pullRequestDetailToVcsStatus } from "@t2code/client-runtime/state/pull-requests";
 import { findNamedThreadPullRequest, foldSearchQuery, referencesNameLink } from "@t2code/shared/paletteSearch";
 import { threadSearchPullRequests, visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
@@ -217,7 +217,6 @@ function linkedPullRequestSnapshotStatus(
     sourceControlProvider: { kind, name: kind, baseUrl: "" },
   };
 }
-
 
 export interface ThreadPullRequestBadgePresentation {
   readonly Icon: PullRequestGlyphIcon;
@@ -432,7 +431,7 @@ function prStatusLabels(
   }
 }
 
-function resolveThreadPullRequestBadgePresentation(
+export function resolveThreadPullRequestBadgePresentation(
   {
     badge,
     number,

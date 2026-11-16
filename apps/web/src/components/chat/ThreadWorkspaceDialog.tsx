@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { foldSearchText } from "@t3tools/shared/path";
-import { useMessages, T, useGT } from "gt-react";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { scopeProjectRef } from "@t2code/client-runtime/environment";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { foldSearchText } from "@t2code/shared/path";
+import { T, useGT } from "gt-react";
 import { FolderXIcon, MessageSquareDashedIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
@@ -13,25 +13,12 @@ import { textDirection } from "~/textDirection";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
-import {
-  closeThreadWorkspaceDialog,
-  openThreadWorkspaceDialog,
-  threadWorkspaceDialogAtom,
-  type ThreadWorkspaceDialogRequest,
-} from "../../state/threadWorkspace";
+import { closeThreadWorkspaceDialog, openThreadWorkspaceDialog, threadWorkspaceDialogAtom, type ThreadWorkspaceDialogRequest } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";

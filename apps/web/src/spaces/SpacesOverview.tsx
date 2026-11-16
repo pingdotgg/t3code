@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { FileIcon, ImageIcon, VideoIcon } from "lucide-react";
@@ -38,6 +39,8 @@ export function SpacesOverview({
   environmentId: EnvironmentId;
   view: "all" | "media";
 }) {
+  const gt = useGT();
+
   const [cursor, setCursor] = useState<SpaceCursor>();
   const limit = Math.min(
     50,
@@ -69,18 +72,18 @@ export function SpacesOverview({
   const query = view === "all" ? all : media;
   return (
     <section
-      aria-label={view === "all" ? "All pages" : "Media"}
+      aria-label={view === "all" ? gt`All pages` : gt`Media`}
       className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
     >
       <div className="mx-auto max-w-5xl space-y-6 px-6 py-8">
-        <h1 className="text-3xl font-semibold">{view === "all" ? "All pages" : "Media"}</h1>
+        <h1 className="text-3xl font-semibold">{view === "all" ? gt`All pages` : gt`Media`}</h1>
         {view === "all" ? (
           <Suspense fallback={null}>
             <SpaceSearch environmentId={environmentId} />
           </Suspense>
         ) : (
           <ToggleGroup
-            aria-label="Media type"
+            aria-label={gt`Media type`}
             value={[mediaType ?? "all"]}
             onValueChange={(next) => {
               const value = next[0];
@@ -107,19 +110,25 @@ export function SpacesOverview({
                 query.refresh();
               }}
             >
-              Retry
+              <T>Retry</T>
             </Button>
           </div>
         ) : null}
-        {!query.data && !query.error ? <SpaceListSkeleton label="Loading spaces" /> : null}
+        {!query.data && !query.error ? <SpaceListSkeleton label={gt`Loading spaces`} /> : null}
         {view === "all" && all.data?.items.length ? (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
+                <TableHead>
+                  <T>Name</T>
+                </TableHead>
                 <TableHead>Space</TableHead>
-                <TableHead>Last activity</TableHead>
-                <TableHead className="w-12">Pinned</TableHead>
+                <TableHead>
+                  <T>Last activity</T>
+                </TableHead>
+                <TableHead className="w-12">
+                  <T>Pinned</T>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -133,7 +142,7 @@ export function SpacesOverview({
                       search={{}}
                     >
                       <SpacePageGlyph icon={page.icon} className="size-4 text-center" />
-                      {page.title || "Untitled page"}
+                      {page.title || gt`Untitled page`}
                     </Link>
                   </TableCell>
                   <TableCell>{spaceTitle}</TableCell>
@@ -150,9 +159,15 @@ export function SpacesOverview({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Added</TableHead>
+                <TableHead>
+                  <T>Name</T>
+                </TableHead>
+                <TableHead>
+                  <T>Type</T>
+                </TableHead>
+                <TableHead>
+                  <T>Added</T>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -188,15 +203,15 @@ export function SpacesOverview({
             <EmptyHeader>
               <EmptyTitle>
                 {view === "all"
-                  ? "No pages yet"
+                  ? gt`No pages yet`
                   : mediaType
-                    ? "No media of this type"
-                    : "No media yet"}
+                    ? gt`No media of this type`
+                    : gt`No media yet`}
               </EmptyTitle>
               <EmptyDescription>
                 {view === "all"
-                  ? "Create a page from the sidebar and it will show up here."
-                  : "Add an image, PDF or video to a page to see it here."}
+                  ? gt`Create a page from the sidebar and it will show up here.`
+                  : gt`Add an image, PDF or video to a page to see it here.`}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -205,7 +220,7 @@ export function SpacesOverview({
           <div className="flex gap-2">
             {cursor ? (
               <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-                First
+                <T>First</T>
               </Button>
             ) : null}
             {query.data?.nextCursor ? (
@@ -217,7 +232,7 @@ export function SpacesOverview({
                   if (next) setCursor(next);
                 }}
               >
-                Next
+                <T>Next</T>
               </Button>
             ) : null}
           </div>

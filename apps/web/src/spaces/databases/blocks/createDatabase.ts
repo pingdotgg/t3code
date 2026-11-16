@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import type { SpaceDatabaseBlock } from "@t2code/contracts/spaces";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -21,7 +23,7 @@ export async function createDatabaseBlock({
 }): Promise<void> {
   const spaceId = controller.getSnapshot().metadata?.page.spaceId;
   if (spaceId === undefined) {
-    toastManager.add({ type: "error", title: "Couldn't create the database" });
+    toastManager.add({ type: "error", title: m(msg("Couldn't create the database")) });
     return;
   }
   let created;
@@ -33,18 +35,21 @@ export async function createDatabaseBlock({
   } catch (failure) {
     toastManager.add({
       type: "error",
-      title: "Couldn't create the database",
-      description: databaseErrorMessage(failure),
+      title: m(msg("Couldn't create the database")),
+      description: databaseErrorMessage(failure, m),
     });
     return;
   }
   if (!place({ databaseId: created.databaseId, viewIds: [created.viewId] })) {
-    toastManager.add({ type: "error", title: "Couldn't place the database on this page" });
+    toastManager.add({ type: "error", title: m(msg("Couldn't place the database on this page")) });
     return;
   }
   try {
     await controller.save();
   } catch {
-    toastManager.add({ type: "error", title: "The database will appear once this page saves" });
+    toastManager.add({
+      type: "error",
+      title: m(msg("The database will appear once this page saves")),
+    });
   }
 }

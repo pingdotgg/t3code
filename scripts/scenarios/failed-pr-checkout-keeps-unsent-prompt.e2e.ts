@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 declare global {
   interface Window {
@@ -16,8 +16,8 @@ declare global {
 test(
   "A prompt submitted during a failed pull request checkout stays in the composer",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo", {
       "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     await runPromise(
@@ -71,7 +71,7 @@ test(
       };
     });
 
-    await t3.open("/new?pr=example/demo/42");
+    await t2.open("/new?pr=example/demo/42");
     await screen.getByRole("button", "Check out", { exact: true }).tap();
     const composer = screen.getByRole("textbox");
     const prompt = "Explain the pull request changes";

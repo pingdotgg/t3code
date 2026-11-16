@@ -1,15 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import {
-  environmentPresentations,
-  environmentSummaries,
-  environmentUnreachableAtom,
-} from "../../state/presentation";
+import { environmentPresentations, environmentSummaries, environmentUnreachableAtom } from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { environmentStarting } from "./workflowsStartup.logic";

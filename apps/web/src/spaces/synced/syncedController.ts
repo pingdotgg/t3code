@@ -4,7 +4,7 @@ import {
   type SpaceServicePorts,
 } from "@t2code/client-runtime/spaces";
 import { canBrowseSpaces, spacesAvailability } from "@t2code/client-runtime/state/spaces";
-import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
+import { runAtomCommand, executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts";
 import type { EnvironmentId } from "@t2code/contracts";
 import type {
@@ -147,7 +147,10 @@ export function createSyncedController(
     limits: access,
     applyBlockBatch: async (input) => {
       access(true);
-      const result = await spacesEnvironment.apply.run(registry, { environmentId, input });
+      const result = await runAtomCommand(registry, spacesEnvironment.apply, {
+        environmentId,
+        input,
+      });
       if (result._tag !== "Success") throw Cause.squash(result.cause);
       registry.update(spacesEnvironment.changed(environmentId), (value) => value + 1);
       return result.value;

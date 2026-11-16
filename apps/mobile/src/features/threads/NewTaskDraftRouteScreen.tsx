@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t2code/client-runtime/errors";
 import { CommonActions, useRoute, usePreventRemove, usePreventRemoveContext, type StaticScreenProps } from "@react-navigation/native";
 import { getMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -7,7 +7,7 @@ import { View } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useProjects } from "../../state/entities";

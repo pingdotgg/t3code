@@ -1,9 +1,9 @@
-import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadWorkspaceDestination } from "@t3tools/contracts/rpc";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { CommandId, ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ThreadWorkspaceDestination } from "@t2code/contracts/rpc";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,11 +13,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  OrchestratorDispatchError,
-  threadHasUnfinishedWork,
-  UNFINISHED_WORK_RECORD_FILTER,
-} from "../orchestration-v2/Orchestrator.ts";
+import { OrchestratorDispatchError, threadHasUnfinishedWork, UNFINISHED_WORK_RECORD_FILTER } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -68,7 +64,7 @@ export class ThreadWorkspaceService extends Context.Service<
       readonly threadId: ThreadId;
     }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
   }
->()("t3/project/ThreadWorkspaceService") {}
+>()("@t2code/cli/project/ThreadWorkspaceService") {}
 
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;

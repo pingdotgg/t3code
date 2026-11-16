@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { rowTitle } from "@t2code/client-runtime/spaces";
 import { PlusIcon } from "lucide-react";
 import { memo } from "react";
@@ -113,7 +114,7 @@ export function AddCard({
           onClick={onAdd}
         >
           <PlusIcon className="size-3.5" />
-          New
+          <T>New</T>
         </button>
       )}
     </div>

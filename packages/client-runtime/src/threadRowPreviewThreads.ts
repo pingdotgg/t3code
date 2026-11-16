@@ -1,15 +1,9 @@
 import { presentThreadShell, type EnvironmentProject } from "./state/models.ts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
-import {
-  type EnvironmentId,
-  ProjectId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type EnvironmentId, ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t2code/contracts/issue";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type M } from "gt-i18n";
 
@@ -65,7 +59,7 @@ const TITLES = [
 ] as const;
 
 const BRANCHES = [
-  "t3/mobile-workflows",
+  "t2/mobile-workflows",
   "fix/deploy-check",
   "feature/settings-rename",
   "perf/build-cache",
@@ -244,7 +238,7 @@ function previewProjects(
       updatedAt: "2026-01-01T00:00:00.000Z",
     }) satisfies EnvironmentProject;
   return [
-    project("preview-project-app", "t3code", "T3", "blue"),
+    project("preview-project-app", "t2code", "T2", "blue"),
     project("preview-project-site", "website", "WS", "emerald"),
   ];
 }

@@ -5,10 +5,7 @@ import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type {
-  IssueTrackerApi,
-  TrackerIssueDetail,
-} from "@t3tools/source-control-core/server/IssueTracker";
+import type { IssueTrackerApi, TrackerIssueDetail } from "@t3tools/source-control-core/server/IssueTracker";
 import type { ProviderChangeRequestDetail } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";
@@ -24,6 +21,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { StepReferences } from "./runReferences.ts";
+import { text } from "./workflow.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 

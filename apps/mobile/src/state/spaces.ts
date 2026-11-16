@@ -1,3 +1,4 @@
+import { m } from "../i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createSpacesEnvironmentAtoms,
@@ -202,7 +203,10 @@ export function createSpacesPageReader(
     },
     applyBlockBatch: async (input) => {
       const owner = requireAccess(key.environmentId, true);
-      const result = await apply.run(appAtomRegistry, { environmentId: key.environmentId, input });
+      const result = await runAtomCommand(appAtomRegistry, apply, {
+        environmentId: key.environmentId,
+        input,
+      });
       if (!owner.current())
         throw new Error("Spaces connection changed; recover the exact receipt.");
       if (result._tag === "Failure") throw Cause.squash(result.cause);
@@ -210,6 +214,7 @@ export function createSpacesPageReader(
     },
   });
   const session = new SpaceDocumentSession(key, {
+    resolve: m,
     adapter,
     drafts,
     createMutationId: uuidv4,
@@ -347,7 +352,7 @@ export function getMobileSpaceStructure(environmentId: EnvironmentId) {
             operation: request.operation,
             result: await mutate(
               () =>
-                spacesEnvironment.createSpace.run(appAtomRegistry, {
+                runAtomCommand(appAtomRegistry, spacesEnvironment.createSpace, {
                   environmentId,
                   input: request.input,
                 }),
@@ -359,7 +364,7 @@ export function getMobileSpaceStructure(environmentId: EnvironmentId) {
             operation: request.operation,
             result: await mutate(
               () =>
-                spacesEnvironment.renameSpace.run(appAtomRegistry, {
+                runAtomCommand(appAtomRegistry, spacesEnvironment.renameSpace, {
                   environmentId,
                   input: request.input,
                 }),
@@ -371,7 +376,7 @@ export function getMobileSpaceStructure(environmentId: EnvironmentId) {
             operation: request.operation,
             result: await mutate(
               () =>
-                spacesEnvironment.setDefaultSpace.run(appAtomRegistry, {
+                runAtomCommand(appAtomRegistry, spacesEnvironment.setDefaultSpace, {
                   environmentId,
                   input: request.input,
                 }),
@@ -383,7 +388,7 @@ export function getMobileSpaceStructure(environmentId: EnvironmentId) {
             operation: request.operation,
             result: await mutate(
               () =>
-                spacesEnvironment.createPage.run(appAtomRegistry, {
+                runAtomCommand(appAtomRegistry, spacesEnvironment.createPage, {
                   environmentId,
                   input: request.input,
                 }),
@@ -395,7 +400,7 @@ export function getMobileSpaceStructure(environmentId: EnvironmentId) {
             operation: request.operation,
             result: await mutate(
               () =>
-                spacesEnvironment.updatePage.run(appAtomRegistry, {
+                runAtomCommand(appAtomRegistry, spacesEnvironment.updatePage, {
                   environmentId,
                   input: request.input,
                 }),
@@ -405,23 +410,33 @@ export function getMobileSpaceStructure(environmentId: EnvironmentId) {
       }
     },
     createChild: (input) =>
-      mutate(() => spacesEnvironment.createChild.run(appAtomRegistry, { environmentId, input })),
+      mutate(() =>
+        runAtomCommand(appAtomRegistry, spacesEnvironment.createChild, { environmentId, input }),
+      ),
     move: (input) =>
-      mutate(() => spacesEnvironment.movePage.run(appAtomRegistry, { environmentId, input })),
+      mutate(() =>
+        runAtomCommand(appAtomRegistry, spacesEnvironment.movePage, { environmentId, input }),
+      ),
     recovery: (operation, input) =>
       mutate(() =>
-        (operation === "trashPage"
-          ? spacesEnvironment.trashPage
-          : spacesEnvironment.restorePage
-        ).run(appAtomRegistry, { environmentId, input }),
+        runAtomCommand(
+          appAtomRegistry,
+          operation === "trashPage" ? spacesEnvironment.trashPage : spacesEnvironment.restorePage,
+          { environmentId, input },
+        ),
       ),
     trashList: (input) => read(spacesEnvironment.trash({ environmentId, input })),
     purge: (input) =>
       mutate(() =>
-        spacesEnvironment.permanentlyDeletePage.run(appAtomRegistry, { environmentId, input }),
+        runAtomCommand(appAtomRegistry, spacesEnvironment.permanentlyDeletePage, {
+          environmentId,
+          input,
+        }),
       ),
     moveBlocks: (input) =>
-      mutate(() => spacesEnvironment.moveBlocks.run(appAtomRegistry, { environmentId, input })),
+      mutate(() =>
+        runAtomCommand(appAtomRegistry, spacesEnvironment.moveBlocks, { environmentId, input }),
+      ),
     changed: () =>
       appAtomRegistry.update(spacesEnvironment.changed(environmentId), (value) => value + 1),
   });
@@ -605,7 +620,7 @@ export function getMobileSpaceUploads(): MobileSpaceUploads {
     mint: (input) => {
       access(input.environmentId, true);
       return command(
-        spacesEnvironment.createImageUpload.run(appAtomRegistry, {
+        runAtomCommand(appAtomRegistry, spacesEnvironment.createImageUpload, {
           environmentId: input.environmentId,
           input,
         }),
@@ -614,7 +629,7 @@ export function getMobileSpaceUploads(): MobileSpaceUploads {
     finalize: (input) => {
       access(input.environmentId, true);
       return command(
-        spacesEnvironment.finalizeImageUpload.run(appAtomRegistry, {
+        runAtomCommand(appAtomRegistry, spacesEnvironment.finalizeImageUpload, {
           environmentId: input.environmentId,
           input,
         }),

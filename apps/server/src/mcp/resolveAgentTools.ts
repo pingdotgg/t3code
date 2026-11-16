@@ -1,24 +1,12 @@
-import {
-  type AgentToolsList,
-  type AgentToolsMcpServer,
-  type AgentToolsSkill,
-  type ResolvedMcpServer,
-  type ThreadToolOverrides,
-  mcpServerTransportSummary,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import {
-  applyThreadToolOverrides,
-  isSkillDisabled,
-  isT3McpServer,
-  mcpServerStartsEagerly,
-} from "@t3tools/shared/agentTools";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { type AgentToolsList, type AgentToolsMcpServer, type AgentToolsSkill, type ResolvedMcpServer, type ThreadToolOverrides, mcpServerTransportSummary } from "@t2code/contracts/agentTools";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { applyThreadToolOverrides, isSkillDisabled, isT2McpServer, mcpServerStartsEagerly } from "@t2code/shared/agentTools";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 
-import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import type { McpProviderSessionTools } from "@t2code/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -44,9 +32,9 @@ export function resolveAgentTools(
         : {}),
     }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.
+  // A server T2 itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(
-    (name) => !isT3McpServer(settings, name),
+    (name) => !isT2McpServer(settings, name),
   );
   return agentTools(servers, effective.disabledSkills, agentServersOff);
 }
@@ -76,7 +64,7 @@ const byName = (left: { readonly name: string }, right: { readonly name: string 
 /**
  * What a thread's sessions get, for a client to show. Skills come from the
  * providers' own scans; one a provider's config already turns off is left out,
- * since T3 can only add "off" rules.
+ * since T2 can only add "off" rules.
  */
 export function listAgentTools(input: {
   readonly settings: ServerSettings;

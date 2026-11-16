@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

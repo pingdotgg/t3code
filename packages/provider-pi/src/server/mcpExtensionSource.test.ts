@@ -243,7 +243,10 @@ describe("Pi MCP tool exposure", () => {
         .find((tool) => tool.name === "mcp__t2-code__preview_snapshot")!
         .execute("gateway-call", {});
       assert.equal(result.content[0]?.text, "browser snapshot");
-      assert.equal(bridge.tools.filter((tool) => tool.exposure === "hidden").length, 4);
+      const aliases = bridge.tools.filter((tool) => tool.name.startsWith("mcp__t2_code__"));
+      assert.lengthOf(aliases, 4);
+      assert.isTrue(aliases.every((tool) => tool.exposure === "model-only"));
+      assert.isFalse(bridge.getActiveTools().some((name) => name.startsWith("mcp__t2_code__")));
     },
   );
 

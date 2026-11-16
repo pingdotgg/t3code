@@ -4,6 +4,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { vi } from "vite-plus/test";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t2code/shared/shell";
@@ -838,7 +839,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-npm-shim-prefix-",
+        prefix: "t2-acp-registry-npm-shim-prefix-",
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       const environment = { ...toolchain.environment, FAKE_NPM_IGNORE_PREFIX_ENV: "1" };
@@ -866,7 +867,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-npm-shim-no-prefix-",
+        prefix: "t2-acp-registry-npm-shim-no-prefix-",
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       const environment = { ...toolchain.environment, FAKE_NPM_IGNORE_PREFIX: "1" };
@@ -898,7 +899,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-windows-npm-prefix-",
+        prefix: "t2-acp-registry-windows-npm-prefix-",
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       const environment = { ...toolchain.environment, NPM_CONFIG_PREFIX: "C:\\inherited-npm" };
@@ -948,7 +949,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-failed-install-",
+        prefix: "t2-acp-registry-failed-install-",
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       const environment = { ...toolchain.environment, FAKE_NPM_INSTALL_FAILURE_LINES: "40000" };
@@ -1132,7 +1133,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-advance-",
+        prefix: "t2-acp-registry-advance-",
       });
       const runtimeTempDir = `${cacheDir}/antigravity-tmp/acp-registry`;
       yield* fileSystem.makeDirectory(`${runtimeTempDir}/run-killed/_MEI123`, { recursive: true });
@@ -1223,7 +1224,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-advance-",
+        prefix: "t2-acp-registry-advance-",
       });
       const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
@@ -1435,7 +1436,7 @@ describe("AcpRegistrySupport", () => {
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-acp-outside-link-",
+          prefix: "t2-acp-outside-link-",
         });
         const outsideFile = `${cacheDir}/outside`;
         yield* fileSystem.writeFileString(outsideFile, "private\n");
@@ -1606,7 +1607,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-retry-",
+        prefix: "t2-acp-registry-retry-",
       });
       yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
       yield* fileSystem.writeFileString(
@@ -1651,7 +1652,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-refresh-fallback-",
+        prefix: "t2-acp-registry-refresh-fallback-",
       });
       const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
@@ -1984,7 +1985,7 @@ describe("AcpRegistrySupport", () => {
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-acp-registry-stale-",
+          prefix: "t2-acp-registry-stale-",
         });
         yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
         yield* fileSystem.writeFileString(
@@ -2097,7 +2098,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-offline-",
+        prefix: "t2-acp-registry-offline-",
       });
       yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
       yield* fileSystem.writeFileString(`${cacheDir}/acp-registry/registry.json`, "{not json");
@@ -2441,7 +2442,7 @@ describe("AcpRegistrySupport", () => {
       return yield* Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-acp-registry-parallel-install-",
+          prefix: "t2-acp-registry-parallel-install-",
         });
         const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir,
@@ -2552,7 +2553,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-refresh-index-",
+        prefix: "t2-acp-registry-refresh-index-",
       });
       yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
       yield* fileSystem.writeFileString(`${cacheDir}/acp-registry/registry.json`, makeRegistry(v1));
@@ -2773,4 +2774,3 @@ describe("on a Windows host", () => {
     );
   });
 });
-

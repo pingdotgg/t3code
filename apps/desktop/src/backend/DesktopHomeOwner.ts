@@ -228,7 +228,7 @@ export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
   baseDir === null
     ? m(
         msg(
-          "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx t2@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
+          "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
         ),
       )
     : m(

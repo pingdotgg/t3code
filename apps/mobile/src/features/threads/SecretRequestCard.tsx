@@ -258,7 +258,7 @@ function PendingSecretRequestForm(props: {
           );
           return multiple ? (
             <View key={input.key} className="gap-1.5">
-              <Text className="font-t3-medium text-sm text-foreground-muted">{input.label}</Text>
+              <Text className="font-t2-medium text-sm text-foreground-muted">{input.label}</Text>
               {field}
             </View>
           ) : (

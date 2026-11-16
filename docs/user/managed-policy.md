@@ -16,7 +16,7 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 {
   "schemaVersion": 1,
   "organization": "Example Corp",
-  "supportUrl": "https://it.example.com/t3",
+  "supportUrl": "https://it.example.com/t2",
   "settings": {
     "defaultRuntimeMode": { "value": "approval-required", "locked": false },
     "enableAgentBrowserAccess": { "value": false, "locked": true }
@@ -33,16 +33,16 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 
 ## Where the policy goes
 
-Use **one** source per machine (having both a native policy and a policy file prevents T3 Code from starting):
+Use **one** source per machine (having both a native policy and a policy file prevents T2 Code from starting):
 
 | OS          | Native policy                                                                     | Policy file (admin-writable only)                 |
 | ----------- | --------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **macOS**   | Device configuration profile for `com.t3tools.t3code`                             | `/Library/Application Support/T3Code/policy.json` |
-| **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\T3Tools\T3Code` | `C:\Program Files\T3Code\policy.json`             |
+| **macOS**   | Device configuration profile for `codes.t2.desktop`                               | `/Library/Application Support/T2Code/policy.json` |
+| **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\T2Tools\T2Code` | `C:\Program Files\T2 Code\policy.json`            |
 | **Linux**   | —                                                                                 | `/etc/t3code/policy.json`                         |
 
-- **macOS profile**: Generate `macos/t3code.mobileconfig` with `t3 policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o com.t3tools.t3code.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
-- **Windows GPO**: Generate `windows/t3code.admx` and `windows/en-US/t3code.adml` with `t3 policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → T2 Code**, set **Organization**, run `gpupdate /target:computer /force`, and restart T2 Code.
+- **macOS profile**: Generate `macos/t3code.mobileconfig` with `t2 policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o codes.t2.desktop.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
+- **Windows GPO**: Generate `windows/t3code.admx` and `windows/en-US/t3code.adml` with `t2 policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → T2 Code**, set **Organization**, run `gpupdate /target:computer /force`, and restart T2 Code.
 - **Windows registry**: Set `Policy` (`REG_SZ`) to single-line JSON (do not mix with GPO template values).
 
 ## Host the policy remotely
@@ -64,23 +64,23 @@ Deploy a pointer once, then change the policy by replacing one file on a web ser
 }
 ```
 
-T3 Code downloads the policy every time it starts. If it cannot download or use it, it applies the last copy that worked. With no such copy, it **refuses to start**, so make sure each machine can reach the URL the first time.
+T2 Code downloads the policy every time it starts. If it cannot download or use it, it applies the last copy that worked. With no such copy, it **refuses to start**, so make sure each machine can reach the URL the first time.
 
 To start without restrictions in that case instead, add `"required": false` to `remote`. Do not use this when the policy is a security control: the saved copy is in the user's home folder, so a user who deletes it and blocks the URL gets around the policy.
 
-T3 Code also accepts any earlier policy you signed for the same URL. To retire one, sign with a new key and remove the old key from the pointer.
+T2 Code also accepts any earlier policy you signed for the same URL. To retire one, sign with a new key and remove the old key from the pointer.
 
-To change the signing key, deploy both public keys in `publicKeys`, publish a policy signed with the new key, then remove the old one. Versions without remote policy support refuse to start with a pointer, so update T3 Code first.
+To change the signing key, deploy both public keys in `publicKeys`, publish a policy signed with the new key, then remove the old one. Versions without remote policy support refuse to start with a pointer, so update T2 Code first.
 
 ## Check what the server loaded
 
-Run `t3 policy show` as the user running T2 Code to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `t3 service restart`. Removing a policy restores the user's own saved settings.
+Run `t2 policy show` as the user running T2 Code to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `t2 service restart`. Removing a policy restores the user's own saved settings.
 
-> Note: T2 Code **refuses to start** if a policy is unreadable, invalid, uses unknown keys from a newer version, or conflicts with another policy source. Always validate with `t3 policy check` and upgrade T2 Code before deploying newer keys.
+> Note: T2 Code **refuses to start** if a policy is unreadable, invalid, uses unknown keys from a newer version, or conflicts with another policy source. Always validate with `t2 policy check` and upgrade T2 Code before deploying newer keys.
 
 ## Settings
 
-Run `t3 policy settings` to list every manageable path from `settings.json` and its default.
+Run `t2 policy settings` to list every manageable path from `settings.json` and its default.
 
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
@@ -117,7 +117,7 @@ Key constraints:
         }
       }
     },
-    "updates": { "mode": "auto", "feedUrl": "https://updates.example.com/t3code/" }
+    "updates": { "mode": "auto", "feedUrl": "https://updates.example.com/t2code/" }
   }
 }
 ```
@@ -140,10 +140,10 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.
 - `browserCookieImport: false`: Disables importing cookies from other browsers.
 - `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
-- `worktreeLayoutCommands: false`: Disables `t3.json` `worktreeLayout` `create`/`remove` commands.
-- `linkedEnvironments: false`: Disables [linked environments](remote-access.md), including existing links: T3 Code stops reading, waiting on, or interrupting threads through them and stops checking whether linked machines are reachable. Users can still unlink and revoke access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working and mean the same.
-- `mcpGateway: false`: Leaves [MCP](tools.md) sign-in to the agents, and starts T3 Code's command servers with every Claude session. Policies that lock the older `mcpGatewayEnabled` setting to `false` keep working and mean the same.
-- `telemetry: false`: Disables product usage data and relay tracing for the server, desktop app, and server-opened browsers (does not control `app.t3.codes` or mobile).
+- `worktreeLayoutCommands: false`: Disables `t2.json` `worktreeLayout` `create`/`remove` commands.
+- `linkedEnvironments: false`: Disables [linked environments](remote-access.md), including existing links: T2 Code stops reading, waiting on, or interrupting threads through them and stops checking whether linked machines are reachable. Users can still unlink and revoke access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working and mean the same.
+- `mcpGateway: false`: Leaves [MCP](tools.md) sign-in to the agents, and starts T2 Code's command servers with every Claude session. Policies that lock the older `mcpGatewayEnabled` setting to `false` keep working and mean the same.
+- `telemetry: false`: Disables product usage data and relay tracing for the server, desktop app, and server-opened browsers (does not control `app.t2.codes` or mobile).
 
 ### Providers
 
@@ -153,7 +153,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 ### Updates
 
 - `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
+- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t2-*` archives and `SHA256SUMS` under `v<version>/`).
 - `allowNightly: false`: Disables the nightly channel.
 
 ## What a policy does not cover

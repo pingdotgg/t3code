@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { SPACE_GROUPABLE_TYPES, type SpacePropertyId } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";
@@ -10,6 +11,8 @@ const FIRST = ["status", "select"];
 
 /** A board with no group: pick the property its columns come from, or add a Status one. */
 export function BoardSetup() {
+  const gt = useGT();
+
   const { model, columns } = useDatabase();
   const actions = useDatabaseActions();
   const canGroup = model.permissions.views;
@@ -28,15 +31,17 @@ export function BoardSetup() {
   };
   return (
     <section
-      aria-label="Set up the board"
+      aria-label={gt`Set up the board`}
       className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-8 text-center"
     >
-      <p className="text-sm font-medium">Group this board by a property</p>
+      <p className="text-sm font-medium">
+        <T>Group this board by a property</T>
+      </p>
       {canGroup ? (
         <>
           <PropertyPicker
-            label="Group by"
-            placeholder="Choose a property"
+            label={gt`Group by`}
+            placeholder={gt`Choose a property`}
             properties={properties}
             value={null}
             onChange={(id) =>
@@ -61,12 +66,14 @@ export function BoardSetup() {
                   });
               }}
             >
-              Add a Status property
+              <T>Add a Status property</T>
             </Button>
           )}
         </>
       ) : (
-        <p className="text-xs text-muted-foreground">This view has no group yet.</p>
+        <p className="text-xs text-muted-foreground">
+          <T>This view has no group yet.</T>
+        </p>
       )}
     </section>
   );

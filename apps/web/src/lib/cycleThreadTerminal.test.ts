@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";

@@ -1,3 +1,5 @@
+import { m } from "~/i18n/messages";
+import { msg, T, useGT } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   lazy,
@@ -109,7 +111,7 @@ export function SpaceDocumentSurface({
           {message(result.error)}
         </p>
         <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-          Retry opening document
+          <T>Retry opening document</T>
         </Button>
       </div>
     );
@@ -129,7 +131,7 @@ export function SpaceDocumentSurface({
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : "Could not load or save this document.";
+  return error instanceof Error ? error.message : m(msg("Could not load or save this document."));
 }
 
 async function createChildAfter(
@@ -157,6 +159,8 @@ function DocumentContent({
   current: () => boolean;
   onOpenSource: OpenSpaceSource;
 }) {
+  const gt = useGT();
+
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [sourceAttempt, setSourceAttempt] = useState(0);
   const sources = useSpaceReferenceController(controller.session.key.environmentId, sourceAttempt);
@@ -192,7 +196,7 @@ function DocumentContent({
         controller,
         () => SpaceBlockId.make(randomUUID()),
         (description) =>
-          toastManager.add({ type: "error", title: "Couldn't apply that change", description }),
+          toastManager.add({ type: "error", title: gt`Couldn't apply that change`, description }),
       ),
   );
   // One stable object: this component re-renders per keystroke and database blocks must not.
@@ -250,7 +254,7 @@ function DocumentContent({
     } catch (failure) {
       toastManager.add({
         type: "error",
-        title: "Couldn't create the page",
+        title: gt`Couldn't create the page`,
         description: plain(failure, "Try again in a moment."),
       });
     }
@@ -271,9 +275,9 @@ function DocumentContent({
     const failure = (error: unknown) => {
       toastManager.add({
         type: "error",
-        title: "Couldn't save",
+        title: m(msg("Couldn't save")),
         description: message(error),
-        actionProps: { children: "Retry", onClick: () => autosave.current?.retry() },
+        actionProps: { children: m(msg("Retry")), onClick: () => autosave.current?.retry() },
       });
     };
     const saver = createAutosave({
@@ -347,14 +351,14 @@ function DocumentContent({
             size="sm"
             onClick={() => setSourceAttempt((value) => value + 1)}
           >
-            Reconnect
+            <T>Reconnect</T>
           </Button>
         </div>
       ) : null}
       {!session.hydrated ? <SpaceDocumentSkeleton /> : null}
       {controller.structureBlocked() ? (
         <p role="status" className="sr-only">
-          This page is being updated. Editing resumes shortly.
+          <T>This page is being updated. Editing resumes shortly.</T>
         </p>
       ) : null}
       {session.hydrated ? (
@@ -385,13 +389,13 @@ function DocumentContent({
                   }
                   title={
                     !mediaSupported && bridge.compensationUsesMedia(direction)
-                      ? "This saved change requires asset support"
+                      ? gt`This saved change requires asset support`
                       : (controller.session.compensationAvailability(direction) ?? undefined)
                   }
                   onClick={() => run(bridge.compensate(direction))}
                 >
                   {direction === "undo" ? <Undo2Icon /> : <Redo2Icon />}
-                  {direction === "undo" ? "Undo saved change" : "Redo saved change"}
+                  {direction === "undo" ? gt`Undo saved change` : gt`Redo saved change`}
                 </MenuItem>
               ))}
               mentions={mentions}
@@ -464,7 +468,7 @@ function DocumentContent({
           target={{ kind: "block", blockId: targetBlockId }}
           current={() => !!sources?.current() && current()}
           onOpen={onOpenSource}
-          label="current linked source"
+          label={gt`current linked source`}
         />
       ) : null}
       {moveError ? (
@@ -480,7 +484,7 @@ function DocumentContent({
           onClose={() => setLinking(null)}
           onPick={(databaseId) => {
             if (linking?.place({ databaseId, viewIds: [] }) === false)
-              toastManager.add({ type: "error", title: "Couldn't place the linked view" });
+              toastManager.add({ type: "error", title: gt`Couldn't place the linked view` });
             setLinking(null);
           }}
         />
@@ -503,15 +507,15 @@ function DocumentContent({
           {needsAttention || snapshot.imageAdmissionError ? (
             <>
               <span role="alert" className="text-destructive-foreground">
-                Couldn't save
+                <T>Couldn't save</T>
                 {session.status === "conflict"
-                  ? " · This page changed somewhere else. Your edits are kept on this device."
+                  ? gt` · This page changed somewhere else. Your edits are kept on this device.`
                   : error
                     ? ` · ${message(error)}`
                     : snapshot.imageAdmissionError
                       ? ` · ${message(snapshot.imageAdmissionError)}`
                       : session.persistenceError
-                        ? " · Couldn't keep a copy on this device."
+                        ? gt` · Couldn't keep a copy on this device.`
                         : ""}
               </span>
               {session.status !== "conflict" ? (
@@ -530,7 +534,7 @@ function DocumentContent({
                       : autosave.current?.retry()
                   }
                 >
-                  Retry
+                  <T>Retry</T>
                 </Button>
               ) : null}
               {canDiscard ? (
@@ -540,7 +544,7 @@ function DocumentContent({
                   disabled={controller.structureBlocked() || loading || session.status === "saving"}
                   onClick={() => setConfirmDiscard(true)}
                 >
-                  Discard changes
+                  <T>Discard changes</T>
                 </Button>
               ) : null}
             </>
@@ -563,7 +567,7 @@ function DocumentContent({
                 )
               }
             >
-              {session.hydrated ? "Load more" : "Retry"}
+              {session.hydrated ? gt`Load more` : gt`Retry`}
             </Button>
           ) : null}
         </div>
@@ -571,18 +575,25 @@ function DocumentContent({
       <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>Discard unsaved changes?</T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Your edits on this device will be lost and the page will show its last saved version.
+              <T>
+                Your edits on this device will be lost and the page will show its last saved
+                version.
+              </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Keep editing</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Keep editing</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => run(controller.discard())}
             >
-              Discard changes
+              <T>Discard changes</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>

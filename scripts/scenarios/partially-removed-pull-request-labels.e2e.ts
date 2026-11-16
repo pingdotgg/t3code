@@ -1,7 +1,7 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@t2code/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t2.ts";
 
@@ -66,7 +66,7 @@ test(
     // The server and its home outlive one attempt, so this attempt's files sit by its seed.
     const repository = `${seed}/../labels`;
     writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${T2_HOME}/bin`,
       name: "gt",
       source: forgejoCli,
       env: { FIRST_LABEL_REMOVED: `${seed}/../first-label-removed` },
@@ -77,7 +77,7 @@ test(
         cwd: repository,
       }),
     );
-    const added = await runPromise(makeState(T3_HOME).cli(["project", "add", repository]));
+    const added = await runPromise(makeState(T2_HOME).cli(["project", "add", repository]));
     const id = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!id) throw new Error("The fixture project was not added.");
     t2.trackProject(id);

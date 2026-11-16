@@ -4,11 +4,13 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { type TaskFolder, type WorkspaceFolder, type WorkspaceListFoldersInput, type WorkspaceListFoldersResult, type WorkspaceScanFoldersInput, type WorkspaceScanFoldersResult, WorkspaceFoldersError } from "@t3tools/contracts/workspaceFolders";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { parseT2ProjectFile } from "@t3tools/shared/t2ProjectFile";
 import * as Cache from "effect/Cache";
+import { T2_PROJECT_FILE_NAME } from "@t2code/contracts";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { fromLenientJson } from "@t2code/shared/schemaJson";
+import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
 import * as Context from "effect/Context";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Duration from "effect/Duration";
@@ -74,7 +76,7 @@ export class WorkspaceFolders extends Context.Service<
       input: WorkspaceScanFoldersInput,
     ) => Effect.Effect<WorkspaceScanFoldersResult, WorkspaceFoldersError>;
   }
->()("t3/workspace/WorkspaceFolders") {}
+>()("@t2code/cli/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
 // Every scan in the process shares Node's 4 libuv workers. A folder macOS privacy protection

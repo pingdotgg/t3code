@@ -61,7 +61,7 @@ function render(state, runUrl) {
     "--- | --- | ---",
     `Fingerprint | ${cells((entry) => entry?.fingerprint || "n/a").join(" | ")}`,
     `Dev client | ${cells((entry) => (entry?.client ? `[Install](${entry.client})` : entry?.fingerprint ? `Client unavailable ([build run](${runUrl}))` : "n/a")).join(" | ")}`,
-    `Update Details | ${cells((entry) => (entry?.group && PROJECT_ID ? `[Update Permalink](https://expo.dev/projects/${PROJECT_ID}/updates/${entry.group})` : entry?.group ?? "n/a")).join(" | ")}`,
+    `Update Details | ${cells((entry) => (entry?.group && PROJECT_ID ? `[Update Permalink](https://expo.dev/projects/${PROJECT_ID}/updates/${entry.group})` : (entry?.group ?? "n/a"))).join(" | ")}`,
     `Update QR | ${cells((entry) => {
       if (!entry?.group || !PROJECT_ID) return "n/a";
       const qr = `https://qr.expo.dev/eas-update?appScheme=${APP_SCHEME}&projectId=${PROJECT_ID}&groupId=${entry.group}`;

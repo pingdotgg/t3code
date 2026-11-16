@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -39,6 +40,8 @@ export function CalendarHeader({
   readonly onMode: (mode: CalendarMode) => void;
   readonly trailing: React.ReactNode;
 }) {
+  const gt = useGT();
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <h3 aria-live="polite" className="me-1 text-sm font-medium">
@@ -47,23 +50,23 @@ export function CalendarHeader({
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label={mode === "month" ? "Previous month" : "Previous week"}
+        aria-label={mode === "month" ? gt`Previous month` : gt`Previous week`}
         onClick={() => onStep(-1)}
       >
         <ChevronLeftIcon />
       </Button>
       <Button size="xs" variant="outline" onClick={onToday}>
-        Today
+        <T>Today</T>
       </Button>
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label={mode === "month" ? "Next month" : "Next week"}
+        aria-label={mode === "month" ? gt`Next month` : gt`Next week`}
         onClick={() => onStep(1)}
       >
         <ChevronRightIcon />
       </Button>
-      <div role="group" aria-label="Calendar range" className="flex items-center gap-0.5">
+      <div role="group" aria-label={gt`Calendar range`} className="flex items-center gap-0.5">
         {(["month", "week"] as const).map((entry) => (
           <Button
             key={entry}
@@ -73,7 +76,7 @@ export function CalendarHeader({
             disabled={!canChangeMode}
             onClick={() => onMode(entry)}
           >
-            {entry === "month" ? "Month" : "Week"}
+            {entry === "month" ? gt`Month` : gt`Week`}
           </Button>
         ))}
       </div>

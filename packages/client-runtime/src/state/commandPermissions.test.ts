@@ -861,17 +861,17 @@ it.effect.each([
             };
             const spaceId = SpaceId.make("selected");
             if (operation === "createSpace")
-              return spaces.createSpace.run(registry, {
+              return runAtomCommand(registry, spaces.createSpace, {
                 environmentId: env,
                 input: { ...metadata, title: "New" },
               });
             if (operation === "renameSpace")
-              return spaces.renameSpace.run(registry, {
+              return runAtomCommand(registry, spaces.renameSpace, {
                 environmentId: env,
                 input: { ...metadata, spaceId, baseRevision: 0, title: "Rename" },
               });
             if (operation === "setDefaultSpace")
-              return spaces.setDefaultSpace.run(registry, {
+              return runAtomCommand(registry, spaces.setDefaultSpace, {
                 environmentId: env,
                 input: {
                   ...metadata,
@@ -882,12 +882,12 @@ it.effect.each([
                 },
               });
             if (operation === "createPage")
-              return spaces.createPage.run(registry, {
+              return runAtomCommand(registry, spaces.createPage, {
                 environmentId: env,
                 input: { ...metadata, spaceId, baseRootOrderRevision: 0, title: "Root" },
               });
             if (operation === "updatePage")
-              return spaces.updatePage.run(registry, {
+              return runAtomCommand(registry, spaces.updatePage, {
                 environmentId: env,
                 input: {
                   ...metadata,
@@ -897,9 +897,9 @@ it.effect.each([
                 },
               });
             if (operation === "moveBlocks")
-              return spaces.moveBlocks.run(registry, { environmentId: env, input });
+              return runAtomCommand(registry, spaces.moveBlocks, { environmentId: env, input });
             if (operation === "createChild")
-              return spaces.createChild.run(registry, {
+              return runAtomCommand(registry, spaces.createChild, {
                 environmentId: env,
                 input: {
                   environmentId: env,
@@ -910,7 +910,7 @@ it.effect.each([
                   placement: input.destination,
                 },
               });
-            return spaces[operation].run(registry, {
+            const target = {
               environmentId: env,
               input: {
                 environmentId: env,
@@ -919,7 +919,10 @@ it.effect.each([
                 guards: input.guards,
                 pageId: input.sourcePageId,
               },
-            });
+            };
+            return operation === "permanentlyDeletePage"
+              ? runAtomCommand(registry, spaces.permanentlyDeletePage, target)
+              : runAtomCommand(registry, spaces[operation], target);
           });
         const missing = yield* run();
         expect(missing._tag).toBe("Failure");
@@ -1002,7 +1005,7 @@ it.effect.each(["search", "resolve", "createImageUpload", "finalizeImageUpload"]
         const run = () =>
           Effect.promise(async () =>
             operation === "createImageUpload"
-              ? spaces.createImageUpload.run(registry, {
+              ? runAtomCommand(registry, spaces.createImageUpload, {
                   environmentId: env,
                   input: {
                     environmentId: env,
@@ -1014,16 +1017,16 @@ it.effect.each(["search", "resolve", "createImageUpload", "finalizeImageUpload"]
                   },
                 })
               : operation === "finalizeImageUpload"
-                ? spaces.finalizeImageUpload.run(registry, {
+                ? runAtomCommand(registry, spaces.finalizeImageUpload, {
                     environmentId: env,
                     input: { environmentId: env, uploadId: SpaceAssetUploadId.make("upload") },
                   })
                 : operation === "search"
-                  ? spaces.search.run(registry, {
+                  ? runAtomCommand(registry, spaces.search, {
                       environmentId: env,
                       input: { environmentId: env, query: "word" },
                     })
-                  : spaces.resolve.run(registry, {
+                  : runAtomCommand(registry, spaces.resolve, {
                       environmentId: env,
                       input: {
                         environmentId: env,

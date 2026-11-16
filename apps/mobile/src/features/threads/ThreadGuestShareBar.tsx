@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadGuestMessage, ThreadGuestShare } from "@t2code/contracts/guestShare";
 import * as Atom from "effect/reactivity/Atom";
 import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, type ChatAttachment, type ScopedThreadRef, type ThreadGuestMessage, type ThreadGuestShare } from "@t2code/contracts";

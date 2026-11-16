@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import type { Editor } from "@tiptap/core";
 import type { Command } from "@tiptap/pm/state";
@@ -73,11 +74,11 @@ export function SyncedHandleItems({
       <>
         <MenuItem onClick={() => attempt("Couldn't copy the synced block", copyAndSync)}>
           <RefreshCcwIcon />
-          Copy and sync
+          <T>Copy and sync</T>
         </MenuItem>
         <MenuItem onClick={() => host.confirmUnsyncAll(blockId)}>
           <UnlinkIcon />
-          Unsync all
+          <T>Unsync all</T>
         </MenuItem>
       </>
     );
@@ -86,18 +87,18 @@ export function SyncedHandleItems({
       <>
         <MenuItem onClick={() => attempt("Couldn't copy the synced block", copyAndSync)}>
           <RefreshCcwIcon />
-          Copy and sync
+          <T>Copy and sync</T>
         </MenuItem>
         <MenuItem onClick={() => attempt("Couldn't unsync this copy", unsync)}>
           <UnlinkIcon />
-          Unsync
+          <T>Unsync</T>
         </MenuItem>
       </>
     );
   return can(wrapInSynced(adapter, blockId)) ? (
     <MenuItem onClick={() => attempt("Couldn't sync the block", wrapAndCopy)}>
       <RefreshCcwIcon />
-      Copy and sync
+      <T>Copy and sync</T>
     </MenuItem>
   ) : null;
 }

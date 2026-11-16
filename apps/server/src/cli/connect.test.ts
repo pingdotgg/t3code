@@ -247,12 +247,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 connect link next step",
+  "t2 connect link next step",
   (it) => {
     it.effect("tells the user to restart a server that is already running, not to start one", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-link-test-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-connect-link-test-" });
         const relayClientPath = `${baseDir}/bin/cloudflared`;
         yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
         yield* fs.writeFileString(
@@ -272,7 +272,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
         const state = yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
-          port: 3773,
+          port: 3772,
         });
         yield* persistServerRuntimeState({
           path: `${baseDir}/userdata/server-runtime.json`,
@@ -288,7 +288,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         ]).pipe(
           Effect.provide(
             ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T3CODE_CLOUDFLARED_PATH: relayClientPath } }),
+              ConfigProvider.fromEnv({ env: { T2CODE_CLOUDFLARED_PATH: relayClientPath } }),
             ),
           ),
         );

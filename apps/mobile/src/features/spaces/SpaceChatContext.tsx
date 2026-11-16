@@ -1,3 +1,4 @@
+import { T, Var, useGT } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type {
@@ -22,6 +23,8 @@ export function SpaceChatContext({
   onIncludeChildPages?: (include: boolean) => void;
   onOpen: () => void;
 }) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const [model] = useState(
     () =>
@@ -62,9 +65,11 @@ export function SpaceChatContext({
       {"snapshot" in entry ? (
         <>
           <Text className="text-foreground-muted">
-            Stored snapshot ·{" "}
-            {entry.snapshot.truncated ? "shortened to fit capture limits" : "preserved as sent"}.
-            Opening current source does not change this snapshot.
+            <T>
+              Stored snapshot ·<Var> </Var>
+            </T>
+            {entry.snapshot.truncated ? gt`shortened to fit capture limits` : gt`preserved as sent`}
+            <T>. Opening current source does not change this snapshot.</T>
           </Text>
           <Text selectable className="text-foreground">
             {entry.snapshot.text}
@@ -73,14 +78,19 @@ export function SpaceChatContext({
       ) : (
         <>
           <Text className="text-foreground-muted">
-            Current {entry.kind} content is captured when sent. Child pages are{" "}
-            {entry.includeChildPages ? "included within capture limits" : "excluded"}.
+            <T>
+              Current <Var>{entry.kind}</Var> content is captured when sent. Child pages are
+              <Var> </Var>
+            </T>
+            {entry.includeChildPages ? gt`included within capture limits` : "excluded"}.
           </Text>
           {onIncludeChildPages ? (
             <View className="flex-row items-center justify-between gap-3">
-              <Text className="text-foreground">Include child pages</Text>
+              <Text className="text-foreground">
+                <T>Include child pages</T>
+              </Text>
               <Switch
-                accessibilityLabel="Include child pages"
+                accessibilityLabel={gt`Include child pages`}
                 value={entry.includeChildPages}
                 onValueChange={onIncludeChildPages}
               />
@@ -90,7 +100,7 @@ export function SpaceChatContext({
       )}
       <SpacesReferenceOpen model={model} environmentId={entry.environmentId} />
       <Text className="text-foreground-muted">
-        A block outside the loaded window requires manual First/Next browsing.
+        <T>A block outside the loaded window requires manual First/Next browsing.</T>
       </Text>
     </View>
   );

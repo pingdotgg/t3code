@@ -1,27 +1,14 @@
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { IssueRef } from "@t3tools/contracts/issue";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import {
-  WorkflowIssueAddress,
-  WorkflowPullRequestAddress,
-  WorkflowReferenceKind,
-  type WorkflowQuestion,
-  type WorkflowRun,
-  type WorkflowRunDetail,
-  type WorkflowRunReference,
-  type WorkflowRunsAboutInput,
-  type WorkflowRunsSnapshot,
-  type WorkflowRunSubject,
-  type WorkflowStep,
-  type WorkflowSummary,
-} from "@t3tools/contracts/workflow";
+import type { IssueRef } from "@t2code/contracts/issue";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import { WorkflowIssueAddress, WorkflowPullRequestAddress, WorkflowReferenceKind, type WorkflowQuestion, type WorkflowRun, type WorkflowRunDetail, type WorkflowRunReference, type WorkflowRunsAboutInput, type WorkflowRunsSnapshot, type WorkflowRunSubject, type WorkflowStep, type WorkflowSummary } from "@t2code/contracts/workflow";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { graphemeCutIndex } from "@t3tools/shared/String";
-import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+import { markdownLinkDestinationScanner } from "@t2code/shared/markdownLinks";
+import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
+import { graphemeCutIndex } from "@t2code/shared/String";
+import { isWebUrl, parseUrl } from "@t2code/shared/url";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;

@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, assert } from "@effect/vitest";
 import * as C from "@t2code/contracts/spaces";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import {
   SpaceReferenceController,
   createSpaceServiceSessionAdapter,
@@ -275,6 +276,7 @@ it.effect.each(["search", "resolve"] as const)(
                 );
                 assert.equal(calls(), start + 1);
                 owner.invalidate();
+                // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- the replaced transport calls are expected to settle concurrently.
                 await Promise.all(replaced);
                 assert.equal(settled, 10000);
                 let canceled = false;
@@ -293,6 +295,7 @@ it.effect.each(["search", "resolve"] as const)(
                 owner.invalidate();
                 gate.reply.resolve();
                 await active;
+                // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- the replaced transport calls are expected to settle concurrently.
                 await Promise.all(replaced);
               }
               await h.ports.getPage(h.key);
@@ -774,7 +777,10 @@ it.effect(
           const h = yield* boot(service),
             q = yield* queryRuntime(h.ports, (input) => h.run(service.readBlocks(input)));
           const captured = yield* Effect.promise(() =>
-            q.queries.captureSession.run(q.registry, { environmentId, input: undefined }),
+            runAtomCommand(q.registry, q.queries.captureSession, {
+              environmentId,
+              input: undefined,
+            }),
           );
           if (captured._tag !== "Success") throw Error("Session capture failed");
           assert.isNotNull(captured.value());
@@ -782,13 +788,19 @@ it.effect(
           assert.isNull(captured.value());
           yield* SubscriptionRef.set(q.sessions, Option.none());
           const missing = yield* Effect.promise(() =>
-            q.queries.captureSession.run(q.registry, { environmentId, input: undefined }),
+            runAtomCommand(q.registry, q.queries.captureSession, {
+              environmentId,
+              input: undefined,
+            }),
           );
           if (missing._tag !== "Success") throw Error("Session capture failed");
           assert.isNull(missing.value());
           yield* SubscriptionRef.set(q.sessions, Option.some(q.makeSession()));
           const retried = yield* Effect.promise(() =>
-            q.queries.captureSession.run(q.registry, { environmentId, input: undefined }),
+            runAtomCommand(q.registry, q.queries.captureSession, {
+              environmentId,
+              input: undefined,
+            }),
           );
           if (retried._tag !== "Success") throw Error("Session retry failed");
           assert.isNotNull(retried.value());

@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import type { AssetCreateUrlResult } from "@t2code/contracts";
 import type {
   SpaceAssetId,
@@ -112,7 +114,7 @@ export class MobileSpaceImageViewer {
       this.#update({ assetId: block.content.assetId, metadata: null, url: null, error: null });
       await this.refresh();
     } catch (cause) {
-      this.#update({ error: cause instanceof Error ? cause.message : "Image unavailable" });
+      this.#update({ error: cause instanceof Error ? cause.message : m(msg("Image unavailable")) });
     }
   }
   async #run(share: boolean, signal?: AbortSignal) {
@@ -191,7 +193,9 @@ export class MobileSpaceImageViewer {
       return null;
     } catch (cause) {
       if (generation === this.#generation)
-        this.#update({ error: cause instanceof Error ? cause.message : "Image unavailable" });
+        this.#update({
+          error: cause instanceof Error ? cause.message : m(msg("Image unavailable")),
+        });
     } finally {
       signal?.removeEventListener("abort", cancel);
       this.#inFlight = false;
@@ -209,7 +213,7 @@ export class MobileSpaceImageViewer {
     if (this.#snapshot.url !== url || !this.current()) return;
     this.#update({
       url: null,
-      error: "Image could not load. Refresh its signed URL or save the original.",
+      error: m(msg("Image could not load. Refresh its signed URL or save the original.")),
     });
   }
   hold = () => {

@@ -5,11 +5,10 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
 export { draftFanoutSelectionsAtom } from "../../lib/composerFanout";
 import { CommandId, type EnvironmentId, type ModelSelection, type ProviderInteractionMode, type ScopedThreadRef, type ThreadId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
-import { wasBootstrapThreadDeleted, wasBootstrapThreadNotCreated } from "@t2code/client-runtime/errors";
-import { type M, getMessages, msg, plural, part } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { readLocalApi } from "../../localApi";
-import { awaitAttachmentUploads, getUploadedAttachments, refreshExpiredAttachmentUploads } from "../../lib/attachmentUploadQueue";
+import { m } from "../../i18n/messages";
+import { getUploadedAttachments, refreshExpiredAttachmentUploads } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -18,7 +17,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t2code/shared/composerContext
 import { createModelSelection } from "@t2code/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
-import { formatOutgoingPrompt, getAntigravitySendBlockReason, resolveComposerInteractionMode, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
+import { cloneComposerImageForRetry, type ComposerSendSnapshot, formatOutgoingPrompt, getAntigravitySendBlockReason, resolveComposerInteractionMode, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import { asKnownContextRecord, fileContextReference, imageContextReference, reviewCommentContextId, reviewCommentContextReference, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextReference } from "../../lib/composerContextRecords";
@@ -44,96 +43,7 @@ export function draftSendState(routeKey: string) {
 }
 
 /**
- * Starts one thread of a multiple-model send. A request that may have
- * reached the server before failing is remembered by `retryKey`, so sending
- * again cannot silently create a duplicate thread; its failure toast offers
- * to open that thread or to allow the retry.
- */
-export async function startFanoutThread(input: {
-  readonly retryKey: string;
-  readonly model: string;
-  readonly uncertainSubmissions: Map<string, ThreadId>;
-  readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
-  readonly openThread: (threadId: ThreadId) => void;
-}): Promise<boolean> {
-  const m = await getMessages();
-  const { retryKey, uncertainSubmissions } = input;
-  const uncertainThreadId = uncertainSubmissions.get(retryKey);
-  const targetThreadId = uncertainThreadId ?? newThreadId();
-  let requestMayHaveStarted = false;
-  try {
-    if (uncertainThreadId) {
-      throw new Error(
-        m(
-          msg(
-            "The previous request may have started. Open its thread to check before sending again.",
-          ),
-        ),
-      );
-    }
-    requestMayHaveStarted = true;
-    const result = await input.start(targetThreadId);
-    if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      if (wasBootstrapThreadDeleted(error) || wasBootstrapThreadNotCreated(error)) {
-        requestMayHaveStarted = false;
-      }
-      throw error;
-    }
-    return true;
-  } catch (error) {
-    if (requestMayHaveStarted && !uncertainSubmissions.has(retryKey)) {
-      uncertainSubmissions.set(retryKey, targetThreadId);
-    }
-    const retainedThreadId = uncertainSubmissions.get(retryKey);
-    const failureToastId = toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: m(msg`Could not start ${{ model: input.model }}`),
-        description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
-        ...(retainedThreadId
-          ? {
-              timeout: 0,
-              data: {
-                secondaryActionProps: {
-                  children: m(msg("Allow retry")),
-                  onClick: () => {
-                    void readLocalApi()
-                      ?.dialogs.confirm(
-                        m(
-                          msg(
-                            "The previous request may already be running. Check its thread first. Allow another send that could create a duplicate thread?",
-                          ),
-                        ),
-                      )
-                      .then(
-                        (confirmed) => {
-                          if (
-                            confirmed &&
-                            uncertainSubmissions.get(retryKey) === retainedThreadId
-                          ) {
-                            uncertainSubmissions.delete(retryKey);
-                            toastManager.close(failureToastId);
-                          }
-                        },
-                        () => undefined,
-                      );
-                  },
-                },
-              },
-              actionProps: {
-                children: m(msg("Open thread")),
-                onClick: () => input.openThread(retainedThreadId),
-              },
-            }
-          : {}),
-      }),
-    );
-    return false;
-  }
-}
 
-/**
  * Reverts the thread to before `message` and puts that message's text, mentions
  * and attachments back in the composer draft. Returns the restored prompt, or the
  * error to show; on error the draft is untouched.

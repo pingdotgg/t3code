@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import {
   DndContext,
   PointerSensor,
@@ -80,6 +81,8 @@ function Tab({
   readonly onMove: (id: SpaceBlockId, step: -1 | 1) => void;
   readonly onDelete: (id: SpaceBlockId) => void;
 }) {
+  const gt = useGT();
+
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id: pane.id,
     disabled: !manage || renaming,
@@ -103,7 +106,7 @@ function Tab({
     return (
       <div ref={setNodeRef} style={style} className="shrink-0 px-1">
         <RenameInput
-          label="Tab name"
+          label={gt`Tab name`}
           value={pane.title}
           onCommit={(title) => {
             onRenamed(pane.id, title);
@@ -149,22 +152,22 @@ function Tab({
           }}
         >
           <MenuTrigger
-            render={<Button variant="ghost-muted" size="icon-xs" aria-label="Tab options" />}
+            render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt`Tab options`} />}
           >
             <EllipsisIcon className="size-3.5" />
           </MenuTrigger>
           <MenuPopup align="start">
             <MenuItem onClick={() => onRename(pane.id)}>
               <PencilIcon />
-              Rename
+              <T>Rename</T>
             </MenuItem>
             <MenuItem disabled={index === 0} onClick={() => onMove(pane.id, -1)}>
               <ArrowLeftIcon />
-              Move left
+              <T>Move left</T>
             </MenuItem>
             <MenuItem disabled={index === count - 1} onClick={() => onMove(pane.id, 1)}>
               <ArrowRightIcon />
-              Move right
+              <T>Move right</T>
             </MenuItem>
             <MenuSeparator />
             <MenuItem
@@ -173,7 +176,7 @@ function Tab({
               onClick={() => setDeleteRequested(true)}
             >
               <Trash2Icon />
-              Delete tab
+              <T>Delete tab</T>
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -181,16 +184,24 @@ function Tab({
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete tab “{pane.title}” and its content?</AlertDialogTitle>
-            <AlertDialogDescription>Everything on this tab is removed.</AlertDialogDescription>
+            <AlertDialogTitle>
+              <T>
+                Delete tab “<Var>{pane.title}</Var>” and its content?
+              </T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>Everything on this tab is removed.</T>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => onDelete(pane.id)}
             >
-              Delete tab
+              <T>Delete tab</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -200,6 +211,8 @@ function Tab({
 }
 
 export function SpaceTabsView({ node, editor }: NodeViewProps) {
+  const gt = useGT();
+
   const adapter = useContext(SpaceEditorAdapterContext);
   const block = node.attrs.block as SpaceBlock;
   const editable = useEditorState({ editor, selector: ({ editor }) => editor.isEditable });
@@ -252,7 +265,7 @@ export function SpaceTabsView({ node, editor }: NodeViewProps) {
           >
             <div
               role="tablist"
-              aria-label="Tabs"
+              aria-label={gt`Tabs`}
               className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
             >
               {panes.map((pane, index) => (
@@ -278,7 +291,7 @@ export function SpaceTabsView({ node, editor }: NodeViewProps) {
           <Button
             variant="ghost-muted"
             size="icon-sm"
-            aria-label="Add a tab"
+            aria-label={gt`Add a tab`}
             onClick={() => adapter && run(addPane(adapter, block.id))}
           >
             <PlusIcon className="size-4" />
@@ -293,7 +306,7 @@ export function SpaceTabsView({ node, editor }: NodeViewProps) {
             size="xs"
             onClick={() => adapter && run(fillPane(adapter, activeEmpty))}
           >
-            Click to write
+            <T>Click to write</T>
           </Button>
         </div>
       ) : null}

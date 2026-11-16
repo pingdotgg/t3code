@@ -1,9 +1,10 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, useMessages, msg, T, useGT } from "gt-react";
-import { useEffectEvent, useEffect, useState } from "react";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { msg, T, useGT } from "gt-react";
+import { useEffect, useState } from "react";
 import template from "./fontViewer.html?raw";
 import css from "./fontViewer.css?inline";
 import { previewHtml } from "./previewHtml";
+import { m } from "~/i18n/messages";
 
 import { useTheme } from "~/hooks/useTheme";
 
@@ -60,7 +61,7 @@ export default function FontViewer(props: {
   const gt = useGT();
   const { theme, resolvedTheme, themeHalves } = useTheme();
   const [[background, foreground], setColors] = useState(fontColors);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed font preview receives the current palette.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed font preview receives the current palette.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
     setColors(fontColors());

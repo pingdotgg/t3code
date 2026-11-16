@@ -94,6 +94,46 @@ function makeTestLayer() {
   return Layer.mergeAll(layerOrchestrator, layerProjects);
 }
 
+describe("createdPullRequestKey", () => {
+  it("reads host and repository from the URL when it is recognisable", () => {
+    expect(
+      createdPullRequestKey(
+        prResult({
+          status: "created",
+          number: 12,
+          url: "https://github.com/Other/Fork/pull/12",
+        }),
+        project.repositoryIdentity,
+      ),
+    ).toEqual({
+      host: "github.com",
+      repository: "other/fork",
+      number: 12,
+      url: "https://github.com/Other/Fork/pull/12",
+    });
+  });
+
+  it("falls back to the project's host and repository for an unreadable URL", () => {
+    expect(
+      createdPullRequestKey(
+        prResult({ status: "opened_existing", number: 3, url: "https://ghe.internal/x/3" }),
+        project.repositoryIdentity,
+      ),
+    ).toEqual({
+      host: "github.acme.test",
+      repository: "platform/api",
+      number: 3,
+      url: "https://ghe.internal/x/3",
+    });
+    expect(
+      createdPullRequestKey(
+        prResult({ status: "created", number: 3, url: "https://ghe.internal/x/3" }),
+        undefined,
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("linkCreatedPullRequest", () => {
   it.effect("links a created pull request to the thread with source created", () =>
     Effect.gen(function* () {
@@ -244,3 +284,49 @@ describe("linkCreatedPullRequest", () => {
     }).pipe(Effect.provide(makeTestLayer())),
   );
 });
+
+it.effect(
+  "refreshes PR readers after a push from a thread or project, but not a local commit",
+  () =>
+    Effect.gen(function* () {
+      const refreshed: Array<[string, boolean | undefined]> = [];
+      const layerDependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadShell: () => Effect.succeed(v2PullRequestThread(thread)),
+        }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          listShells: () => Effect.succeed([project]),
+        }),
+        Layer.mock(PullRequestService.PullRequestService)({
+          refreshAfterTurn: (id, options) =>
+            Effect.sync(() => {
+              refreshed.push([id, options?.pushed]);
+            }),
+        }),
+      );
+      yield* refreshPushedPullRequests(
+        { cwd: "/worktree", threadId: THREAD_ID },
+        { push: { status: "pushed" } },
+      ).pipe(Effect.provide(layerDependencies));
+      yield* refreshPushedPullRequests(
+        { cwd: project.workspaceRoot },
+        { push: { status: "pushed" } },
+      ).pipe(Effect.provide(layerDependencies));
+      yield* refreshPushedPullRequests({ cwd: "/unrelated" }, { push: { status: "pushed" } }).pipe(
+        Effect.provide(layerDependencies),
+      );
+      yield* refreshPushedPullRequests(
+        { cwd: project.workspaceRoot, threadId: THREAD_ID },
+        { push: { status: "skipped_not_requested" } },
+      ).pipe(Effect.provide(layerDependencies));
+      yield* refreshPushedPullRequests(
+        { cwd: "/draft-worktree", projectId: PROJECT_ID },
+        { push: { status: "pushed" } },
+      ).pipe(Effect.provide(layerDependencies));
+      expect(refreshed).toEqual([
+        [PROJECT_ID, true],
+        [PROJECT_ID, true],
+        [PROJECT_ID, true],
+      ]);
+    }),
+);

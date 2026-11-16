@@ -962,7 +962,7 @@ function isT2McpServerName(server: string): boolean {
  */
 const T2_MCP_BARE_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s*\{|$)/;
 
-// Antigravity titles calls "Running <tool>" or, from agy 1.5.8, "Run mcp_<server>_<tool>"; prompts end in "?".
+// Antigravity prefixes tool titles with Run or Running.
 const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
 
 const T2_MCP_TOOL_CALL_PROXY = "tool_call";
@@ -1133,10 +1133,12 @@ export function extractMcpToolCallIdentity(
         return { server: qualified[1], tool: qualified[2] };
       }
     }
-    const match =
-      T2_MCP_TITLE_CALL.exec(trimmed) ??
-      T2_MCP_TITLE_SUFFIX_CALL.exec(trimmed) ??
-      T2_MCP_BARE_TITLE_CALL.exec(trimmed);
+    const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
+    const qualifiedMatch = T2_MCP_TITLE_CALL.exec(name) ?? T2_MCP_TITLE_SUFFIX_CALL.exec(name);
+    if (qualifiedMatch?.groups?.tool === T2_MCP_TOOL_CALL_PROXY) {
+      return unwrapT2ToolCallProxy({ server: "t2-code", tool: T2_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
+    const match = qualifiedMatch ?? T2_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T2_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "t2-code", tool: candidateTool };

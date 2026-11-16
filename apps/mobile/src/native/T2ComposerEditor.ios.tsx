@@ -215,6 +215,7 @@ export function ComposerEditor({
       }),
     );
   }, [
+    gt,
     props.value,
     tokens,
     props.context,

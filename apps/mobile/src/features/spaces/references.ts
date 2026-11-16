@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import {
   type SpacePageNavigationTarget,
   SpaceReferenceController,
@@ -77,7 +79,7 @@ export class MobileSpaceReferenceNavigation {
     ) {
       this.#update({
         busy: false,
-        error: "Current-source opening requires live read access and reference resolution.",
+        error: m(msg("Current-source opening requires live read access and reference resolution.")),
       });
       return;
     }
@@ -96,8 +98,11 @@ export class MobileSpaceReferenceNavigation {
     ) {
       this.#update({
         busy: false,
-        error:
-          "Current source is stale, deleted, in trash or unavailable. The reference is retained.",
+        error: m(
+          msg(
+            "Current source is stale, deleted, in trash or unavailable. The reference is retained.",
+          ),
+        ),
       });
       return;
     }

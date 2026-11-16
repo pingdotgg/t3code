@@ -71,6 +71,9 @@ vi.mock("../../hooks/useSettings", () => ({
   useClientSettingsHydrated: () => true,
   useEnvironmentSettings: () => state.planMode,
 }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => async () => ({ _tag: "Success", value: undefined }),
+}));
 vi.mock("../../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => state.dispatch,
 }));
@@ -157,7 +160,11 @@ import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { environmentPresentations } from "../../state/presentation";
 import type { EnvironmentPresentation } from "@t2code/client-runtime/connection";
 import { prepareSpaceContextSend } from "@t2code/client-runtime/spaces";
-import { PROMPT_STASH_STORAGE_KEY, usePromptStashStore } from "../../promptStashStore";
+import {
+  MAX_STASH_ENTRIES,
+  PROMPT_STASH_STORAGE_KEY,
+  usePromptStashStore,
+} from "../../promptStashStore";
 import { createOptimisticBlobPreviews } from "./optimisticUserMessages";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useComposerSend } from "./useComposerSend";
@@ -431,6 +438,7 @@ async function verifyFailedSnapshotRecovery(
       shownPendingApprovalIds: [],
     }),
     validateProviderInput: () => true,
+    hasPendingAttachments: () => false,
     resetCursorState: noop,
   } as unknown as ChatComposerHandle;
   let settingsCalls = 0;
@@ -536,7 +544,7 @@ async function verifyFailedSnapshotRecovery(
     },
   } as unknown as Parameters<typeof useComposerSend>[0];
   if (admission === "full") {
-    for (let index = 0; index < 20; index += 1) {
+    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
       usePromptStashStore.getState().stashEntry({
         id: `existing-${index}`,
         createdAt: "2026-10-27T00:00:00Z",
@@ -634,7 +642,9 @@ async function verifyFailedSnapshotRecovery(
     expect(optimistic).toEqual([]);
     expect(state.dispatch).not.toHaveBeenCalled();
     expect(state.toasts.some((toast) => toast.title === "Message was not sent")).toBe(true);
-    expect(usePromptStashStore.getState().entries).toHaveLength(admission === "full" ? 20 : 0);
+    expect(usePromptStashStore.getState().entries).toHaveLength(
+      admission === "full" ? MAX_STASH_ENTRIES : 0,
+    );
     state.storage.reject = false;
     return;
   }

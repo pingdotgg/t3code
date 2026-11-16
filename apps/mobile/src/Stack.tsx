@@ -1,3 +1,4 @@
+import { m } from "./i18n/messages";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { SpacesLibraryRouteScreen, SpacesPageRouteScreen } from "./features/spaces/SpacesScreens";
 import { SpacesDatabaseRouteScreen } from "./features/spaces/databases/SpacesDatabaseScreen";
@@ -1023,7 +1024,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     EnvironmentRename: createNativeStackScreen({
       screen: SettingsEnvironmentRenameRouteScreen,
       linking: "environment-rename",
-      options: sheetRoute({ title: "Rename Environment", detent: 0.4 }),
+      options: () => sheetRoute({ title: m(msg("Rename Environment")), detent: 0.4 }),
     }),
     NotFound: createNativeStackScreen({
       screen: NotFoundScreen,

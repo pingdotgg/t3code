@@ -1,10 +1,10 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
-test("Enter restores the highlighted saved prompt", WEB, async ({ t3, app, screen, browser }) => {
-  await t3.project("demo");
-  await t3.open();
+test("Enter restores the highlighted saved prompt", WEB, async ({ t2, app, screen, browser }) => {
+  await t2.project("demo");
+  await t2.open();
 
   const composer = screen.getByRole("textbox");
   await composer.fill("First saved prompt");

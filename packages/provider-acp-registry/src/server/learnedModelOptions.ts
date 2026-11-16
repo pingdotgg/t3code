@@ -1,8 +1,8 @@
-import { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { ProviderOptionDescriptor } from "@t2code/contracts/model";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t2code/contracts/server";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { createModelCapabilities } from "@t2code/shared/model";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -13,7 +13,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import type { AcpRegistrySettings } from "../settings.ts";
 import type { AcpRegistryLiveConfiguration } from "./probe.ts";
 

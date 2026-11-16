@@ -12,6 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Secrets from "../../../auth/ServerSecretStore.ts";
+import * as SourceControlDrivers from "../../../sourceControl/builtInDrivers.ts";
+import * as WorkspacePreviewRevisions from "../../../assets/WorkspacePreviewRevisions.ts";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
 import * as Config from "../../../config.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
@@ -44,6 +46,8 @@ const dependencies = [
   ChildProcessSpawner.ChildProcessSpawner,
   Config.ServerConfig,
   WorkspacePaths.WorkspacePaths,
+  SourceControlDrivers.SourceControlDrivers,
+  WorkspacePreviewRevisions.WorkspacePreviewRevisions,
   Favicon.ProjectFaviconResolver,
   Orchestrator.OrchestratorV2,
 ];

@@ -55,7 +55,7 @@ const layerSpaces = Layer.unwrap(
 const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService,
   AnalyticsService.AnalyticsService.of({
-    record: () => Effect.void,
+    record: () => Effect.succeed(false),
     flush: Effect.void,
     recordOwners: () => Effect.void,
   }),

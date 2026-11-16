@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { memo, useRef, type KeyboardEvent, type PointerEvent } from "react";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 
@@ -55,6 +56,8 @@ export const TimelineBar = memo(function TimelineBar({
   draggable,
   handlers,
 }: TimelineBarProps) {
+  const gt = useGT();
+
   const element = useRef<HTMLButtonElement>(null);
   const drag = useRef<DragState | null>(null);
   const suppressClick = useRef(false);
@@ -162,7 +165,7 @@ export const TimelineBar = memo(function TimelineBar({
           <span data-edge="end" aria-hidden className={cn(EDGE, "end-0")} />
         </>
       ) : null}
-      <span className="pointer-events-none">{title || "Untitled"}</span>
+      <span className="pointer-events-none">{title || gt`Untitled`}</span>
     </button>
   );
 });

@@ -3,9 +3,9 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
@@ -14,15 +14,15 @@ const decodePairing = Schema.decodeEffect(
 test(
   "Try again immediately reads a linked thread once it is reachable",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("primary");
+  async ({ t2, app, browser, screen }) => {
+    await t2.project("primary");
     const origin = app.baseUrl ?? "";
     const server = startSecondServer(origin);
     try {
       const { host } = await server.ready;
       await runPromise(
         Effect.gen(function* () {
-          const primary = yield* rpcClient(T3_HOME, origin);
+          const primary = yield* rpcClient(T2_HOME, origin);
           const pairing = yield* makeState(SECOND_HOME).cli([
             "auth",
             "pairing",
@@ -89,7 +89,7 @@ test(
         };
       });
 
-      await t3.open(`/linked/${via}/${linked}/${thread.threadId}`);
+      await t2.open(`/linked/${via}/${linked}/${thread.threadId}`);
       await screen.getByRole("button", "Try again", { exact: true }).tap();
       await app.screenshot("after-trying-again");
       // The automatic retry waits 15 seconds. This checks the user's explicit retry.

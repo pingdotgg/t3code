@@ -196,15 +196,6 @@ export const ProviderAdapterEvent = Schema.Union([
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
   }),
-  /** A steer the provider queued stays `pending` until the agent reads it; `cancelled` if dropped unread. */
-  Schema.Struct({
-    type: Schema.Literal("steer.updated"),
-    driver: ProviderDriverKind,
-    threadId: ThreadId,
-    runId: RunId,
-    messageId: MessageId,
-    status: Schema.Literals(["pending", "completed", "cancelled"]),
-  }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
   Schema.Struct({
@@ -546,9 +537,9 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
   {
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
-    /** Set when T3 closed the session because this thread detached from it, not the provider. */
+    /** Set when T2 closed the session because this thread detached from it, not the provider. */
     detachedThreadId: Schema.optional(ThreadId),
-    /** Set when T3 raised this itself; unset when the adapter reported its runtime failing. */
+    /** Set when T2 raised this itself; unset when the adapter reported its runtime failing. */
     raisedByT3: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },

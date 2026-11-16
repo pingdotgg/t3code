@@ -117,6 +117,7 @@ const makeTestInstallation = (
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
+    readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T2 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
     readonly installState?: ProviderInstallState;

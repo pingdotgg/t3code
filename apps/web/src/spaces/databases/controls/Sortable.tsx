@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -84,6 +85,8 @@ export function SortableRow({
   readonly className?: string;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+
   const {
     setNodeRef,
     setActivatorNodeRef,
@@ -109,7 +112,7 @@ export function SortableRow({
         ref={setActivatorNodeRef}
         type="button"
         disabled={disabled}
-        aria-label={`Reorder ${label}`}
+        aria-label={gt`Reorder ${{ label: String(label) }}`}
         className={cn(
           "inline-flex size-5 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-40",
           reveal &&

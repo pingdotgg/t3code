@@ -5,7 +5,7 @@ The server owns delivery and tier enforcement for usage events. The web and desk
 ## Identity
 
 - **`installId` is the install hash.** Compute it on the first permitted event from a random ID in the state directory. Hosts at Off or waiting for the shell skip identity creation and the startup heartbeat. Ingest stores it as sent.
-- **Identity never comes from a provider.** Do not read a provider's sign-in files or derive an id or owner from a user's OpenAI, Claude, or other provider account, even hashed: users did not sign in to those to be identified by T3 Code.
+- **Identity never comes from a provider.** Do not read a provider's sign-in files or derive an id or owner from a user's OpenAI, Claude, or other provider account, even hashed: users did not sign in to those to be identified by T2 Code.
 - **Resolve owners at query time.** `install.owner_observed` links installs to owners (Connect account, client device). Two Connect accounts are never merged as one person. Off clears the deduplication set and queued links. Active sockets keep their original metadata until they disconnect. When collection resumes, the server reads the linked account again and counts the clients that are still connected as observed now.
 - **Stored owner IDs are keyed.** Ingest replaces each `ownerId` with an HMAC under a key only ingest holds, before it stores or forwards the row. A raw account or device ID alone does not match stored rows; lookups go through ingest.
 - **Hash everywhere with [one helper](../../packages/shared/src/telemetryId.ts).** Clients and servers hash with the same SHA-256 helper so IDs correlate; the server accepts only hashes from clients.
@@ -46,7 +46,7 @@ The server owns delivery and tier enforcement for usage events. The web and desk
 - **Feedback rides analytics.** `agent.feedback` ([`FeedbackService.ts`](../../apps/server/src/feedback/FeedbackService.ts)) scrubs paths, private values, URL queries, and secret-shaped strings with the [shared scrubber](../../packages/shared/src/telemetryScrub.ts), and attaches bounded conversation text only when the user previews and sends it. The default mode sends a report only after the user approves it; Automatic sends short reports without a card. Reports go out without `installId` or host context. At `off` an approved report stays local and its card settles as not sent. Rate limits and daily dedupe live in [`FeedbackStore.ts`](../../apps/server/src/feedback/FeedbackStore.ts).
 - A declared tool failure reaches the MCP result as its message alone. Its code is only known where the handler fails, so [`ToolFailures.ts`](../../apps/server/src/mcp/ToolFailures.ts) carries it to `mcp.tool.invoked` and to feedback; reading it from the result reports `unknown`.
 - Delivery backs off on failure and drops batches after bounded retries.
-- Dev-runner servers and servers on CI runners turn telemetry and relay tracing off by default so they do not inflate install counts. An explicit `T3CODE_TELEMETRY_ENABLED=true` or `T3CODE_TELEMETRY_TIER` overrides both defaults; a managed policy that denies telemetry overrides everything.
+- Dev-runner servers and servers on CI runners turn telemetry and relay tracing off by default so they do not inflate install counts. An explicit `T2CODE_TELEMETRY_ENABLED=true` or `T2CODE_TELEMETRY_TIER` overrides both defaults; a managed policy that denies telemetry overrides everything.
 
 ## Relay traces
 
@@ -55,4 +55,4 @@ The server owns delivery and tier enforcement for usage events. The web and desk
 ## Rollout and rollback
 
 - **Ingest first.** Ingest serves `/v2/events` with the field lists and owner keying before any sender uses them. It drops unknown events and fields, and a missing endpoint makes senders retry and then drop batches.
-- **Legacy builds ignore saved consent.** Server and desktop builds before the three tiers do not read `telemetryTier`, and fleet sync treats them as unsupported. Before downgrading a host to such a build, set an opt-out that version supports (`T3CODE_TELEMETRY_ENABLED=false` is the oldest; `DO_NOT_TRACK` is newer), confirm the process starts with it, then restart.
+- **Legacy builds ignore saved consent.** Server and desktop builds before the three tiers do not read `telemetryTier`, and fleet sync treats them as unsupported. Before downgrading a host to such a build, set an opt-out that version supports (`T2CODE_TELEMETRY_ENABLED=false` is the oldest; `DO_NOT_TRACK` is newer), confirm the process starts with it, then restart.

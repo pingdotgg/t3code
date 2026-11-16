@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";

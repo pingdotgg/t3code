@@ -24,7 +24,9 @@ export function PdfPreview(props: PdfPreviewProps) {
   const [error, setError] = useState<string | null>(null);
   if (props.tracking)
     return (
-      <Suspense fallback={<FilePreviewLoading message="Loading PDF viewer…" background="card" />}>
+      <Suspense
+        fallback={<FilePreviewLoading message={gt`Loading PDF viewer…`} background="card" />}
+      >
         <TrackedPdfPreview uri={props.uri} owner={props.tracking} />
       </Suspense>
     );

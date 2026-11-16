@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { filterShape, viewTraits } from "@t2code/client-runtime/spaces";
 import {
   ArrowDownUpIcon,
@@ -82,6 +83,8 @@ export function MainPage({
   readonly onDuplicate: () => void;
   readonly onDelete: () => void;
 }) {
+  const gt = useGT();
+
   const { model, view, known, columns, dataSource, actions, canEditView } = useViewControls();
   const copyLink = useCopyViewLink(model);
   const type = known?.type;
@@ -90,12 +93,14 @@ export function MainPage({
   const loadLimit = String(known?.layout.loadLimit ?? 100);
   return (
     <div className="w-72 max-w-[calc(100vw-2rem)] pb-1">
-      <p className="px-3 pt-3 pb-1 text-sm font-medium">View settings</p>
+      <p className="px-3 pt-3 pb-1 text-sm font-medium">
+        <T>View settings</T>
+      </p>
       <div className="flex items-center gap-2 px-3 pb-2">
         <TabIcon type={view.type} />
         <DraftInput
           size="compact"
-          aria-label="View name"
+          aria-label={gt`View name`}
           readOnly={!canEditView}
           value={view.name}
           onCommit={(name) => actions.renameView(view.id, name)}
@@ -105,14 +110,14 @@ export function MainPage({
       <div className="p-1">
         <SettingsRow
           icon={LayoutIcon}
-          label="Layout"
+          label={gt`Layout`}
           value={type === undefined ? "" : VIEW_REGISTRY[type].label}
           onClick={() => go("layout")}
         />
         {traits.properties ? (
           <SettingsRow
             icon={SlidersHorizontalIcon}
-            label="Property visibility"
+            label={gt`Property visibility`}
             value={String(columns.filter((column) => column.visible).length)}
             onClick={() => go("properties")}
           />
@@ -120,7 +125,7 @@ export function MainPage({
         {traits.filter ? (
           <SettingsRow
             icon={ListFilterIcon}
-            label="Filter"
+            label={gt`Filter`}
             value={count(filterShape(known?.filter).conditions, "filter")}
             onClick={() => go("filter")}
           />
@@ -128,7 +133,7 @@ export function MainPage({
         {traits.sort ? (
           <SettingsRow
             icon={ArrowDownUpIcon}
-            label="Sort"
+            label={gt`Sort`}
             value={count(known?.sorts.length ?? 0, "sort")}
             onClick={() => go("sort")}
           />
@@ -136,7 +141,7 @@ export function MainPage({
         {traits.group === null ? null : (
           <SettingsRow
             icon={GroupIcon}
-            label={traits.group === "x_axis" ? "X axis" : "Group"}
+            label={traits.group === "x_axis" ? gt`X axis` : gt`Group`}
             value={grouped?.property.name ?? "None"}
             onClick={() => go("group")}
           />
@@ -144,7 +149,7 @@ export function MainPage({
         {traits.subItems ? (
           <SettingsRow
             icon={ListTreeIcon}
-            label="Sub-items"
+            label={gt`Sub-items`}
             value={dataSource.subItems === undefined ? "Off" : "On"}
             onClick={() => go("subItems")}
           />
@@ -152,10 +157,10 @@ export function MainPage({
         {traits.loadLimit ? (
           <div className="flex h-7 items-center gap-2 px-2 text-sm">
             <RowsIcon className="size-4 shrink-0 text-muted-foreground" />
-            Load limit
+            <T>Load limit</T>
             <span className="ms-auto">
               <OptionSelect
-                label="Load limit"
+                label={gt`Load limit`}
                 value={loadLimit}
                 choices={LOAD_LIMIT_CHOICES}
                 disabled={!canEditView}
@@ -179,13 +184,17 @@ export function MainPage({
       </div>
       <Separator />
       <div className="p-1">
-        <SettingsRow icon={LinkIcon} label="Copy link to view" onClick={() => copyLink(view.id)} />
+        <SettingsRow
+          icon={LinkIcon}
+          label={gt`Copy link to view`}
+          onClick={() => copyLink(view.id)}
+        />
         {manage ? (
           <>
-            <SettingsRow icon={CopyIcon} label="Duplicate view" onClick={onDuplicate} />
+            <SettingsRow icon={CopyIcon} label={gt`Duplicate view`} onClick={onDuplicate} />
             <SettingsRow
               icon={Trash2Icon}
-              label="Delete view"
+              label={gt`Delete view`}
               destructive
               disabled={viewCount < 2}
               onClick={onDelete}

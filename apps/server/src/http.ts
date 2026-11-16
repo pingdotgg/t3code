@@ -440,7 +440,10 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   }
   if (mediaFile && mediaInfo) {
     const size = bytesToRead ?? mediaInfo.size;
-    headers["Content-Type"] ??= Option.getOrElse(Mime.getType(asset.path), () => "application/octet-stream");
+    headers["Content-Type"] ??= Option.getOrElse(
+      Mime.getType(asset.path),
+      () => "application/octet-stream",
+    );
     headers["Content-Length"] = String(size);
     if (method === "HEAD" || size === 0n) {
       return HttpServerResponse.stream(Stream.empty, { status, headers });
@@ -633,6 +636,14 @@ function withVaryOrigin(
     existing ? `${existing}, Origin` : "Origin",
   );
 }
+
+const browserApiCorsExposedHeaders = [
+  "accept-ranges",
+  "content-range",
+  "content-length",
+  "content-encoding",
+  "etag",
+];
 
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
@@ -847,10 +858,7 @@ const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((
   const queryIndex = request.url.indexOf("?");
   const path = queryIndex === -1 ? request.url : request.url.slice(0, queryIndex);
   // Signed URLs carry bearer tokens in the path, so they never reach a trace.
-  return (
-    UNTRACED_REQUEST_PATHS.has(path) ||
-    isAssetBearerPath(path)
-  );
+  return UNTRACED_REQUEST_PATHS.has(path) || isAssetBearerPath(path);
 });
 
 // Signed URLs carry their bearer token in the path; spans and request logs record it as REDACTED.

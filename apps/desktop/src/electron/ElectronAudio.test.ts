@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { app } from "electron";
 import { expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -44,15 +44,17 @@ it.effect("coalesces recovery and waits for its own audio utility to exit", () =
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
 );
 
-it.effect.each(["linux", "darwin"] as const)("leaves other processes alone on %s", (platform) =>
-  Effect.gen(function* () {
-    getAppMetrics.mockReturnValue([
-      { pid: 1, type: "Utility", serviceName: "network.mojom.NetworkService" },
-    ]);
-    kill.mockReset();
-    expect(yield* restart().pipe(Effect.provideService(HostProcess.Platform, platform))).toBe(
-      false,
-    );
-    expect(kill).not.toHaveBeenCalled();
-  }),
+it.effect.each(["linux", "darwin", "win32"] as const)(
+  "leaves other processes alone on %s",
+  (platform) =>
+    Effect.gen(function* () {
+      getAppMetrics.mockReturnValue([
+        { pid: 1, type: "Utility", serviceName: "network.mojom.NetworkService" },
+      ]);
+      kill.mockReset();
+      expect(yield* restart().pipe(Effect.provideService(HostProcess.Platform, platform))).toBe(
+        false,
+      );
+      expect(kill).not.toHaveBeenCalled();
+    }),
 );

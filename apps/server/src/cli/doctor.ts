@@ -154,7 +154,8 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
               status.reclaimableBytes >= DATABASE_COMPACTION_RECOMMENDED_BYTES,
           },
         ]),
-    ...(status === null || status.legacyDatabaseBytes === null ||
+    ...(status === null ||
+    status.legacyDatabaseBytes === null ||
     legacyRecords === null ||
     legacyRecords.projects > 0 ||
     legacyRecords.threads > 0

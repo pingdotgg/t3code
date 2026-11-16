@@ -1,12 +1,12 @@
-import { CommandId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { CommandId } from "@t2code/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t2.ts";
 
@@ -41,7 +41,7 @@ test(
     await screen.getByRole("textbox").waitFor();
     await runPromise(
       Effect.gen(function* () {
-        const { stdout } = yield* makeState(T3_HOME).cli([
+        const { stdout } = yield* makeState(T2_HOME).cli([
           "auth",
           "session",
           "issue",

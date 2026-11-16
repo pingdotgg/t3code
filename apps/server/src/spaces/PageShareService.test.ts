@@ -71,7 +71,7 @@ const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService,
   AnalyticsService.AnalyticsService.of({
     record: (event, properties) =>
-      Ref.update(recorded, (events) => [...events, { event, ...properties }]),
+      Ref.update(recorded, (events) => [...events, { event, ...properties }]).pipe(Effect.as(true)),
     flush: Effect.void,
     recordOwners: () => Effect.void,
   }),

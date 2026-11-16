@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import {
   lazy,
   Suspense,
@@ -79,6 +80,8 @@ function PageTree({
   maxRows: number;
   header?: ReactNode;
 }) {
+  const gt = useGT();
+
   const [navigation] = useState(() =>
     spacePageNavigation({ environmentId, spaceId, version, maxRows }),
   );
@@ -184,7 +187,7 @@ function PageTree({
             <div className="flex items-center gap-1 px-2">
               <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-muted-foreground">
                 {snapshot.windows.find((window) => window.parentPageId === null)?.data?.space
-                  .title ?? "Pages"}
+                  .title ?? gt`Pages`}
               </h2>
               <Suspense fallback={null}>
                 <SpaceLibraryControls
@@ -212,7 +215,7 @@ function PageTree({
           ? { alwaysRender: { keys: [focusedKey, pendingKey].filter((key) => key !== null) } }
           : {})}
         role="list"
-        aria-label="Pages. Use Up and Down to move between rows."
+        aria-label={gt`Pages. Use Up and Down to move between rows.`}
         tabIndex={0}
         onKeyDown={onKeyDown}
         onBlurCapture={(event) => {
@@ -230,8 +233,8 @@ function PageTree({
             aria-label={
               row.kind === "window"
                 ? row.parentTitle
-                  ? `Child pages of ${row.parentTitle}`
-                  : "Page navigation"
+                  ? gt`Child pages of ${{ parentTitle: String(row.parentTitle) }}`
+                  : gt`Page navigation`
                 : undefined
             }
             data-space-row={row.key}
@@ -261,7 +264,7 @@ function PageTree({
                       tabIndex={focusedKey === row.key ? 0 : -1}
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={`${row.expanded ? "Hide" : "Show"} child pages of ${row.page.title || "Untitled page"}`}
+                      aria-label={gt`${{ value1: String(row.expanded ? "Hide" : "Show") }} child pages of ${{ value2: String(row.page.title || "Untitled page") }}`}
                       aria-expanded={row.expanded}
                       disabled={
                         (row.window.pending && !row.expanded) ||
@@ -281,7 +284,7 @@ function PageTree({
                   tabIndex={focusedKey === row.key ? 0 : -1}
                   aria-label={
                     row.parentTitle
-                      ? `${row.page.title || "Untitled page"}, child of ${row.parentTitle}`
+                      ? gt`${{ value1: String(row.page.title || "Untitled page") }}, child of ${{ parentTitle: String(row.parentTitle) }}`
                       : undefined
                   }
                   aria-current={row.page.id === activePageId ? "page" : undefined}
@@ -297,7 +300,7 @@ function PageTree({
                   }
                 >
                   <SpacePageGlyph icon={row.page.icon} />
-                  <span>{row.page.title || "Untitled page"}</span>
+                  <span>{row.page.title || gt`Untitled page`}</span>
                 </SidebarMenuButton>
               </div>
             ) : (
@@ -322,6 +325,8 @@ function PageWindowRow({
   first: (parentPageId: SpacePageId | null) => void;
   focused: boolean;
 }) {
+  const gt = useGT();
+
   const { window } = row;
   const label = row.parentTitle ? `Child pages of ${row.parentTitle}` : "Pages";
   return (
@@ -336,21 +341,21 @@ function PageWindowRow({
             tabIndex={focused ? 0 : -1}
             variant="ghost"
             size="xs"
-            aria-label={`Retry from first pages: ${label}`}
+            aria-label={gt`Retry from first pages: ${{ label: String(label) }}`}
             onClick={() => first(window.parentPageId)}
           >
-            Retry from first pages
+            <T>Retry from first pages</T>
           </Button>
         </div>
       ) : !window.data ? (
-        <SpaceListSkeleton label="Loading pages" />
+        <SpaceListSkeleton label={gt`Loading pages`} />
       ) : window.data.items.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {window.cursor !== undefined || window.data.nextCursor !== null
-            ? "No pages here."
+            ? gt`No pages here.`
             : window.parentPageId === null
-              ? "No pages in this space."
-              : "No child pages."}
+              ? gt`No pages in this space.`
+              : gt`No child pages.`}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-1">
@@ -360,11 +365,11 @@ function PageWindowRow({
             tabIndex={focused ? 0 : -1}
             variant="ghost"
             size="xs"
-            aria-label={`First pages: ${label}`}
+            aria-label={gt`First pages: ${{ label: String(label) }}`}
             disabled={window.pending}
             onClick={() => first(window.parentPageId)}
           >
-            First pages
+            <T>First pages</T>
           </Button>
         ) : null}
         {window.data?.nextCursor && !window.error ? (
@@ -373,11 +378,11 @@ function PageWindowRow({
             tabIndex={focused ? 0 : -1}
             variant="ghost"
             size="xs"
-            aria-label={`Next pages: ${label}`}
+            aria-label={gt`Next pages: ${{ label: String(label) }}`}
             disabled={window.pending}
             onClick={() => next(window.parentPageId)}
           >
-            Next pages
+            <T>Next pages</T>
           </Button>
         ) : null}
       </div>

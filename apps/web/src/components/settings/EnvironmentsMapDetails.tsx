@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
-import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { connectionStatusTitle } from "@t2code/client-runtime/connection";
+import type { PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
+import { AuthMcpClientAccess, type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -24,21 +25,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
-import {
-  type FleetEnvironmentNode,
-  type FleetFocus,
-  type FleetGraph,
-  type FleetLinkEdge,
-  type FleetNode,
-  type FleetStack,
-  fleetLinkBackOffered,
-  fleetNameMatches,
-  fleetSummary,
-  fleetTwoWayLinks,
-  isLinkEdge,
-  linkNeedsAttention,
-  linkTroubleRank,
-} from "@t3tools/client-runtime/environments-map";
+import { type FleetEnvironmentNode, type FleetFocus, type FleetGraph, type FleetLinkEdge, type FleetNode, type FleetStack, fleetLinkBackOffered, fleetNameMatches, fleetSummary, fleetTwoWayLinks, isLinkEdge, linkNeedsAttention, linkTroubleRank } from "@t3tools/client-runtime/environments-map";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
@@ -122,7 +109,7 @@ export interface FleetDetailsProps {
   readonly graph: FleetGraph;
   readonly stacks: ReadonlyArray<FleetStack>;
   readonly environments: ReadonlyArray<EnvironmentPresentation>;
-  /** Why the account's T3 Connect machines are missing from the map, and how to ask again. */
+  /** Why the account's T2 Connect machines are missing from the map, and how to ask again. */
   readonly connectProblem: { readonly message: string; readonly retry: () => void } | null;
   readonly selection: FleetFocus | null;
   /** The machine a map search landed on inside the selected stack. */
@@ -180,7 +167,7 @@ export function FleetDetails(props: FleetDetailsProps) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-3 py-2 sm:px-4">
           <p className="min-w-0 flex-1 text-muted-foreground">
             <span className="font-medium text-destructive">
-              <T>Could not load T3 Connect environments</T>
+              <T>Could not load T2 Connect environments</T>
             </span>{" "}
             {connectProblem.message}
           </p>

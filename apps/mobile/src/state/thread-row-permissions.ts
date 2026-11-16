@@ -1,16 +1,12 @@
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
-import {
-  AuthOrchestrationOperateScope,
-  sessionGrantsScope,
-  type AuthSessionState,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { sessionDeniesScope } from "@t2code/client-runtime/state/session";
+import { AuthOrchestrationOperateScope, sessionGrantsScope, type AuthSessionState } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { canShareWithGuest } from "@t2code/client-runtime/state/guest-share";
 
 export interface ThreadRowPermissions {
   readonly canOperateThread: boolean;

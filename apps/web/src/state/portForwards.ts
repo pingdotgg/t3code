@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopPortForward } from "@t3tools/contracts/ipc";
-import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { DesktopPortForward } from "@t2code/contracts/ipc";
+import { allowsPreviewTunnel } from "@t2code/contracts/managedPolicy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,14 +13,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg } from "gt-react";
 
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
+import type { ConnectionTarget } from "@t2code/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
-import {
-  translatableError,
-  markedTextEnglish,
-  type MarkedText,
-} from "@t3tools/client-runtime/errors";
+import { translatableError, markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -106,7 +102,7 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
       try: () => bridge.sharesLoopback(environmentId),
       catch: (cause) => new PortForwardLocalityError({ environmentId, cause }),
     }).pipe(
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- locality probe rides out reconnect races; the atom is rebuilt per connection and disposed when idle
+      // oxlint-disable-next-line t2code/no-unbounded-retry -- locality probe rides out reconnect races; the atom is rebuilt per connection and disposed when idle
       Effect.retry(LOCALITY_RETRY_SCHEDULE),
       Effect.map((shares): ForwardLocality => (shares ? "local" : "remote")),
     );

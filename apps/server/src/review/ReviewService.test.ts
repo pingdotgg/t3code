@@ -289,37 +289,10 @@ describe("ReviewService", () => {
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-workspace-" });
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-base-" });
       const project = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-project-" });
-      const worktreesParent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-worktrees-" });
-      const bound = `${worktreesParent}/bound`;
-      const deleted = `${worktreesParent}/deleted`;
+      const bound = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-bound-" });
+      const deleted = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-deleted-" });
       const unbound = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-unbound-" });
       const claimed = yield* fs.makeTempDirectoryScoped({ prefix: "t2-review-claimed-" });
-
-      yield* Effect.gen(function* () {
-        const git = yield* GitVcsDriver.GitVcsDriver;
-        const run = (...args: ReadonlyArray<string>) =>
-          git.execute({ operation: "ReviewService.test.git", cwd: project, args });
-        yield* run("init", "-b", "main");
-        yield* run(
-          "-c",
-          "user.name=ReviewService",
-          "-c",
-          "user.email=review@example.test",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "init",
-        );
-        yield* run("worktree", "add", "--detach", bound);
-        yield* run("worktree", "add", "--detach", deleted);
-      }).pipe(
-        Effect.provide(
-          GitVcsDriver.layer.pipe(
-            Layer.provide(ServerConfig.layerTest(workspaceRoot, baseDir)),
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-      );
       yield* fs.makeDirectory(`${bound}/sub`);
 
       const review = (cwd: string) =>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useGT, T, Var } from "gt-react";
+
 import { CheckIcon } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { useRef, useState } from "react";
@@ -49,6 +51,8 @@ export function ImportHistoryDialog({
   readonly environmentLabel: string;
   readonly onOpenChange: (open: boolean) => void;
 }) {
+  const gt = useGT();
+
   const scan = useEnvironmentQuery(
     environmentId === null ? null : agentSessionScan({ environmentId, input: {} }),
   );
@@ -101,12 +105,16 @@ export function ImportHistoryDialog({
       type: "success",
       title:
         summary.importedThreadCount === 1
-          ? "Imported 1 conversation"
-          : `Imported ${summary.importedThreadCount} conversations`,
+          ? gt`Imported 1 conversation`
+          : gt`Imported ${{ importedThreadCount: String(summary.importedThreadCount) }} conversations`,
       description:
         summary.importedThreadCount === 0
-          ? "No new conversation history was found for the selected projects."
-          : `History is available in ${summary.completedCount === 1 ? "its project" : `${summary.completedCount} projects`} on ${environmentLabel}.`,
+          ? gt`No new conversation history was found for the selected projects.`
+          : gt`History is available in ${{
+              value1: String(
+                summary.completedCount === 1 ? "its project" : `${summary.completedCount} projects`,
+              ),
+            }} on ${{ environmentLabel: String(environmentLabel) }}.`,
     });
     onOpenChange(false);
   };
@@ -126,11 +134,15 @@ export function ImportHistoryDialog({
       <DialogPopup className="max-w-xl overflow-hidden">
         <div className="flex min-h-0 flex-col overflow-hidden">
           <DialogHeader>
-            <DialogTitle>Import chat history</DialogTitle>
+            <DialogTitle>
+              <T>Import chat history</T>
+            </DialogTitle>
             <DialogDescription>
-              Bring conversations from Claude Code and Codex on {environmentLabel} into T2 Code
-              projects. Sending a message in an imported conversation continues it with the original
-              agent.
+              <T>
+                Bring conversations from Claude Code and Codex on <Var>{environmentLabel}</Var> into
+                T2 Code projects. Sending a message in an imported conversation continues it with
+                the original agent.
+              </T>
             </DialogDescription>
           </DialogHeader>
 
@@ -140,7 +152,7 @@ export function ImportHistoryDialog({
           >
             <div className="mt-2 grid gap-2">
               <div id="import-history-window-label" className="text-sm font-medium text-foreground">
-                How far back?
+                <T>How far back?</T>
               </div>
               <RadioGroup
                 value={windowChoice}
@@ -161,9 +173,9 @@ export function ImportHistoryDialog({
                     <CheckIcon className="hidden size-3 data-checked:block text-primary" />
                   </RadioPrimitive.Indicator>
                   <span className="min-w-0 flex-1 text-sm text-foreground">
-                    Last 30 days
+                    <T>Last 30 days</T>
                     <span className="block text-xs text-muted-foreground">
-                      Matches the onboarding import default.
+                      <T>Matches the onboarding import default.</T>
                     </span>
                   </span>
                 </RadioPrimitive.Root>
@@ -180,10 +192,12 @@ export function ImportHistoryDialog({
                     <CheckIcon className="hidden size-3 data-checked:block text-primary" />
                   </RadioPrimitive.Indicator>
                   <span className="min-w-0 flex-1 text-sm text-foreground">
-                    All time
+                    <T>All time</T>
                     <span className="block text-xs text-muted-foreground">
-                      Large histories import in batches of 100 conversations per project; run import
-                      again for the rest.
+                      <T>
+                        Large histories import in batches of 100 conversations per project; run
+                        import again for the rest.
+                      </T>
                     </span>
                   </span>
                 </RadioPrimitive.Root>
@@ -199,7 +213,9 @@ export function ImportHistoryDialog({
                   >
                     <CheckIcon className="hidden size-3 data-checked:block text-primary" />
                   </RadioPrimitive.Indicator>
-                  <span className="min-w-0 flex-1 text-sm text-foreground">Since date</span>
+                  <span className="min-w-0 flex-1 text-sm text-foreground">
+                    <T>Since date</T>
+                  </span>
                   <Input
                     type="date"
                     size="sm"
@@ -207,7 +223,7 @@ export function ImportHistoryDialog({
                     value={customDate}
                     onChange={(event) => setCustomDate(event.target.value)}
                     onClick={(event) => event.stopPropagation()}
-                    aria-label="Import conversations modified since this date"
+                    aria-label={gt`Import conversations modified since this date`}
                   />
                 </RadioPrimitive.Root>
               </RadioGroup>
@@ -215,22 +231,26 @@ export function ImportHistoryDialog({
 
             <div>
               <div className="flex items-baseline justify-between gap-2">
-                <div className="text-sm font-medium text-foreground">Projects</div>
+                <div className="text-sm font-medium text-foreground">
+                  <T>Projects</T>
+                </div>
                 {scan.data?.truncated === true ? (
                   <div className="text-xs text-muted-foreground" role="status">
-                    The scan hit its size limit, so older projects may be missing.
+                    <T>The scan hit its size limit, so older projects may be missing.</T>
                   </div>
                 ) : null}
               </div>
               {scan.error !== null ? (
                 <p className="mt-2 text-sm text-destructive">
-                  Could not check {environmentLabel} for importable history.
+                  <T>
+                    Could not check <Var>{environmentLabel}</Var> for importable history.
+                  </T>
                 </p>
               ) : candidates.length === 0 ? (
                 <p className="mt-2 text-sm text-muted-foreground">
                   {scan.isPending
-                    ? "Looking for importable history..."
-                    : "No conversations found for this range."}
+                    ? gt`Looking for importable history...`
+                    : gt`No conversations found for this range.`}
                 </p>
               ) : (
                 <div className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-border/60">
@@ -271,15 +291,15 @@ export function ImportHistoryDialog({
 
           <DialogFooter>
             <Button variant="ghost-muted" disabled={isImporting} onClick={close}>
-              {importError ? "Close" : "Cancel"}
+              {importError ? gt`Close` : gt`Cancel`}
             </Button>
             <Button
               disabled={isImporting || selected.length === 0 || scan.error !== null}
               onClick={() => void runImport()}
             >
               {isImporting
-                ? "Importing..."
-                : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"}`}
+                ? gt`Importing...`
+                : gt`Import ${{ length: String(selected.length) }} ${{ value2: String(selected.length === 1 ? "project" : "projects") }}`}
             </Button>
           </DialogFooter>
         </div>

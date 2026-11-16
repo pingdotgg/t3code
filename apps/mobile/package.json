@@ -146,6 +146,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
+    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@generaltranslation/compiler": "12.0.0",
     "@pierre/trees": "catalog:",

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { useDraggable } from "@dnd-kit/core";
 import type { EnvironmentId } from "@t2code/contracts";
 import { type CellTextContext, canonicalJson, rowTitle } from "@t2code/client-runtime/spaces";
@@ -62,6 +63,8 @@ export const CardBody = memo(function CardBody({
   timeZone,
   wrap,
 }: CardContent) {
+  const gt = useGT();
+
   const title = rowTitle(row);
   return (
     <>
@@ -71,7 +74,7 @@ export const CardBody = memo(function CardBody({
           title === "" && "text-muted-foreground",
         )}
       >
-        {title === "" ? "Untitled" : title}
+        {title === "" ? gt`Untitled` : title}
       </span>
       {lines.map((line) =>
         row.cells[line.id] === undefined ? null : (

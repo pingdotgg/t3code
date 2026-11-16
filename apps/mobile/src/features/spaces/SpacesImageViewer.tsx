@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { useEffect, useSyncExternalStore } from "react";
 import { Image, Modal, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -12,6 +13,8 @@ export function SpacesImageViewer({
   model: MobileSpaceImageViewer;
   access: SpacesReadAccess;
 }) {
+  const gt = useGT();
+
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Release the decoder and abort metadata/download work when this source connection or mounted reader changes.
   useEffect(() => {
@@ -29,19 +32,19 @@ export function SpacesImageViewer({
     <Modal visible animationType="none" onRequestClose={model.close}>
       <View className="flex-1 gap-3 bg-background px-4 py-12">
         <Text className="text-base font-bold text-foreground">
-          {state.metadata?.name || "Spaces image"}
+          {state.metadata?.name || gt`Spaces image`}
         </Text>
         <View className="flex-row flex-wrap gap-3">
-          <ControlPill variant="pill" label="Close image" onPress={model.close} />
+          <ControlPill variant="pill" label={gt`Close image`} onPress={model.close} />
           <ControlPill
             variant="pill"
-            label="Refresh image URL"
+            label={gt`Refresh image URL`}
             disabled={state.busy || !model.current()}
             onPress={() => void model.refresh()}
           />
           <ControlPill
             variant="pill"
-            label="Save / share original"
+            label={gt`Save / share original`}
             disabled={state.busy || !model.current()}
             onPress={() => void model.share()}
           />
@@ -49,7 +52,7 @@ export function SpacesImageViewer({
         {url ? (
           <Image
             key={url}
-            accessibilityLabel={state.metadata?.name || "Spaces image"}
+            accessibilityLabel={state.metadata?.name || gt`Spaces image`}
             source={{ uri: url, cache: "reload" }}
             style={{ flex: 1 }}
             resizeMode="contain"
@@ -58,10 +61,10 @@ export function SpacesImageViewer({
         ) : (
           <Text className="text-foreground-muted">
             {state.busy
-              ? "Preparing signed image…"
+              ? gt`Preparing signed image…`
               : model.current()
-                ? "Refresh the signed URL to retry or reopen an expired source."
-                : "Image access or source changed. Close and reopen it from the current page."}
+                ? gt`Refresh the signed URL to retry or reopen an expired source.`
+                : gt`Image access or source changed. Close and reopen it from the current page.`}
           </Text>
         )}
         {state.error ? (

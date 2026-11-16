@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { applyAcpAgentTerminalUpdate, acpContentBlockDisplayText, extractMcpToolCallIdentity, mergeToolCallState, parsePermissionRequest, parseSessionModeState, parseSessionUpdateEvent, toolCallVisibleOutputChanged, withTrackedChangedPaths, withTrackedPermissionToolCall, withUnknownChangedPaths, type AcpToolCallState, embeddedTerminalIdsFromSessionUpdate, makeAcpUnreadToolCalls, MAX_UNREAD_TOOL_CALLS, sessionModelStateFromInitialize, sessionUpdateIsReplay, unreadToolCallUpdate } from "./runtimeModel.ts";
+import { applyAcpAgentTerminalUpdate, acpContentBlockDisplayText, extractMcpToolCallIdentity, mergeToolCallState, parsePermissionRequest, parseSessionModeState, parseSessionUpdateEvent, toolCallVisibleOutputChanged, withTrackedChangedPaths, withTrackedPermissionToolCall, withUnknownChangedPaths, type AcpToolCallState, makeAcpUnreadToolCalls, MAX_UNREAD_TOOL_CALLS, sessionModelStateFromInitialize, sessionUpdateIsReplay, unreadToolCallUpdate } from "./runtimeModel.ts";
 import { acpChangedPathsOfToolCall, acpPermissionDisposition } from "./clientPolicy.ts";
 
 describe("AcpRuntimeModel", () => {
@@ -2002,35 +2002,5 @@ describe("extractMcpToolCallIdentity", () => {
       tool: "html_render",
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });
-  });
-});
-
-describe("embeddedTerminalIdsFromSessionUpdate", () => {
-  it("collects terminal ids from tool_call content before the text rewrite", () => {
-    expect(
-      embeddedTerminalIdsFromSessionUpdate({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "call_1",
-          status: "in_progress",
-          content: [
-            { type: "terminal", terminalId: "t2-term-9" },
-            { type: "content", content: { type: "text", text: "noise" } },
-          ],
-        },
-      }),
-    ).toEqual({ toolCallId: "call_1", terminalIds: ["t2-term-9"] });
-    expect(
-      embeddedTerminalIdsFromSessionUpdate({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "call_2",
-          title: "Tool",
-          status: "pending",
-        },
-      }),
-    ).toBeUndefined();
   });
 });

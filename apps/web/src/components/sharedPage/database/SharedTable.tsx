@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { SPACE_TITLE_PROPERTY_ID } from "@t2code/contracts/spaces";
 import { Fragment } from "react";
 
@@ -8,6 +9,8 @@ import { orderBuckets } from "./viewModel";
 const DEFAULT_WIDTH = 160;
 
 export function SharedTable(props: ViewProps) {
+  const gt = useGT();
+
   const { env, view, model, data, busy, moreProblem } = props;
   const columns = model.columns;
   const span = columns.length + 1;
@@ -36,7 +39,7 @@ export function SharedTable(props: ViewProps) {
           <thead>
             <tr className="border-b text-left text-muted-foreground text-xs">
               <th scope="col" className="px-2 py-1.5 font-normal">
-                {props.source.properties[SPACE_TITLE_PROPERTY_ID]?.name ?? "Name"}
+                {props.source.properties[SPACE_TITLE_PROPERTY_ID]?.name ?? gt`Name`}
               </th>
               {columns.map((column) => (
                 <th
@@ -89,7 +92,9 @@ export function SharedTable(props: ViewProps) {
           onClick={props.loadMore}
         />
       ) : data.groupsTruncated ? (
-        <p className="py-2 text-muted-foreground text-xs">Some groups are not shown.</p>
+        <p className="py-2 text-muted-foreground text-xs">
+          <T>Some groups are not shown.</T>
+        </p>
       ) : null}
     </div>
   );

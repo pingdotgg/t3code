@@ -472,10 +472,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
   it.effect("points a shadow home's bundled marketplace at the shadow CODEX_HOME", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-driver-" });
-      const sharedHome = path.join(tempDir, "codex home");
-      const shadowHome = path.join(tempDir, "codex shadow");
+      const sharedHome = NodePath.join(tempDir, "codex home");
+      const shadowHome = NodePath.join(tempDir, "codex shadow");
       const launches: Array<
         Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
       > = [];

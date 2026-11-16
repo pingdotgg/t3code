@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import { computedInfoOf, knownProperty } from "@t2code/client-runtime/spaces";
 import type { SpacePropertyId, SpacePropertyType } from "@t2code/contracts/spaces";
 import { lazy, Suspense, useState } from "react";
@@ -44,6 +45,8 @@ function FormulaSettings({
   readonly disabled: boolean;
   readonly onConfig: (config: ConfigObject) => void;
 }) {
+  const gt = useGT();
+
   const [editing, setEditing] = useState(false);
   const info = computedInfoOf(known);
   return (
@@ -52,11 +55,13 @@ function FormulaSettings({
         type="button"
         disabled={disabled}
         className="block w-full truncate rounded-md border bg-muted/30 px-2 py-1.5 text-start font-mono text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64"
-        aria-label="Edit formula"
+        aria-label={gt`Edit formula`}
         onClick={() => setEditing(true)}
       >
         {known.config.expression === "" ? (
-          <span className="text-muted-foreground">Add a formula</span>
+          <span className="text-muted-foreground">
+            <T>Add a formula</T>
+          </span>
         ) : (
           known.config.expression
         )}
@@ -79,6 +84,7 @@ function FormulaSettings({
 }
 
 export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePropertyId }) {
+  const resolve = useMessages();
   const { dataSource, model } = useDatabase();
   const actions = useDatabaseActions();
   const [pendingType, setPendingType] = useState<SpacePropertyType | null>(null);
@@ -86,7 +92,11 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
   const known = property === undefined ? null : knownProperty(property);
   const disabled = !model.permissions.schema;
   if (property === undefined)
-    return <p className="text-xs text-muted-foreground">This property no longer exists.</p>;
+    return (
+      <p className="text-xs text-muted-foreground">
+        <T>This property no longer exists.</T>
+      </p>
+    );
 
   const isTitle = property.type === "title";
   const setConfig = (config: ConfigObject) =>
@@ -110,15 +120,19 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
   return (
     <div className="w-72 max-w-[calc(100vw-2rem)] space-y-3">
       <div className="space-y-1">
-        <span className="text-xs text-muted-foreground">Name</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Name</T>
+        </span>
         <PropertyNameField propertyId={propertyId} name={property.name} disabled={disabled} />
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Type</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Type</T>
+        </span>
         {isTitle || !CHANGEABLE_TYPES.includes(property.type as SpacePropertyType) ? (
           <span className="flex items-center gap-1.5 text-sm">
             <PropertyTypeIcon type={property.type} />
-            {propertyTypeMeta(property.type).label}
+            {resolve(propertyTypeMeta(property.type).label)}
           </span>
         ) : (
           <PropertyTypeMenu
@@ -161,19 +175,22 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Change type to {pendingType === null ? "" : propertyTypeMeta(pendingType).label}?
+              <T>Change type to </T>
+              {pendingType === null ? "" : resolve(propertyTypeMeta(pendingType).label)}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Values that cannot be converted are cleared.
+              <T>Values that cannot be converted are cleared.</T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => pendingType !== null && void changeType(pendingType)}
             >
-              Change type
+              <T>Change type</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>

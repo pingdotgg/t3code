@@ -23,14 +23,14 @@ import { buildProviderOptionSelectionsFromDescriptors } from "@t2code/shared/mod
 import { settingsSecretLiteral } from "@t2code/contracts";
 
 import { OpenCodeSettings } from "../settings.ts";
-import type { ProviderCompatibilityLookup } from "@t3tools/provider-core/server/compatibility";
+import type { ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import { checkOpenCodeProviderStatus, makeOpenCode2CatalogWatch, makeOpenCode2ModelLoader, openCode2ProviderModels, type OpenCode2Model, loadOpenCode2Workspace, type OpenCode2Workspace } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { probeOpenCodeRuntime } from "./versionProbe.ts";
 import { OPENCODE_1_RESPONSES, OPENCODE_2_RESPONSES, replayOpenCodeServer } from "./probeResponses.fixture.ts";
-import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@t2code/shared/model";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
@@ -1261,7 +1261,7 @@ const scanned: OpenCode2Workspace = {
 };
 
 it.effect(
-  "waits for the scan of an OpenCode 2 directory that lists built-ins before T3 saw its scan end",
+  "waits for the scan of an OpenCode 2 directory that lists built-ins before T2 saw its scan end",
   () =>
     Effect.gen(function* () {
       const reads: Array<OpenCode2Workspace> = [
@@ -1281,7 +1281,7 @@ it.effect(
     }),
 );
 
-it.effect("reads an OpenCode 2 directory whose scan T3 saw end once without waiting", () =>
+it.effect("reads an OpenCode 2 directory whose scan T2 saw end once without waiting", () =>
   Effect.gen(function* () {
     const calls: Array<string> = [];
     const workspace = yield* loadOpenCode2Workspace(

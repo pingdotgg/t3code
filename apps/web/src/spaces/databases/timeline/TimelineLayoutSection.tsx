@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { Switch } from "~/components/ui/switch";
 import type { LayoutSectionProps } from "../shell/layoutSection";
 import { dateProperties } from "../calendar/dateProperties";
@@ -22,39 +23,47 @@ export function TimelineLayoutSection({
   editView,
   disabled,
 }: LayoutSectionProps) {
+  const gt = useGT();
+
   if (known?.type !== "timeline") return null;
   const layout = known.layout;
   const change = (patch: Record<string, unknown>) => editView({ layout: { ...layout, ...patch } });
   const properties = dateProperties(dataSource);
   return (
-    <div className="flex flex-col gap-2" role="group" aria-label="Timeline layout">
+    <div className="flex flex-col gap-2" role="group" aria-label={gt`Timeline layout`}>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>Start date</span>
+        <span>
+          <T>Start date</T>
+        </span>
         <PropertyPicker
           properties={properties}
           value={layout.startPropertyId}
-          label="Start date"
+          label={gt`Start date`}
           disabled={disabled}
           onChange={(startPropertyId) => change({ startPropertyId })}
         />
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>End date</span>
+        <span>
+          <T>End date</T>
+        </span>
         <div className="flex items-center gap-1">
           <PropertyPicker
             properties={properties.filter((property) => property.id !== layout.startPropertyId)}
             value={layout.endPropertyId ?? null}
-            label="End date"
-            placeholder="None"
+            label={gt`End date`}
+            placeholder={gt`None`}
             disabled={disabled}
             onChange={(endPropertyId) => change({ endPropertyId })}
           />
         </div>
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>Zoom</span>
+        <span>
+          <T>Zoom</T>
+        </span>
         <OptionSelect<Zoom>
-          label="Zoom level"
+          label={gt`Zoom level`}
           value={layout.zoom ?? DEFAULT_ZOOM}
           disabled={disabled}
           choices={ZOOMS.map((value) => ({ value, label: LABELS[value] }))}
@@ -62,7 +71,9 @@ export function TimelineLayoutSection({
         />
       </div>
       <label className="flex items-center justify-between gap-2 text-sm">
-        <span>Show table</span>
+        <span>
+          <T>Show table</T>
+        </span>
         <Switch
           size="sm"
           checked={layout.showTable ?? true}

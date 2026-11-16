@@ -241,6 +241,11 @@ const FORBIDDEN_FILE_RULES: ReadonlyMap<string, Rule> = new Map([
 
 const RULES: Rule[] = [
   {
+    id: "t2-mobile-font-utilities",
+    hint: "mobile font utilities use the font-t2- prefix",
+    violates: (file, line) => file.startsWith("apps/mobile/") && /\bfont-t3-/.test(line),
+  },
+  {
     id: "t2-connect-copy",
     hint: 'connect branding is "T2 Connect"; compatibility identifiers (module names, route ids, token types) are preserved separately',
     violates: (_file, line) => /\bT3\s+Connect\b/.test(line),

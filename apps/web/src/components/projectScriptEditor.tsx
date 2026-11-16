@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import type { ProjectScript, ProjectScriptIcon } from "@t3tools/contracts/project";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import type { ProjectScript, ProjectScriptIcon } from "@t2code/contracts/project";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope, type EnvironmentId, type ProjectScript, type ProjectScriptIcon, type ResolvedKeybindingsConfig } from "@t2code/contracts";
 import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { BugIcon, FlaskConicalIcon, HammerIcon, ListChecksIcon, PlayIcon, WrenchIcon } from "lucide-react";
@@ -516,7 +516,7 @@ function ProjectScriptEditorForm({
                 dir="ltr"
                 id="script-command"
                 data-script-command-input
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+                // oxlint-disable-next-line t2code/no-untranslated-copy -- example shell command
                 placeholder="bun test"
                 value={command}
                 onChange={(event) => setCommand(event.target.value)}

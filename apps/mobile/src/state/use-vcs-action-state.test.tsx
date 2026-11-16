@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -23,11 +23,7 @@ vi.mock("./vcs", async () => {
 });
 
 import { appAtomRegistry } from "./atom-registry";
-import {
-  dismissGitActionResult,
-  showGitActionResult,
-  useGitActionProgress,
-} from "./use-vcs-action-state";
+import { dismissGitActionResult, showGitActionResult, useGitActionProgress } from "./use-vcs-action-state";
 
 const owner = { environmentId: EnvironmentId.make("first"), threadId: ThreadId.make("thread-a") };
 const otherThread = { ...owner, threadId: ThreadId.make("thread-b") };
@@ -65,20 +61,62 @@ function mountGitBanner() {
   };
 }
 
+describe("showGitActionResult", () => {
+  it("buzzes once per reported result with the matching feedback type", () => {
+    showGitActionResult({ threadRef: owner, type: "success", title: "Pushed" });
+    showGitActionResult({
+      threadRef: owner,
+      type: "error",
+      title: "Git action failed",
+      description: "rejected",
+    });
+    dismissGitActionResult(owner);
+
+    expect(mocks.notificationAsync.mock.calls).toEqual([["success"], ["error"]]);
+  });
+});
+
 describe("thread Git result banners", () => {
-  it.each([{ name: "another thread", resultOwner: owner, viewer: otherThread }])(
-    "hides a thread's result from $name",
-    ({ resultOwner, viewer }) => {
-      try {
-        showGitActionResult({ threadRef: resultOwner, type: "success", title: "Pulled" });
-        using banner = mountGitBanner();
-        banner.select(resultOwner);
-        expect(banner.text).toBe("Pulled");
-        banner.select(viewer);
-        expect(banner.text).toBe("");
-      } finally {
-        dismissGitActionResult(resultOwner);
-      }
+  it.each([
+    { name: "another thread", resultOwner: owner, viewer: otherThread },
+    {
+      name: "the same thread ID in another environment",
+      resultOwner: owner,
+      viewer: { ...owner, environmentId: EnvironmentId.make("second") },
     },
-  );
+    {
+      name: "a thread whose IDs join to the same string",
+      resultOwner: { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("a:b") },
+      viewer: { environmentId: EnvironmentId.make("env:a"), threadId: ThreadId.make("b") },
+    },
+    { name: "no selected thread", resultOwner: owner, viewer: null },
+  ])("hides a thread's result from $name", ({ resultOwner, viewer }) => {
+    try {
+      showGitActionResult({ threadRef: resultOwner, type: "success", title: "Pulled" });
+      using banner = mountGitBanner();
+      banner.select(resultOwner);
+      expect(banner.text).toBe("Pulled");
+      banner.select(viewer);
+      expect(banner.text).toBe("");
+    } finally {
+      dismissGitActionResult(resultOwner);
+    }
+  });
+
+  it("keeps each thread's result when another thread reports or dismisses", () => {
+    try {
+      using banner = mountGitBanner();
+      showGitActionResult({ threadRef: otherThread, type: "error", title: "Rejected" });
+      banner.select(otherThread);
+      act(() => showGitActionResult({ threadRef: owner, type: "success", title: "Pulled" }));
+      expect(banner.text).toBe("Rejected");
+      act(() => dismissGitActionResult(otherThread));
+      expect(banner.text).toBe("");
+      banner.select(owner);
+      expect(banner.text).toBe("Pulled");
+    } finally {
+      dismissGitActionResult(owner);
+      dismissGitActionResult(otherThread);
+    }
+  });
 });

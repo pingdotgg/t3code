@@ -1,14 +1,14 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A project creation reply leaves a newly opened command palette open",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Current work", messages: ["Start"] });
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const thread = await t2.thread({ project, title: "Current work", messages: ["Start"] });
     await browser.addInitScript(() => {
       const starts = new WeakMap<WebSocket, string>();
       const send = WebSocket.prototype.send;
@@ -63,7 +63,7 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     });
 
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByText("Start", { exact: true }).waitFor({ timeout: 30_000 });
     const palette = screen.getByRole("dialog", "Command palette");
     await browser.keyboard.press("Control+k");

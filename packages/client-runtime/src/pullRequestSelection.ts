@@ -1,8 +1,5 @@
-import {
-  PULL_REQUEST_CHANGE_BATCH_LIMIT,
-  type PullRequestLabelCandidate,
-} from "@t3tools/contracts/pullRequest";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { PULL_REQUEST_CHANGE_BATCH_LIMIT, type PullRequestLabelCandidate } from "@t2code/contracts/pullRequest";
+import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<

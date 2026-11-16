@@ -1,5 +1,5 @@
 // Written the way an agent with only the skill would write it.
-const { workflow, agent, ask, stop, daily, Tick } = T3;
+const { workflow, agent, ask, stop, daily, Tick } = T2;
 
 export default [
   workflow(

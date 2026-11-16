@@ -347,7 +347,7 @@ export const make = Effect.gen(function* () {
       filed.length === 0
         ? ""
         : yield* fileSystem
-            .makeTempDirectoryScoped({ prefix: "t3-azure-values-" })
+            .makeTempDirectoryScoped({ prefix: "t2-azure-values-" })
             .pipe(Effect.mapError(readFailure));
     const fileOf = (option: (typeof options)[number]) => {
       const index = filed.indexOf(option);

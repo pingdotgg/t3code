@@ -165,22 +165,22 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         });
 
         yield* git(cwd, ["init"]);
-        yield* git(cwd, ["remote", "add", remoteName, "https://github.com/T3Tools/t2code.git"]);
+        yield* git(cwd, ["remote", "add", remoteName, "https://github.com/ExampleOrg/t2code.git"]);
         yield* git(cwd, ["config", "url.https://proxy.example/.insteadOf", "https://github.com/"]);
         yield* git(cwd, ["config", `remote.${remoteName}.gh-resolved`, "base"]);
         const remotes = yield* git(cwd, ["remote", "-v"]);
-        expect(remotes.stdout).toContain("https://proxy.example/T3Tools/t2code.git (fetch)");
+        expect(remotes.stdout).toContain("https://proxy.example/ExampleOrg/t2code.git (fetch)");
 
         const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const identity = yield* resolver.resolve(cwd);
 
-        expect(identity?.canonicalKey).toBe("github.com/t3tools/t2code");
+        expect(identity?.canonicalKey).toBe("github.com/exampleorg/t2code");
         expect(identity?.provider).toBe("github");
-        expect(identity?.displayName).toBe("T3Tools/t2code");
+        expect(identity?.displayName).toBe("ExampleOrg/t2code");
         expect(identity?.locator).toEqual({
           source: "git-remote",
           remoteName,
-          remoteUrl: "https://github.com/T3Tools/t2code.git",
+          remoteUrl: "https://github.com/ExampleOrg/t2code.git",
         });
 
         const shorthandCwd = yield* fileSystem.makeTempDirectoryScoped({
@@ -188,26 +188,26 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         });
         yield* git(shorthandCwd, ["init"]);
         for (const [prefix, target, provider, canonicalKey, keepConfigured] of [
-          ["gh:", "https://github.com/", "github", "github.com/t3tools/t2code", false],
-          ["github:", "https://github.com/", "github", "github.com/t3tools/t2code", false],
-          ["https://gitlab/", "https://github.com/", "gitlab", "gitlab/t3tools/t2code", true],
+          ["gh:", "https://github.com/", "github", "github.com/exampleorg/t2code", false],
+          ["github:", "https://github.com/", "github", "github.com/exampleorg/t2code", false],
+          ["https://gitlab/", "https://github.com/", "gitlab", "gitlab/exampleorg/t2code", true],
         ] as const) {
           yield* git(shorthandCwd, ["config", `url.${target}.insteadOf`, prefix]);
           yield* git(shorthandCwd, [
             "remote",
             prefix === "gh:" ? "add" : "set-url",
             remoteName,
-            `${prefix}T3Tools/t2code.git`,
+            `${prefix}ExampleOrg/t2code.git`,
           ]);
           const rewritten = yield* git(shorthandCwd, ["remote", "-v"]);
-          expect(rewritten.stdout).toContain(`${target}T3Tools/t2code.git (fetch)`);
+          expect(rewritten.stdout).toContain(`${target}ExampleOrg/t2code.git (fetch)`);
 
           const shorthandIdentity = yield* resolver.resolve(shorthandCwd, { refresh: true });
 
           expect(shorthandIdentity?.canonicalKey).toBe(canonicalKey);
           expect(shorthandIdentity?.provider).toBe(provider);
           expect(shorthandIdentity?.locator.remoteUrl).toBe(
-            `${keepConfigured ? prefix : target}T3Tools/t2code.git`,
+            `${keepConfigured ? prefix : target}ExampleOrg/t2code.git`,
           );
         }
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
@@ -296,12 +296,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         "remote",
         "add",
         "upstream",
-        "https://x-access-token:upstream-secret@github.com/T3Tools/t2code.git?token=query-secret",
+        "https://x-access-token:upstream-secret@github.com/ExampleOrg/t2code.git?token=query-secret",
       ]);
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
-      expect(identity?.locator.remoteUrl).toBe("https://github.com/T3Tools/t2code.git");
+      expect(identity?.locator.remoteUrl).toBe("https://github.com/ExampleOrg/t2code.git");
       expect(identity?.origin?.remoteUrl).toBe("https://github.com/me/t2code.git");
       expect(JSON.stringify(identity)).not.toContain("secret");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),

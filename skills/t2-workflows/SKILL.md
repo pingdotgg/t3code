@@ -1,24 +1,24 @@
 ---
-name: t3-workflows
-description: Author, edit, run, and debug durable T3 Code workflows (`~/.t3/workflows/*.ts`). Use when asked to build or change a multi-step T3 Code automation tying together agent threads, code steps, schedules, webhooks, issue/PR trackers, or human approvals, or to inspect, resume, signal, or cancel workflow runs.
+name: t2-workflows
+description: Author, edit, run, and debug durable T2 Code workflows (`~/.t2/workflows/*.ts`). Use when asked to build or change a multi-step T2 Code automation tying together agent threads, code steps, schedules, webhooks, issue/PR trackers, or human approvals, or to inspect, resume, signal, or cancel workflow runs.
 ---
 
-# T3 Code workflows
+# T2 Code workflows
 
-A workflow is a TypeScript function the T3 Code server runs durably on Effect v4 (`effect/workflow`). Every step's result is stored, so restarts replay to where the run left off and a failing step pauses the run instead of losing it. Runs can sleep for days, wait on signals or pull requests, ask a person a question, and launch agents in ordinary threads.
+A workflow is a TypeScript function the T2 Code server runs durably on Effect v4 (`effect/workflow`). Every step's result is stored, so restarts replay to where the run left off and a failing step pauses the run instead of losing it. Runs can sleep for days, wait on signals or pull requests, ask a person a question, and launch agents in ordinary threads.
 
 Use a workflow for multi-stage work that must not be lost or repeated (triage → fix → verify, nightly reports, webhook reactions). For a single prompt on a timer, use a scheduled task instead.
 
 ## Quick start
 
-Workflows are a Labs feature, off by default. If `t3 workflow` says workflows are off, ask the user to turn them on in Settings → Labs → Workflows; do not edit their settings yourself.
+Workflows are a Labs feature, off by default. If `t2 workflow` says workflows are off, ask the user to turn them on in Settings → Labs → Workflows; do not edit their settings yourself.
 
-Put a `.ts` file in `~/.t3/workflows/` (the `workflows` folder of T3 home, or the path in `T3CODE_WORKFLOWS`). Once workflows are on, the server watches the folder and reloads files automatically—nothing to restart. A file name with a space or other unusual character (`fix issue.ts`) is skipped with a warning in the server log: use letters, digits, `-`, `_` and `.`. Files run with Node's type stripping, so only erasable TypeScript works: no `enum`, `namespace` or parameter properties.
+Put a `.ts` file in `~/.t2/workflows/` (the `workflows` folder of T2 home, or the path in `T2CODE_WORKFLOWS`). Once workflows are on, the server watches the folder and reloads files automatically—nothing to restart. A file name with a space or other unusual character (`fix issue.ts`) is skipped with a warning in the server log: use letters, digits, `-`, `_` and `.`. Files run with Node's type stripping, so only erasable TypeScript works: no `enum`, `namespace` or parameter properties.
 
-Workflow files import nothing from T3 or Effect. `T3`, `Effect`, `Schema`, `Option`, `Duration`, and `Schedule` are injected as globals. Never `import` from `effect` (that loads a second runtime copy the engine cannot run). Node built-ins (`node:fs`, `node:crypto`) can be imported normally.
+Workflow files import nothing from T2 or Effect. `T2`, `Effect`, `Schema`, `Option`, `Duration`, and `Schedule` are injected as globals. Never `import` from `effect` (that loads a second runtime copy the engine cannot run). Node built-ins (`node:fs`, `node:crypto`) can be imported normally.
 
 ```ts
-const { workflow, agent, ask, stop, title, every, Tick } = T3;
+const { workflow, agent, ask, stop, title, every, Tick } = T2;
 
 workflow(
   "dependency-report",
@@ -53,11 +53,11 @@ workflow(
 );
 ```
 
-### What `T3` holds
+### What `T2` holds
 
-Only `T3`, `Effect`, `Schema`, `Option`, `Duration` and `Schedule` are globals. Everything below is a
-property of `T3`: take what you use at the top of the file, as the quick start does
-(`const { workflow, step, daily } = T3;`), or write `T3.step(…)` in full. A bare `daily(…)` or
+Only `T2`, `Effect`, `Schema`, `Option`, `Duration` and `Schedule` are globals. Everything below is a
+property of `T2`: take what you use at the top of the file, as the quick start does
+(`const { workflow, step, daily } = T2;`), or write `T2.step(…)` in full. A bare `daily(…)` or
 `step(…)` without that line is a `ReferenceError`.
 
 - **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`
@@ -103,7 +103,7 @@ The body is `Effect.fn(function* (payload, run) { … })`, where `run.id` is the
 `onEnd` runs once when a run completes, stops, is skipped, or is cancelled—not when it pauses. It runs with step services (`store`, `signal`, `issues`, etc.), receives `(payload, { id, outcome, reason })`, and cannot see local variables from the body. Name external resources after `run.id`, and make `onEnd` safe if the run was cancelled before acquiring anything.
 
 ```ts
-const { workflow, step, agent, Issue } = T3;
+const { workflow, step, agent, Issue } = T2;
 
 workflow(
   "fix",
@@ -123,7 +123,7 @@ workflow(
 );
 ```
 
-(`exec` above is your own Effect helper, not part of `T3`.) On normal end, `onEnd` retries 3 times before pausing at the `onEnd` step; on cancel, it waits for any in-flight step to finish, then tries up to 5 times, 5 minutes, 20 minutes, 80 minutes and 5 hours apart. The workflow version stays required until one try succeeds; after the last failed try the `onEnd` step stays `failed` on the run and nothing retries it, so make cleanup something a person can redo by hand.
+(`exec` above is your own Effect helper, not part of `T2`.) On normal end, `onEnd` retries 3 times before pausing at the `onEnd` step; on cancel, it waits for any in-flight step to finish, then tries up to 5 times, 5 minutes, 20 minutes, 80 minutes and 5 hours apart. The workflow version stays required until one try succeeds; after the last failed try the `onEnd` step stays `failed` on the run and nothing retries it, so make cleanup something a person can redo by hand.
 
 ## Body primitives
 
@@ -141,8 +141,8 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 | `sleep(name, duration)`                                        | Durable sleep across restarts (e.g. `"1 hour"`, `"2 days"`).                                                                                                                                                                                                                                        | `void`                                                                                            |
 | `invoke(name, workflow, payload, { key? })`                    | Runs another workflow as a child run and waits for it to end.                                                                                                                                                                                                                                       | `{ outcome: "completed", value }` or `{ outcome: "stopped" \| "skipped" \| "cancelled", reason }` |
 | `title(text)`                                                  | Sets the run's display title in lists (cut to 200 characters). Takes no step name.                                                                                                                                                                                                                  | `void`                                                                                            |
-| `tags(["pr", "backlog"])`                                      | Tags the run, replacing earlier tags, for `t3 workflow list --tag` and `runs({ tag })`. Takes no step name.                                                                                                                                                                                         | `void`                                                                                            |
-| `subject(issue)`                                               | Names the one thing the run is about, replacing an earlier subject: an `Issue` or `PullRequest` row (with its `projectId` and `host`), `{ threadId }`, or a web address; not a project. Lists link it; `runs({ subject })` and `t3 workflow list --subject` find the run by it. Takes no step name. | `void`                                                                                            |
+| `tags(["pr", "backlog"])`                                      | Tags the run, replacing earlier tags, for `t2 workflow list --tag` and `runs({ tag })`. Takes no step name.                                                                                                                                                                                         | `void`                                                                                            |
+| `subject(issue)`                                               | Names the one thing the run is about, replacing an earlier subject: an `Issue` or `PullRequest` row (with its `projectId` and `host`), `{ threadId }`, or a web address; not a project. Lists link it; `runs({ subject })` and `t2 workflow list --subject` find the run by it. Takes no step name. | `void`                                                                                            |
 | `stop(reason)`                                                 | Ends the run on purpose as `stopped` (not a failure). Body only: inside a `step` it fails the step and pauses the run, and so does `skip`.                                                                                                                                                          | `never`                                                                                           |
 | `skip(reason)`                                                 | Ends the run as `skipped`, which run lists leave out unless asked (`runs()` includes them).                                                                                                                                                                                                         | `never`                                                                                           |
 
@@ -157,7 +157,7 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 | Option            | Applies to | Meaning                                                                                                                                             |
 | ----------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `brief`           | All        | Full task instructions. The agent sees only this brief and its project.                                                                             |
-| `project`         | New thread | Project id (from `t3_project_list`) or absolute folder path.                                                                                        |
+| `project`         | New thread | Project id (from `t2_project_list`) or absolute folder path.                                                                                        |
 | `thread`          | Continue   | `thread` returned by an earlier `agent` step. Continues it as it started, so the New thread options are refused alongside it.                       |
 | `returns`         | All        | Optional `Schema`. Completes only when the agent submits valid data (up to 2 correction prompts).                                                   |
 | `model`           | New thread | `{ instanceId, model, options? }`; `options` is `[{ id, value }]` (e.g. `[{ id: "reasoningEffort", value: "high" }]`). Defaults to project default. |
@@ -165,14 +165,14 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 | `runtimeMode`     | New thread | `"full-access" \| "auto" \| "auto-accept-edits" \| "approval-required"` (waits on thread approvals). Project default if omitted.                    |
 | `interactionMode` | New thread | `"default" \| "plan"`.                                                                                                                              |
 | `title`           | New thread | Thread title. Defaults to `<workflow>: <step>`.                                                                                                     |
-| `environment`     | New thread | Linked environment id (`t3 environment list`). Folder paths not yet registered there are registered automatically.                                  |
+| `environment`     | New thread | Linked environment id (`t2 environment list`). Folder paths not yet registered there are registered automatically.                                  |
 | `issue`           | Local only | `Issue` or `{ project, url }`. Links the thread to that issue (not applied in linked environments).                                                 |
 | `timeout`         | All        | Time limit for each attempt (e.g. `"2 hours"`); an automatic retry or a resume starts a new one. Past it, the turn is stopped and the step fails.   |
 | `quiet`           | All        | Idle grace period (e.g. `"45 minutes"`) for agents that wait across turns before submitting `returns`.                                              |
 
 - **Worktrees:** Use a `worktree` workspace whenever two agents can edit the same repo at once (concurrent runs or parallel `agent` calls).
 - **Waiting across turns (`quiet`):** If an agent watches PR checks or background work and ends its turn while waiting to be woken, set `quiet: "45 minutes"` and tell it in `brief` to end waiting turns without submitting. The step prompts for the result only after the thread has been idle for `quiet`. Without `quiet`, it prompts as soon as a turn ends without output. Always set a `timeout` alongside `quiet`.
-- **Retries and pauses:** If a turn dies (crashes or is cut off), `agent` automatically tries once more (on a fresh thread, or the same thread if continuing `thread`). An agent that finishes its turn without valid `returns` is asked to correct it twice in the same thread, and then gives up without starting the job again. A timeout or manual stop does not auto-retry. A run paused by an agent that ran and gave up or timed out waits for a person—`resumeAfter` does not auto-resume it (`t3 workflow resume` starts a fresh attempt). An agent that could not be started at all (no project at that folder, linked environment unreachable) pauses like a failed `step` and resumes on its own; `agent.try` returns that failure as data instead.
+- **Retries and pauses:** If a turn dies (crashes or is cut off), `agent` automatically tries once more (on a fresh thread, or the same thread if continuing `thread`). An agent that finishes its turn without valid `returns` is asked to correct it twice in the same thread, and then gives up without starting the job again. A timeout or manual stop does not auto-retry. A run paused by an agent that ran and gave up or timed out waits for a person—`resumeAfter` does not auto-resume it (`t2 workflow resume` starts a fresh attempt). An agent that could not be started at all (no project at that folder, linked environment unreachable) pauses like a failed `step` and resumes on its own; `agent.try` returns that failure as data instead.
 - **Fallback with `agent.try`:**
 
 ```ts
@@ -185,14 +185,14 @@ Effect.fn(function* () {
 });
 ```
 
-- **Linked environments:** The run stays on this server; only the thread runs remotely, bounded by the link's paired access. For a machine per run, create and link it in a `step` (`t3 auth pairing create --json` on the remote, `t3 environment link <url> --pairing-code <code> --access <access>` here), return its id, and delete it in `onEnd`.
+- **Linked environments:** Enable Settings → Labs → Linked environments. The run stays on this server; only the thread runs remotely, bounded by the link's paired access. For a machine per run, create and link it in a `step` (`t2 auth pairing create --json` on the remote, `t2 environment link <url> --pairing-code <code> --access <access>` here), return its id, and delete it in `onEnd`.
 
 ## Other workflows
 
 Define caller and callee in the same file and keep the callee in a variable so its payload and return type flow through:
 
 ```ts
-const { workflow, invoke, stop } = T3;
+const { workflow, invoke, stop } = T2;
 
 const review = workflow("review", { version: 1, payload: Change, returns: Verdict }, reviewBody);
 
@@ -209,12 +209,12 @@ workflow(
 );
 ```
 
-| Call                                                                               | Where            | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ---------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invoke(name, workflow, payload, { key? })`                                        | Body             | Starts a child run and waits for it (including while it is paused). Listed and resumed independently; cancelling the parent cancels the child. Pass the definition `workflow(…)` returned, not its name. `key` names the child run; one already started under that key by something else is refused.                                                                                                                                                            |
-| `start(workflow, payload, { key, subject? })`                                      | `step` / `onEnd` | Fire-and-forget. Returns `{ runId }`. Same `key` returns the same run. Use for fan-out. `subject` is what a new run is about, as `subject(…)` takes it.                                                                                                                                                                                                                                                                                                         |
-| `runs({ workflow?, status?, keyPrefix?, kind?, tag?, subject?, limit?, before? })` | `step` / `onEnd` | Lists up to `limit` matching runs (1–500, default 500; skipped runs included), newest first; for the next page pass the last run's `id` as `before`, until a page comes back shorter than `limit`: `{ id, workflow, key, title, status, detail, tags, subject, startedAt, endedAt }`. `workflow` is a definition or its name; `tag` is one of the run's `tags`; `subject` takes what `subject(…)` does; `kind` matches runs with an open question of that kind. |
-| `cancel(runId, reason)`                                                            | `step` / `onEnd` | Cancels another run (stops agents, withdraws questions, cancels invoked children, runs `onEnd`). Cannot cancel self—use `stop`.                                                                                                                                                                                                                                                                                                                                 |
+| Call                                                              | Where            | Behavior                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invoke(name, workflow, payload, { key? })`                       | Body             | Starts a child run and waits for it (including while it is paused). Listed and resumed independently; cancelling the parent cancels the child. Pass the definition `workflow(…)` returned, not its name. `key` names the child run; one already started under that key by something else is refused.                              |
+| `start(workflow, payload, { key, subject? })`                     | `step` / `onEnd` | Fire-and-forget. Returns `{ runId }`. Same `key` returns the same run. Use for fan-out. `subject` is what a new run is about, as `subject(…)` takes it.                                                                                                                                                                           |
+| `runs({ workflow?, status?, keyPrefix?, kind?, tag?, subject? })` | `step` / `onEnd` | Lists up to 500 matching runs (skipped runs included), newest first: `{ id, workflow, key, title, status, detail, tags, subject, startedAt, endedAt }`. `workflow` is a definition or its name; `tag` is one of the run's `tags`; `subject` takes what `subject(…)` does; `kind` matches runs with an open question of that kind. |
+| `cancel(runId, reason)`                                           | `step` / `onEnd` | Cancels another run (stops agents, withdraws questions, cancels invoked children, runs `onEnd`). Cannot cancel self—use `stop`.                                                                                                                                                                                                   |
 
 To find the runs about an issue or pull request, give them a `subject` and use `runs({ subject: issue })`. When matching on keys instead, end them with a separator (e.g. `issue/412/`), so `runs({ workflow: fix, keyPrefix: "issue/412/" })` does not match `issue/4120`.
 
@@ -229,7 +229,7 @@ A run holds several places in one pool only by calling `within` side by side (`E
 `concurrency: N` in the workflow's options does the same for whole runs: its runs, across versions, share a pool named after the workflow, and each keeps its place until it ends, `onEnd` included.
 
 ```ts
-const { workflow, within, agent, step } = T3;
+const { workflow, within, agent, step } = T2;
 
 workflow(
   "release",
@@ -267,7 +267,7 @@ A paused or cancelled run gives its place back at once, so anything of it still 
 | `signalAll({ channel, workflow? }, value)` | Wakes every run currently waiting on `channel` (one workflow or all). Returns count woken. Buffers nothing.                                                                                                                                                                                                                                                       |
 
 ```ts
-const { step, store, Issue } = T3;
+const { step, store, Issue } = T2;
 const seen = store.entry("issues/seen", Schema.String);
 
 Effect.fn(function* () {
@@ -286,7 +286,7 @@ Effect.fn(function* () {
 
 - **Shared gate pattern (`signalAll`):** Because `signalAll` keeps nothing for late arrivals, check the switch in a `step`, then while it is on call `wait` with `{ channel: "main-green", timeout: "10 minutes", returns: Schema.Null }` and re-check in a loop. Number step names per iteration (`switch/1`, `released/1`, `switch/2`, `released/2`). Whoever clears the switch calls `signalAll({ channel: "main-green" }, null)`.
 - **Transactions:** Use `entry.update` or `store.transaction` whenever a write depends on a read, or when a step might fail after writing.
-- **CLI access:** Inspect or flip keys with `t3 workflow store list [prefix]`, `store set <key> '<json>'`, and `store delete <key>`.
+- **CLI access:** Inspect or flip keys with `t2 workflow store list [prefix]`, `store set <key> '<json>'`, and `store delete <key>`.
 
 ## Issues and pull requests
 
@@ -308,7 +308,7 @@ Reads and writes the project's configured tracker (GitHub, GitLab, Linear, etc.)
 Keep one comment or mutation per `step` so a retry does not post twice.
 
 ```ts
-const { workflow, title, agent, step, issues, Issue } = T3;
+const { workflow, title, agent, step, issues, Issue } = T2;
 
 workflow(
   "triage",
@@ -346,24 +346,24 @@ Effect.fn(function* () {
 
 A workflow's `payload` schema must match what its `triggers` emit.
 
-| Trigger                                          | Payload          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `every("1 hour")`                                | `Tick`           | `{ scheduledAt }`. Minimum 1 minute. The first run comes one interval after the file loads, not at load. Downtime collapses into one run, not one per missed interval.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `daily("09:00", { weekdays?: [1, 2, 3, 4, 5] })` | `Tick`           | Server local time; `0` is Sunday. Missed by more than 10 minutes is skipped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `webhook("name", { key? })`                      | `WebhookRequest` | `{ method, headers, query, body }` (lowercase header names, text `query`/`body`). Set `payload: WebhookRequest`, taken from `T3`; never write its shape out yourself. Read the workflow definition for trigger names. Use `t3 workflow hooks` to get paths for sender setup. Each path includes its hook’s secret. A retry that repeats a delivery header (`X-GitHub-Delivery`, `Idempotency-Key`, `webhook-id`, and the Gitea, GitLab and Linear ones) starts no second run; for other senders, `key: (r) => …` names the run from the request. Bodies over 1 MiB are refused. |
-| `issues.opened({ project, labels?, query? })`    | `Issue`          | Polls ~once a minute. Only issues opened after the workflow first loaded. Issue must carry all `labels`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `pullRequests.opened({ project, query? })`       | `PullRequest`    | Polls ~once a minute. Only pull requests opened after the workflow first loaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Trigger                                          | Payload          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `every("1 hour")`                                | `Tick`           | `{ scheduledAt }`. Minimum 1 minute. The first run comes one interval after the file loads, not at load. Downtime collapses into one run, not one per missed interval.                                                                                                                                                                                                                                                                                                                     |
+| `daily("09:00", { weekdays?: [1, 2, 3, 4, 5] })` | `Tick`           | Server local time; `0` is Sunday. Missed by more than 10 minutes is skipped.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `webhook("name", { key? })`                      | `WebhookRequest` | `{ method, headers, query, body }` (lowercase header names, text `query`/`body`). Set `payload: WebhookRequest`, taken from `T2`; never write its shape out yourself. `t2 workflow hooks` prints URL paths (includes secret). A retry that repeats a delivery header (`X-GitHub-Delivery`, `Idempotency-Key`, `webhook-id`, and the Gitea, GitLab and Linear ones) starts no second run; for other senders, `key: (r) => …` names the run from the request. Bodies over 1 MiB are refused. |
+| `issues.opened({ project, labels?, query? })`    | `Issue`          | Polls ~once a minute. Only issues opened after the workflow first loaded. Issue must carry all `labels`.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `pullRequests.opened({ project, query? })`       | `PullRequest`    | Polls ~once a minute. Only pull requests opened after the workflow first loaded.                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 Filter unwanted deliveries in the body with `skip("not a push to main")` so they stay out of run lists. Verify webhook signatures inside a `step`.
 
-Start any workflow manually with `t3 workflow start <name> --input '<json>' --key <key>`. A `key` identifies one run of that workflow across all versions.
+Start any workflow manually with `t2 workflow start <name> --input '<json>' --key <key>`. A `key` identifies one run of that workflow across all versions.
 
 ## Rules you must not break
 
 1. **The body is replayed from the top.** After every wait or restart, the body runs again and completed primitives return their stored values. Put all side effects, I/O, clock reads, randomness, and `store`/API reads inside `step` or `agent`. Code between calls must be deterministic given `payload` and earlier results.
 2. **Names are journal keys.** Every named primitive (`step`, `agent`, `ask`, `wait`, `sleep`, `invoke`, `pullRequests.wait`) must have a unique name within the run, across all kinds. Loops need distinct names (``step(`check-${i}`, …)``). Never name a body step `"onEnd"` (reserved for cleanup). `invoke("x", …)` also takes `x/start`, `title(…)` takes `title/0`, `title/1`, …, `tags(…)` takes `tags/0`, `tags/1`, …, and `subject(…)` takes `subject/0`, `subject/1`, ….
 3. **Bump `version` when changing a live workflow.** Do not reorder, rename, or change the stored schema of steps in a version that still has unfinished runs. Register the updated body under a higher `version` and keep the old version in the file until its runs finish. Runs started by the CLI, a trigger or a webhook use the highest version; `start` and `invoke` run the version of the definition you pass them, so point callers at the new definition when you bump. Keys still deduplicate across versions.
-4. **Never import `effect`, and take every `T3` name you use.** The globals are `T3`, `Effect`, `Schema`, `Option`, `Duration` and `Schedule`; `step`, `daily`, `WebhookRequest` and the rest come from `const { … } = T3;` at the top of the file, and one left out of that line is a `ReferenceError`. Shared helpers go in a subfolder (dotfiles and folders are ignored by the loader), and changing an imported helper requires a server restart.
+4. **Never import `effect`, and take every `T2` name you use.** The globals are `T2`, `Effect`, `Schema`, `Option`, `Duration` and `Schedule`; `step`, `daily`, `WebhookRequest` and the rest come from `const { … } = T2;` at the top of the file, and one left out of that line is a `ReferenceError`. Shared helpers go in a subfolder (dotfiles and folders are ignored by the loader), and changing an imported helper requires a server restart.
 5. **Payloads and step results must fit their `Schema`.** Everything journaled is serialized as JSON; a value that fails encoding fails the step.
 6. **Steps can run more than once.** A crash mid-step, a retry, or a manual resume re-runs the step. Make external side effects idempotent (derive idempotency keys from `payload` or `run.id`, keep one comment/post per step, wrap dependent store writes in `store.transaction`).
 
@@ -372,18 +372,18 @@ Start any workflow manually with `t3 workflow start <name> --input '<json>' --ke
 If an edited file fails to load, its last good version keeps running and the server logs `A workflow definitions file was not loaded` with the reason. A change that defines the same `(name, version)` twice or removes a version with unfinished runs is rejected. The Workflows page shows these errors, and its Definitions view validates files on save.
 
 ```sh
-t3 workflow start <name> --input '<json>' --key <key>
-t3 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-t3 workflow show <run> [--json]
-t3 workflow resume <run>
-t3 workflow cancel <run> [--reason '<why>']
-t3 workflow questions [--kind <kind>]
-t3 workflow signal '{"choice":"upgrade"}' --run <run> --wait approve-upgrade
-t3 workflow signal '<json>' --workflow <name> --channel <channel>
-t3 workflow hooks
-t3 workflow store list [prefix]
-t3 workflow store set <key> '<json>'
-t3 workflow store delete <key>
+t2 workflow start <name> --input '<json>' --key <key>
+t2 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
+t2 workflow show <run> [--json]
+t2 workflow resume <run>
+t2 workflow cancel <run> [--reason '<why>']
+t2 workflow questions [--kind <kind>]
+t2 workflow signal '{"choice":"upgrade"}' --run <run> --wait approve-upgrade
+t2 workflow signal '<json>' --workflow <name> --channel <channel>
+t2 workflow hooks
+t2 workflow store list [prefix]
+t2 workflow store set <key> '<json>'
+t2 workflow store delete <key>
 ```
 
 - **Run states:** `running`, `waiting` (agent, signal, question, PR wait, or sleep), `paused` (step failed), `completed`, `stopped`, `skipped`, `cancelled`.

@@ -1084,38 +1084,38 @@ function ResourceTelemetryDiagnosticsBody({
               label={gt`Current CPU`}
               value={allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "..."}
               detail={
-                allT3
-                  ? gt`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, messages) }} observed CPU time`
+                allT2
+                  ? gt`${{ time: formatCpuTime(allT2.cpuTimeMs / 1_000, messages) }} observed CPU time`
                   : undefined
               }
             />
             <IconStat
               icon={<MemoryStickIcon className="size-3.5" />}
               label={gt`Resident memory`}
-              value={allT3 ? formatBytes(allT3.currentRssBytes) : "..."}
+              value={allT2 ? formatBytes(allT2.currentRssBytes) : "..."}
               detail={
-                allT3
-                  ? gt`${{ bytes: formatBytes(allT3.peakRssBytes) }} combined process peaks`
+                allT2
+                  ? gt`${{ bytes: formatBytes(allT2.peakRssBytes) }} combined process peaks`
                   : undefined
               }
             />
             <IconStat
               icon={<ActivityIcon className="size-3.5" />}
               label={gt`Process count`}
-              value={allT3 ? String(allT3.processCount) : "..."}
+              value={allT2 ? String(allT2.processCount) : "..."}
               detail={
-                allT3
+                allT2
                   ? gt`${plural(
-                      { processStarts: allT3.processStarts },
+                      { processStarts: allT2.processStarts },
                       {
-                        one: part`${{ processStarts: allT3.processStarts }} start`,
-                        other: part`${{ processStarts: allT3.processStarts }} starts`,
+                        one: part`${{ processStarts: allT2.processStarts }} start`,
+                        other: part`${{ processStarts: allT2.processStarts }} starts`,
                       },
                     )} · ${plural(
-                      { processExits: allT3.processExits },
+                      { processExits: allT2.processExits },
                       {
-                        one: part`${{ processExits: allT3.processExits }} exit`,
-                        other: part`${{ processExits: allT3.processExits }} exits`,
+                        one: part`${{ processExits: allT2.processExits }} exit`,
+                        other: part`${{ processExits: allT2.processExits }} exits`,
                       },
                     )}`
                   : undefined
@@ -1124,15 +1124,15 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt`Read throughput`}
-              value={allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "..."}
-              detail={allT3 ? gt`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed` : undefined}
+              value={allT2 ? formatRate(allT2.ioReadBytesPerSecond) : "..."}
+              detail={allT2 ? gt`${{ bytes: formatBytes(allT2.ioReadBytes) }} observed` : undefined}
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
               label={gt`Write throughput`}
-              value={allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "..."}
+              value={allT2 ? formatRate(allT2.ioWriteBytesPerSecond) : "..."}
               detail={
-                allT3 ? gt`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed` : undefined
+                allT2 ? gt`${{ bytes: formatBytes(allT2.ioWriteBytes) }} observed` : undefined
               }
               tone={
                 allT2 && allT2.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024

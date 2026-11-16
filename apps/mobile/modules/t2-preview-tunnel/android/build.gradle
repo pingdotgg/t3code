@@ -1,7 +1,7 @@
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-group = 'com.t2tools.previewtunnel'
+group = 'codes.t2.previewtunnel'
 version = '0.0.0'
 
 android {

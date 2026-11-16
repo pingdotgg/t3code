@@ -1,51 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  isAtomCommandInterrupted,
-  atomCommandFailureMessage,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  WorkflowQuestion,
-  WorkflowRun,
-  WorkflowRunReference,
-} from "@t3tools/contracts/workflow";
-import { formatModelSlugName } from "@t3tools/shared/model";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import {
-  getMessages,
-  msg,
-  T,
-  useGT,
-  useMessages,
-  Var,
-  ordinal,
-  part as gtPart,
-  plural,
-} from "gt-react";
-import {
-  ArrowLeftIcon,
-  ArrowUpRightIcon,
-  ExternalLinkIcon,
-  ChevronRightIcon,
-  BotIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  HourglassIcon,
-  MoonIcon,
-  SquareIcon,
-} from "lucide-react";
-import { secondTick } from "@t3tools/client-runtime/clock";
-import {
-  createContext,
-  useContext,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { WorkflowQuestion, WorkflowRun, WorkflowRunReference } from "@t2code/contracts/workflow";
+import { formatModelSlugName } from "@t2code/shared/model";
+import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
+import { getMessages, msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, ExternalLinkIcon, ChevronRightIcon, BotIcon, CheckIcon, CircleAlertIcon, HourglassIcon, MoonIcon, SquareIcon } from "lucide-react";
+import { secondTick } from "@t2code/client-runtime/clock";
+import { createContext, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -60,38 +23,13 @@ import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/s
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  buildWorkflowFeed,
-  buildWorkflowTimeline,
-  workflowRunChildren,
-  readWorkflowQuestion,
-  workflowAgentSummary,
-  isOwnWorkflowAnswer,
-  workflowAnswer,
-  workflowChip,
-  workflowFlowFocus,
-  workflowPausedBeat,
-  workflowResultLines,
-  workflowRunNow,
-  workflowRunState,
-  workflowWithdrawal,
-  workflowSaidStart,
-  workflowStepReferences,
-  workflowStepTime,
-  workflowOneLine,
-  type WorkflowBeat,
-  type WorkflowFeedRow,
-  type WorkflowQuestionChoice,
-  type WorkflowQuickSteps,
-  type WorkflowRunNode,
-  type WorkflowRunTone,
-} from "@t3tools/client-runtime/workflows";
+import { buildWorkflowFeed, buildWorkflowTimeline, workflowRunChildren, readWorkflowQuestion, workflowAgentSummary, isOwnWorkflowAnswer, workflowAnswer, workflowChip, workflowFlowFocus, workflowPausedBeat, workflowResultLines, workflowRunNow, workflowRunState, workflowWithdrawal, workflowSaidStart, workflowStepReferences, workflowStepTime, workflowOneLine, type WorkflowBeat, type WorkflowFeedRow, type WorkflowQuestionChoice, type WorkflowQuickSteps, type WorkflowRunNode, type WorkflowRunTone } from "@t2code/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";

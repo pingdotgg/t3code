@@ -50,7 +50,7 @@ export function preferences(settings: ServerSettings) {
 }
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
-/** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
+/** MCP servers as `t2_mcp_servers_read` shows them: a secret only as `{ stored }`. */
 function mcpServersView(settings: ServerSettings, projectId: ProjectId | undefined) {
   const servers: { readonly [name: string]: McpServerEntry } =
     projectId === undefined
@@ -334,7 +334,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         : executor.withLock(scope.thread.threadId, update);
     }),
   ),
-  t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
+  t2_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
@@ -342,7 +342,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return mcpServersView(current, projectId);
     }),
   ),
-  t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
+  t2_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;

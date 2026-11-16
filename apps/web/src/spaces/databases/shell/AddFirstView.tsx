@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { DatabaseActions } from "../data/actions";
 import type { DatabaseModel } from "../data/useDatabaseModel";
 import { NewViewPicker } from "./NewViewPicker";
@@ -13,7 +14,9 @@ export function AddFirstView({
   const canAdd = model.permissions.views && model.permissions.block;
   return (
     <div className="space-y-1 rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
-      <p role="status">Add a view</p>
+      <p role="status">
+        <T>Add a view</T>
+      </p>
       <div className="mx-auto max-w-sm">
         <NewViewPicker mode="create" model={model} actions={actions} disabled={!canAdd} />
       </div>

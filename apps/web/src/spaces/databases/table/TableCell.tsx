@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { memo } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -54,6 +55,8 @@ export const TableCell = memo(function TableCell({
   store,
   grid,
 }: TableCellProps) {
+  const gt = useGT();
+
   const session = useCellSession(store, cellKey(pageId, column.id));
   const isTitle = column.id === "title";
   const kind = editorKind(column.type);
@@ -90,7 +93,7 @@ export const TableCell = memo(function TableCell({
               type="button"
               tabIndex={-1}
               aria-expanded={expanded}
-              aria-label={expanded ? "Collapse sub-items" : "Expand sub-items"}
+              aria-label={expanded ? gt`Collapse sub-items` : gt`Expand sub-items`}
               className="inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={(event) => {
                 event.stopPropagation();
@@ -117,7 +120,9 @@ export const TableCell = memo(function TableCell({
           {value === true ? <CheckIcon className="size-3" /> : null}
         </span>
       ) : isTitle && (value === undefined || value === "") ? (
-        <span className="truncate text-muted-foreground/60">Untitled</span>
+        <span className="truncate text-muted-foreground/60">
+          <T>Untitled</T>
+        </span>
       ) : (
         <CellValue
           known={column.known}

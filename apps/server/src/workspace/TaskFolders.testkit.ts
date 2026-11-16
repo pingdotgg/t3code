@@ -1,9 +1,8 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
-import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ProjectTrackedFolder } from "@t2code/contracts/project";
+import type { TaskFolderError } from "@t2code/contracts/workspaceFolders";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

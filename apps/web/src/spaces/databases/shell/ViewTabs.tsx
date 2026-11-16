@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import {
   DndContext,
   PointerSensor,
@@ -36,6 +37,8 @@ function AddViewButton({
   readonly model: DatabaseModel;
   readonly actions: DatabaseActions;
 }) {
+  const gt = useGT();
+
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -43,13 +46,15 @@ function AddViewButton({
         <TooltipTrigger
           render={
             <PopoverTrigger
-              render={<Button variant="ghost-muted" size="icon-xs" aria-label="Add a view" />}
+              render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt`Add a view`} />}
             />
           }
         >
           <PlusIcon />
         </TooltipTrigger>
-        <TooltipPopup side="bottom">Add a view</TooltipPopup>
+        <TooltipPopup side="bottom">
+          <T>Add a view</T>
+        </TooltipPopup>
       </Tooltip>
       <PopoverPopup align="start" padding="none" width="sm">
         <NewViewPicker
@@ -73,6 +78,8 @@ export function ViewTabs({
   readonly renaming: SpaceViewId | null;
   readonly onRenaming: (id: SpaceViewId | null) => void;
 }) {
+  const gt = useGT();
+
   const { model, views: tabs, activeId, manage, canReorder, actions } = list;
   const sensors = useSensors(useSensor(PointerSensor, POINTER_OPTIONS));
   const ids = tabs.map((view) => view.id);
@@ -133,7 +140,9 @@ export function ViewTabs({
               {manage ? <span className="-ms-1 size-6 shrink-0" /> : null}
             </span>
           ))}
-          <span className="inline-flex h-7 items-center px-2 text-xs">99 more…</span>
+          <span className="inline-flex h-7 items-center px-2 text-xs">
+            <T>99 more…</T>
+          </span>
         </div>
       </div>
       <DndContext
@@ -148,7 +157,7 @@ export function ViewTabs({
         >
           <div
             role="tablist"
-            aria-label="Database views"
+            aria-label={gt`Database views`}
             className="flex min-w-0 items-center gap-0.5 overflow-hidden"
           >
             {visible.map((view) => (
@@ -176,7 +185,13 @@ export function ViewTabs({
       {hidden > 0 ? (
         <ViewsPopover
           {...list}
-          trigger={<Button variant="ghost-muted" size="xs" aria-label={`${hidden} more views`} />}
+          trigger={
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              aria-label={gt`${{ hidden: String(hidden) }} more views`}
+            />
+          }
         >
           {hidden} more…
         </ViewsPopover>

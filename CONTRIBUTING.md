@@ -11,15 +11,15 @@ We want help getting there. New ideas are welcome, and so are the people who bui
 
 ## Where T2 Code comes from
 
-T2 Code is a fork of [T3 Code](https://github.com/pingdotgg/t3code). We keep pulling in upstream
-improvements for as long as T3 Code's license allows, and we build the wider workspace on top. That
+T2 Code is a fork of [T2 Code](https://github.com/pingdotgg/t3code). We keep pulling in upstream
+improvements for as long as T2 Code's license allows, and we build the wider workspace on top. That
 shapes what we can accept:
 
 - **Fork features** (Spaces, databases, comments, the business-workspace direction) live here. Propose
   and build them in this repository.
 - **Bugs that also exist upstream** are best fixed upstream, so both projects get the fix. If you fix
   one here, say so in the PR; we may carry it until upstream has it.
-- **Changes to upstream code** should stay small and well-contained, because every rebase onto T3 Code
+- **Changes to upstream code** should stay small and well-contained, because every rebase onto T2 Code
   has to carry them. The [rebase guide](.agents/skills/rebase-with-upstream/SKILL.md) describes how we
   keep the fork's changes intact.
 

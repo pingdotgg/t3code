@@ -1,9 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { WorkflowRun } from "@t3tools/contracts/workflow";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import type { WorkflowRun } from "@t2code/contracts/workflow";
+import { AuthSessionId, type WorkflowRun } from "@t2code/contracts";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NetService from "@t2code/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,10 +14,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import {
-  makePersistedServerRuntimeState,
-  persistServerRuntimeState,
-} from "../serverRuntimeState.ts";
+import { makePersistedServerRuntimeState, persistServerRuntimeState } from "../serverRuntimeState.ts";
 import { ThreadToolSessionConnector } from "./thread.ts";
 import { workflowCommand } from "./workflow.ts";
 
@@ -38,17 +36,21 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
   endedAt: ["running", "waiting", "paused"].includes(status) ? null : "2026-11-20T00:00:00.000Z",
 });
 
-/** Runs `t3 workflow <args>` against a live-looking server whose t3_workflow is `call`. */
-const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
+/** Runs `t2 workflow <args>` against a live-looking server whose t2_workflow is `call`. */
+const runCli = (
+  args: ReadonlyArray<string>,
+  call: McpBridge.McpToolSession["call"] = () => Effect.die("no tool call expected"),
+  env: NodeJS.ProcessEnv = {},
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-cli-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-workflow-cli-" });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
+        port: 3_772,
       }),
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
@@ -78,7 +80,7 @@ const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   );
@@ -117,7 +119,7 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
   }),
 );
 
-it.effect("list pages with --limit and --before, and says on stderr when more runs follow", () =>
+it.effect("reports what the server refused instead of calling it unreachable", () =>
   Effect.gen(function* () {
     const page =
       (more: boolean): McpToolSession["call"] =>

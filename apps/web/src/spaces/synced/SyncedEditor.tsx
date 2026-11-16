@@ -1,3 +1,5 @@
+import { m } from "~/i18n/messages";
+import { msg, useGT, T } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import {
   useContext,
@@ -46,6 +48,8 @@ function EditorBody({
   readonly renderChild: ((block: SpaceBlock) => ReactNode) | undefined;
   readonly renderHeader: (state: SyncedEditorState) => ReactNode;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const ports = useContext(SyncedPortsContext) ?? defaultSyncedPorts;
@@ -58,7 +62,7 @@ function EditorBody({
         controller,
         () => SpaceBlockId.make(randomUUID()),
         (description) =>
-          toastManager.add({ type: "error", title: "Couldn't apply that change", description }),
+          toastManager.add({ type: "error", title: gt`Couldn't apply that change`, description }),
         { rootBlockId: sourceBlockId },
       ),
   );
@@ -67,7 +71,11 @@ function EditorBody({
     const saver = createAutosave({
       save: () =>
         controller.save().catch((error: unknown) => {
-          toastManager.add({ type: "error", title: "Couldn't save", description: message(error) });
+          toastManager.add({
+            type: "error",
+            title: m(msg("Couldn't save")),
+            description: message(error),
+          });
           throw error;
         }),
     });
@@ -187,7 +195,7 @@ export function SyncedEditor({
           {message(opened.result.error)}
         </span>
         <Button variant="outline" size="xs" onClick={() => setAttempt((value) => value + 1)}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );

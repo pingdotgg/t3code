@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { EyeOffIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { type CellTextContext, canonicalJson } from "@t2code/client-runtime/spaces";
@@ -101,6 +102,8 @@ const same = (a: BoardColumnProps, b: BoardColumnProps) =>
   );
 
 export const BoardColumn = memo(function BoardColumn(props: BoardColumnProps) {
+  const gt = useGT();
+
   const { id, bucket, labelText, labelColor, handlers } = props;
   const { setNodeRef, isOver } = useDroppable({
     id: `drop:${id}`,
@@ -145,7 +148,9 @@ export const BoardColumn = memo(function BoardColumn(props: BoardColumnProps) {
             ref={setHandleRef}
             {...(props.canMove ? attributes : {})}
             {...(props.canMove ? listeners : {})}
-            {...(props.canMove ? { "aria-label": `Move ${labelText} column` } : {})}
+            {...(props.canMove
+              ? { "aria-label": gt`Move ${{ labelText: String(labelText) }} column` }
+              : {})}
             className={cn(
               "flex min-w-0 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               props.canMove && "cursor-grab",
@@ -161,7 +166,7 @@ export const BoardColumn = memo(function BoardColumn(props: BoardColumnProps) {
             {props.canAdd ? (
               <button
                 type="button"
-                aria-label={`Add a card to ${labelText}`}
+                aria-label={gt`Add a card to ${{ labelText: String(labelText) }}`}
                 disabled={props.adding}
                 className={cn(BUTTON, muted, "size-6")}
                 onClick={() => handlers.addCard(bucket.key, props.lane)}
@@ -185,7 +190,7 @@ export const BoardColumn = memo(function BoardColumn(props: BoardColumnProps) {
                 <MenuPopup align="end">
                   <MenuItem onClick={() => handlers.setHidden(bucket.key, true)}>
                     <EyeOffIcon />
-                    Hide group
+                    <T>Hide group</T>
                   </MenuItem>
                 </MenuPopup>
               </Menu>
@@ -226,7 +231,7 @@ export const BoardColumn = memo(function BoardColumn(props: BoardColumnProps) {
             className={cn(BUTTON, muted, "h-7 w-full")}
             onClick={() => handlers.loadBucket(bucket.key, props.lane)}
           >
-            {props.loadingMore ? "Loading…" : "Load more"}
+            {props.loadingMore ? gt`Loading…` : gt`Load more`}
           </button>
         ) : null}
         {props.canAdd ? (
@@ -237,7 +242,7 @@ export const BoardColumn = memo(function BoardColumn(props: BoardColumnProps) {
             onClick={() => handlers.addCard(bucket.key, props.lane)}
           >
             <PlusIcon className="size-3.5" />
-            New page
+            <T>New page</T>
           </button>
         ) : null}
       </div>

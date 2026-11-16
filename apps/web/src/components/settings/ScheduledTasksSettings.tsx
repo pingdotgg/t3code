@@ -4,7 +4,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t2code/client-runtime/connection";
 import { isServerConfigPending } from "@t2code/client-runtime/state/shared-settings";
 import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
-import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AlarmClockIcon, ArrowRightIcon, CalendarClockIcon, ChevronDownIcon, Clock3Icon, CopyIcon, FlaskConicalIcon, InboxIcon, MessageSquareIcon, MoreHorizontalIcon, PackageIcon, PencilIcon, PlayIcon, GitBranchIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -2132,7 +2131,7 @@ function ScheduledTaskEditorForm({
                   model={activeModel}
                   modelOptions={activeSelection.options ?? []}
                   allowPromptInjectedEffort={false}
-                  includePlanAgent={selectsPlanAgent(activeSelection.options)}
+                  planModeEnabled={selectsPlanAgent(activeSelection.options)}
                   disabled={saving || !connected}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   onModelOptionsChange={(options) =>

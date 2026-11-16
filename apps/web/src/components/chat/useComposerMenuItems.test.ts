@@ -9,6 +9,12 @@ const state = vi.hoisted(() => ({
   next: vi.fn(),
   retry: vi.fn(),
 }));
+vi.mock("gt-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("gt-react")>();
+  // GT's testing entry renders the English source with no provider and no React.
+  const sourceGT = await (await import("gt-react/testing")).getGT();
+  return { ...actual, useGT: () => sourceGT, useMessages: () => actual.mFallback };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useState: <A>(initial: A | (() => A)) =>
@@ -37,6 +43,7 @@ vi.mock("@effect/atom-react", () => ({
 vi.mock("~/state/entities", () => ({
   useThreadShells: () => [],
   useVisibleThreadShells: () => [],
+  useProjects: () => [],
 }));
 vi.mock("~/state/queries", () => ({
   useDebouncedValue: <A>(value: A) => value,

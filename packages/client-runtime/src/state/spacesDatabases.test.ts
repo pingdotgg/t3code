@@ -1,3 +1,4 @@
+import { runAtomCommand } from "./runtime.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -208,7 +209,7 @@ describe("spaces database atoms", () => {
         const { registry, sent, capability, databases } = yield* harness;
         const run = () =>
           Effect.promise(() =>
-            databases.updateRows.run(registry, {
+            runAtomCommand(registry, databases.updateRows, {
               environmentId: env,
               input: { ...metadata, dataSourceId: source, rows: [{ pageId: page, cells: {} }] },
             }),
@@ -291,7 +292,7 @@ describe("spaces database atoms", () => {
         registry.mount(databases.dataSourceChanged(env, other));
         expect(counts()).toEqual([0, 0, 0]);
         const updated = yield* Effect.promise(() =>
-          databases.updateRows.run(registry, {
+          runAtomCommand(registry, databases.updateRows, {
             environmentId: env,
             input: {
               ...metadata,
@@ -304,14 +305,14 @@ describe("spaces database atoms", () => {
         // A two-way relation edit reports the synced side's data source too.
         expect(counts()).toEqual([1, 1, 0]);
         yield* Effect.promise(() =>
-          databases.moveRows.run(registry, {
+          runAtomCommand(registry, databases.moveRows, {
             environmentId: env,
             input: { ...metadata, dataSourceId: source, pageIds: [page], beforeRowId: null },
           }),
         );
         expect(counts()).toEqual([2, 1, 0]);
         yield* Effect.promise(() =>
-          databases.createRows.run(registry, {
+          runAtomCommand(registry, databases.createRows, {
             environmentId: env,
             input: { ...metadata, dataSourceId: source, rows: [{ title: "new" }] },
           } as never),
@@ -356,19 +357,19 @@ describe("spaces database atoms", () => {
         const before = owner(changed);
 
         yield* Effect.promise(() =>
-          databases.updateSchema.run(registry, {
+          runAtomCommand(registry, databases.updateSchema, {
             environmentId: env,
             input: { ...metadata, dataSourceId: source, operations: [] },
           } as never),
         );
         yield* Effect.promise(() =>
-          databases.updateView.run(registry, {
+          runAtomCommand(registry, databases.updateView, {
             environmentId: env,
             input: { ...metadata, viewId: view },
           } as never),
         );
         yield* Effect.promise(() =>
-          databases.createView.run(registry, {
+          runAtomCommand(registry, databases.createView, {
             environmentId: env,
             input: { ...metadata, dataSourceId: source, name: "v", type: "table" },
           } as never),
@@ -435,11 +436,23 @@ describe("spaces database atoms", () => {
         const guards = { page: { revision: 1 } };
         const input = { ...metadata, pageId: page, guards };
         const commands: Array<() => Promise<{ readonly _tag: string }>> = [
-          () => spaces.updatePage.run(registry, { environmentId: env, input: input as never }),
-          () => spaces.trashPage.run(registry, { environmentId: env, input: input as never }),
-          () => spaces.restorePage.run(registry, { environmentId: env, input: input as never }),
           () =>
-            spaces.permanentlyDeletePage.run(registry, {
+            runAtomCommand(registry, spaces.updatePage, {
+              environmentId: env,
+              input: input as never,
+            }),
+          () =>
+            runAtomCommand(registry, spaces.trashPage, {
+              environmentId: env,
+              input: input as never,
+            }),
+          () =>
+            runAtomCommand(registry, spaces.restorePage, {
+              environmentId: env,
+              input: input as never,
+            }),
+          () =>
+            runAtomCommand(registry, spaces.permanentlyDeletePage, {
               environmentId: env,
               input: input as never,
             }),
@@ -512,7 +525,7 @@ describe("spaces database atoms", () => {
 
             // Own write: the answer carries revision 1, so the echo of it is not news.
             yield* Effect.promise(() =>
-              databases.updateRows.run(registry, {
+              runAtomCommand(registry, databases.updateRows, {
                 environmentId: env,
                 input: { ...metadata, dataSourceId: source, rows: [{ pageId: page, cells: {} }] },
               }),

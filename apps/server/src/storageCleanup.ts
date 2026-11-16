@@ -1293,6 +1293,7 @@ const make = Effect.gen(function* () {
             "HEAD",
             // Checkpoint refs hold workspace snapshots, not commits a user could lose.
             "--exclude=refs/t3/*",
+            "--exclude=refs/t2/*",
             "--all",
             "--reflog",
             "--not",
@@ -2571,7 +2572,7 @@ const make = Effect.gen(function* () {
     const deletedThreadLogs = rotatedLogs ? yield* deletedThreadProviderLogs(root) : undefined;
     const expiredLogs: string[] = [];
     const logOwners = new Map<ThreadId, Owner>();
-    // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
+    // A symlinked parent (a linked T2 home) is fine; a symlinked folder is not.
     const realRoot = yield* fs.realPath(root);
     const realParent = yield* fs.realPath(path.dirname(root));
     if (realRoot !== path.join(realParent, path.basename(root))) return removed;
@@ -2709,7 +2710,7 @@ const make = Effect.gen(function* () {
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
       // another T2 home can own refs in the same Git repository.
-      const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      const prefixes = [`refs/t2/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -2797,7 +2798,7 @@ const make = Effect.gen(function* () {
       const patterns =
         prefixes.size <= 64
           ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-          : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+          : ["refs/t2/checkpoints/", "refs/t2/orchestration-v2/checkpoints/"];
       const result = yield* git
         .execute({
           operation: "StorageCleanup.listCheckpointRefs",

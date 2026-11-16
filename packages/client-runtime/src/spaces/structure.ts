@@ -1,3 +1,5 @@
+import { mFallback, msg } from "gt-i18n";
+
 import { EnvironmentId } from "@t2code/contracts";
 import * as C from "@t2code/contracts/spaces";
 import { isSpaceListItem, spaceBlockHoldsChildren as holds } from "./values.ts";
@@ -243,7 +245,9 @@ export class SpaceRootReorder {
       this.#update({ position: null });
       if (location.kind === "root") {
         this.#update({
-          notice: "Use First / Next roots in the source space to prove its original successor.",
+          notice: (this.#ports.resolve ?? mFallback)(
+            msg("Use First / Next roots in the source space to prove its original successor."),
+          ),
         });
         return;
       }
@@ -291,7 +295,7 @@ export class SpaceRootReorder {
             roots: [],
           },
         },
-        notice: "Original owner and successor are proven.",
+        notice: (this.#ports.resolve ?? mFallback)(msg("Original owner and successor are proven.")),
       });
     });
   }
@@ -1225,8 +1229,11 @@ export class SpaceRootReorder {
       const receipt = await this.#ports.receipt({ request: copy(p.request) });
       if (receipt.status === "unknown") {
         this.#update({
-          notice:
-            "Receipt expired or unknown. The exact operation is retained; it cannot be reissued.",
+          notice: (this.#ports.resolve ?? mFallback)(
+            msg(
+              "Receipt expired or unknown. The exact operation is retained; it cannot be reissued.",
+            ),
+          ),
         });
         return;
       }
@@ -1334,8 +1341,11 @@ export class SpaceRootReorder {
       await this.#ports.store.write(this.environmentId, journal);
       this.#update({
         journal,
-        notice:
-          "Metadata conflicted. The exact attempted intent is retained. Inspect explicitly before choosing a new intent.",
+        notice: (this.#ports.resolve ?? mFallback)(
+          msg(
+            "Metadata conflicted. The exact attempted intent is retained. Inspect explicitly before choosing a new intent.",
+          ),
+        ),
       });
       this.#accepted = null;
       this.#unlock();
@@ -1476,8 +1486,11 @@ export class SpaceRootReorder {
       await this.#ports.store.write(this.environmentId, journal);
       this.#update({
         journal,
-        notice:
-          "Placement conflicted. The attempted placement is retained. Reinspect explicitly to start a new intent.",
+        notice: (this.#ports.resolve ?? mFallback)(
+          msg(
+            "Placement conflicted. The attempted placement is retained. Reinspect explicitly to start a new intent.",
+          ),
+        ),
       });
       this.#accepted = null;
       this.#unlock();
@@ -1743,7 +1756,9 @@ export class SpaceRootReorder {
         window: null,
         position: null,
         recoveryPreview: null,
-        notice: "Inspect a new operation and confirm its current guards.",
+        notice: (this.#ports.resolve ?? mFallback)(
+          msg("Inspect a new operation and confirm its current guards."),
+        ),
       });
     })()
       .catch((error: unknown) => {

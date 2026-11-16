@@ -1,4 +1,5 @@
 import type { IssueListEntry } from "@t3tools/contracts/issue";
+import type { IssueListEntry } from "@t2code/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
@@ -9,11 +10,7 @@ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { GhostBar } from "../pullRequest/PullRequestGhosts";
-import {
-  PullRequestActorLabel,
-  PullRequestLabelChip,
-  PullRequestMetaLine,
-} from "../pullRequest/pullRequestPresentation";
+import { PullRequestActorLabel, PullRequestLabelChip, PullRequestMetaLine } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */

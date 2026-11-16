@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
   homeWidgetIdFromToolItem,
@@ -39,18 +38,39 @@ describe("compactDynamicToolOutput", () => {
     // OpenCode 2 Code Mode reports a script's nested send_to_user call as one `execute` item.
     const output = JSON.stringify({ sentMessage: "Draft", message: "Shown to the user." });
     expect(sentMessageFromToolItem({ toolName: "execute", output })).toBe("Draft");
-    expect(compactT3McpToolOutput("t3-code.send_to_user", output)).toEqual({
+    expect(compactT2McpToolOutput("t2-code.send_to_user", output)).toEqual({
       sentMessage: "Draft",
     });
     expect(
-      compactT3McpToolOutput("t3-code.preview_recording_stop", {
+      compactT2McpToolOutput("t2-code.preview_recording_stop", {
         structuredContent: { id: "thread-rec-1", path: "/tmp/rec.webm" },
       }),
     ).toEqual({ id: "thread-rec-1" });
     expect(
-      compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
+      compactT2McpToolOutput("t2-code.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
-    expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+    expect(compactT2McpToolOutput("other.send_to_user", output)).toBeUndefined();
+  });
+
+  it("keeps nested thread identity and scalar task IDs without result bodies", () => {
+    const output = {
+      thread: { threadId: "thread-1", messages: ["Private message"] },
+      taskId: "task-1",
+      scheduledTaskId: "scheduled-1",
+      status: "failed",
+      summary: "A child failed; the tool itself succeeded.",
+      unlinked: [{ repository: "acme/app", state: "merged", numbers: [1] }],
+      unlinkedCount: 1,
+      linkedCount: 2,
+    };
+    expect(compactDynamicToolOutput(output)).toEqual({
+      thread: { threadId: "thread-1" },
+      taskId: "task-1",
+      scheduledTaskId: "scheduled-1",
+      linkedCount: 2,
+      unlinkedCount: 1,
+    });
+    expect(output.thread.messages).toEqual(["Private message"]);
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {
@@ -78,6 +98,68 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput({ result: { body: "Private result" } })).toBeUndefined();
   });
 
+  it("uses the first result data but combines explicit failure flags across content blocks", () => {
+    expect(
+      compactDynamicToolOutput([
+        { text: JSON.stringify({ threadId: "first" }) },
+        { text: JSON.stringify({ threadId: "second", isError: true, error: "Private error" }) },
+      ]),
+    ).toEqual({ threadId: "first", isError: true });
+    expect(
+      compactDynamicToolOutput([{ text: "{}" }, { text: JSON.stringify({ threadId: "second" }) }]),
+    ).toBeUndefined();
+  });
+
+  it("keeps complete thread creation batches and rollback markers without row bodies", () => {
+    expect(
+      compactDynamicToolOutput({
+        threads: [
+          { threadId: "created", status: "running", messages: ["Private message"] },
+          { threadId: "reverted", status: "rolled_back", error: "Private error" },
+          { status: "rolled_back" },
+        ],
+      }),
+    ).toEqual({
+      threads: [
+        { threadId: "created" },
+        { threadId: "reverted", status: "rolled_back" },
+        { status: "rolled_back" },
+      ],
+    });
+    expect(compactDynamicToolOutput({ threadId: "reverted", status: "rolled_back" })).toEqual({
+      threadId: "reverted",
+      status: "rolled_back",
+    });
+    expect(compactDynamicToolOutput({ threads: [] })).toEqual({ threads: [] });
+  });
+
+  it("omits incomplete or oversized creation evidence instead of returning a partial count", () => {
+    for (const threads of [
+      [{ threadId: "known" }, { title: "No confirmed ID" }],
+      Array.from({ length: 101 }, (_, index) => ({ threadId: `thread-${index}` })),
+      Array.from({ length: 100 }, (_, index) => ({ threadId: `${index}`.padEnd(256, "x") })),
+      [{ threadId: "x".repeat(257) }],
+    ]) {
+      expect(
+        compactDynamicToolOutput({
+          threadId: "must-not-be-counted-as-one",
+          status: "rolled_back",
+          taskId: "task-1",
+          threads,
+        }),
+      ).toEqual({ taskId: "task-1" });
+    }
+    const normalBatch = {
+      threads: Array.from({ length: 100 }, (_, index) => ({
+        threadId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      })),
+    };
+    expect(compactDynamicToolOutput(normalBatch)).toEqual(normalBatch);
+    expect(
+      new TextEncoder().encode(JSON.stringify(compactDynamicToolOutput(normalBatch))).byteLength,
+    ).toBeLessThanOrEqual(8_192);
+  });
+
   it("bounds parsing and envelope scanning while preserving an outer failure marker", () => {
     const oversizedJson = JSON.stringify({ threadId: "hidden", body: "😄".repeat(5_000) });
     for (const content of [
@@ -92,6 +174,36 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput({ threadId: "known", body: "x".repeat(1_000_000) })).toEqual({
       threadId: "known",
     });
+  });
+
+  it("keeps pull request summary outcomes without private details", () => {
+    expect(
+      compactDynamicToolOutput({
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+        created: false,
+        state: "merged",
+      }),
+    ).toEqual({ created: false, state: "merged" });
+    expect(
+      compactDynamicToolOutput({
+        guides: [
+          { number: 1, outcome: "started", detail: null },
+          { number: 2, outcome: "failed", detail: "Private error" },
+        ],
+        checks: [{ name: "external", rerun: false, detail: "Private refusal" }],
+      }),
+    ).toEqual({
+      guides: [{ outcome: "started" }, { outcome: "failed" }],
+      checks: [{ rerun: false }],
+    });
+    expect(
+      compactDynamicToolOutput({
+        state: "draft",
+        guides: [{ outcome: "started" }, { outcome: "unknown" }],
+        checks: [{ rerun: true }, { name: "missing-rerun" }],
+      }),
+    ).toBeUndefined();
   });
 });
 
@@ -137,14 +249,6 @@ describe("toolOutputIndicatesFailure", () => {
   });
 });
 
-describe("commandIndicatesFailure", () => {
-  it("reads a failure at the end of long output without an exit code", () => {
-    const log = "compiling module\n".repeat(4_000);
-    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
-    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 0>` })).toBe(false);
-  });
-});
-
 describe("toolOutputImages", () => {
   const mcpImage = { type: "image", data: "AAAA", mimeType: "image/png" };
   const claudeImage = {
@@ -179,5 +283,10 @@ describe("toolOutputImages", () => {
         { type: "image", source: { type: "url", url: "https://example.com/a.png" } },
       ]),
     ).toEqual([]);
+  });
+
+  it("stops after the first few images", () => {
+    const images = toolOutputImages(Array.from({ length: 10_000 }, () => mcpImage));
+    expect(images).toHaveLength(MAX_TOOL_OUTPUT_IMAGES);
   });
 });

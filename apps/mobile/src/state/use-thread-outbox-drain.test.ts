@@ -411,6 +411,7 @@ describe("thread outbox drain delivery cleanup", () => {
 
         // The thread applied the message, but its bounded window does not hold it.
         appAtomRegistry.set(harness.threadState, {
+          ...appAtomRegistry.get(harness.threadState),
           data: Option.some({ messages: [{ id: "unrelated" }] }),
           sequence: 7,
         });

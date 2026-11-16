@@ -5,7 +5,7 @@ import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t2.ts";
 
 test(
-  "Reopening the branch picker drops a branch deleted outside T3 Code",
+  "Reopening the branch picker drops a branch deleted outside T2 Code",
   WEB,
   async ({ t2, app, browser, screen }) => {
     const project = await t2.project("demo");

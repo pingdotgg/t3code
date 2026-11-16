@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import {
   useContext,
@@ -68,6 +69,8 @@ function ImagePreview({
   metadata: SpaceAssetMetadata;
   current: () => boolean;
 }) {
+  const gt = useGT();
+
   const [error, setError] = useState<string | null>(null);
   const [enlarged, setEnlarged] = useState(false);
   const registry = useContext(RegistryContext);
@@ -91,15 +94,15 @@ function ImagePreview({
         width={metadata.imageDimensions?.width}
         height={metadata.imageDimensions?.height}
         className="h-auto max-h-[70vh] max-w-full object-contain"
-        onError={() => setError("Image could not load. Refresh its signed URL or use Download.")}
+        onError={() => setError(gt`Image could not load. Refresh its signed URL or use Download.`)}
       />
     ) : (
       <p role="status">
         {!admitted.active
-          ? "Preview paused at the image limit"
+          ? gt`Preview paused at the image limit`
           : url._tag === "Failure"
-            ? "Image URL unavailable"
-            : "Loading image URL…"}
+            ? gt`Image URL unavailable`
+            : gt`Loading image URL…`}
       </p>
     );
   return (
@@ -125,12 +128,12 @@ function ImagePreview({
       {error ? <p role="alert">{error}</p> : null}
       {admitted.error ? (
         <p role="alert">
-          {admitted.error instanceof Error ? admitted.error.message : "Image admission failed"}
+          {admitted.error instanceof Error ? admitted.error.message : gt`Image admission failed`}
         </p>
       ) : null}
       {!admitted.active ? (
         <Button variant="outline" onClick={() => admission.retry()}>
-          Retry preview admission
+          <T>Retry preview admission</T>
         </Button>
       ) : null}
       <div className="flex flex-wrap gap-2">
@@ -142,11 +145,11 @@ function ImagePreview({
                 if (current()) setError(null);
               })
               .catch((e: unknown) =>
-                setError(e instanceof Error ? e.message : "Image URL refresh failed"),
+                setError(e instanceof Error ? e.message : gt`Image URL refresh failed`),
               );
           }}
         >
-          Refresh image URL
+          <T>Refresh image URL</T>
         </Button>
         <Button
           variant="outline"
@@ -156,11 +159,11 @@ function ImagePreview({
               admission.enlarge(true);
               setEnlarged(true);
             } catch (e) {
-              setError(e instanceof Error ? e.message : "Enlarged preview unavailable");
+              setError(e instanceof Error ? e.message : gt`Enlarged preview unavailable`);
             }
           }}
         >
-          Enlarge image
+          <T>Enlarge image</T>
         </Button>
       </div>
     </div>
@@ -177,6 +180,8 @@ export function SpaceMediaBlock({
   showCaption?: boolean;
   current: () => boolean;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext),
     images = spaceImages(registry);
   const [source, setSource] = useState<{
@@ -213,7 +218,12 @@ export function SpaceMediaBlock({
       lifetime.current = null;
     };
   }, [sourceKey]);
-  if (!known || !assetId) return <p>Unsupported media (preserved read only)</p>;
+  if (!known || !assetId)
+    return (
+      <p>
+        <T>Unsupported media (preserved read only)</T>
+      </p>
+    );
   const active =
     source?.metadata.assetId === assetId && source.current() && allowed ? source : null;
   const preview = async () => {
@@ -237,7 +247,7 @@ export function SpaceMediaBlock({
       })
       .catch((e: unknown) => {
         if (request === lifetime.current && current())
-          setError(e instanceof Error ? e.message : "Media unavailable");
+          setError(e instanceof Error ? e.message : gt`Media unavailable`);
       })
       .finally(() => {
         pending.current = false;
@@ -245,7 +255,11 @@ export function SpaceMediaBlock({
   };
   return (
     <section aria-label={`${block.type} block`} className="space-y-2">
-      <p>{block.type.toUpperCase()} · media</p>
+      <p>
+        <T>
+          <Var>{block.type.toUpperCase()}</Var> · media
+        </T>
+      </p>
       <Button
         variant="outline"
         disabled={!allowed}
@@ -254,7 +268,7 @@ export function SpaceMediaBlock({
           else void preview();
         }}
       >
-        {active ? "Close preview" : `Open ${block.type} preview`}
+        {active ? gt`Close preview` : gt`Open ${{ type: String(block.type) }} preview`}
       </Button>
       {active && block.type !== "image" ? (
         <SpaceHeavyMediaView
@@ -277,7 +291,9 @@ export function SpaceMediaBlock({
         canEditSpaceBlock(known) ? (
           <Caption runs={known.content.caption} />
         ) : (
-          <p>Unsupported rich caption (preserved read only)</p>
+          <p>
+            <T>Unsupported rich caption (preserved read only)</T>
+          </p>
         )
       ) : null}
       <Button
@@ -294,19 +310,19 @@ export function SpaceMediaBlock({
               const url = await refreshDownload();
               if (request === lifetime.current && current() && owner.current()) {
                 setDownload(url ? { url, assetId, current: owner.current } : null);
-                setError(url ? null : "Download URL unavailable");
+                setError(url ? null : gt`Download URL unavailable`);
               }
             })
             .catch((e: unknown) => {
               if (request === lifetime.current)
-                setError(e instanceof Error ? e.message : "Download failed");
+                setError(e instanceof Error ? e.message : gt`Download failed`);
             })
             .finally(() => {
               pending.current = false;
             });
         }}
       >
-        Prepare / retry download
+        <T>Prepare / retry download</T>
       </Button>
       {download && download.assetId === assetId && download.current() && allowed ? (
         <a
@@ -317,10 +333,14 @@ export function SpaceMediaBlock({
             if (!current() || !download.current()) event.preventDefault();
           }}
         >
-          Download original
+          <T>Download original</T>
         </a>
       ) : null}
-      {!supported ? <p>Assets are not advertised by this environment.</p> : null}
+      {!supported ? (
+        <p>
+          <T>Assets are not advertised by this environment.</T>
+        </p>
+      ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </section>
   );

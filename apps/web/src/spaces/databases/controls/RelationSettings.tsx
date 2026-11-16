@@ -1,3 +1,4 @@
+import { msg, T, useGT, Var } from "gt-react";
 import type { SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 import { SpacePropertyId } from "@t2code/contracts/spaces";
 import { useState } from "react";
@@ -20,8 +21,8 @@ import { nextConfig } from "./propertyConfig";
 import { useRelationTarget } from "./useRelationTarget";
 
 const LIMITS = [
-  { value: "one", label: "One page" },
-  { value: "many", label: "Many pages" },
+  { value: "one", label: msg("One page") },
+  { value: "many", label: msg("Many pages") },
 ] as const;
 
 type Relation = Extract<SpaceKnownDatabaseProperty, { type: "relation" }>;
@@ -36,6 +37,8 @@ export function RelationSettings({
   readonly known: Relation;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   const { model } = useDatabase();
   const actions = useDatabaseActions();
   const [confirmOff, setConfirmOff] = useState(false);
@@ -52,19 +55,23 @@ export function RelationSettings({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="text-xs text-muted-foreground">Related to</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Related to</T>
+        </span>
         {deleted ? (
           <span role="status" className="text-xs text-muted-foreground">
-            Related database was deleted
+            <T>Related database was deleted</T>
           </span>
         ) : (
           <span className="min-w-0 truncate">{title}</span>
         )}
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Limit</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Limit</T>
+        </span>
         <OptionSelect
-          label="Relation limit"
+          label={gt`Relation limit`}
           value={known.config.limit}
           choices={LIMITS}
           disabled={disabled}
@@ -72,10 +79,14 @@ export function RelationSettings({
         />
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="min-w-0 truncate">Show on {title}</span>
+        <span className="min-w-0 truncate">
+          <T>
+            Show on <Var>{title}</Var>
+          </T>
+        </span>
         <Switch
           size="sm"
-          aria-label={`Show on ${title}`}
+          aria-label={gt`Show on ${{ title: String(title) }}`}
           checked={twin !== undefined}
           disabled={disabled || deleted}
           onCheckedChange={(on) => {
@@ -87,18 +98,24 @@ export function RelationSettings({
       <AlertDialog open={confirmOff} onOpenChange={setConfirmOff}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove the related property?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>Remove the related property?</T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the related property from {title}.
+              <T>
+                This removes the related property from <Var>{title}</Var>.
+              </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => setConfig({ twoWay: undefined })}
             >
-              Remove
+              <T>Remove</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>

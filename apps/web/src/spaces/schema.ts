@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { getSchema, Mark, Node, type Extensions } from "@tiptap/core";
 
 import type { SpaceBlock, SpaceKnownMark } from "@t2code/contracts/spaces";
@@ -58,7 +60,7 @@ export const spaceSchemaExtensions: Extensions = [
               {
                 type: "checkbox",
                 "data-space-todo": "",
-                "aria-label": "Done",
+                "aria-label": m(msg("Done")),
                 contenteditable: "false",
                 ...(known?.type === "todo_item" && known.content.checked ? { checked: "" } : {}),
               },

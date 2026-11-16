@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { useDroppable } from "@dnd-kit/core";
 import { type CellTextContext, addDays, rowTitle } from "@t2code/client-runtime/spaces";
 import { PlusIcon } from "lucide-react";
@@ -41,6 +42,8 @@ interface DayCellProps {
 }
 
 function DayCell({ day, column, muted, today, canAdd, label, onAdd }: DayCellProps) {
+  const gt = useGT();
+
   const { setNodeRef, isOver } = useDroppable({ id: `${DAY_ID_PREFIX}${day}` });
   return (
     <div
@@ -66,7 +69,7 @@ function DayCell({ day, column, muted, today, canAdd, label, onAdd }: DayCellPro
       {canAdd ? (
         <button
           type="button"
-          aria-label={`Add on ${day}`}
+          aria-label={gt`Add on ${{ day: String(day) }}`}
           className="absolute end-1 top-1 inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none hover:bg-accent group-hover/day:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={() => onAdd(day)}
         >
@@ -100,6 +103,8 @@ export interface CalendarWeekProps {
 
 /** One week row: day cells as drop targets underneath, items placed on a grid of lanes above. */
 export const CalendarWeek = memo(function CalendarWeek(props: CalendarWeekProps) {
+  const gt = useGT();
+
   const { weekFirstDay, items, lines, showWeekends } = props;
   const offsets = visibleOffsets(weekFirstDay, showWeekends);
   const layout = layoutWeek(items, weekFirstDay);
@@ -177,14 +182,14 @@ export const CalendarWeek = memo(function CalendarWeek(props: CalendarWeekProps)
             >
               +{count} more
             </PopoverTrigger>
-            <PopoverPopup align="start" aria-label={`Items on ${day}`}>
+            <PopoverPopup align="start" aria-label={gt`Items on ${{ day: String(day) }}`}>
               <ul className="flex w-64 flex-col gap-1">
                 {itemsOnDay(items, day).map((item) => (
                   <li key={item.row.page.id}>
                     <button
                       type="button"
                       className="flex w-full flex-col rounded-md border px-2 py-1 text-start outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      aria-label={rowTitle(item.row) || "Untitled"}
+                      aria-label={rowTitle(item.row) || gt`Untitled`}
                       onClick={() => props.handlers.open(item.row.page.id)}
                     >
                       <ItemFace

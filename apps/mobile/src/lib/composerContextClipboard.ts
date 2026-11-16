@@ -1,10 +1,10 @@
 import { requireNativeModule } from "expo";
 import { getMessages, msg } from "gt-react-native";
-import { translatableError } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
-import { type ComposerContextRecord, COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import { translatableError } from "@t2code/client-runtime/errors";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import { type ComposerContextRecord, COMPOSER_CONTEXT_MAX_RECORDS } from "@t2code/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
 import { type ComposerContextClipboardFragment, type ComposerContextRecord, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, COMPOSER_CONTEXT_MAX_RECORDS, type EnvironmentId, type SpaceContextSelector, ComposerContextId, SPACE_CONTEXT_LIMITS, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts";
 import { decodeComposerContextClipboardHtml, decodeComposerContextFragment, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
 import { collectComposerContextReferences, formatComposerContextReference, replaceComposerContextReferences, threadContextsOutsideEnvironment, threadLinkContextReferences } from "@t2code/shared/composerContextReferences";
@@ -105,7 +105,18 @@ export async function importComposerContextClipboard(
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-  const fragment = source ? { source, records: [...(copied?.records ?? []).filter((record) => threads.records.every((thread) => thread.contextId !== record.contextId)), ...threads.records], selectors: copied?.selectors } : null;
+  const fragment = source
+    ? {
+        source,
+        records: [
+          ...(copied?.records ?? []).filter((record) =>
+            threads.records.every((thread) => thread.contextId !== record.contextId),
+          ),
+          ...threads.records,
+        ],
+        selectors: copied?.selectors,
+      }
+    : null;
   const references = collectComposerContextReferences(threads.text);
   const spaceReferences = references.filter((ref) => ref.kind === "page" || ref.kind === "block");
   if (!fragment) {
@@ -162,7 +173,10 @@ export async function importComposerContextClipboard(
     )
       throw new Error("A Spaces reference is missing its context or selector.");
   }
-  const selected = referencedComposerContext(threads.text, { version: 1, records: fragment.records });
+  const selected = referencedComposerContext(threads.text, {
+    version: 1,
+    records: fragment.records,
+  });
   const imported = reidentifyComposerContext(threads.text, selected?.records ?? [], uuidv4);
   const selectedSelectors = selectors.filter((selector) =>
     references.some((ref) => ref.contextId === selector.contextId && ref.kind === selector.kind),

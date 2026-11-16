@@ -134,6 +134,7 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
           branch: input.featureBranch
             ? { status: "created", name: "feature" }
             : { status: "skipped_not_requested" },
+          commit: { status: "created" },
           pr: { status: "skipped_not_requested" },
           toast: {
             title: "Committed",
@@ -175,6 +176,7 @@ const MemoGitActionsControl = memo(GitActionsControl);
 function control(thread = "thread", cwd = "/repo") {
   return (
     <MemoGitActionsControl
+      name="Repository"
       gitCwd={cwd}
       activeThreadRef={{
         environmentId: EnvironmentId.make("environment"),

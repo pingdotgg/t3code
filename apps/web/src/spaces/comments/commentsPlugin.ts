@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -51,7 +53,7 @@ function bubble(blockId: SpaceBlockId, count: number, active: boolean) {
     ? "space-comment-bubble space-comment-bubble-active"
     : "space-comment-bubble";
   button.textContent = String(count);
-  button.setAttribute("aria-label", count === 1 ? "1 comment" : `${count} comments`);
+  button.setAttribute("aria-label", count === 1 ? m(msg("1 comment")) : `${count} comments`);
   button.setAttribute("data-space-comment-block", blockId);
   return button;
 }

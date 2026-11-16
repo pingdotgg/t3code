@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { GripVerticalIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 
@@ -36,6 +37,8 @@ export function SpaceBlockHandle({
   onDragEnd: () => void;
   children: ReactNode;
 }) {
+  const gt = useGT();
+
   const [grip, setGrip] = useState<HTMLElement | null>(null);
   const openedOnPress = useRef(false);
   return (
@@ -55,7 +58,7 @@ export function SpaceBlockHandle({
               <Button
                 variant="ghost"
                 size="icon-micro"
-                aria-label="Comment"
+                aria-label={gt`Comment`}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={onComment}
               />
@@ -63,7 +66,9 @@ export function SpaceBlockHandle({
           >
             <MessageSquarePlusIcon />
           </TooltipTrigger>
-          <TooltipPopup side="top">Comment</TooltipPopup>
+          <TooltipPopup side="top">
+            <T>Comment</T>
+          </TooltipPopup>
         </Tooltip>
       ) : null}
       {structure ? (
@@ -73,7 +78,7 @@ export function SpaceBlockHandle({
               <Button
                 variant="ghost"
                 size="icon-micro"
-                aria-label="Add block below"
+                aria-label={gt`Add block below`}
                 disabled={!onAdd}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onAdd?.()}
@@ -82,7 +87,9 @@ export function SpaceBlockHandle({
           >
             <PlusIcon />
           </TooltipTrigger>
-          <TooltipPopup side="top">Add block below</TooltipPopup>
+          <TooltipPopup side="top">
+            <T>Add block below</T>
+          </TooltipPopup>
         </Tooltip>
       ) : null}
       {structure ? (
@@ -91,7 +98,7 @@ export function SpaceBlockHandle({
             ref={setGrip}
             variant="ghost"
             size="icon-micro"
-            aria-label="Block menu"
+            aria-label={gt`Block menu`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onPointerDown={() => {

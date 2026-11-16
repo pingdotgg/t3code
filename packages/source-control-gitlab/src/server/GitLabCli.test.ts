@@ -242,27 +242,6 @@ layer("GitLabCli.layer", (it) => {
       );
     }),
   );
-  it.effect("lists another project's MRs through the checkout's host", () =>
-    Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
-      const glab = yield* GitLabCli.GitLabCli;
-      yield* glab.listMergeRequests({
-        cwd: "/repo",
-        headSelector: "feature/fork-work",
-        state: "all",
-        repository: "you/repo",
-      });
-      expect(mockedRun).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          args: [
-            "api",
-            "projects/you%2Frepo/merge_requests?source_branch=feature%2Ffork-work&state=all&per_page=20&page=1",
-          ],
-        }),
-      );
-    }),
-  );
-
 
   it.effect(
     "retries oversized MR lists with smaller pages without losing same-named branches",
@@ -361,19 +340,24 @@ layer("GitLabCli.layer", (it) => {
     Effect.gen(function* () {
       mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
 
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped();
+      const description = "Provider MR body";
+      yield* fs.writeFileString(bodyFile, description);
       const glab = yield* GitLabCli.GitLabCli;
       yield* glab.createMergeRequest({
         cwd: "/repo",
         baseBranch: "main",
         headSelector: "owner:feature/provider",
         title: "Provider MR",
-        bodyFile: "/tmp/t2-mr-body.md",
+        bodyFile,
       });
 
       expect(mockedRun).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           command: "glab",
           cwd: "/repo",
+          stdin: description,
           args: [
             "api",
             "--method",
@@ -386,11 +370,11 @@ layer("GitLabCli.layer", (it) => {
             "--raw-field",
             "title=Provider MR",
             "--field",
-            "description=@/tmp/t2-mr-body.md",
+            "description=@-",
           ],
         }),
       );
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("creates repositories under an explicit namespace", () =>

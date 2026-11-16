@@ -1,53 +1,16 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  type ConnectionRouteKind,
-  connectionRouteId,
-  connectionRouteKind,
-  connectionRouteLabelText,
-  connectionRoutes,
-  routeHttpBaseUrl,
-} from "@t3tools/client-runtime/connection";
-import {
-  ANOTHER_ADDRESS,
-  linkableMachines,
-  offersLinkedEnvironments,
-} from "@t3tools/client-runtime/link-request";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ConnectionRouteKind, connectionRouteId, connectionRouteKind, connectionRouteLabelText, connectionRoutes, routeHttpBaseUrl } from "@t2code/client-runtime/connection";
+import { ANOTHER_ADDRESS, linkableMachines, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import type { PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
+import { AuthAccessWriteScope, type EnvironmentId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
-import {
-  AppWindowIcon,
-  ArrowUpDownIcon,
-  CheckIcon,
-  CircleHelpIcon,
-  CloudIcon,
-  GlobeIcon,
-  MaximizeIcon,
-  MinusIcon,
-  PlusIcon,
-  SearchIcon,
-  TriangleAlertIcon,
-  UnfoldVerticalIcon,
-  FoldVerticalIcon,
-  XIcon,
-} from "lucide-react";
-import {
-  memo,
-  type FocusEvent,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { AppWindowIcon, ArrowUpDownIcon, CheckIcon, CircleHelpIcon, CloudIcon, GlobeIcon, MaximizeIcon, MinusIcon, PlusIcon, SearchIcon, TriangleAlertIcon, UnfoldVerticalIcon, FoldVerticalIcon, XIcon } from "lucide-react";
+import { memo, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
@@ -57,12 +20,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import {
-  type EnvironmentPresentation,
-  useEnvironments,
-  useRelayEnvironmentDiscovery,
-  useRetainedRelayEnvironments,
-} from "~/state/environments";
+import { type EnvironmentPresentation, useEnvironments, useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
@@ -76,63 +34,8 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  buildFleetGraph,
-  anchorFleetView,
-  fitFleetLayout,
-  fleetCanvasHeight,
-  FLEET_CLIENT_NODE_ID,
-  fleetDrawnLinkId,
-  fleetEnvironmentNodeId,
-  fleetFocusRects,
-  fleetLinkAction,
-  fleetLinkOffer,
-  fleetMoreNodeId,
-  fleetNeighborhood,
-  fleetNodesInBox,
-  fleetSearch,
-  fleetLayoutWidth,
-  fleetShapeKey,
-  fleetStackPartial,
-  fleetStacks,
-  fleetTwoWayLinks,
-  type FleetArrow,
-  type FleetColumn,
-  type FleetDirection,
-  type FleetEnvironmentInput,
-  type FleetEnvironmentNode,
-  type FleetFocus,
-  type FleetFoldGroup,
-  type FleetGraph,
-  type FleetHeldView,
-  type FleetLayout,
-  type FleetLinkAction,
-  type FleetLinkEdge,
-  type FleetLinkOffer,
-  type FleetNode,
-  type FleetRect,
-  type FleetRouteEdge,
-  type FleetRouteState,
-  type FleetStack,
-  type FleetViewTransform,
-  isLinkEdge,
-  isRouteEdge,
-  layoutFleetGraph,
-  linkNeedsAttention,
-  linkTroubleRank,
-  worseLinkHealth,
-  zoomFleetView,
-  nextFleetNode,
-} from "@t3tools/client-runtime/environments-map";
-import {
-  AccessMeter,
-  accessLevel,
-  FleetDetails,
-  type FleetDetailsProps,
-  HealthGlyph,
-  healthLabel,
-  healthTone,
-} from "./EnvironmentsMapDetails";
+import { buildFleetGraph, anchorFleetView, fitFleetLayout, fleetCanvasHeight, FLEET_CLIENT_NODE_ID, fleetDrawnLinkId, fleetEnvironmentNodeId, fleetFocusRects, fleetLinkAction, fleetLinkOffer, fleetMoreNodeId, fleetNeighborhood, fleetNodesInBox, fleetSearch, fleetLayoutWidth, fleetShapeKey, fleetStackPartial, fleetStacks, fleetTwoWayLinks, type FleetArrow, type FleetColumn, type FleetDirection, type FleetEnvironmentInput, type FleetEnvironmentNode, type FleetFocus, type FleetFoldGroup, type FleetGraph, type FleetHeldView, type FleetLayout, type FleetLinkAction, type FleetLinkEdge, type FleetLinkOffer, type FleetNode, type FleetRect, type FleetRouteEdge, type FleetRouteState, type FleetStack, type FleetViewTransform, isLinkEdge, isRouteEdge, layoutFleetGraph, linkNeedsAttention, linkTroubleRank, worseLinkHealth, zoomFleetView, nextFleetNode } from "@t3tools/client-runtime/environments-map";
+import { AccessMeter, accessLevel, FleetDetails, type FleetDetailsProps, HealthGlyph, healthLabel, healthTone } from "./EnvironmentsMapDetails";
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
@@ -208,7 +111,7 @@ const ROUTE_STYLES: Record<
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
     case "relay":
-      return "T3 Connect";
+      return "T2 Connect";
     case "loopback":
       return gt`This device`;
     case "lan":
@@ -243,7 +146,7 @@ function routeStateLabel(state: FleetRouteState, gt: GT): string {
   }
 }
 
-/** Asks T3 Connect for the account's machines once, as the list's own rows do on mount. */
+/** Asks T2 Connect for the account's machines once, as the list's own rows do on mount. */
 function useConnectMachines() {
   const gt = useGT();
   const m = useMessages();
@@ -252,7 +155,7 @@ function useConnectMachines() {
   const discoverIfUnasked = useEffectEvent(() => {
     if (hasCloudPublicConfig() && !discovery.listed && !discovery.refreshing) void refresh();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one T3 Connect listing when the map mounts, the request the list makes on mount
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- one T2 Connect listing when the map mounts, the request the list makes on mount
   useEffect(() => {
     discoverIfUnasked();
   }, []);
@@ -723,7 +626,7 @@ function FleetCanvas({
       false,
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the canvas with ResizeObserver, and React's wheel listener is passive so it cannot stop the page zooming
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- measures the canvas with ResizeObserver, and React's wheel listener is passive so it cannot stop the page zooming
   useEffect(() => {
     if (canvas === null) return;
     const stopObserving = observeResize(canvas, ([entry]) => {
@@ -2155,7 +2058,7 @@ const FleetScene = memo(function FleetScene({
               {...focusProps(
                 target,
                 rect,
-                gt`${{ label: node.label }}, on your T3 Connect account, not added to this app. ${{ status: connectAvailabilityText(node.availability, gt) }}`,
+                gt`${{ label: node.label }}, on your T2 Connect account, not added to this app. ${{ status: connectAvailabilityText(node.availability, gt) }}`,
               )}
               className={cn(
                 nodeClass(node.id),

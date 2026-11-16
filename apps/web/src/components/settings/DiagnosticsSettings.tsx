@@ -1,5 +1,5 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { m as resolveMessage } from "~/i18n/messages";
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@t2code/client-runtime/state/usage-access";
 import { environmentSession } from "../../state/session";

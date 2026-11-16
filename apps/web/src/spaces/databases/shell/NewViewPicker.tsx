@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { DatabaseIcon } from "lucide-react";
 import { useState } from "react";
 import { isViewType, offeredViewTypes } from "@t2code/client-runtime/spaces";
@@ -50,11 +51,13 @@ function ChangePicker({
   actions,
   disabled = false,
 }: Extract<NewViewPickerProps, { readonly mode: "change" }>) {
+  const gt = useGT();
+
   const offered = useOfferedTypes(useDatabase().model.environmentId);
   const types =
     isViewType(view.type) && !offered.includes(view.type) ? [...offered, view.type] : offered;
   return (
-    <div role="radiogroup" aria-label="Layout" className="grid grid-cols-3 gap-1 p-2">
+    <div role="radiogroup" aria-label={gt`Layout`} className="grid grid-cols-3 gap-1 p-2">
       {types.map((type) => {
         const { icon: Icon, label } = VIEW_REGISTRY[type];
         return (
@@ -82,6 +85,8 @@ function CreatePicker({
   disabled = false,
   onDone,
 }: Extract<NewViewPickerProps, { readonly mode: "create" }>) {
+  const gt = useGT();
+
   const [sourceId, setSourceId] = useState<string | null>(null);
   const types = useOfferedTypes(model.environmentId);
   const chosen = sourceId ?? model.dataSources[0]?.id ?? null;
@@ -90,7 +95,7 @@ function CreatePicker({
       {model.dataSources.length > 1 ? (
         <div className="px-2 pt-2">
           <OptionSelect
-            label="Data source"
+            label={gt`Data source`}
             value={chosen}
             choices={model.dataSources.map((source) => ({
               value: source.id as string,
@@ -132,7 +137,7 @@ function CreatePicker({
           }}
         >
           <DatabaseIcon className="size-4 shrink-0 text-muted-foreground" />
-          New data source
+          <T>New data source</T>
         </button>
       ) : null}
     </div>

@@ -1,3 +1,5 @@
+import { m } from "../../../i18n/messages";
+import { T, useGT } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
@@ -74,6 +76,8 @@ function LoadedRowProperties(props: {
   readonly environmentId: EnvironmentId;
   readonly pageId: SpacePageId;
 }) {
+  const gt = useGT();
+
   const { environmentId, pageId } = props;
   const query = useEnvironmentQuery(
     databaseAtoms.row({
@@ -84,13 +88,15 @@ function LoadedRowProperties(props: {
   const data = query.data;
   if (data === null)
     return query.isPending ? (
-      <Text className="py-2 text-sm text-foreground-muted">Loading properties…</Text>
+      <Text className="py-2 text-sm text-foreground-muted">
+        <T>Loading properties…</T>
+      </Text>
     ) : (
       <View className="items-start gap-2 py-2">
         <Text className="text-sm text-foreground-muted">
-          This row's properties could not be loaded.
+          <T>This row's properties could not be loaded.</T>
         </Text>
-        <ControlPill variant="pill" label="Retry" onPress={query.refresh} />
+        <ControlPill variant="pill" label={gt`Retry`} onPress={query.refresh} />
       </View>
     );
   return (
@@ -115,6 +121,8 @@ function RowPropertyList(props: {
   relatedPages: Readonly<Record<string, SpaceRelatedPage>>;
   dataRevision: number;
 }) {
+  const gt = useGT();
+
   const { environmentId, relatedPages } = props;
   const cells = useRowCells(environmentId, props.row, props.dataRevision);
   const row = { ...props.row, cells };
@@ -137,13 +145,15 @@ function RowPropertyList(props: {
   );
   if (dataSource === undefined)
     return isPending ? (
-      <Text className="py-2 text-sm text-foreground-muted">Loading properties…</Text>
+      <Text className="py-2 text-sm text-foreground-muted">
+        <T>Loading properties…</T>
+      </Text>
     ) : (
       <View className="items-start gap-2 py-2">
         <Text className="text-sm text-foreground-muted">
-          This row's properties could not be loaded.
+          <T>This row's properties could not be loaded.</T>
         </Text>
-        <ControlPill variant="pill" label="Retry" onPress={refresh} />
+        <ControlPill variant="pill" label={gt`Retry`} onPress={refresh} />
       </View>
     );
   const context: CellTextContext = { relatedPages, optionHint: noHint, timeZone: viewerZone() };
@@ -281,10 +291,14 @@ function PropertyRow(props: {
   readonly onEdit: (() => void) | undefined;
   readonly onOpenRelated: (related: LineRelation) => void;
 }) {
+  const gt = useGT();
+
   const { line } = props;
   const value =
     line.text === "" && line.checked === undefined ? (
-      <Text className="text-sm text-foreground-muted">Empty</Text>
+      <Text className="text-sm text-foreground-muted">
+        <T>Empty</T>
+      </Text>
     ) : (
       <CellValueView line={line} onOpenRelated={props.onOpenRelated} />
     );
@@ -302,7 +316,7 @@ function PropertyRow(props: {
   ) : (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Edit ${line.name}`}
+      accessibilityLabel={gt`Edit ${{ name: String(line.name) }}`}
       className="gap-0.5 active:opacity-70"
       onPress={props.onEdit}
     >
@@ -336,14 +350,17 @@ function useRelatedTargets(
   useEffect(() => {
     if (spaceId === undefined || key === "") return;
     let live = true;
-    void findDataSourceHomes({
-      ids: key.split(","),
-      first: null,
-      listPage: (cursor, anySpace) =>
-        anySpace
-          ? Promise.resolve({ items: [], nextCursor: null })
-          : listDatabasePage(environmentId, spaceId, cursor),
-    }).then(
+    void findDataSourceHomes(
+      {
+        ids: key.split(","),
+        first: null,
+        listPage: (cursor, anySpace) =>
+          anySpace
+            ? Promise.resolve({ items: [], nextCursor: null })
+            : listDatabasePage(environmentId, spaceId, cursor),
+      },
+      m,
+    ).then(
       (homes) => {
         if (live) setFound({ key, ids: new Set(homes.homes.keys()) });
       },

@@ -141,7 +141,7 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 
 function projectFileResult(contents: string) {
   return AsyncResult.success<ProjectReadFileResult>({
-    relativePath: "t3.json",
+    relativePath: "t2.json",
     byteLength: new TextEncoder().encode(contents).byteLength,
     contents,
     truncated: false,

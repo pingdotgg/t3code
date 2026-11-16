@@ -1,4 +1,4 @@
-import { readImageDimensions } from "@t3tools/shared/imageDimensions";
+import { readImageDimensions } from "@t2code/shared/imageDimensions";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { decodeHTMLStrict as decodeEntities } from "entities";
 import { PreviewError } from "./previewFailure";

@@ -14,8 +14,8 @@ vi.mock("./main", () => {
   throw error;
 });
 
-function createStorageStub(initial: Record<string, string> = {}): Storage {
-  const store = new Map(Object.entries(initial));
+function createStorageStub(): Storage {
+  const store = new Map<string, string>();
   return {
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => {
@@ -58,9 +58,9 @@ describe("bootstrap", () => {
   });
 
   it("shows the boot error when the main chunk fails again after the reload", async () => {
-    const { reload, showBootError } = await bootWithFailingMainChunk(
-      createStorageStub({ "t3code:chunk-load-reloaded": import.meta.env.APP_VERSION }),
-    );
+    const storage = createStorageStub();
+    await bootWithFailingMainChunk(storage);
+    const { reload, showBootError } = await bootWithFailingMainChunk(storage);
 
     expect(reload).not.toHaveBeenCalled();
     expect(showBootError).toHaveBeenCalledTimes(1);

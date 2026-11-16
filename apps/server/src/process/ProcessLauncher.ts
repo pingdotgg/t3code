@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
@@ -15,7 +15,7 @@ import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
  */
 export class ProcessLauncher extends Context.Reference<{
   readonly currentPid: Effect.Effect<number | undefined>;
-}>("t3/process/ProcessLauncher", {
+}>("@t2code/cli/process/ProcessLauncher", {
   defaultValue: () => ({ currentPid: Effect.undefined }),
 }) {}
 

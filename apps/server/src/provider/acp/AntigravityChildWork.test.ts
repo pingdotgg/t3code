@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
@@ -24,6 +25,7 @@ import {
   invokeStep,
   LAUNCH,
   makeProfile,
+  plannerStep,
   ROOT,
   transcriptLines,
 } from "./AntigravityChildWork.testkit.ts";
@@ -256,6 +258,31 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
+  it.effect("needs proof that the call id belongs to the parent's record", () =>
+    Effect.gen(function* () {
+      const { profile } = yield* makeProfile({
+        steps: (logUri) => [
+          ...autoApproved(logUri),
+          [5, 15, plannerStep(["call-b", "call-c"])],
+          [
+            6,
+            127,
+            invokeStep({ callId: "call-b", launches: [LAUNCH], children: [{ id: CHILD, logUri }] }),
+          ],
+          [
+            7,
+            127,
+            invokeStep({ callId: "call-c", launches: [LAUNCH], children: [{ id: CHILD, logUri }] }),
+          ],
+        ],
+      });
+      // Another session's id, a step that is not the planner call, and parallel calls that share one id.
+      expect(yield* read(profile, `00000000-0000-4000-8000-000000000000:1`)).toEqual([]);
+      expect(yield* read(profile, `${ROOT}:2`)).toEqual([]);
+      expect(yield* read(profile, `${ROOT}:5`)).toEqual([]);
+    }),
+  );
+
   it.effect("matches a permission-prompt call by its launch text, only when unique", () =>
     Effect.gen(function* () {
       const other = { role: "Test Runner", prompt: "Run the tests" };
@@ -323,11 +350,46 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
+  it.effect("leaves an auto-approved batch's record out of a launch-text match", () =>
+    Effect.gen(function* () {
+      const { profile } = yield* makeProfile({ steps: autoApproved });
+      const launch = describeAntigravitySubagentLaunches([LAUNCH]);
+      const opaque = "35bea692fa95447fbdae6333fec5515f";
+      expect(yield* read(profile, opaque, launch)).toHaveLength(1);
+      // An earlier auto-approved batch stored no launch text, but its planner step claims the record.
+      const auto = {
+        nativeTaskId: `${ROOT}:1`,
+        title: ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+        prompt: "",
+      };
+      expect(yield* read(profile, opaque, launch, [auto])).toEqual([]);
+      // A sibling that cannot be ruled out refuses the match: its planner step is unreadable,
+      // or it is a permission batch whose launch text is missing or cut.
+      for (const sibling of [
+        { ...auto, nativeTaskId: `${ROOT}:99` },
+        { nativeTaskId: "0ld", title: ANTIGRAVITY_SUBAGENT_BATCH_TITLE, prompt: "Running" },
+        // Its stored launch was cut, so it may be this same launch.
+        { nativeTaskId: "cut", title: LAUNCH.role, prompt: "[Earlier output truncated]\n\nmarker" },
+        { nativeTaskId: "cut", title: "[Earlier output truncated]\n\nReader", prompt: "x" },
+        { nativeTaskId: "cut", title: null, prompt: "[Earlier output truncated]\n\nx" },
+      ]) {
+        expect(yield* read(profile, opaque, launch, [sibling])).toEqual([]);
+      }
+      // A cut prompt under different roles is another launch.
+      const other = {
+        nativeTaskId: "cut",
+        title: "Test Runner",
+        prompt: "[Earlier output truncated]\n\nx",
+      };
+      expect(yield* read(profile, opaque, launch, [other])).toHaveLength(1);
+    }),
+  );
+
   it.effect("reads no transcript outside the child's own profile path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-outside-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-outside-" });
       const secret = path.join(outside, "transcript.jsonl");
       yield* fs.writeFileString(secret, JSON.stringify(transcriptLines[3]) + "\n");
       const named = yield* makeProfile({
@@ -390,11 +452,92 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
+  it.effect("refuses links between children and sessions inside the same profile", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sibling = "b468c0e1d2f34a5b6c7d8e9f0a1b2c3d";
+      // The record names this child's literal path, but the child directory links to a sibling.
+      const linked = yield* makeProfile({ steps: autoApproved });
+      const brain = path.join(linked.profile, "antigravity-acp", "brain");
+      yield* fs.rename(path.join(brain, CHILD), path.join(brain, sibling));
+      yield* fs.symlink(path.join(brain, sibling), path.join(brain, CHILD));
+      const [child] = yield* read(linked.profile, `${ROOT}:1`);
+      expect(child?.role).toBe(LAUNCH.role);
+      expect(child?.steps).toBeNull();
+
+      // This session's database links to another session's records.
+      const other = yield* makeProfile({ steps: autoApproved });
+      const conversations = path.join(other.profile, "antigravity-acp", "conversations");
+      const peer = path.join(conversations, "00000000-0000-4000-8000-000000000000.db");
+      yield* fs.rename(path.join(conversations, `${ROOT}.db`), peer);
+      yield* fs.symlink(peer, path.join(conversations, `${ROOT}.db`));
+      expect(yield* read(other.profile, `${ROOT}:1`)).toEqual([]);
+    }),
+  );
+
+  it.effect("declines a launch-text match it cannot prove unique within its scan bounds", () =>
+    Effect.gen(function* () {
+      const record = (callId: string, logUri: string) =>
+        invokeStep({ callId, launches: [LAUNCH], children: [{ id: CHILD, logUri }] });
+      const other = { role: "Test Runner", prompt: "Run the tests" };
+      const filler = (idx: number, logUri: string) =>
+        [
+          idx,
+          127,
+          invokeStep({ callId: `f${idx}`, launches: [other], children: [{ id: CHILD, logUri }] }),
+        ] as const;
+      const opaque = "35bea692fa95447fbdae6333fec5515f";
+      const launch = describeAntigravitySubagentLaunches([LAUNCH]);
+      const cases = [
+        // More records than one open may scan.
+        (logUri: string) => [
+          [1, 127, record("x", logUri)] as const,
+          ...Array.from({ length: 200 }, (_, index) => filler(index + 2, logUri)),
+        ],
+        // An oversized record could hold an identical launch.
+        (logUri: string) => [
+          [1, 127, record("x", logUri)] as const,
+          [2, 127, new Uint8Array(1024 * 1024 + 1)] as const,
+        ],
+        // So could one this reader cannot decode.
+        (logUri: string) => [
+          [1, 127, record("x", logUri)] as const,
+          [2, 127, Uint8Array.from([0xff, 0xff])] as const,
+        ],
+      ];
+      for (const steps of cases) {
+        const { profile } = yield* makeProfile({ steps });
+        expect(yield* read(profile, opaque, launch)).toEqual([]);
+      }
+    }),
+  );
+
+  it.effect("keeps the batch view for a batch over the child limit", () =>
+    Effect.gen(function* () {
+      const { profile } = yield* makeProfile({
+        steps: (logUri) => [
+          [1, 15, plannerStep(["call-a"])],
+          [
+            2,
+            127,
+            invokeStep({
+              callId: "call-a",
+              launches: Array.from({ length: 17 }, () => LAUNCH),
+              children: Array.from({ length: 17 }, () => ({ id: CHILD, logUri })),
+            }),
+          ],
+        ],
+      });
+      expect(yield* read(profile, `${ROOT}:1`)).toEqual([]);
+    }),
+  );
+
   it.effect("follows a detached 1.5 launch id through the child's inbox to its transcript", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-detached-" });
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-detached-" });
       const sibling = "b468c0e1-d2f3-4a5b-6c7d-8e9f0a1b2c3d";
       const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
@@ -548,7 +691,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-killed-" });
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-killed-" });
       const killed = "0a591388-d9d9-439d-a2a0-90932fd25b39";
       const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
@@ -590,7 +733,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-idle-" });
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-idle-" });
       const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
         return fs
@@ -800,7 +943,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-pending-reply-" });
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-pending-reply-" });
         const write = (segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(
             profile,
@@ -884,7 +1027,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(yield* pending()).toBe(false);
 
         // Symlinked transcript fails closed.
-        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-pending-outside-" });
+        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-pending-outside-" });
         const external = path.join(outside, "transcript.jsonl");
         yield* fs.writeFileString(
           external,
@@ -904,6 +1047,18 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(yield* pending()).toBe(false);
       }),
   );
+
+  // A backtracking parser takes tens of seconds here and trips the test timeout.
+  it("parses an unterminated inter-agent message with a long whitespace run in linear time", () => {
+    const line = JSON.stringify({
+      step_index: 1,
+      type: "SYSTEM_MESSAGE",
+      content: `<SYSTEM_MESSAGE>\n[Message] sender=root content=hi${" ".repeat(200_000)}x`,
+    });
+    const entries = transcriptToSubagentEntries(line, { prompt: "launch" });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.kind === "user_message" && entries[0].text.startsWith("hi")).toBe(true);
+  });
 
   it("maps Antigravity child transcript steps into standard thinking, tool, user, assistant, and error entries", () => {
     const transcript = [
@@ -1261,7 +1416,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-transcript-" });
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-transcript-" });
         const write = (segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(profile, "antigravity-acp", "brain", ...segments);
           return fs
@@ -1320,7 +1475,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .join("\n") + "\n",
         );
 
-        const { entries: detached } = yield* readAntigravitySubagentTranscript({
+        const detached = yield* readAntigravitySubagentTranscript({
           profileDirectory: profile,
           rootSessionId: ROOT,
           nativeTaskId: "call_sub_1",
@@ -1338,7 +1493,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(detached.every((entry) => entry.itemId.startsWith(`${CHILD}:`))).toBe(true);
 
         // Direct childSessionId fallback works even when no subagents/ inbox record exists (e.g. swarm worker).
-        const { entries: direct } = yield* readAntigravitySubagentTranscript({
+        const direct = yield* readAntigravitySubagentTranscript({
           profileDirectory: profile,
           rootSessionId: ROOT,
           nativeTaskId: "call_swarm_unknown",

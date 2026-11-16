@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,7 @@ const templateRepository = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { git } = yield* SourceControlHost.SourceControlHost;
-  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-forgejo-pr-template-" });
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-forgejo-pr-template-" });
   const runGit = (args: ReadonlyArray<string>) =>
     git.execute({ operation: "forgejoChangeRequestTemplate.test.git", cwd, args });
   yield* runGit(["init", "--initial-branch=main", "--template="]);
@@ -58,5 +58,43 @@ it.live("reads the Gitea template committed to the target branch", () =>
 
     assert.deepStrictEqual(yield* repo.read("main"), Option.some("## Expected on the PR"));
     assert.deepStrictEqual(yield* repo.read("HEAD"), Option.none());
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("uses the first non-empty Markdown template in Forgejo's lookup order", () =>
+  Effect.gen(function* () {
+    const repo = yield* templateRepository;
+    yield* repo.writeTemplate("pull_request_template.md", " \n");
+    yield* repo.writeTemplate(".forgejo/PULL_REQUEST_TEMPLATE.md", "## Forgejo");
+    yield* repo.writeTemplate(".gitea/pull_request_template.md", "## Gitea");
+    yield* repo.commit;
+    assert.deepStrictEqual(yield* repo.read("HEAD"), Option.some("## Forgejo"));
+
+    yield* repo.writeTemplate("pull_request_template.md", "## Root");
+    yield* repo.commit;
+    assert.deepStrictEqual(yield* repo.read("HEAD"), Option.some("## Root"));
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("rejects a committed template symlink and caps the fallback blob", () =>
+  Effect.gen(function* () {
+    const repo = yield* templateRepository;
+    const fallback = "x".repeat(9_000);
+    yield* repo.writeTemplate(".github/pull_request_template.md", fallback);
+    yield* repo.writeTemplate("link-target", "README.md");
+    yield* repo.commit;
+    const linkBlob = yield* repo.runGit(["rev-parse", "HEAD:link-target"]);
+    yield* repo.runGit([
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `120000,${linkBlob.stdout.trim()},pull_request_template.md`,
+    ]);
+    yield* repo.runGit(["commit", "-m", "Record a template symlink"]);
+
+    assert.deepStrictEqual(
+      yield* repo.read("HEAD"),
+      Option.some(`${fallback.slice(0, 8_000)}\n\n[truncated]`),
+    );
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

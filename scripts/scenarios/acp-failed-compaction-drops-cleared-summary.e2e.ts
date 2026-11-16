@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 const DRAFT = "Draft summary the agent discarded";
 const REPLY = "Compaction did not finish.";
@@ -44,10 +44,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "A failed ACP compaction does not show the draft summary its agent cleared",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo");
     const script = NodePath.join(project, "compaction-acp.mjs");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(T2_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(script, ACP);
@@ -59,7 +59,7 @@ test(
     };
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T3_HOME);
+      const { cli } = makeState(T2_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
@@ -95,7 +95,7 @@ test(
       }
       if (threadId === undefined) throw new Error("Could not start the compaction turn.");
 
-      await t3.open({ threadId });
+      await t2.open({ threadId });
       await screen.getByText(REPLY, { exact: true }).waitFor({ timeout: 60_000 });
       const separator = screen.getByRole("separator", /^Context compaction failed/);
       await separator.waitFor({ timeout: 15_000 });

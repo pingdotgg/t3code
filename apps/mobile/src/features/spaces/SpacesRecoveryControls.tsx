@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import type { SpaceRecoveryPreview, SpaceRootReorder } from "@t2code/client-runtime/spaces";
@@ -25,6 +26,8 @@ export function SpacesRecoveryControls({
   readonly current?: () => boolean;
   readonly blocked?: boolean;
 }) {
+  const gt = useGT();
+
   const access = useSpacesReadAccess(environmentId);
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const [open, setOpen] = useState(false);
@@ -52,7 +55,7 @@ export function SpacesRecoveryControls({
     setError(null);
     void work.catch((cause: unknown) =>
       setError(
-        cause instanceof Error ? cause.message : "Recovery failed; existing data is retained",
+        cause instanceof Error ? cause.message : gt`Recovery failed; existing data is retained`,
       ),
     );
   };
@@ -86,16 +89,20 @@ export function SpacesRecoveryControls({
       intent.inspection.pages.find((entry) => entry.id === intent.pageId)?.title || "Untitled page";
     Dialog.confirm({
       title: permanent
-        ? `Permanently delete “${name}”?`
+        ? gt`Permanently delete “${{ name: String(name) }}”?`
         : intent.operation === "trash"
-          ? "Move these pages to Trash?"
-          : "Restore these pages?",
-      message: `${intent.pageId}: ${recoveryIds.length} selected page(s). ${intent.placement}${permanent ? " This cannot be undone." : " Independently trashed batches stay separate."}`,
+          ? gt`Move these pages to Trash?`
+          : gt`Restore these pages?`,
+      message: gt`${{ pageId: String(intent.pageId) }}: ${{ length: String(recoveryIds.length) }} selected page(s). ${{ placement: String(intent.placement) }}${{
+        value4: String(
+          permanent ? " This cannot be undone." : " Independently trashed batches stay separate.",
+        ),
+      }}`,
       confirmText: permanent
-        ? "Permanently delete"
+        ? gt`Permanently delete`
         : intent.operation === "trash"
-          ? "Move to Trash"
-          : "Restore",
+          ? gt`Move to Trash`
+          : gt`Restore`,
       destructive: permanent,
       onConfirm: () => {
         if (access.current() && (intent.operation !== "trash" || pageCurrent()))
@@ -109,7 +116,7 @@ export function SpacesRecoveryControls({
       <View className="flex-row flex-wrap gap-2">
         <ControlPill
           variant="pill"
-          label="Trash and restore"
+          label={gt`Trash and restore`}
           disabled={!readable || unavailable}
           onPress={() => {
             setSelected(null);
@@ -121,7 +128,7 @@ export function SpacesRecoveryControls({
         {page && !page.trash ? (
           <ControlPill
             variant="pill"
-            label="Move page to Trash"
+            label={gt`Move page to Trash`}
             disabled={unavailable || !writable || !trashPermission || blocked || !pageCurrent()}
             onPress={() => {
               setOpen(true);
@@ -144,18 +151,20 @@ export function SpacesRecoveryControls({
         <View className="flex-1 justify-center bg-black/40">
           <View className="m-4 max-h-[85%] gap-3 rounded-xl bg-background p-4">
             <Text accessibilityRole="header" className="text-lg font-bold text-foreground">
-              Trash and restore
+              <T>Trash and restore</T>
             </Text>
             <Text className="text-foreground-muted">
-              Inspect the current batch and ownership before confirming. Resolve affected drafts
-              first. Undo changes visibility only when its inverse is proven.
+              <T>
+                Inspect the current batch and ownership before confirming. Resolve affected drafts
+                first. Undo changes visibility only when its inverse is proven.
+              </T>
             </Text>
             {error || snapshot.error ? (
               <Text accessibilityRole="alert" className="text-destructive">
                 {error ??
                   (snapshot.error instanceof Error
                     ? snapshot.error.message
-                    : "Recovery unavailable")}
+                    : gt`Recovery unavailable`)}
               </Text>
             ) : null}
             {snapshot.notice ? (
@@ -163,13 +172,15 @@ export function SpacesRecoveryControls({
             ) : null}
             {snapshot.journal.pending ? (
               <Text className="text-foreground-muted">
-                Close this form and recover the exact retained operation before another action.
+                <T>
+                  Close this form and recover the exact retained operation before another action.
+                </T>
               </Text>
             ) : null}
             <View className="flex-row gap-2">
               <ControlPill
                 variant="pill"
-                label="First trash pages"
+                label={gt`First trash pages`}
                 disabled={!readable || unavailable}
                 onPress={() => {
                   setSelected(null);
@@ -178,7 +189,7 @@ export function SpacesRecoveryControls({
               />
               <ControlPill
                 variant="pill"
-                label="Next trash pages"
+                label={gt`Next trash pages`}
                 disabled={!readable || unavailable || !snapshot.trash?.nextCursor}
                 onPress={() => {
                   setSelected(null);
@@ -196,24 +207,28 @@ export function SpacesRecoveryControls({
                 ListEmptyComponent={
                   <Text className="text-foreground-muted">
                     {snapshot.trash.nextCursor
-                      ? "No trash roots in this window. Next continues the list."
-                      : "No trash roots in this window; this list has ended."}
+                      ? gt`No trash roots in this window. Next continues the list.`
+                      : gt`No trash roots in this window; this list has ended.`}
                   </Text>
                 }
                 renderItem={({ item }) => (
                   <View className="gap-1 py-2">
                     <Text className="text-foreground">
-                      {item.title || "Untitled page"} · Revision {item.revision}
+                      {item.title || gt`Untitled page`}
+                      <T>
+                        {" "}
+                        · Revision <Var>{item.revision}</Var>
+                      </T>
                     </Text>
                     <ControlPill
                       variant="pill"
-                      label="Inspect restore"
+                      label={gt`Inspect restore`}
                       disabled={!readable || unavailable}
                       onPress={() => run(inspect(item.pageId, "restore"))}
                     />
                     <ControlPill
                       variant="pill"
-                      label="Inspect permanent deletion…"
+                      label={gt`Inspect permanent deletion…`}
                       disabled={!readable || unavailable || !writable || !purgePermission}
                       onPress={() => run(inspect(item.pageId, "permanentlyDelete"))}
                     />
@@ -234,13 +249,13 @@ export function SpacesRecoveryControls({
                     <View className="gap-1 py-1">
                       <Text className="text-foreground">
                         {preview.inspection.pages.find((entry) => entry.id === id)?.title ||
-                          "Untitled page"}{" "}
+                          gt`Untitled page`}{" "}
                         · {id}
                       </Text>
                       {preview.operation === "restore" && id !== preview.pageId ? (
                         <ControlPill
                           variant="pill"
-                          label="Inspect restore starting here"
+                          label={gt`Inspect restore starting here`}
                           disabled={!readable || unavailable}
                           onPress={() => run(inspect(id, "restore"))}
                         />
@@ -251,11 +266,14 @@ export function SpacesRecoveryControls({
                 {preview.operation === "permanentlyDelete" ? (
                   <>
                     <Text className="text-destructive">
-                      Permanently delete these {recoveryIds.length} inspected pages, including
-                      independent batches in the current subtree. No Undo. Type DELETE to continue.
+                      <T>
+                        Permanently delete these <Var>{recoveryIds.length}</Var> inspected pages,
+                        including independent batches in the current subtree. No Undo. Type DELETE
+                        to continue.
+                      </T>
                     </Text>
                     <TextInput
-                      accessibilityLabel="Type DELETE to confirm permanent deletion"
+                      accessibilityLabel={gt`Type DELETE to confirm permanent deletion`}
                       value={confirmation}
                       onChangeText={setConfirmation}
                       autoCorrect={false}
@@ -270,10 +288,10 @@ export function SpacesRecoveryControls({
                   variant="pill"
                   label={
                     preview.operation === "permanentlyDelete"
-                      ? "Confirm permanent deletion…"
+                      ? gt`Confirm permanent deletion…`
                       : preview.operation === "trash"
-                        ? "Confirm Trash…"
-                        : "Confirm restore…"
+                        ? gt`Confirm Trash…`
+                        : gt`Confirm restore…`
                   }
                   disabled={
                     unavailable ||
@@ -291,7 +309,7 @@ export function SpacesRecoveryControls({
             {visibility ? (
               <ControlPill
                 variant="pill"
-                label={`${visibility.direction === "undo" ? "Undo" : "Redo"} last visibility action`}
+                label={gt`${{ value1: String(visibility.direction === "undo" ? "Undo" : "Redo") }} last visibility action`}
                 disabled={
                   unavailable ||
                   !writable ||
@@ -301,12 +319,12 @@ export function SpacesRecoveryControls({
               />
             ) : (
               <Text className="text-foreground-muted">
-                Visibility Undo is unavailable without a proven current inverse.
+                <T>Visibility Undo is unavailable without a proven current inverse.</T>
               </Text>
             )}
             <ControlPill
               variant="pill"
-              label={snapshot.journal.pending ? "Close" : "Cancel"}
+              label={snapshot.journal.pending ? gt`Close` : gt`Cancel`}
               disabled={snapshot.busy}
               onPress={() => {
                 setOpen(false);

@@ -596,7 +596,7 @@ function surfaceTitle(
 ): string {
   switch (surface.kind) {
     case "space-page":
-      return "Space page";
+      return resolve(msg("Space page"));
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -941,7 +941,7 @@ function SortableTabList(props: {
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const mounted = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
@@ -1038,7 +1038,7 @@ function RightPanelTab(
   const translation = CSS.Translate.toString(transform);
   const { tabListRef } = props;
   const groupTranslation = props.selected && isDragging ? translation : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shares the applied drag transform with selected peers before paint, including during autoscroll
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- shares the applied drag transform with selected peers before paint, including during autoscroll
   useLayoutEffect(() => {
     if (groupTranslation === undefined) return;
     const strip = tabListRef.current;
@@ -1425,7 +1425,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onMenuAction = useEffectEvent((action: string) => {
     if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) setAddSurfaceMenuOpen(true);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
     if (props.open === false || !canAddSurface) return;
     view.document.addEventListener("keydown", onNewSurfaceKeyDown, true);

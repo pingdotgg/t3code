@@ -1,3 +1,4 @@
+import { T, useGT, Var } from "gt-react";
 import { useEffect, useId, useState } from "react";
 import { CalendarIcon } from "lucide-react";
 import { create } from "zustand";
@@ -48,16 +49,18 @@ export function SendLaterDialogHost() {
 }
 
 function SendLaterDialog() {
+  const gt = useGT();
+
   const id = useId();
   const [initial] = useState(() => defaultSendLaterDate(new Date()));
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [time, setTime] = useState(localSnoozeTime(initial));
   const [error, setError] = useState<string | null>(null);
-  // oxlint-disable-next-line react/purity -- Resolves the pending send against the clock at render so the shown target and validation follow the user's edits.
-  const resolution = resolveSendLater({ date: localSnoozeDate(date), time }, new Date());
-  // oxlint-disable-next-line react/purity -- Anchors the disabled range at the dialog's lifetime; it is a short-lived modal that reseeds on every mount.
-  const disabledBefore = new Date(new Date().setHours(0, 0, 0, 0));
+  // oxlint-disable-next-line react/purity -- The time picker samples the clock when an edit re-renders its preview.
+  const now = new Date();
+  const resolution = resolveSendLater({ date: localSnoozeDate(date), time }, now);
+  const disabledBefore = new Date(new Date(now).setHours(0, 0, 0, 0));
   return (
     <Dialog
       open
@@ -79,16 +82,22 @@ function SendLaterDialog() {
           }}
         >
           <DialogHeader>
-            <DialogTitle>Send later</DialogTitle>
+            <DialogTitle>
+              <T>Send later</T>
+            </DialogTitle>
             <DialogDescription>
-              Choose when to send this message to the thread. It also appears under Scheduled tasks,
-              where you can change the time or cancel it.
+              <T>
+                Choose when to send this message to the thread. It also appears under Scheduled
+                tasks, where you can change the time or cancel it.
+              </T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-1.5">
-                <Label htmlFor={`${id}-date`}>Date</Label>
+                <Label htmlFor={`${id}-date`}>
+                  <T>Date</T>
+                </Label>
                 <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
                   <PopoverTrigger
                     render={
@@ -106,7 +115,7 @@ function SendLaterDialog() {
                     })}
                     <CalendarIcon className="size-4 text-muted-foreground" />
                   </PopoverTrigger>
-                  <PopoverPopup align="start" aria-label="Choose send date">
+                  <PopoverPopup align="start" aria-label={gt`Choose send date`}>
                     <Calendar
                       mode="single"
                       required
@@ -124,7 +133,7 @@ function SendLaterDialog() {
                 </Popover>
               </div>
               <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
-                Time
+                <T>Time</T>
                 <Input
                   nativeInput
                   id={`${id}-time`}
@@ -145,16 +154,19 @@ function SendLaterDialog() {
               </p>
             ) : resolution.ok ? (
               <p className="text-muted-foreground text-sm" role="status">
-                {/* oxlint-disable-next-line react/purity -- The relative label is sampled at render so user edits in the open dialog re-anchor it to now. */}
-                Sends {formatSendLaterLabel(resolution.at, new Date())}
+                <T>
+                  Sends <Var>{formatSendLaterLabel(resolution.at, now)}</Var>
+                </T>
               </p>
             ) : null}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => finish(null)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
-            <Button type="submit">Schedule</Button>
+            <Button type="submit">
+              <T>Schedule</T>
+            </Button>
           </DialogFooter>
         </form>
       </DialogPopup>

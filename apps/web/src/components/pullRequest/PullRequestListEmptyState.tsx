@@ -1,4 +1,4 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { part, plural, T, useGT, Var } from "gt-react";
 import { PlusIcon, SearchIcon } from "lucide-react";

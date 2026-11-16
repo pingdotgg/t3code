@@ -1,15 +1,14 @@
-import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { stripInlineContextReferences } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestLinkCommit, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
 import type { Nodes } from "hast";
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { scriptNumber } from "@t3tools/shared/scriptNumber";
-import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
-import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
-import { orderByTime } from "@t3tools/client-runtime/time-order";
-import { allowedPullRequestUpdateMethods, canPerformPullRequestAction, type PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
+import { GITHUB_ALERT_MARKER } from "@t2code/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t2code/shared/scriptNumber";
+import { expandGithubEmojiAliases } from "@t2code/client-runtime/pull-request-markdown";
+import { pullRequestReviewerEntries } from "@t2code/client-runtime/pull-request-reviewers";
+import { matchesPullRequestCommentFilter } from "@t2code/client-runtime/pull-request-activity-filter";
+import { orderByTime } from "@t2code/client-runtime/time-order";
+import { allowedPullRequestUpdateMethods, canPerformPullRequestAction, type PullRequestActionSubject } from "@t2code/client-runtime/pull-request-actions";
 
 import { isEscapedAlertQuote, isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
@@ -17,12 +16,12 @@ import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { sourceControlClients, type ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, type PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { GitCommandError, type VcsRef } from "@t3tools/contracts/git";
-import { PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, type PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { GitCommandError, type VcsRef } from "@t2code/contracts/git";
+import { PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, GitCommandError, PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestContextMetadata, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type RepositoryIdentity, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod, SourceControlProviderKind, type ThreadLinkedPullRequest, type ThreadPullRequestLink, type VcsRef } from "@t2code/contracts";
 import { resolveThreadCurrentPullRequestLink, threadPullRequestKeysEqual, visibleThreadPullRequests } from "@t2code/client-runtime/thread-pull-requests";
 
@@ -1005,7 +1004,7 @@ function reviewThreadContext(
   return {
     id: `pull-request-finding:${thread.id}`,
     sectionId: `pull-request:${pullRequestNumber}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+    // oxlint-disable-next-line t2code/no-untranslated-copy -- context title sent to the agent
     sectionTitle: `PR #${pullRequestNumber} review`,
     filePath: thread.path,
     startIndex: lineIndex,
@@ -1021,9 +1020,9 @@ function reviewThreadContext(
 // A task added to an existing thread's composer has no checkout prepared for it.
 function checkoutInstruction(inThisThread: boolean | undefined): string {
   return inThisThread
-    ? // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt
+    ? // oxlint-disable-next-line t2code/no-untranslated-copy -- agent prompt
       "Work on its branch, switching to it or checking it out first if this workspace is not on it"
-    : // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt
+    : // oxlint-disable-next-line t2code/no-untranslated-copy -- agent prompt
       "Work in the prepared checkout";
 }
 
@@ -1281,7 +1280,7 @@ function pullRequestContextComment(
     // Use URLs because repositories can share pull request numbers.
     id: `pull-request-context:${input.url}`,
     sectionId: `pull-request:${input.number}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+    // oxlint-disable-next-line t2code/no-untranslated-copy -- context title sent to the agent
     sectionTitle: `PR #${input.number}`,
     filePath: `PR #${input.number}`,
     startIndex: 0,
@@ -1361,7 +1360,7 @@ export function buildPullRequestCommentContext(
   return {
     id: `pr-comment:${pullRequest.url}:comment:${comment.id}`,
     sectionId: `pull-request:${pullRequestNumber}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+    // oxlint-disable-next-line t2code/no-untranslated-copy -- context title sent to the agent
     sectionTitle: `PR #${pullRequestNumber} conversation`,
     // The chip wears `filePath rangeLabel`: the file a remark names, or who wrote one that names none.
     filePath: comment.path ?? `@${author}`,
@@ -1543,7 +1542,7 @@ export function buildAskAboutGuideStopHandoff(input: {
       {
         id: `pull-request-guide-stop:${input.url}:${stop.index}`,
         sectionId: `pull-request:${input.number}`,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+        // oxlint-disable-next-line t2code/no-untranslated-copy -- context title sent to the agent
         sectionTitle: `PR #${input.number} review guide`,
         filePath: `Guide stop ${stop.index + 1}`,
         startIndex: 0,

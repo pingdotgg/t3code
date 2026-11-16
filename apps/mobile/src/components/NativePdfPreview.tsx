@@ -1,3 +1,5 @@
+import { m } from "../i18n/messages";
+import { msg, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";
@@ -21,6 +23,8 @@ export function NativePdfPreview(props: {
   readonly onRetry: () => void;
   readonly tracking?: PdfTracking;
 }) {
+  const gt = useGT();
+
   const [localUri, setLocalUri] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const cached = useRef<Awaited<ReturnType<typeof preparePdfPreview>>>(null);
@@ -49,7 +53,7 @@ export function NativePdfPreview(props: {
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : "The PDF could not be loaded.");
+          setError(cause instanceof Error ? cause.message : m(msg("The PDF could not be loaded.")));
         }
       })
       .finally(() => {
@@ -68,14 +72,15 @@ export function NativePdfPreview(props: {
   if (error) {
     return (
       <View className="flex-1 gap-4 bg-card">
-        <FilePreviewNotice title="Could not load PDF">{error}</FilePreviewNotice>
+        <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice>
         <View className="items-center">
-          <ControlPill label="Try again" variant="pill" onPress={props.onRetry} />
+          <ControlPill label={gt`Try again`} variant="pill" onPress={props.onRetry} />
         </View>
       </View>
     );
   }
-  if (localUri === null) return <FilePreviewLoading message="Loading PDF..." background="card" />;
+  if (localUri === null)
+    return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
 
   return (
     <Pdf
@@ -83,11 +88,11 @@ export function NativePdfPreview(props: {
       initialPage={(props.tracking?.initialPage ?? pdfInitialPage(props.uri)) - 1}
       onLoad={({ pageCount }) => {
         if (props.tracking && !props.tracking.loaded(pageCount))
-          setError("PDF exceeds the supported 2,000-page bound or its source changed.");
+          setError(gt`PDF exceeds the supported 2,000-page bound or its source changed.`);
       }}
       onPageChange={({ page, pageCount }) => {
         if (props.tracking && !props.tracking.pageChanged(page + 1, pageCount))
-          setError("PDF page or source is unavailable.");
+          setError(gt`PDF page or source is unavailable.`);
       }}
       enableAnnotationRendering
       enableDoubleTapZoom
@@ -99,7 +104,7 @@ export function NativePdfPreview(props: {
       onError={() => {
         cached.current?.dispose();
         cached.current = null;
-        setError("The PDF could not be rendered. It may be damaged or password protected.");
+        setError(gt`The PDF could not be rendered. It may be damaged or password protected.`);
       }}
       style={{ flex: 1, width: "100%" }}
     />

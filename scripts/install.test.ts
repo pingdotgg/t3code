@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-/** The launcher install.sh, `t3 install`, and `t3 update` write; exec by absolute path. */
+/** The launcher install.sh, `t2 install`, and `t2 update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
@@ -318,7 +318,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t2 
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
       // A launcher script someone edited is theirs now.
-      const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3"))}# mine\n`;
+      const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t2"))}# mine\n`;
       await NodeFSP.writeFile(link, edited);
       const overEdited = await installOver({ script: "install.sh", home, binDir });
       expect(overEdited.code).not.toBe(0);
@@ -340,13 +340,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t2 
     }
   });
 
-  it("prints a shell-ready launcher command when another t3 runs first", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-shadow-"));
+  it("prints a shell-ready launcher command when another t2 runs first", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-install-shadow-"));
     try {
       const otherBin = NodePath.join(root, "old-bin");
       const binDir = NodePath.join(root, "new bin");
       await NodeFSP.mkdir(otherBin, { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(otherBin, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+      await NodeFSP.writeFile(NodePath.join(otherBin, "t2"), "#!/bin/sh\n", { mode: 0o755 });
       const shadowed = await installOver({
         script: "install.sh",
         home: NodePath.join(root, "home"),
@@ -354,7 +354,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t2 
         env: { HOME: root, PATH: `${otherBin}:${binDir}:/usr/bin:/bin` },
       });
       expect(shadowed.code, shadowed.output).toBe(0);
-      expect(shadowed.output).toContain(`so run '${binDir}/t3' to use this one.`);
+      expect(shadowed.output).toContain(`so run '${binDir}/t2' to use this one.`);
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
@@ -577,9 +577,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
 // regression: #38234
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("concurrent installers", () => {
   it("publishes one runtime without nesting the other install's staging directory", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-concurrent-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-install-concurrent-"));
     const version = "1.2.3";
-    const stem = `t3-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
+    const stem = `t2-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
     const archiveName = `${stem}.tar.gz`;
     const target = NodePath.join(root, "home/runtime/versions", version);
     const waiting = new Map<string, NodeHttp.ServerResponse>();
@@ -588,7 +588,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("concurrent ins
       const tools = NodePath.join(root, "tools");
       await NodeFSP.mkdir(tools);
       await NodeFSP.mkdir(NodePath.join(root, stem));
-      await NodeFSP.writeFile(NodePath.join(root, stem, "t3"), "#!/bin/sh\necho 't3 v1.2.3'\n", {
+      await NodeFSP.writeFile(NodePath.join(root, stem, "t2"), "#!/bin/sh\necho 't2 v1.2.3'\n", {
         mode: 0o755,
       });
       const archivePath = NodePath.join(root, archiveName);
@@ -621,9 +621,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("concurrent ins
         wrapper,
         `
 import { execFileSync } from 'node:child_process';
-await fetch(process.env.T3_TEST_ORIGIN + '/ready/' + process.env.T3_TEST_INSTALLER);
+await fetch(process.env.T2_TEST_ORIGIN + '/ready/' + process.env.T2_TEST_INSTALLER);
 execFileSync(${JSON.stringify(realMv)}, process.argv.slice(2));
-if (process.env.T3_TEST_INSTALLER === 'first') await fetch(process.env.T3_TEST_ORIGIN + '/published');
+if (process.env.T2_TEST_INSTALLER === 'first') await fetch(process.env.T2_TEST_ORIGIN + '/published');
 `,
       );
       await NodeFSP.writeFile(
@@ -640,12 +640,12 @@ if (process.env.T3_TEST_INSTALLER === 'first') await fetch(process.env.T3_TEST_O
               env: {
                 ...process.env,
                 PATH: `${tools}:${process.env.PATH}`,
-                T3CODE_VERSION: version,
-                T3CODE_HOME: NodePath.join(root, "home"),
-                T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin", id),
-                T3CODE_RELEASE_BASE_URL: origin,
-                T3_TEST_ORIGIN: origin,
-                T3_TEST_INSTALLER: id,
+                T2CODE_VERSION: version,
+                T2CODE_HOME: NodePath.join(root, "home"),
+                T2CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin", id),
+                T2CODE_RELEASE_BASE_URL: origin,
+                T2_TEST_ORIGIN: origin,
+                T2_TEST_INSTALLER: id,
               },
               stdio: ["ignore", "pipe", "pipe"],
             },

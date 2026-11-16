@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import { RegistryContext } from "@effect/atom-react";
 import {
   deriveViewRows,
@@ -215,9 +216,10 @@ export function useViewQuery(
 
   return {
     status: snapshot.status === "idle" ? "loading" : snapshot.status,
-    error: snapshot.status === "error" ? databaseErrorMessage(snapshot.error) : null,
+    error: snapshot.status === "error" ? databaseErrorMessage(snapshot.error, m) : null,
     retry: () => session.refresh(),
-    loadError: snapshot.loadError === undefined ? null : databaseErrorMessage(snapshot.loadError),
+    loadError:
+      snapshot.loadError === undefined ? null : databaseErrorMessage(snapshot.loadError, m),
     retryLoad: () => session.retryLoad(),
     noteRelatedPages: (pages) => session.noteRelatedPages(pages),
     stale: snapshot.stale,

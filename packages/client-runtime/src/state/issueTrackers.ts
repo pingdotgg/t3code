@@ -1,25 +1,13 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  IssueTrackerConnectionError,
-  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
-  issueTrackerBindingScopes,
-  type IssueTrackerBindProjectInput,
-  type IssueTrackerConnection,
-  type IssueTrackerConnectionList,
-  type IssueTrackerProjectBinding,
-} from "@t3tools/contracts/issue";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerConnectionError, MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES, issueTrackerBindingScopes, type IssueTrackerBindProjectInput, type IssueTrackerConnection, type IssueTrackerConnectionList, type IssueTrackerProjectBinding } from "@t2code/contracts/issue";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import {
-  createAtomCommandScheduler,
-  createEnvironmentRpcCommand,
-  createEnvironmentRpcQueryAtomFamily,
-} from "./runtime.ts";
+import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 

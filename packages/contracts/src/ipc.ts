@@ -354,9 +354,9 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
   installedPath: Schema.NullOr(Schema.String),
   onPath: Schema.Boolean,
   shadowedBy: Schema.optionalKey(Schema.String),
-  /** For an installed `t3` that is off PATH: the shell startup file that adds it, and whether it has. */
+  /** For an installed `t2` that is off PATH: the shell startup file that adds it, and whether it has. */
   pathSetup: Schema.optionalKey(Schema.Struct({ file: Schema.String, added: Schema.Boolean })),
-  /** The app's bundled `t3` launcher, which runs without Node or a PATH entry. */
+  /** The app's bundled `t2` launcher, which runs without Node or a PATH entry. */
   launcherPath: Schema.NullOr(Schema.String),
   /** In WSL-only mode the command is installed in this distro, where the app's server runs. */
   wslDistro: Schema.optionalKey(Schema.String),
@@ -1419,7 +1419,7 @@ export const DesktopPreviewHostStateSchema = Schema.Struct({
   /** Set once a connection closed; `replaced` and `refused` are final. */
   reason: Schema.optional(Schema.Literals(["disconnected", "replaced", "refused", "unauthorized"])),
 });
-export type DesktopPreviewHostState = Schema.Schema.Type<typeof DesktopPreviewHostStateSchema>;
+export type DesktopPreviewHostState = typeof DesktopPreviewHostStateSchema.Type;
 
 export const DesktopPreviewHostStartInputSchema = Schema.Struct({
   environmentId: EnvironmentId,

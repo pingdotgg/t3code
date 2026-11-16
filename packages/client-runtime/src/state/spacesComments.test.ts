@@ -1,3 +1,4 @@
+import { runAtomCommand } from "./runtime.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -114,7 +115,7 @@ describe("spaces comment atoms", () => {
         registry.mount(capability);
         registry.set(capability, unsupported);
         const refused = yield* Effect.promise(() =>
-          comments.reply.run(registry, { environmentId: env, input: reply }),
+          runAtomCommand(registry, comments.reply, { environmentId: env, input: reply }),
         );
         expect(refused._tag).toBe("Failure");
         expect(stats.replies).toBe(0);
@@ -136,7 +137,7 @@ describe("spaces comment atoms", () => {
         const before = stats.lists;
         expect(before).toBeGreaterThan(0);
         const saved = yield* Effect.promise(() =>
-          comments.reply.run(registry, { environmentId: env, input: reply }),
+          runAtomCommand(registry, comments.reply, { environmentId: env, input: reply }),
         );
         expect(saved._tag).toBe("Success");
         yield* Effect.yieldNow;

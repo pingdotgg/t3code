@@ -178,7 +178,7 @@ describe("desktop app control server", () => {
       const platform = yield* HostProcess.Platform;
       const userId = yield* HostProcess.UserId;
       const root = yield* Effect.acquireRelease(
-        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-crash-test-"))),
+        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-app-crash-test-"))),
         (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
       );
       const stateDir = NodePath.join(root, "userdata");

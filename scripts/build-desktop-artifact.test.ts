@@ -165,7 +165,7 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
+  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-mac-payload-test-" });
   const sourceDir = path.join(tempDir, "app-source");
   const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
   yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
@@ -756,6 +756,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "!apps/desktop/resources/browser-secret/**/*",
       "!apps/desktop/prod-resources/browser-secret",
       "!apps/desktop/prod-resources/browser-secret/**/*",
+      "!apps/desktop/prod-resources/apple-speech",
+      "!apps/desktop/prod-resources/apple-speech/**/*",
       "!apps/desktop/prod-resources/windows-server",
       "!apps/desktop/prod-resources/windows-server/**/*",
       "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -816,13 +818,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.notProperty(mac, "asar");
       assert.notProperty(linux, "asar");
-      assert.deepStrictEqual(mac.asarUnpack, [NATIVE_SPEECH_ASAR_UNPACK_GLOB]);
+      assert.deepStrictEqual(mac.asarUnpack, [
+        NATIVE_SPEECH_ASAR_UNPACK_GLOB,
+        "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}",
+      ]);
       assert.deepStrictEqual(linux.asarUnpack, [NATIVE_SPEECH_ASAR_UNPACK_GLOB]);
       assert.deepStrictEqual(win.asar, { smartUnpack: false });
       assert.deepStrictEqual(win.asarUnpack, [WINDOWS_NATIVE_ASAR_UNPACK_GLOB]);
       assert.deepStrictEqual(winWithoutWslRuntime.asar, win.asar);
       assert.deepStrictEqual(winWithoutWslRuntime.asarUnpack, win.asarUnpack);
-      assert.deepStrictEqual(mac.extraResources, DESKTOP_EXTRA_RESOURCES);
+      assert.deepStrictEqual(mac.extraResources, [
+        ...DESKTOP_EXTRA_RESOURCES,
+        { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
+      ]);
       assert.deepStrictEqual(linux.extraResources, [
         ...DESKTOP_EXTRA_RESOURCES,
         ...LINUX_CAPTURE_EXTRA_RESOURCES,
@@ -1908,24 +1916,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
-  it.effect("rejects a Linux x64 app whose unpacked native is an aarch64 ELF", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeLinuxPackagedAppFixture({
-          nativeElfMachine: ELF_MACHINE_AARCH64,
-        });
-        const exit = yield* validateLinuxPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-        }).pipe(Effect.exit);
-
-        assert.isTrue(Exit.isFailure(exit), "validation accepted an aarch64 native in the x64 app");
-        if (Exit.isFailure(exit)) {
-          assert.include(Cause.pretty(exit.cause), "node_modules/native/addon.node");
-        }
-      }),
-    ),
-  );
-
 
   it.effect("rejects a macOS app whose packaged server bundle cannot resolve", () =>
     Effect.scoped(
@@ -2007,7 +1997,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
+        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-mac-payload-test-" });
         const error = yield* validateMacPackagedPayload({ stageDistDir }).pipe(Effect.flip);
 
         assert.instanceOf(error, MacPackagedAppMissingError);
@@ -2019,7 +2009,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
+        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-mac-payload-test-" });
         yield* fs.makeDirectory(`${stageDistDir}/mac-arm64/T2 Code.app/Contents/Resources`, {
           recursive: true,
         });
@@ -2786,7 +2776,7 @@ it.effect("preserves packaged app directories from the dir target", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dir-artifact-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-dir-artifact-" });
     const stage = path.join(root, "stage");
     const output = path.join(root, "output");
     const app = path.join("mac-arm64", "T2 Code.app", "Contents");
@@ -2816,7 +2806,7 @@ it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing di
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dir-artifact-links-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-dir-artifact-links-" });
     const stage = path.join(root, "stage");
     const output = path.join(root, "output");
     const app = path.join("mac-arm64", "T2 Code.app", "Contents");

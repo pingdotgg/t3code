@@ -27,7 +27,7 @@ export const PopupActionsProvider = PopupActionsContext;
 /** Rendered inside a popup's portal, so it is mounted exactly while the popup is open. */
 export function OpenPopupRegistration(): null {
   const actionsRef = use(PopupActionsContext);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks this popup in the module-level set while it is mounted
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- tracks this popup in the module-level set while it is mounted
   useEffect(() => {
     if (!actionsRef) return;
     const entry = { actionsRef };

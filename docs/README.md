@@ -9,7 +9,7 @@ New to T2 Code? Start with the **[User Guide & Index](./user/README.md)** for ho
 - [Install T2 Code](./user/install.md) · [Welcome page](./user/welcome-page.md) · [FAQ](./user/faq.md)
 - [Working with threads](./user/thread-sidebar.md) · [Messages and context](./user/composer.md) · [Permission modes](./user/permission-modes.md)
 - [Diffs and workspace files](./user/diffs.md) · [Source control](./user/source-control.md) · [Subagents and delegation](./user/subagents.md)
-- [Settings and project overrides](./user/project-settings.md) · [Project config (`t3.json`)](./user/t2-json.md) · [Multi-repo projects](./user/multi-repo-projects.md)
+- [Settings and project overrides](./user/project-settings.md) · [Project config (`t2.json`)](./user/t2-json.md) · [Multi-repo projects](./user/multi-repo-projects.md)
 
 ### Workspace tools & automation
 

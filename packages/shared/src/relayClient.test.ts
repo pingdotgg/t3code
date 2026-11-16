@@ -197,7 +197,7 @@ describe("RelayClient", () => {
   it.effect.each(["live owner", "recent legacy"] as const)("keeps a lock with a %s", (kind) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-cloudflared-test-" });
       const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
       const owner = `${process.pid}-still-running`;
       yield* fileSystem.makeDirectory(lockPath.slice(0, lockPath.lastIndexOf("/")), {
@@ -240,7 +240,7 @@ describe("RelayClient", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cloudflared-test-",
+        prefix: "t2-cloudflared-test-",
       });
       const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
       yield* fileSystem.makeDirectory(lockPath.slice(0, lockPath.lastIndexOf("/")), {
@@ -262,7 +262,7 @@ describe("RelayClient", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cloudflared-test-",
+        prefix: "t2-cloudflared-test-",
       });
       const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
       yield* fileSystem.makeDirectory(lockPath.slice(0, lockPath.lastIndexOf("/")), {
@@ -286,7 +286,7 @@ describe("RelayClient", () => {
   it.effect("keeps a replacement lock when a stale contender resumes cleanup", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-cloudflared-test-" });
       const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
       const abandoned = "2147483647-exited-installer";
       const replacement = `${process.pid}-replacement`;
@@ -464,7 +464,7 @@ describe("RelayClient", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const scope = yield* Effect.scope;
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-cloudflared-test-",
+          prefix: "t2-cloudflared-test-",
         });
         const directory = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64`;
         const renamePending = yield* Deferred.make<void>();
@@ -584,7 +584,7 @@ describe("RelayClient", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-cloudflared-test-",
+          prefix: "t2-cloudflared-test-",
         });
         const scanning = yield* Deferred.make<void>();
         const manager = yield* RelayClient.makeCloudflaredRelayClient({

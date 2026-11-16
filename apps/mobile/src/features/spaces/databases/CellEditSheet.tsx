@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { nextOptionColor } from "@t2code/client-runtime/spaces";
 import type { SpaceDatabaseOption } from "@t2code/contracts/spaces";
 import { useState } from "react";
@@ -124,12 +125,14 @@ function TextBody(props: {
   readonly onEdit: () => void;
   readonly onSubmit: (draft: CellDraft) => void;
 }) {
+  const gt = useGT();
+
   const { editor } = props;
   const [text, setText] = useState(editor.initial);
   return (
     <>
       <TextInput
-        accessibilityLabel="Value"
+        accessibilityLabel={gt`Value`}
         value={text}
         onChangeText={(value) => {
           setText(value);
@@ -159,6 +162,8 @@ function ChoiceBody(props: {
   readonly onSubmit: (draft: CellDraft) => void;
   readonly onCreateOption: ((name: string) => Promise<string | null>) | undefined;
 }) {
+  const gt = useGT();
+
   const { editor } = props;
   const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const [selected, setSelected] = useState(editor.selected);
@@ -205,7 +210,7 @@ function ChoiceBody(props: {
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Remove ${option.name}`}
+                  accessibilityLabel={gt`Remove ${{ name: String(option.name) }}`}
                   hitSlop={8}
                   onPress={() => remove(option.id)}
                 >
@@ -219,8 +224,8 @@ function ChoiceBody(props: {
         </View>
       )}
       <TextInput
-        accessibilityLabel="Search or create an option"
-        placeholder="Search or create an option"
+        accessibilityLabel={gt`Search or create an option`}
+        placeholder={gt`Search or create an option`}
         value={query}
         onChangeText={setQuery}
         autoCapitalize="none"
@@ -245,7 +250,7 @@ function ChoiceBody(props: {
         ))}
         {rows.create === null ? null : (
           <ListChoiceRow
-            label={`Create \u201c${rows.create}\u201d`}
+            label={gt`Create “${{ create: String(rows.create) }}”`}
             selected={false}
             separated={rows.options.length > 0}
             disabled={creating}
@@ -255,12 +260,12 @@ function ChoiceBody(props: {
       </ListSection>
       <ErrorLine message={props.error} />
       {editor.multiple ? (
-        <SaveButton label="Done" onPress={() => props.onSubmit({ kind: "choice", selected })} />
+        <SaveButton label={gt`Done`} onPress={() => props.onSubmit({ kind: "choice", selected })} />
       ) : (
         <View className="flex-row">
           <ControlPill
             variant="pill"
-            label="Clear"
+            label={gt`Clear`}
             disabled={selected.length === 0}
             onPress={() => props.onSubmit({ kind: "choice", selected: [] })}
           />
@@ -276,6 +281,8 @@ function DateBody(props: {
   readonly onEdit: () => void;
   readonly onSubmit: (draft: CellDraft) => void;
 }) {
+  const gt = useGT();
+
   const [start, setStart] = useState(props.editor.start);
   const [end, setEnd] = useState(props.editor.end);
   const field = (label: string, value: string, set: (value: string) => void) => (
@@ -288,7 +295,7 @@ function DateBody(props: {
           set(next);
           props.onEdit();
         }}
-        placeholder="YYYY-MM-DD"
+        placeholder={gt`YYYY-MM-DD`}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="numbers-and-punctuation"
@@ -314,9 +321,11 @@ function ErrorLine(props: { readonly message: string | null }) {
 }
 
 function SaveButton(props: { readonly label?: string; readonly onPress: () => void }) {
+  const gt = useGT();
+
   return (
     <View className="flex-row">
-      <ControlPill variant="primary" label={props.label ?? "Save"} onPress={props.onPress} />
+      <ControlPill variant="primary" label={props.label ?? gt`Save`} onPress={props.onPress} />
     </View>
   );
 }

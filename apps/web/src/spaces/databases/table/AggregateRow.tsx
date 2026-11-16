@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { formatAggregate, knownQueryType } from "@t2code/client-runtime/spaces";
 import {
   SPACE_AGGREGATES_BY_TYPE,
@@ -63,6 +64,8 @@ function AggregateCell({
   readonly canEdit: boolean;
   readonly timeZone: string;
 }) {
+  const gt = useGT();
+
   const actions = useDatabaseActions();
   const isTitle = column.id === "title";
   const options: ReadonlyArray<string> =
@@ -87,7 +90,7 @@ function AggregateCell({
             render={
               <button
                 type="button"
-                aria-label={`Calculate ${column.name}`}
+                aria-label={gt`Calculate ${{ name: String(column.name) }}`}
                 className={cn(TRIGGER, text === null && "after:content-['Calculate']")}
               />
             }
@@ -109,7 +112,9 @@ function AggregateCell({
                 })
               }
             >
-              <MenuRadioItem value="none">None</MenuRadioItem>
+              <MenuRadioItem value="none">
+                <T>None</T>
+              </MenuRadioItem>
               {options.map((fn) => (
                 <MenuRadioItem key={fn} value={fn}>
                   {aggregateLabel(fn)}

@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { knownProperty, type FormQuestionModel } from "@t2code/client-runtime/spaces";
 import {
   isFormAnswerType,
@@ -29,6 +30,8 @@ export function FormBuilder({
 }: {
   readonly questions: ReadonlyArray<FormQuestionModel>;
 }) {
+  const gt = useGT();
+
   const { model, known, dataSource, actions, view } = useViewControls();
   const { blockId } = useDatabase();
   const host = useDatabaseBlockHost();
@@ -64,14 +67,14 @@ export function FormBuilder({
   return (
     <div className="flex max-w-xl flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
-        <div role="group" aria-label="Form mode" className="flex gap-1">
+        <div role="group" aria-label={gt`Form mode`} className="flex gap-1">
           <Button
             size="xs"
             variant={preview ? "ghost-muted" : "outline"}
             aria-pressed={!preview}
             onClick={() => setPreview(false)}
           >
-            Edit
+            <T>Edit</T>
           </Button>
           <Button
             size="xs"
@@ -79,7 +82,7 @@ export function FormBuilder({
             aria-pressed={preview}
             onClick={() => setPreview(true)}
           >
-            Preview
+            <T>Preview</T>
           </Button>
         </div>
         {canShare ? (
@@ -95,7 +98,7 @@ export function FormBuilder({
             }
           >
             <SendIcon />
-            Share form
+            <T>Share form</T>
           </Button>
         ) : null}
       </div>
@@ -104,13 +107,13 @@ export function FormBuilder({
       ) : (
         <>
           <DraftInput
-            aria-label="Form title"
+            aria-label={gt`Form title`}
             value={view.name}
             onCommit={(name) => actions.renameView(view.id, name)}
           />
           <DraftInput
-            aria-label="Form description"
-            placeholder="Form description"
+            aria-label={gt`Form description`}
+            placeholder={gt`Form description`}
             maxLength={SPACE_FORM_DESCRIPTION_MAX}
             value={layout.description ?? ""}
             onCommit={(description) => {
@@ -121,7 +124,9 @@ export function FormBuilder({
             }}
           />
           {questions.length === 0 ? (
-            <p className="text-muted-foreground text-sm">This form has no questions.</p>
+            <p className="text-muted-foreground text-sm">
+              <T>This form has no questions.</T>
+            </p>
           ) : (
             <SortableList
               ids={questions.map((question) => question.propertyId)}
@@ -145,7 +150,7 @@ export function FormBuilder({
                         <PropertyTypeIcon type={question.type} />
                         <DraftInput
                           size="compact"
-                          aria-label={`Label of ${question.label}`}
+                          aria-label={gt`Label of ${{ label: String(question.label) }}`}
                           maxLength={SPACE_FORM_LABEL_MAX}
                           value={question.label}
                           onCommit={(label) => {
@@ -156,8 +161,8 @@ export function FormBuilder({
                       </div>
                       <DraftInput
                         size="compact"
-                        aria-label={`Description of ${question.label}`}
-                        placeholder="Description"
+                        aria-label={gt`Description of ${{ label: String(question.label) }}`}
+                        placeholder={gt`Description`}
                         maxLength={SPACE_FORM_DESCRIPTION_MAX}
                         value={question.description ?? ""}
                         onCommit={(description) => patch(question.propertyId, { description })}
@@ -165,17 +170,17 @@ export function FormBuilder({
                       <label className="flex items-center gap-2 text-xs">
                         <Switch
                           size="sm"
-                          aria-label={`Require ${question.label}`}
+                          aria-label={gt`Require ${{ label: String(question.label) }}`}
                           checked={question.required}
                           onCheckedChange={(required) => patch(question.propertyId, { required })}
                         />
-                        Required
+                        <T>Required</T>
                       </label>
                     </div>
                     <Button
                       variant="ghost-destructive"
                       size="icon-xs"
-                      aria-label={`Remove ${question.label}`}
+                      aria-label={gt`Remove ${{ label: String(question.label) }}`}
                       onClick={() =>
                         write(all.filter((entry) => entry.propertyId !== question.propertyId))
                       }
@@ -199,7 +204,7 @@ export function FormBuilder({
               }
             >
               <PlusIcon />
-              Add question
+              <T>Add question</T>
             </MenuTrigger>
             <MenuPopup align="start">
               {addable.map((property) => (
@@ -214,7 +219,7 @@ export function FormBuilder({
             </MenuPopup>
           </Menu>
           <p className="text-muted-foreground text-xs">
-            Questions are properties of this database. Add more in Properties.
+            <T>Questions are properties of this database. Add more in Properties.</T>
           </p>
         </>
       )}

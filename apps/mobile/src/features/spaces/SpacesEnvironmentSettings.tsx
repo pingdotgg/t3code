@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
@@ -18,6 +19,8 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 
 export function SpacesEnvironmentSettings({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const permission = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
@@ -40,18 +43,18 @@ export function SpacesEnvironmentSettings({ environmentId }: { environmentId: En
     setPending(false);
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : "Could not change Spaces. Try again.");
+      setError(cause instanceof Error ? cause.message : gt`Could not change Spaces. Try again.`);
     }
   }
   return (
-    <SettingsSection title="Spaces">
+    <SettingsSection title={gt`Spaces`}>
       <SettingsSwitchRow
         icon="doc.text"
-        label="Enable Spaces"
+        label={gt`Enable Spaces`}
         subtitle={
           supported
-            ? "Browse pages from this environment. Turning Spaces off keeps its data."
-            : "Update this environment to enable Spaces."
+            ? gt`Browse pages from this environment. Turning Spaces off keeps its data.`
+            : gt`Update this environment to enable Spaces.`
         }
         value={config?.settings.spacesEnabled ?? false}
         disabled={!supported || !permission || connection.data?.phase !== "connected" || pending}
@@ -59,7 +62,7 @@ export function SpacesEnvironmentSettings({ environmentId }: { environmentId: En
       />
       <SettingsRow
         icon="folder"
-        label="Open Spaces"
+        label={gt`Open Spaces`}
         disabled={!canBrowseSpaces(access.availability)}
         onPress={() => navigation.push("SpacesLibrary", { environmentId })}
       />

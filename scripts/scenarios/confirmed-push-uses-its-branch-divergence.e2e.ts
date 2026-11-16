@@ -1,9 +1,9 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@t2code/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t2.ts";
 
@@ -48,7 +48,7 @@ test(
 
     // Keep the checkout as main until the push has read its name and is about to count commits.
     const wrapper = writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${T2_HOME}/bin`,
       name: "git",
       source: `
       import { spawnSync } from "node:child_process";
@@ -56,7 +56,7 @@ test(
       const git = ${JSON.stringify(realGit)};
       const args = process.argv.slice(2);
       if (process.cwd() === ${JSON.stringify(project)} && args.slice(0, 3).join(" ") === "rev-list --left-right --count") {
-        unlinkSync(${JSON.stringify(`${T3_HOME}/bin/git`)});
+        unlinkSync(${JSON.stringify(`${T2_HOME}/bin/git`)});
         const moved = spawnSync(git, ["switch", "--quiet", "feature"], { stdio: "inherit" });
         if (moved.status !== 0) process.exit(1);
       }

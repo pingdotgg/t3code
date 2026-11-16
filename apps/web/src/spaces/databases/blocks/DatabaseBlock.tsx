@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { memo, useContext, useEffect, useSyncExternalStore } from "react";
 import type { SpaceBlockId, SpaceDatabaseId, SpaceViewId } from "@t2code/contracts/spaces";
@@ -50,7 +51,7 @@ function Loaded({
         <AlertDescription>{error}</AlertDescription>
         <AlertAction>
           <Button variant="outline" size="xs" onClick={refresh}>
-            Retry
+            <T>Retry</T>
           </Button>
         </AlertAction>
       </Alert>
@@ -84,6 +85,8 @@ function DatabaseUnavailable({
   readonly databaseId: SpaceDatabaseId;
   readonly actions: DatabaseBlockActions;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const editable = useDatabasePageEditable();
   const unsaved = useSyncExternalStore(host.controller.subscribe, () => {
@@ -96,15 +99,17 @@ function DatabaseUnavailable({
     const counter = databasePorts.changed.database(host.environmentId, databaseId);
     registry.set(counter, registry.get(counter) + 1);
   }, [unsaved, registry, host.environmentId, databaseId]);
-  if (unsaved) return <Note>Saving database...</Note>;
+  if (unsaved) return <Note>{gt`Saving database...`}</Note>;
   return (
     <div className="space-y-2 rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
       <p role="status">
-        The original database was deleted. Restore its page or undo the deletion to use this view.
+        <T>
+          The original database was deleted. Restore its page or undo the deletion to use this view.
+        </T>
       </p>
       {editable ? (
         <Button variant="outline" size="xs" onClick={() => actions.remove()}>
-          Remove block
+          <T>Remove block</T>
         </Button>
       ) : null}
     </div>
@@ -112,6 +117,8 @@ function DatabaseUnavailable({
 }
 
 export default memo(function DatabaseBlock(props: DatabaseBlockProps) {
+  const gt = useGT();
+
   const host = useDatabaseBlockHost();
   const capability = useEnvironment(host?.environmentId ?? null)?.serverConfig?.environment
     .capabilities.spaces;
@@ -123,6 +130,6 @@ export default memo(function DatabaseBlock(props: DatabaseBlockProps) {
       capability.limits.databases
     )
   )
-    return <Note>Databases need a newer T2 Code server.</Note>;
+    return <Note>{gt`Databases need a newer T2 Code server.`}</Note>;
   return <Loaded host={host} {...props} />;
 });

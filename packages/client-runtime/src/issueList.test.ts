@@ -1,21 +1,8 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  IssueListEntry,
-  IssueListResult,
-  IssueTrackerKind,
-  IssueTrackerSummary,
-} from "@t3tools/contracts/issue";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { IssueListEntry, IssueListResult, IssueTrackerKind, IssueTrackerSummary } from "@t2code/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  applyIssueContinuations,
-  continueIssuePage,
-  groupIssues,
-  holdIssuePages,
-  issueCursorsForHost,
-  issueFilterScopes,
-  rereadIssuePage,
-} from "./issueList.ts";
+import { continueIssuePage, createIssuePageRereader, groupIssues, holdIssuePages, issueCursorsForHost, issueFilterScopes, issueMoreFailureForHost, rereadIssuePage, type HeldIssuePage } from "./issueList.ts";
 
 const environmentId = "env-1" as EnvironmentId;
 const api = "api" as ProjectId;
@@ -95,6 +82,30 @@ describe("continueIssuePage", () => {
     );
     expect(done.nextCursors).toEqual({ "linear.app ENG": "l1" });
   });
+
+  it("shows a failed Load more only under the tracker it asked for", () => {
+    const both = { "github.com owner/repo": "g2", "linear.app team": "l2" };
+    const first = hold(answer({ nextCursors: both }));
+    const githubFailed = continueIssuePage(
+      first,
+      { failure: "GitHub page failed" },
+      issueCursorsForHost(both, "github.com"),
+    );
+    expect(issueMoreFailureForHost(githubFailed, "github.com")).toBe("GitHub page failed");
+    expect(issueMoreFailureForHost(githubFailed, "linear.app")).toBeNull();
+    const linearFailed = continueIssuePage(
+      githubFailed,
+      { failure: "Linear page failed" },
+      issueCursorsForHost(both, "linear.app"),
+    );
+    const linearRetried = continueIssuePage(
+      linearFailed,
+      answer({}),
+      issueCursorsForHost(both, "linear.app"),
+    );
+    expect(issueMoreFailureForHost(linearRetried, "github.com")).toBe("GitHub page failed");
+    expect(issueMoreFailureForHost(linearRetried, "linear.app")).toBeNull();
+  });
 });
 
 describe("holdIssuePages", () => {
@@ -116,23 +127,6 @@ describe("holdIssuePages", () => {
       new Map([[environmentId, continued]]),
     ).get(environmentId)!;
     expect(held.entries.map((issue) => issue.key)).toContain("2");
-  });
-
-  it("keeps a continuation that answers after a refresh replaced its first page", () => {
-    const cursors = { "github.com acme/api": "page-2" };
-    const first = answer({ entries: [entry({ key: "3" })], nextCursors: cursors });
-    const page = hold(first);
-    const refreshed = answer({
-      entries: [entry({ key: "4" }), entry({ key: "3" })],
-      nextCursors: cursors,
-    });
-    const pages = holdIssuePages([[environmentId, refreshed]], new Map([[environmentId, page]]));
-    const continued = applyIssueContinuations(pages, [[environmentId, refreshed]], "", [
-      { environmentId, page, result: answer({ entries: [entry({ key: "2" })] }), cursors },
-    ]);
-    const held = holdIssuePages([[environmentId, refreshed]], continued).get(environmentId)!;
-    expect(held.entries.map((issue) => issue.key)).toEqual(["3", "2"]);
-    expect(held.rereading).toBe(refreshed);
   });
 
   it("starts over when the list's filters change", () => {
@@ -202,6 +196,36 @@ describe("holdIssuePages", () => {
   });
 });
 
+describe("createIssuePageRereader", () => {
+  it("keeps the newest refresh when an older reread answers after it", async () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const continued = continueIssuePage(
+      hold(answer({ entries: [entry({ key: "4" }), entry({ key: "3" })], nextCursors: cursors })),
+      answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] }),
+      cursors,
+    );
+    // Closing #4, then #3: B still pages, C fits on one page.
+    const b = answer({ entries: [entry({ key: "3" }), entry({ key: "2" })], nextCursors: cursors });
+    const c = answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] });
+    let pages: ReadonlyMap<EnvironmentId, HeldIssuePage> = new Map([[environmentId, continued]]);
+    const reread = createIssuePageRereader();
+    const commit = (id: EnvironmentId, page: HeldIssuePage) => {
+      pages = new Map(pages).set(id, page);
+    };
+    let answerB: (value: IssueListResult) => void = () => {};
+    const slow = new Promise<IssueListResult>((resolve) => (answerB = resolve));
+    reread(holdIssuePages([[environmentId, b]], pages), () => slow, commit);
+    reread(holdIssuePages([[environmentId, c]], pages), () => slow, commit);
+    await Promise.resolve();
+    answerB(answer({ entries: [entry({ key: "1" })] }));
+    await slow;
+    await Promise.resolve();
+    const held = holdIssuePages([[environmentId, c]], pages).get(environmentId)!;
+    expect(held.rereading).toBeNull();
+    expect(held.entries.map((issue) => issue.key)).toEqual(["2", "1"]);
+  });
+});
+
 describe("issueFilterScopes", () => {
   const tracker = (overrides: Partial<IssueTrackerSummary>): IssueTrackerSummary =>
     ({
@@ -238,6 +262,58 @@ describe("issueFilterScopes", () => {
         input: { projectId: api, tracker: "linear", host: "linear.app", scope: "ENG" },
       },
     ]);
+  });
+
+  it("offers a bound tracker's scope the answer names when a search matches nothing", () => {
+    const scope = {
+      projectId: api,
+      tracker: "linear" as IssueTrackerKind,
+      host: "linear.app",
+      scope: "ENG",
+    };
+    const held = new Map([
+      [environmentId, hold(answer({ trackers: [tracker({})], entries: [], scopes: [scope] }))],
+    ]);
+    expect(issueFilterScopes(held, [])).toEqual([{ environmentId, input: scope }]);
+  });
+
+  it("offers the same team key of two Linear accounts as two scopes", () => {
+    const first = {
+      projectId: api,
+      tracker: "linear" as IssueTrackerKind,
+      host: "linear.app",
+      scope: "ENG",
+    };
+    const second = hold(
+      answer({
+        trackers: [tracker({})],
+        scopes: [first, { ...first, projectId: "home" as ProjectId }],
+      }),
+    );
+    const other = hold(
+      answer({ trackers: [tracker({})], scopes: [{ ...first, projectId: "o" as ProjectId }] }),
+    );
+    // Older servers name no scopes; their rows stand in, once per team on that server.
+    const older = hold(
+      answer({ trackers: [tracker({})], entries: [linearRow, { ...linearRow, key: "ENG-2" }] }),
+    );
+    const count = (...pages: ReadonlyArray<ReturnType<typeof hold>>) =>
+      issueFilterScopes(
+        new Map(pages.map((page, index) => [`env-${index}` as EnvironmentId, page])),
+        [],
+      ).length;
+    expect([count(second), count(second, other), count(other, second)]).toEqual([2, 3, 3]);
+    expect([count(older), count(older, second), count(second, older)]).toEqual([1, 3, 3]);
+  });
+
+  it("skips a tracker that cannot be read", () => {
+    const held = new Map([
+      [
+        environmentId,
+        hold(answer({ trackers: [tracker({ configured: false })], entries: [linearRow] })),
+      ],
+    ]);
+    expect(issueFilterScopes(held, [])).toEqual([]);
   });
 });
 

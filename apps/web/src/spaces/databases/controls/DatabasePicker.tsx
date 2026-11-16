@@ -1,3 +1,5 @@
+import { m } from "~/i18n/messages";
+import { T, Var, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentId } from "@t2code/contracts";
 import type {
@@ -47,6 +49,8 @@ export function DatabasePicker({
   readonly chooseDataSource?: boolean;
   readonly onPick: (picked: PickedDatabase) => void;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const first = useEnvironmentQuery(databasePorts.listAtom(environmentId, spaceId));
   const [more, setMore] = useState<{
@@ -79,7 +83,7 @@ export function DatabasePicker({
         cursor: page.nextCursor,
       }));
     } catch (error) {
-      setFailure(databaseErrorMessage(error));
+      setFailure(databaseErrorMessage(error, m));
     }
   };
   const choose = (item: Item, dataSourceId: SpaceDataSourceId) => {
@@ -96,11 +100,15 @@ export function DatabasePicker({
   if (choosing !== null)
     return (
       <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">Data source of {titleOf(choosing)}</p>
+        <p className="text-xs text-muted-foreground">
+          <T>
+            Data source of <Var>{titleOf(choosing)}</Var>
+          </T>
+        </p>
         <OptionSelect
-          label="Data source"
+          label={gt`Data source`}
           value={sourceId}
-          placeholder="Choose a data source"
+          placeholder={gt`Choose a data source`}
           choices={choosing.dataSources.map((source) => ({
             value: source.id as string,
             label: source.name,
@@ -112,7 +120,7 @@ export function DatabasePicker({
           disabled={sourceId === null}
           onClick={() => sourceId !== null && choose(choosing, sourceId as SpaceDataSourceId)}
         >
-          Continue
+          <T>Continue</T>
         </Button>
       </div>
     );
@@ -122,12 +130,16 @@ export function DatabasePicker({
       <Input
         size="compact"
         type="search"
-        aria-label="Search databases"
-        placeholder="Search databases"
+        aria-label={gt`Search databases`}
+        placeholder={gt`Search databases`}
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
       />
-      <div role="listbox" aria-label="Databases" className="max-h-52 space-y-0.5 overflow-y-auto">
+      <div
+        role="listbox"
+        aria-label={gt`Databases`}
+        className="max-h-52 space-y-0.5 overflow-y-auto"
+      >
         {items.map((item) => (
           <button
             key={item.database.id}
@@ -148,12 +160,12 @@ export function DatabasePicker({
         ))}
         {first.isPending && all.length === 0 ? (
           <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
-            Loading databases
+            <T>Loading databases</T>
           </p>
         ) : null}
         {!first.isPending && items.length === 0 ? (
           <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
-            No databases
+            <T>No databases</T>
           </p>
         ) : null}
         {failure === null ? null : (
@@ -163,7 +175,7 @@ export function DatabasePicker({
         )}
         {cursor === null ? null : (
           <Button size="xs" variant="ghost" onClick={() => void loadMore()}>
-            Load more
+            <T>Load more</T>
           </Button>
         )}
       </div>

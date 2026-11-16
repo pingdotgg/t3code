@@ -246,7 +246,7 @@ function setup(
       policy: "remote-reachable",
       bootstrapMethods: ["one-time-token"],
       sessionMethods: ["bearer-access-token"],
-      sessionCookieName: "t3_session",
+      sessionCookieName: "t2_session",
     },
   };
   state.session = Atom.make<SessionResult>(AsyncResult.success(session)).pipe(Atom.keepAlive);

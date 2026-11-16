@@ -52,7 +52,7 @@ export const T2ProjectFileScript = Schema.Struct({
   stopOnSettle: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "When true, T3 stops this action's terminal and child processes when its thread settles.",
+        "When true, T2 Code stops this action's terminal and child processes when its thread settles.",
     }),
   ),
   async: Schema.optionalKey(
@@ -108,7 +108,7 @@ export const T2ProjectFile = Schema.Struct({
   ignoreRepositories: Schema.optionalKey(
     Schema.Array(Schema.String).annotate({
       description:
-        "Repositories inside the project folder that T3 Code should leave out of the project, as paths relative to it, such as vendor/big. They are then neither reviewed on their own nor given worktrees.",
+        "Repositories inside the project folder that T2 Code should leave out of the project, as paths relative to it, such as vendor/big. They are then neither reviewed on their own nor given worktrees.",
     }),
   ),
   worktreeLayout: Schema.optionalKey(
@@ -116,7 +116,7 @@ export const T2ProjectFile = Schema.Struct({
       create: trimmedNonEmpty(
         {
           description:
-            "Shell command that lays out a thread's folder for a project tracking several repositories, in place of T3 Code's own worktrees and links. It runs in the project folder with T2_WORKTREE_ROOT (the folder to fill), T2_WORKTREE_PROJECT_PATH (where the project folder goes inside it), T2_WORKTREE_BRANCH, T2_WORKTREE_BASE, T2_WORKTREE_REPOSITORIES (the chosen repositories, one path per line) and T2_PROJECT_ROOT set. Each of the project's repositories it checks out at the same relative place is adopted as the thread's checkout of it, and must be a git worktree of that repository on T2_WORKTREE_BRANCH. It runs again when the folder goes missing, so it must cope with the branch already existing. It has ten minutes.",
+            "Shell command that lays out a thread's folder for a project tracking several repositories, in place of T2 Code's own worktrees and links. It runs in the project folder with T2_WORKTREE_ROOT (the folder to fill), T2_WORKTREE_PROJECT_PATH (where the project folder goes inside it), T2_WORKTREE_BRANCH, T2_WORKTREE_BASE, T2_WORKTREE_REPOSITORIES (the chosen repositories, one path per line) and T2_PROJECT_ROOT set. Each of the project's repositories it checks out at the same relative place is adopted as the thread's checkout of it, and must be a git worktree of that repository on T2_WORKTREE_BRANCH. It runs again when the folder goes missing, so it must cope with the branch already existing. It has ten minutes.",
         },
         T2_PROJECT_FILE_COMMAND_MAX_LENGTH,
       ),
@@ -124,7 +124,7 @@ export const T2ProjectFile = Schema.Struct({
         trimmedNonEmpty(
           {
             description:
-              "Shell command that takes the thread's folder down again, with the same variables. It can run on a folder that is partly gone, and should delete what create generated. T3 Code removes the checkouts it leaves behind.",
+              "Shell command that takes the thread's folder down again, with the same variables. It can run on a folder that is partly gone, and should delete what create generated. T2 Code removes the checkouts it leaves behind.",
           },
           T2_PROJECT_FILE_COMMAND_MAX_LENGTH,
         ),
@@ -138,7 +138,7 @@ export const T2ProjectFile = Schema.Struct({
     trimmedNonEmpty(
       {
         description:
-          'Repository-relative path to a git sparse-checkout pattern file in non-cone syntax (e.g. ".t3/sparse-checkout"). New worktrees check out only the files it matches. Both files are read from the branch being checked out; a missing pattern file fails the worktree instead of checking out everything.',
+          'Repository-relative path to a git sparse-checkout pattern file in non-cone syntax (e.g. ".t2/sparse-checkout"). New worktrees check out only the files it matches. Both files are read from the branch being checked out; a missing pattern file fails the worktree instead of checking out everything.',
       },
       T2_PROJECT_FILE_PATH_MAX_LENGTH,
     ),

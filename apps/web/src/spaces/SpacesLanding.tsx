@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { Navigate, useSearch } from "@tanstack/react-router";
 import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment, useSpacesEnvironments } from "../state/spaces";
@@ -8,6 +9,8 @@ import { SpacesUnavailable } from "./SpacesUnavailable";
 import { SpaceListSkeleton } from "./SpaceSkeletons";
 
 export function SpacesLanding() {
+  const gt = useGT();
+
   const { environmentId: selectedId, view } = useSearch({ from: "/_chat/spaces" });
   const environments = useSpacesEnvironments();
   const primaryId = usePrimaryEnvironmentId();
@@ -35,14 +38,14 @@ export function SpacesLanding() {
       <div className="p-4">
         <p role="alert">{query.error}</p>
         <Button variant="outline" onClick={query.refresh}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );
   if (!query.data)
     return (
       <div className="p-4">
-        <SpaceListSkeleton label="Loading Spaces" />
+        <SpaceListSkeleton label={gt`Loading Spaces`} />
       </div>
     );
   return (

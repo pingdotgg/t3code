@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@t2code/shared/schemaJson";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -71,7 +71,7 @@ const prepareBenchProject = (forge: FakeGitHub) =>
   Effect.fn("mobileMetrics.prepareProject")(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
     const git = (args: ReadonlyArray<string>) => run("git", args, { cwd: workspace });
-    const author = ["-c", "user.email=bench@t3.codes", "-c", "user.name=bench"];
+    const author = ["-c", "user.email=bench@t2.codes", "-c", "user.name=bench"];
     yield* git(["branch", "-M", "main"]);
     yield* fs.makeDirectory(NodePath.join(workspace, "src"), { recursive: true });
     for (let index = 0; index < DIFF_FILES; index++)

@@ -1,6 +1,8 @@
 import { SPEECH_MAX_OPTIONS_BYTES, SpeechTranscriptionOptions, type SpeechCustomWords, type SpeechAudioEncoding, type SpeechBenchmarkTier } from "@t2code/contracts/speech";
 import * as Schema from "effect/Schema";
-import recommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
+import speechRecommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
+
+export { speechRecommendationPolicy };
 
 const decodeOptions = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechTranscriptionOptions));
 const encodeOptions = Schema.encodeSync(Schema.fromJsonString(SpeechTranscriptionOptions));
@@ -28,7 +30,7 @@ export function recommendSpeechModels(
   const wanted = [...new Set(languages)];
   const roles = new Map<string, SpeechRecommendationRole>();
   if (wanted.length === 0 || tier === undefined) return roles;
-  const policy = recommendationPolicy;
+  const policy = speechRecommendationPolicy;
   const scored = models.flatMap((model) => {
     if (!wanted.every((language) => model.languages.includes(language))) return [];
     const errors = wanted.map((language) => model.benchmark?.accuracy[language]?.errorPercent);

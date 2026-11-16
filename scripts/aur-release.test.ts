@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -36,22 +36,25 @@ const run = Effect.fn("test.aur.run")(function* (
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", () => {
   it.live.each([
     { nightly: false, naming: "versioned", failure: undefined },
+    { nightly: true, naming: "versioned", failure: undefined },
     { nightly: false, naming: "versionless", failure: undefined },
     { nightly: true, naming: "versionless", failure: undefined },
     { nightly: false, naming: "versioned", failure: "missing" },
     { nightly: false, naming: "versioned", failure: "digest" },
+    { nightly: false, naming: "versioned", failure: "version" },
+    { nightly: true, naming: "versioned", failure: "license" },
   ])("updates architecture-specific sources: %j", ({ nightly, naming, failure }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const inherited = yield* HostProcess.Environment;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-aur-release-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-aur-release-" });
       const aur = path.join(root, "packaging/aur");
       yield* fs.copy(path.join(import.meta.dirname, "../packaging/aur"), aur);
       const tools = path.join(root, "tools");
       yield* fs.makeDirectory(tools);
       for (const [name, source] of Object.entries({
-        gh: '#!/bin/bash\nif [[ "$*" == *releases/tags/* ]]; then cat "$AUR_FIXTURE_RELEASE"; else echo "fixture license"; fi\n',
+        gh: '#!/bin/bash\nif [[ "$*" == *releases/tags/* ]]; then cat "$AUR_FIXTURE_RELEASE"; elif [[ "$AUR_FIXTURE_LICENSE" == "missing" ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; else echo "fixture license"; fi\n',
         id: "#!/bin/sh\necho 1000\n",
         namcap: "#!/bin/sh\nexit 0\n",
         makepkg: '#!/bin/sh\nif [ "$1" = --packagelist ]; then echo fixture.pkg.tar.zst; fi\n',
@@ -61,9 +64,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
         yield* fs.chmod(file, 0o755);
       }
       const version = nightly ? "1.2.4-nightly.20261104.1" : "1.2.3";
-      const pkgname = nightly ? "t3code-nightly-bin" : "t3code-bin";
+      const pkgname = nightly ? "t2code-nightly-bin" : "t2code-bin";
       const prefix =
-        naming === "versioned" ? `T3-Code-${version}` : nightly ? "T3-Code-Nightly" : "T3-Code";
+        naming === "versioned" ? `T2-Code-${version}` : nightly ? "T2-Code-Nightly" : "T2-Code";
       const assets = [
         { name: `${prefix}-x86_64.AppImage`, digest: `sha256:${"a".repeat(64)}` },
         ...(failure === "missing"
@@ -72,7 +75,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
               {
                 name:
                   failure === "version"
-                    ? "T3-Code-1.2.2-arm64.AppImage"
+                    ? "T2-Code-1.2.2-arm64.AppImage"
                     : `${prefix}-arm64.AppImage`,
                 digest: failure === "digest" ? "invalid" : `sha256:${"b".repeat(64)}`,
               },
@@ -87,11 +90,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
         PATH: `${tools}:${inherited.PATH}`,
         RELEASE_TAG: `v${version}`,
         AUR_FIXTURE_RELEASE: fixture,
+        AUR_FIXTURE_LICENSE: failure === "license" ? "missing" : "present",
         AUR_SSH_PRIVATE_KEY: "",
       };
       const result = yield* run("bash", [path.join(aur, "scripts/release.sh")], root, env);
       if (failure) {
         assert.notEqual(Number(result.code), 0, result.stdout + result.stderr);
+        if (failure === "license") assert.include(result.stderr, "HTTP 404");
         assert.equal(yield* fs.readFileString(recipe), before);
         return;
       }
@@ -112,11 +117,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
           { ...env, CARCH: arch },
         );
         assert.equal(Number(selected.code), 0, selected.stderr);
-        const localName = `T3-Code-${version}-${upstreamArch}.AppImage`;
+        const localName = `T2-Code-${version}-${upstreamArch}.AppImage`;
         assert.deepEqual(selected.stdout.trim().split("\n"), [
           version.replace("-nightly.", "_nightly."),
           "x86_64 aarch64",
-          `${localName}::https://github.com/pingdotgg/t3code/releases/download/v${version}/${prefix}-${upstreamArch}.AppImage`,
+          `${localName}::https://github.com/ashutoshpw/t2code/releases/download/v${version}/${prefix}-${upstreamArch}.AppImage`,
           checksum.repeat(64),
           localName,
         ]);

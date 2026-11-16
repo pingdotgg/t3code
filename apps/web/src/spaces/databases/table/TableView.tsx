@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import {
   type ViewColumn,
   canonicalJson,
@@ -52,8 +53,10 @@ const toTableColumn = (column: ViewColumn, wrapAll: boolean): TableColumn => ({
 });
 
 function TableLoading() {
+  const gt = useGT();
+
   return (
-    <div role="status" aria-label="Loading rows" className="space-y-1 rounded-lg border p-1">
+    <div role="status" aria-label={gt`Loading rows`} className="space-y-1 rounded-lg border p-1">
       {Array.from({ length: 8 }, (_, index) => (
         <Skeleton key={index} className="h-[30px] w-full" />
       ))}
@@ -62,6 +65,9 @@ function TableLoading() {
 }
 
 export default function TableView({ search }: DatabaseViewProps) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const {
     model,
     view,
@@ -175,9 +181,9 @@ export default function TableView({ search }: DatabaseViewProps) {
   if (query.status === "error" && !hasData)
     return (
       <div role="alert" className="flex items-center gap-2 rounded-lg border px-3 py-4 text-sm">
-        <span className="min-w-0 flex-1">{query.error ?? "Couldn't load the rows."}</span>
+        <span className="min-w-0 flex-1">{query.error ?? gt`Couldn't load the rows.`}</span>
         <Button size="xs" variant="outline" onClick={query.retry}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );
@@ -221,7 +227,13 @@ export default function TableView({ search }: DatabaseViewProps) {
       busy={query.stale}
       pageLayout={surfaceLayout}
       labelOf={(bucket) =>
-        groupLabel(bucket, groupKnown, groupColumn?.property.name ?? "value", optionHint)
+        groupLabel(
+          bucket,
+          groupKnown,
+          groupColumn?.property.name ?? "value",
+          optionHint,
+          resolveSpaceCopy,
+        )
       }
       onNearEnd={() => {
         if (query.hasMore && !query.loadingMore && query.loadError === null) query.loadMore();
@@ -232,16 +244,18 @@ export default function TableView({ search }: DatabaseViewProps) {
             role="alert"
             className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
           >
-            <span className="min-w-0 flex-1">Couldn't load more.</span>
+            <span className="min-w-0 flex-1">
+              <T>Couldn't load more.</T>
+            </span>
             <Button size="xs" variant="outline" onClick={query.retryLoad}>
-              Retry
+              <T>Retry</T>
             </Button>
           </div>
         ) : noRows ? (
           <p role="status" className="px-3 py-4 text-sm text-muted-foreground">
             {view.filter !== undefined || search !== ""
-              ? "Nothing matches this view"
-              : "No rows yet"}
+              ? gt`Nothing matches this view`
+              : gt`No rows yet`}
           </p>
         ) : query.groupsTruncated && query.groups !== null ? (
           <div className="px-2 py-1">

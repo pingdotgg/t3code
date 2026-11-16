@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import {
   DndContext,
   DragOverlay,
@@ -48,10 +49,14 @@ const WEEKDAYS = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone
 const weekdayName = (day: string) => WEEKDAYS.format(new Date(`${day}T00:00:00Z`));
 
 function CalendarLoading() {
-  return <Skeleton role="status" aria-label="Loading calendar" className="h-96 w-full" />;
+  const gt = useGT();
+
+  return <Skeleton role="status" aria-label={gt`Loading calendar`} className="h-96 w-full" />;
 }
 
 export default function CalendarView({ search }: DatabaseViewProps) {
+  const gt = useGT();
+
   const { known, dataSource } = useDatabase();
   const actions = useDatabaseActions();
   const { model } = useDatabase();
@@ -64,12 +69,12 @@ export default function CalendarView({ search }: DatabaseViewProps) {
         className="flex flex-col items-start gap-2 rounded-lg border border-dashed px-3 py-6 text-sm"
       >
         <span className="text-muted-foreground">
-          Choose the date property that places items on the calendar.
+          <T>Choose the date property that places items on the calendar.</T>
         </span>
         <PropertyPicker
           properties={dateProperties(dataSource)}
           value={null}
-          label="Date property"
+          label={gt`Date property`}
           disabled={!model.permissions.views || known === null}
           onChange={(datePropertyId) =>
             actions.editView({ layout: { ...known?.layout, datePropertyId } })
@@ -81,6 +86,8 @@ export default function CalendarView({ search }: DatabaseViewProps) {
 }
 
 function Calendar({ search, layout }: DatabaseViewProps & { readonly layout: CalendarLayout }) {
+  const gt = useGT();
+
   const { model, view, columns, dataSource, optionHint } = useDatabase();
   const actions = useDatabaseActions();
   const { permissions } = model;
@@ -203,9 +210,9 @@ function Calendar({ search, layout }: DatabaseViewProps & { readonly layout: Cal
   if (query.status === "error" && !hasData)
     return (
       <div role="alert" className="flex items-center gap-2 rounded-lg border px-3 py-4 text-sm">
-        <span className="min-w-0 flex-1">{query.error ?? "Couldn't load the calendar."}</span>
+        <span className="min-w-0 flex-1">{query.error ?? gt`Couldn't load the calendar.`}</span>
         <Button size="xs" variant="outline" onClick={query.retry}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );
@@ -252,7 +259,7 @@ function Calendar({ search, layout }: DatabaseViewProps & { readonly layout: Cal
         >
           <div
             role="grid"
-            aria-label="Calendar"
+            aria-label={gt`Calendar`}
             aria-busy={query.stale}
             className="overflow-hidden rounded-lg border"
           >
@@ -315,15 +322,19 @@ function Calendar({ search, layout }: DatabaseViewProps & { readonly layout: Cal
       )}
       {query.loadError !== null ? (
         <div role="alert" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-          <span className="min-w-0 flex-1">Couldn't load the whole range.</span>
+          <span className="min-w-0 flex-1">
+            <T>Couldn't load the whole range.</T>
+          </span>
           <Button size="xs" variant="outline" onClick={query.retryLoad}>
-            Retry
+            <T>Retry</T>
           </Button>
         </div>
       ) : null}
       {capped ? (
         <p role="status" className="px-1 text-xs text-muted-foreground">
-          Showing the first {MAX_ITEMS} items in this range
+          <T>
+            Showing the first <Var>{MAX_ITEMS}</Var> items in this range
+          </T>
         </p>
       ) : null}
     </div>

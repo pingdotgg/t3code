@@ -1,16 +1,16 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "Editing a repository name supersedes its pending lookup",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Current work", messages: ["Start"] });
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const thread = await t2.thread({ project, title: "Current work", messages: ["Start"] });
 
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByText("Start", { exact: true }).waitFor({ timeout: 30_000 });
     await browser.evaluate(() => {
       const send = WebSocket.prototype.send;

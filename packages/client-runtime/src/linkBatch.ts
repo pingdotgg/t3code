@@ -1,11 +1,6 @@
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  type PeerLinkCreateInput,
-  type PeerLinkFailureKind,
-  type PeerLinkSummary,
-  peerLinkFailureKind,
-} from "@t3tools/contracts/peerLink";
+import type { AuthMcpClientAccess } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type PeerLinkCreateInput, type PeerLinkFailureKind, type PeerLinkSummary, peerLinkFailureKind } from "@t2code/contracts/peerLink";
 import * as Result from "effect/Result";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

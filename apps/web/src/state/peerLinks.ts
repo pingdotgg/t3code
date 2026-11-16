@@ -54,7 +54,7 @@ export function useLinkedEnvironments(
   );
   const registry = useContext(RegistryContext);
   const queried = offered ? environmentId : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
   useEffect(() => {
     if (queried === null || wanted === undefined) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);

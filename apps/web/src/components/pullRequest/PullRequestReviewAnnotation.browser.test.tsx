@@ -1,7 +1,7 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestReviewThread } from "@t2code/contracts/pullRequest";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";

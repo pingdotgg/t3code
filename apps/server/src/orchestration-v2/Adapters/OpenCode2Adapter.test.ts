@@ -1779,8 +1779,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         // One reader: the runtime's event queue hands each event to only one taker.
         const launchSeen = yield* Deferred.make<void>();
         const marked = yield* Deferred.make<boolean | undefined>();
-        const settled =
-          yield* Deferred.make<import("@t2code/contracts").OrchestrationV2TurnItem>();
+        const settled = yield* Deferred.make<import("@t2code/contracts").OrchestrationV2TurnItem>();
         yield* runtime.events.pipe(
           Stream.tap((e) =>
             e.type === "turn_item.updated" &&
@@ -2063,7 +2062,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("moves session on worktree change and forgets thread when deleted outside T3", () =>
+  it.effect("moves session on worktree change and forgets thread when deleted outside T2", () =>
     Effect.gen(function* () {
       const target = "/work/opencode2-feature";
       const h = yield* openHarness(
@@ -3905,7 +3904,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...req("mcp.connect", target("gamma")),
             ...req("session.instructions.entry.put", {
               sessionID: SESSION,
-              key: "t3-code",
+              key: "t2-code",
               value: "<any>",
             }),
             ...promptSeq(),
@@ -4027,7 +4026,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-oc2-stopped-image-",
+          prefix: "t2-oc2-stopped-image-",
         });
         const image = imgAttach("12345678", "screen.png");
         const path = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
@@ -4133,7 +4132,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("does not prompt after Stop when a steer waits on the adapter lock", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-stop-lock-" });
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-oc2-stop-lock-" });
       const image = imgAttach("12345678", "screen.png");
       const path = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
       yield* fs.writeFileString(path, "data");

@@ -1,7 +1,7 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@t2code/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t2.ts";
 
@@ -57,7 +57,7 @@ test(
       target_project_id: 1,
     };
     writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${T2_HOME}/bin`,
       name: "glab",
       source: `
         const [command, subcommand] = process.argv.slice(2);

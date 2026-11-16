@@ -191,7 +191,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-register-launcher-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t2-register-launcher-" }).pipe(
           Layer.provideMerge(ProcessLauncher.layerServer),
           Layer.provideMerge(NodeServices.layer),
         ),

@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -37,13 +38,15 @@ export function RowMenu({
   readonly canMoveDown: boolean;
   readonly className?: string;
 }) {
+  const gt = useGT();
+
   return (
     <Menu>
       <MenuTrigger
         render={
           <button
             type="button"
-            aria-label={`Row actions for ${title === "" ? "Untitled" : title}`}
+            aria-label={gt`Row actions for ${{ value1: String(title === "" ? "Untitled" : title) }}`}
             className={cn(
               "inline-flex size-6 shrink-0 items-center justify-center rounded-sm border bg-background text-muted-foreground opacity-0 outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/row:opacity-100 group-focus-within/row:opacity-100 data-popup-open:opacity-100",
               className,
@@ -56,25 +59,25 @@ export function RowMenu({
       <MenuPopup align="end">
         <MenuItem onClick={() => handlers.open(pageId, "side_peek")}>
           <PanelRightIcon />
-          Open in side peek
+          <T>Open in side peek</T>
         </MenuItem>
         <MenuItem onClick={() => handlers.open(pageId, "full_page")}>
           <ExpandIcon />
-          Open as full page
+          <T>Open as full page</T>
         </MenuItem>
         <CopyLinkItem environmentId={environmentId} spaceId={spaceId} pageId={pageId} />
         <MenuItem disabled={!canMoveUp} onClick={() => handlers.move(pageId, "up")}>
           <ArrowUpIcon />
-          Move up
+          <T>Move up</T>
         </MenuItem>
         <MenuItem disabled={!canMoveDown} onClick={() => handlers.move(pageId, "down")}>
           <ArrowDownIcon />
-          Move down
+          <T>Move down</T>
         </MenuItem>
         {handlers.canSubItems && canTrash ? (
           <MenuItem onClick={() => handlers.addSubItem(pageId)}>
             <CornerDownRightIcon />
-            Add sub-item
+            <T>Add sub-item</T>
           </MenuItem>
         ) : null}
         {canTrash ? (

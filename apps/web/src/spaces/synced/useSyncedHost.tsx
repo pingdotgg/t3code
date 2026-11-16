@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useState, type ReactNode } from "react";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
@@ -27,6 +28,8 @@ export function useSyncedHost(
     readonly onOpenSource: (target: SpacePageNavigationTarget) => void;
   }>,
 ) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const [confirming, setConfirming] = useState<SpaceBlockId | null>(null);
   const { environmentId, pageId } = controller.session.key;
@@ -53,7 +56,7 @@ export function useSyncedHost(
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Couldn't unsync the copies",
+        title: gt`Couldn't unsync the copies`,
         description: error instanceof Error ? error.message : undefined,
       });
     }
@@ -62,18 +65,22 @@ export function useSyncedHost(
     <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
       <AlertDialogPopup>
         <AlertDialogHeader>
-          <AlertDialogTitle>Unsync every copy?</AlertDialogTitle>
+          <AlertDialogTitle>
+            <T>Unsync every copy?</T>
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            Each copy becomes ordinary blocks on its page and stops following this block.
+            <T>Each copy becomes ordinary blocks on its page and stops following this block.</T>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+          <AlertDialogClose render={<Button variant="ghost" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
           <AlertDialogClose
             render={<Button variant="destructive" />}
             onClick={() => confirming !== null && void unsyncAll(confirming)}
           >
-            Unsync all
+            <T>Unsync all</T>
           </AlertDialogClose>
         </AlertDialogFooter>
       </AlertDialogPopup>

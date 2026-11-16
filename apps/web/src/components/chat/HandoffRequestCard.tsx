@@ -1,19 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  HANDOFF_LINK_DEFAULT_ACCESS,
-  handoffLinkCandidates,
-  handoffRequestDisplay,
-  type HandoffRequestItem,
-  handoffRequestTarget,
-} from "@t3tools/client-runtime/handoff-request";
-import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { HANDOFF_LINK_DEFAULT_ACCESS, handoffLinkCandidates, handoffRequestDisplay, type HandoffRequestItem, handoffRequestTarget } from "@t2code/client-runtime/handoff-request";
+import { linkRequestFailureMessage } from "@t2code/client-runtime/link-request";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";

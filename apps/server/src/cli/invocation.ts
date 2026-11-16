@@ -217,7 +217,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
 ) {
   const platform = yield* HostProcess.Platform;
   const withArgs = (prefix: string) =>
-    // An empty subcommand names the root `t3` command.
+    // An empty subcommand names the root `t2code` command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t2code ${subcommand}`) return { command: withArgs(command), launcher: false };
@@ -248,7 +248,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
       (yield* real(launcherTarget)) === own;
     if (own === null || realOnPath === own || matchesLauncher) {
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
-      // With an empty or relative PATH entry, plain `t3` depends on the directory it runs from.
+      // With an empty or relative PATH entry, plain `t2code` depends on the directory it runs from.
       const cwdDependent =
         platform !== "win32" &&
         searchPath.length > 0 &&

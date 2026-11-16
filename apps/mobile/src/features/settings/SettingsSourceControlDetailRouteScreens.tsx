@@ -1,17 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
-import {
-  hasIssueTrackerTeams,
-  issueTrackerBindings,
-  issueTrackerSummary,
-} from "@t3tools/client-runtime/state/issue-trackers";
-import {
-  sourceControlClients,
-  sourceControlProviderSummary,
-} from "@t3tools/client-runtime/source-control-clients";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { hasIssueTrackerTeams, issueTrackerBindings, issueTrackerSummary } from "@t2code/client-runtime/state/issue-trackers";
+import { sourceControlClients, sourceControlProviderSummary } from "@t2code/client-runtime/source-control-clients";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -25,16 +18,10 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
-import {
-  IssueTrackerCredentialForm,
-  IssueTrackerProjectRows,
-} from "./components/IssueTrackerSection";
+import { IssueTrackerCredentialForm, IssueTrackerProjectRows } from "./components/IssueTrackerSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  SourceControlHostFieldsForm,
-  SourceControlTokenForm,
-} from "./components/SourceControlProvidersSection";
+import { SourceControlHostFieldsForm, SourceControlTokenForm } from "./components/SourceControlProvidersSection";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 

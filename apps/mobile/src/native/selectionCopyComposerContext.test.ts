@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ComposerContextId } from "@t3tools/contracts/composerContext";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ComposerContextId } from "@t2code/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 
 const fragment: ComposerContextClipboardFragment = {
@@ -25,9 +25,9 @@ describe("writeCopiedSelectionComposerContext", () => {
   it("attaches context metadata and canonicalizes matched record labels for plain and markdown copies", () => {
     const attach = vi.fn().mockResolvedValue(undefined);
     const copied =
-      "Check [short](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
+      "Check [short](t2-context://v1/file/file_1) and [other](t2-context://v1/file/unknown_id)";
     const canonical =
-      "Check [index.ts](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
+      "Check [index.ts](t2-context://v1/file/file_1) and [other](t2-context://v1/file/unknown_id)";
 
     expect(
       writeCopiedSelectionComposerContext({ format: "plain", text: copied }, fragment, attach),
@@ -38,5 +38,32 @@ describe("writeCopiedSelectionComposerContext", () => {
     expect(attach).toHaveBeenCalledTimes(2);
     expect(attach).toHaveBeenNthCalledWith(1, canonical, fragment, copied);
     expect(attach).toHaveBeenNthCalledWith(2, canonical, fragment, copied);
+  });
+
+  it("leaves the native clipboard untouched for image URL copies or selections without matching records", () => {
+    const attach = vi.fn().mockResolvedValue(undefined);
+
+    expect(
+      writeCopiedSelectionComposerContext(
+        { format: "imageUrls", text: "[index.ts](t2-context://v1/file/file_1)" },
+        fragment,
+        attach,
+      ),
+    ).toBe(false);
+    expect(
+      writeCopiedSelectionComposerContext(
+        { format: "plain", text: "Just plain prose with [docs](https://example.com)" },
+        fragment,
+        attach,
+      ),
+    ).toBe(false);
+    expect(
+      writeCopiedSelectionComposerContext(
+        { format: "plain", text: "Unknown [other.ts](t2-context://v1/file/other_id)" },
+        fragment,
+        attach,
+      ),
+    ).toBe(false);
+    expect(attach).not.toHaveBeenCalled();
   });
 });

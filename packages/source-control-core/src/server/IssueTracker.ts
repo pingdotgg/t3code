@@ -4,29 +4,7 @@
  */
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
-import {
-  type IssueState,
-  type IssueCandidates,
-  type IssueCapabilities,
-  type IssueComment,
-  type IssueCommentAudience,
-  type IssueCommentsPage,
-  type IssueCreateResult,
-  type IssueEvent,
-  type IssueInvolvement,
-  type IssueListSort,
-  type IssueLinkedPullRequest,
-  type IssueListState,
-  type IssueReaction,
-  type IssueReactionContent,
-  type IssueSummary,
-  type IssueTemplateList,
-  type IssueTrackerKind,
-  type IssueTrackerScope,
-  type IssueViewerPermissions,
-  type StandaloneIssueTrackerDescriptor,
-  IssueTrackerKind as IssueTrackerKindSchema,
-} from "@t3tools/contracts/issue";
+import { type IssueState, type IssueCandidates, type IssueCapabilities, type IssueComment, type IssueCommentAudience, type IssueCommentsPage, type IssueCreateResult, type IssueEvent, type IssueInvolvement, type IssueListSort, type IssueLinkedPullRequest, type IssueListState, type IssueReaction, type IssueReactionContent, type IssueSummary, type IssueTemplateList, type IssueTrackerKind, type IssueTrackerScope, type IssueViewerPermissions, type StandaloneIssueTrackerDescriptor, IssueTrackerKind as IssueTrackerKindSchema } from "@t2code/contracts/issue";
 import type { IssueLink } from "../shared/definition.ts";
 
 /**

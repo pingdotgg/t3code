@@ -1,14 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type HostStorageSummary,
-  percentOf,
-  summarizeHostStorage,
-} from "@t3tools/client-runtime/host-storage";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  HostPressureLevel,
-  HostResourcesSnapshot,
-} from "@t3tools/contracts/resourceTelemetry";
+import { type HostStorageSummary, percentOf, summarizeHostStorage } from "@t2code/client-runtime/host-storage";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { HostPressureLevel, HostResourcesSnapshot } from "@t2code/contracts/resourceTelemetry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, plural, part } from "gt-react";

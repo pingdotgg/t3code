@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import type { Command } from "@tiptap/pm/state";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
@@ -24,14 +25,14 @@ export function MoveBlockItems({
         onClick={() => run(adapter.shift(-1, blockId))}
       >
         <ArrowUpIcon />
-        Move up
+        <T>Move up</T>
       </MenuItem>
       <MenuItem
         disabled={!can(adapter.shift(1, blockId))}
         onClick={() => run(adapter.shift(1, blockId))}
       >
         <ArrowDownIcon />
-        Move down
+        <T>Move down</T>
       </MenuItem>
     </>
   );

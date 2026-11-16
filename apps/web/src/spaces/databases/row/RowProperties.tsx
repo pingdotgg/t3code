@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { knownProperty, knownView, viewColumns } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -72,7 +73,11 @@ function RowPropertiesLoader({
   if (row.data && row.data !== kept) setKept(row.data);
   const data = row.data ?? kept;
   if (data === null) {
-    return row.error === null ? null : <Note>Properties are unavailable right now.</Note>;
+    return row.error === null ? null : (
+      <Note>
+        <T>Properties are unavailable right now.</T>
+      </Note>
+    );
   }
   return <RowDatabase environmentId={environmentId} pageId={pageId} data={data} />;
 }
@@ -89,7 +94,11 @@ function RowDatabase({
   const { model, error } = useDatabaseModel(environmentId, data.dataSource.databaseId);
   const dataSource = model?.dataSources.find((source) => source.id === data.dataSource.id);
   if (model === null || dataSource === undefined)
-    return error === null ? null : <Note>Properties are unavailable right now.</Note>;
+    return error === null ? null : (
+      <Note>
+        <T>Properties are unavailable right now.</T>
+      </Note>
+    );
   return (
     <RowFields
       environmentId={environmentId}
@@ -126,6 +135,8 @@ function RowFields({
   readonly model: DatabaseModel;
   readonly dataSource: SpaceDataSource;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const stores = databaseStores(registry);
   const cells = useRowCells(environmentId, pageId, data);
@@ -205,13 +216,17 @@ function RowFields({
     <DatabaseActionsContext.Provider value={actions}>
       <OpenControlContext.Provider value={NO_OPEN_CONTROL}>
         <DatabaseContext.Provider value={context}>
-          <section aria-label="Row properties" className="mt-4 space-y-0.5 border-b pb-3 text-sm">
+          <section
+            aria-label={gt`Row properties`}
+            className="mt-4 space-y-0.5 border-b pb-3 text-sm"
+          >
             {data.template ? (
               <p
                 role="status"
                 className="mb-2 rounded-md bg-accent/50 px-2 py-1 text-xs text-muted-foreground"
               >
-                You're editing a template for {model.database.title.trim() || "this database"}
+                <T>You're editing a template for </T>
+                {model.database.title.trim() || gt`this database`}
               </p>
             ) : null}
             <div role="list" className="space-y-0.5" onKeyDown={onKeyDown}>
@@ -251,7 +266,7 @@ function RowFields({
                 render={
                   <Button variant="ghost" size="xs">
                     <PlusIcon />
-                    Add a property
+                    <T>Add a property</T>
                   </Button>
                 }
               />

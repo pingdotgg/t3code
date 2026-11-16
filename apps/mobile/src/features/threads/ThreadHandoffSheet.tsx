@@ -1,9 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -121,7 +118,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
               }}
               className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
             >
-              <Text className="text-base font-t3-bold text-foreground">
+              <Text className="text-base font-t2-bold text-foreground">
                 {starting === option.environmentId
                   ? gt`Moving to ${{ machine: option.label }}…`
                   : option.label}

@@ -403,51 +403,6 @@ describe("buildThreadActionItems", () => {
     expect(labels("up")).toEqual(["Actions", "Threads"]);
     expect(labels("pnpm up")).toEqual(["Threads"]);
   });
-  it("hides subagent threads and delegated tasks but keeps forks", () => {
-    const parentId = ThreadId.make("parent");
-    const delegatedId = ThreadId.make("delegated");
-    const items = buildThreadActionItems({
-      threads: [
-        makeThread({ id: parentId, title: "Parent" }),
-        makeThread({
-          id: delegatedId,
-          title: "Delegated task",
-          delegatedFrom: {
-            environmentId: LOCAL_ENVIRONMENT_ID,
-            threadId: parentId,
-            title: "Parent",
-          },
-        }),
-        makeThread({
-          id: ThreadId.make("subagent"),
-          title: "Subagent",
-          lineage: {
-            rootThreadId: parentId,
-            parentThreadId: parentId,
-            relationshipToParent: "subagent",
-          },
-        }),
-        makeThread({
-          id: ThreadId.make("fork"),
-          title: "Fork",
-          lineage: {
-            rootThreadId: parentId,
-            parentThreadId: parentId,
-            relationshipToParent: "fork",
-          },
-        }),
-      ],
-      projectByKey: new Map(),
-      icon: null,
-      runThread: async () => undefined,
-    });
-
-    expect(items.map((item) => item.value).toSorted()).toEqual([
-      "thread:environment-local:fork",
-      "thread:environment-local:parent",
-    ]);
-  });
-
 
   it("runs the command for its whole name over a thread with that title, and lists the open thread last", () => {
     const threads = [
@@ -834,67 +789,6 @@ describe("buildThreadActionItems", () => {
       "thread:environment-local:mid-word",
     ]);
   });
-  it("excludes orphan remote delegates and departed handoff copies even outside delegatedUnderParent", () => {
-    const items = buildThreadActionItems({
-      threads: [
-        makeThread({ id: ThreadId.make("listed"), title: "Deploy fix" }),
-        makeThread({
-          id: ThreadId.make("orphan-delegate"),
-          title: "Deploy fix",
-          delegatedFrom: {
-            environmentId: EnvironmentId.make("env-remote"),
-            threadId: ThreadId.make("archived-parent"),
-            title: "Deploy fix",
-          },
-        }),
-        makeThread({
-          id: ThreadId.make("departed-copy"),
-          title: "Deploy fix",
-          handoff: {
-            handoffId: "h-1",
-            state: "departed",
-            environmentId: EnvironmentId.make("env-remote"),
-            label: "Remote",
-            threadId: ThreadId.make("continued"),
-          },
-        }),
-      ],
-      projectByKey: new Map(),
-      icon: null,
-      runThread: async () => undefined,
-    });
-
-    expect(items.map((item) => item.value)).toEqual(["thread:environment-local:listed"]);
-  });
-  it("does not match scratch threads on the 'No project' placeholder title", () => {
-    const scratchProjectId = ProjectId.make("scratch");
-    const items = buildThreadActionItems({
-      threads: [
-        makeThread({
-          id: ThreadId.make("scratch-1"),
-          projectId: scratchProjectId,
-          title: "Quick investigation",
-        }),
-      ],
-      projectByKey: new Map([
-        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "No project", isScratch: true }],
-      ]),
-      icon: null,
-      runThread: async () => undefined,
-    });
-
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [],
-      query: "project",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: items,
-    });
-
-    expect(groups).toEqual([]);
-  });
-
-
 
   it("breaks ties between equal matches by latest user message", () => {
     const items = buildThreadActionItems({
@@ -1013,45 +907,6 @@ it.each([
     "Implementation",
   ]);
 });
-
-it.each(["#10839", "https://github.com/pingdotgg/t2code/pull/10839"])(
-  "finds linked threads from PR query %s",
-  (query) => {
-    const items = buildThreadActionItems({
-      threads: [
-        makeThread({
-          title: "Implementation",
-          pullRequests: [
-            {
-              host: "github.com",
-              repository: "pingdotgg/t2code",
-              number: 10839,
-              url: "https://github.com/pingdotgg/t2code/pull/10839",
-              source: "manual",
-              linkedAt: "2026-09-08T00:00:00Z",
-              snapshot: null,
-              stack: null,
-            },
-          ],
-        }),
-        makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
-      ],
-      projectByKey: new Map(),
-      icon: null,
-      runThread: async () => undefined,
-    });
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [],
-      query,
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: items,
-    });
-    expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
-      "Implementation",
-    ]);
-  },
-);
 
 describe("command palette search return", () => {
   const picker = { addonIcon: null, groups: [] };

@@ -804,48 +804,42 @@ function AutoSettleDaysInput({
 }
 
 export function LegacyFeaturesSection() {
+  const gt = useGT();
+
+  const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
   return (
-    <SettingsSection id="legacy-features" title="Legacy">
+    <SettingsSection id="legacy-features" title={gt`Legacy`}>
       <SettingsRow
-        {...searchableSetting("legacy-plan-mode")}
-        description="Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode."
+        {...setting("legacy-plan-mode")}
+        description={gt`Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode.`}
         control={
           <Switch
             checked={settings.planModeEnabled}
             onCheckedChange={(checked) => {
               updateSettings({ planModeEnabled: Boolean(checked) });
             }}
-            aria-label="Plan mode (legacy)"
+            aria-label={gt`Plan mode (legacy)`}
           />
         }
       />
       <SettingsRow
-        {...searchableSetting("legacy-context-window-indicator")}
-        description="Shows context window usage as a circular indicator in the composer."
+        {...setting("legacy-context-window-indicator")}
+        description={gt`Shows context window usage as a circular indicator in the composer.`}
         control={
           <Switch
             checked={settings.contextWindowMeterEnabled}
             onCheckedChange={(checked) =>
               updateSettings({ contextWindowMeterEnabled: Boolean(checked) })
             }
-            aria-label="Context window indicator (legacy)"
+            aria-label={gt`Context window indicator (legacy)`}
           />
         }
       />
     </SettingsSection>
   );
-}
-
-/** Row anchor props with the registry title in the active language. */
-function useTranslatedSearchableSetting() {
-  const m = useMessages();
-  return (id: SettingsSearchItemId) => {
-    const setting = searchableSetting(id);
-    return { ...setting, title: m(setting.title) };
-  };
 }
 
 export function GeneralSettingsPanel() {
@@ -999,12 +993,12 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
-          {...searchableSetting("app-rail")}
-          description="Keep a compact navigation rail on the left edge for pull requests, usage, and scheduled tasks."
+          {...setting("app-rail")}
+          description={gt`Keep a compact navigation rail on the left edge for pull requests, usage, and scheduled tasks.`}
           resetAction={
             settings.appRailEnabled !== DEFAULT_UNIFIED_SETTINGS.appRailEnabled ? (
               <SettingResetButton
-                label="app rail"
+                ariaLabel={gt`Reset app rail`}
                 onClick={() =>
                   updateSettings({ appRailEnabled: DEFAULT_UNIFIED_SETTINGS.appRailEnabled })
                 }
@@ -1015,7 +1009,7 @@ export function GeneralSettingsPanel() {
             <Switch
               checked={settings.appRailEnabled}
               onCheckedChange={(checked) => updateSettings({ appRailEnabled: Boolean(checked) })}
-              aria-label="App rail"
+              aria-label={gt`App rail`}
             />
           }
         />

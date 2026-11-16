@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../../i18n/messages";
 import {
   canonicalJson,
   groupLabel,
@@ -228,8 +230,8 @@ export function viewSummary(view: SpaceDatabaseView, dataSource: SpaceDataSource
   if (view.group !== undefined)
     parts.push(`Grouped by ${dataSource.properties[view.group.property]?.name ?? "a property"}`);
   return parts.length === 0
-    ? "Change filters, sorting and layout on desktop."
-    : `${parts.join(" · ")}. Change views on desktop.`;
+    ? m(msg("Change filters, sorting and layout on desktop."))
+    : m(msg`${{ value1: String(parts.join(" · ")) }}. Change views on desktop.`);
 }
 
 export interface FormQueryOptions {
@@ -365,7 +367,7 @@ function groupItems(form: ViewForm, source: ListSource): ReadonlyArray<ListItem>
   for (const bucket of shown) {
     if (form.kind !== "board" && bucket.count === 0) continue;
     const id = canonicalJson(bucket.key);
-    const label = groupLabel(bucket, known, name, source.optionHint);
+    const label = groupLabel(bucket, known, name, source.optionHint, m);
     const tint = form.tint && label.color !== undefined ? { tint: label.color } : {};
     const start = items.length;
     items.push({
@@ -392,7 +394,9 @@ function groupItems(form: ViewForm, source: ListSource): ReadonlyArray<ListItem>
           : {
               kind: "more",
               key: `more:${id}`,
-              text: `Show more in ${groupLabel(bucket, known, name, source.optionHint).text}`,
+              text: m(
+                msg`Show more in ${{ text: String(groupLabel(bucket, known, name, source.optionHint, m).text) }}`,
+              ),
               bucket: bucket.key,
               loading: source.bucketLoading?.(bucket.key) === true,
             },
@@ -440,7 +444,7 @@ function agendaItems(form: ViewForm, source: ListSource): ReadonlyArray<ListItem
     items.push({
       kind: "more",
       key: "more:agenda",
-      text: "Show more",
+      text: m(msg("Show more")),
       bucket: null,
       loading: source.loadingMore === true,
     });

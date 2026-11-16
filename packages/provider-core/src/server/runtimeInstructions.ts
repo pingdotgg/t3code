@@ -1,12 +1,12 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { AgentFeedbackMode } from "@t2code/contracts/settings";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 /** Omit feedback instructions when the tool is disabled. */
 export const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
-  "on-request": "Use `t3_feedback` only when the user asks you to send T3 feedback.",
-  auto: "`t3_feedback` reports are wanted and cheap. Send one, then continue, when a T3 tool or `t3` command fails or gives a wrong result, the user corrects how you use T2 Code, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about T2 Code, never the user's code or other tools.",
+  "on-request": "Use `t2_feedback` only when the user asks you to send T2 feedback.",
+  auto: "`t2_feedback` reports are wanted and cheap. Send one, then continue, when a T2 tool or `t2` command fails or gives a wrong result, the user corrects how you use T2 Code, or a T2 capability you looked for is missing. Once per problem; also when the user asks. Only about T2 Code, never the user's code or other tools.",
 } satisfies Record<AgentFeedbackMode, string>;
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */

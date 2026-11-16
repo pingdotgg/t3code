@@ -1,3 +1,6 @@
+import { msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
 import type { EnvironmentId } from "@t2code/contracts";
 import { SpaceKnownMark, type SpaceReferenceResolveInput } from "@t2code/contracts/spaces";
 import { Schema } from "effect";
@@ -76,7 +79,7 @@ export class SpaceMentionController {
       valid && result && result.page.title.length <= 512
         ? {
             status: "resolved",
-            title: result.page.title || "Untitled page",
+            title: result.page.title || m(msg("Untitled page")),
             ...(result.page.icon ? { icon: result.page.icon } : {}),
           }
         : { status: "unavailable" },
@@ -123,7 +126,7 @@ export class SpaceMentionController {
     const label =
       target.kind === "block"
         ? hit.snippet || result.page.title || "Block"
-        : result.page.title || "Untitled page";
+        : result.page.title || m(msg("Untitled page"));
     return selection.insert(mark, label);
   }
 }

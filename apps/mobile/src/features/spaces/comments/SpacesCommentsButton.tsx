@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -15,6 +16,8 @@ export function SpacesCommentsButton(props: {
   readonly environmentId: EnvironmentId;
   readonly pageId: SpacePageId;
 }) {
+  const gt = useGT();
+
   const { environmentId, pageId } = props;
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const access = useSpacesReadAccess(environmentId);
@@ -35,7 +38,7 @@ export function SpacesCommentsButton(props: {
       <ControlPill
         variant="pill"
         icon="text.bubble"
-        label={count > 0 ? `Comments (${count})` : "Comments"}
+        label={count > 0 ? gt`Comments (${{ count: String(count) }})` : gt`Comments`}
         onPress={() => setOpen(true)}
       />
       {open ? (

@@ -7,7 +7,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -15,13 +15,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
-import {
-  freePort,
-  spawnLogged,
-  startEnvironment,
-  uuid,
-  type EnvironmentOptions,
-} from "./environment.ts";
+import { freePort, spawnLogged, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");

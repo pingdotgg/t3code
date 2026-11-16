@@ -1,19 +1,15 @@
 /// <reference lib="dom" />
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The scenario computes GitHub's file anchor digest.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
-import type {
-  PullRequestActivity,
-  PullRequestDetail,
-  PullRequestDiffResult,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
+import type { PullRequestActivity, PullRequestDetail, PullRequestDiffResult } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { environmentId, makeState, runPromise, test, WEB } from "./t2.ts";
 
@@ -56,7 +52,7 @@ test(
     const environment = await runPromise(environmentId(origin));
     const project = await runPromise(
       Effect.gen(function* () {
-        const { stdout } = yield* makeState(T3_HOME).cli([
+        const { stdout } = yield* makeState(T2_HOME).cli([
           "auth",
           "session",
           "issue",

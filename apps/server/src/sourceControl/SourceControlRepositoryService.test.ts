@@ -374,7 +374,148 @@ it.effect("reports clone progress from git's stderr and keeps its error text on 
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-function rejectingSsh(urls: Array<string>) {
+it.effect("reports a Git LFS download as progress only while its partial files change", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-source-control-clone-lfs-" });
+    const destinationPath = path.join(parent, "t3code");
+    const incomplete = path.join(destinationPath, ".git", "lfs", "incomplete");
+    const progress = yield* Queue.unbounded<GitCloneProgressLine>();
+    const firstDownloading = yield* Deferred.make<void>();
+    const firstLanded = yield* Deferred.make<void>();
+    const secondDownloading = yield* Deferred.make<void>();
+    const secondLanded = yield* Deferred.make<void>();
+    const filtering = "Filtering content:  50% (1/2), 1.50 MiB | 1.00 MiB/s";
+
+    const clone = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* service.cloneRepository(
+        { remoteUrl: CLONE_URLS.url, destinationPath },
+        { onProgress: (line) => Queue.offer(progress, line), timeoutMs: null },
+      );
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              Effect.gen(function* () {
+                yield* (
+                  input.progress?.onStderrLine?.("Updating files: 100% (3/3), done.") ?? Effect.void
+                );
+                yield* fs.makeDirectory(incomplete, { recursive: true });
+                yield* fs.writeFile(path.join(incomplete, "a.part"), new Uint8Array(1536 * 1024));
+                yield* Deferred.succeed(firstDownloading, undefined);
+                yield* Deferred.await(firstLanded);
+                yield* fs.remove(path.join(incomplete, "a.part"));
+                yield* fs.writeFile(path.join(incomplete, "b.part"), new Uint8Array(512 * 1024));
+                yield* input.progress?.onStderrLine?.(filtering) ?? Effect.void;
+                yield* Deferred.succeed(secondDownloading, undefined);
+                yield* Deferred.await(secondLanded);
+                yield* fs.remove(path.join(incomplete, "b.part"));
+                return processOutput();
+              }).pipe(Effect.orDie),
+          },
+        }),
+      ),
+      Effect.forkChild,
+    );
+
+    yield* Deferred.await(firstDownloading);
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(yield* Queue.takeN(progress, 2), [
+      { stage: "checkout", percent: 100, detail: null },
+      {
+        stage: "checkout",
+        percent: null,
+        detail: "Downloading Git LFS objects: 1.5 MiB in progress",
+      },
+    ]);
+
+    yield* Deferred.succeed(firstLanded, undefined);
+    yield* Deferred.await(secondDownloading);
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(yield* Queue.takeN(progress, 2), [
+      { stage: "checkout", percent: 50, detail: "1.50 MiB | 1.00 MiB/s" },
+      {
+        stage: "checkout",
+        percent: 50,
+        detail: "Downloading Git LFS objects: 0.5 MiB in progress",
+      },
+    ]);
+
+    // The second object stops growing: a transfer that really stalled must stay silent.
+    yield* TestClock.adjust("2 seconds");
+    yield* Deferred.succeed(secondLanded, undefined);
+    yield* Fiber.join(clone);
+    assert.strictEqual(yield* Queue.size(progress), 0);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("says a clone that ran out of time timed out, not git's last remote line", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({
+      prefix: "t2-source-control-clone-timeout-",
+    });
+    const started = yield* Deferred.make<void>();
+    const clone = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* Effect.flip(
+        service.cloneRepository({
+          remoteUrl: CLONE_URLS.url,
+          destinationPath: path.join(parent, "t3code"),
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            // Like the real driver: the transfer outlives its deadline and git's last line is
+            // a remote summary.
+            execute: (input) =>
+              Effect.gen(function* () {
+                yield* (
+                  input.progress?.onStderrLine?.(
+                    "remote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0",
+                  ) ?? Effect.void
+                );
+                yield* Deferred.succeed(started, undefined);
+                return yield* Effect.never;
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: input.timeoutMs ?? Infinity,
+                  orElse: () =>
+                    Effect.fail(
+                      new GitCommandError({
+                        operation: input.operation,
+                        command: "git",
+                        cwd: input.cwd,
+                        detail: "Git command timed out.",
+                      }),
+                    ),
+                }),
+              ),
+          },
+        }),
+      ),
+      Effect.forkChild,
+    );
+
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("2 minutes");
+    const error = yield* Fiber.join(clone);
+
+    assert.match(error.detail, /timed out/i);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+function rejectingSsh(
+  urls: Array<string>,
+  httpsFails: boolean,
+  reason: GitCommandError["reason"] = "authentication_failed",
+) {
   return {
     execute: (input: GitVcsDriver.ExecuteGitInput) =>
       Effect.gen(function* () {

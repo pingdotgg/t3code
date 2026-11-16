@@ -1,7 +1,7 @@
 import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStorageError,
-} from "@t3tools/client-runtime/platform";
+} from "@t2code/client-runtime/platform";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";

@@ -1,3 +1,6 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
 import type {
   SpaceBlock,
   SpaceBlockId,
@@ -84,6 +87,7 @@ export interface SpaceDraftStore {
 }
 
 export interface SpaceSessionOptions {
+  readonly resolve?: M;
   readonly assertMutable?: () => void;
   readonly adapter: SpaceSessionAdapter;
   readonly drafts: SpaceDraftStore;
@@ -349,7 +353,9 @@ export class SpaceDocumentSession {
       this.#persistence ||
       state.persistenceError !== null ||
       state.status !== "saved"
-      ? "Resolve or finish loading the document before changing page placement"
+      ? (this.#options.resolve ?? mFallback)(
+          msg("Resolve or finish loading the document before changing page placement"),
+        )
       : null;
   }
 
@@ -363,8 +369,14 @@ export class SpaceDocumentSession {
       state.status !== "saved" ||
       state.persistenceError !== null
     )
-      return "Wait for your changes to save, then try again.";
-    if (!state.history.base) return state.history.reason ?? "There's nothing to undo.";
+      return (this.#options.resolve ?? mFallback)(
+        msg("Wait for your changes to save, then try again."),
+      );
+    if (!state.history.base)
+      return (
+        state.history.reason ??
+        (this.#options.resolve ?? mFallback)(msg("There's nothing to undo."))
+      );
     return savedCompensation(state.history, direction, state.blocks, state.baseRevision).reason;
   }
 

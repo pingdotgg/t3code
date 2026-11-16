@@ -1,14 +1,6 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import {
-  OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  PEER_LINK_THREAD_HISTORY_ROUTE,
-  PEER_LINK_THREAD_ITEM_ROUTE,
-  PEER_LINK_THREAD_STREAM_ROUTE,
-} from "@t3tools/contracts/peerLink";
+import { ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { OrchestrationV2GetTurnItemResult, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem } from "@t2code/contracts/orchestrationV2";
+import { PEER_LINK_THREAD_HISTORY_ROUTE, PEER_LINK_THREAD_ITEM_ROUTE, PEER_LINK_THREAD_STREAM_ROUTE } from "@t2code/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

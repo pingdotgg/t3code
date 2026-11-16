@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { type GroupLabel, serialDay } from "@t2code/client-runtime/spaces";
 import { useRef, useState, type CSSProperties, type UIEvent } from "react";
 import type { SpaceGroupBucket } from "@t2code/contracts/spaces";
@@ -75,6 +76,8 @@ const windowOf = (
 
 /** The scroller: sticky two-tier header and table pane, bars windowed on both axes. */
 export function TimelineCanvas(props: TimelineCanvasProps) {
+  const gt = useGT();
+
   const { scale, lines, handlers } = props;
   const [size, setSize] = useState(INITIAL_SIZE);
   const [scroll, setScroll] = useState({ left: 0, top: 0 });
@@ -145,7 +148,7 @@ export function TimelineCanvas(props: TimelineCanvasProps) {
               style={sideStyle}
               className="sticky left-0 z-10 shrink-0 border-e bg-background px-2 py-1 text-xs text-muted-foreground"
             >
-              Name
+              <T>Name</T>
             </div>
           ) : null}
           <div className="relative shrink-0" style={{ width: scale.width }} aria-hidden>
@@ -250,7 +253,7 @@ export function TimelineCanvas(props: TimelineCanvasProps) {
                   {span === null ? (
                     <button
                       type="button"
-                      aria-label={`Set dates for ${title || "Untitled"}`}
+                      aria-label={gt`Set dates for ${{ value1: String(title || "Untitled") }}`}
                       disabled={!props.draggable}
                       className="absolute inset-0 cursor-cell outline-none hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
                       onClick={(event) => {

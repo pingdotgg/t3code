@@ -1,3 +1,5 @@
+import { m } from "../../../i18n/messages";
+import { msg, useGT, T } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { LegendList } from "@legendapp/list/react-native";
@@ -51,13 +53,15 @@ type Params = {
 };
 
 export function SpacesDatabaseRouteScreen({ route }: StaticScreenProps<Params>) {
+  const gt = useGT();
+
   const target = readSpacesDatabaseTarget(route.params);
   return (
-    <SettingsScreen title="Database">
+    <SettingsScreen title={gt`Database`}>
       {target ? (
         <ScreenSource key={JSON.stringify(route.params)} target={target} />
       ) : (
-        <Notice>This Spaces link is invalid.</Notice>
+        <Notice>{gt`This Spaces link is invalid.`}</Notice>
       )}
     </SettingsScreen>
   );
@@ -80,6 +84,8 @@ type PageLease = Awaited<ReturnType<typeof acquireSpacesPageReader>>;
 
 /** Opened by a link: the block's database and views come from the page's first window. */
 function LinkedSource(props: { target: SpacesDatabaseTarget; access: SpacesReadAccess }) {
+  const gt = useGT();
+
   const { target, access } = props;
   const [state, setState] = useState<{ lease: PageLease | null; error: string | null } | null>(
     null,
@@ -104,7 +110,7 @@ function LinkedSource(props: { target: SpacesDatabaseTarget; access: SpacesReadA
         if (!abort.signal.aborted)
           setState({
             lease: null,
-            error: cause instanceof Error ? cause.message : "Could not open this page.",
+            error: cause instanceof Error ? cause.message : m(msg("Could not open this page.")),
           });
       },
     );
@@ -113,8 +119,8 @@ function LinkedSource(props: { target: SpacesDatabaseTarget; access: SpacesReadA
       acquired?.release();
     };
   }, [target.environmentId, target.spaceId, target.pageId, access]);
-  if (state === null) return <Notice>Opening database…</Notice>;
-  if (state.lease === null) return <Notice>{state.error ?? "Could not open this page."}</Notice>;
+  if (state === null) return <Notice>{gt`Opening database…`}</Notice>;
+  if (state.lease === null) return <Notice>{state.error ?? gt`Could not open this page.`}</Notice>;
   return <LeasedBlock lease={state.lease} target={target} access={access} />;
 }
 
@@ -123,6 +129,8 @@ function LeasedBlock(props: {
   target: SpacesDatabaseTarget;
   access: SpacesReadAccess;
 }) {
+  const gt = useGT();
+
   const { reader } = props.lease;
   const snapshot = useSyncExternalStore(reader.subscribe, reader.getSnapshot);
   const block = snapshot.session.blocks.find((entry) => entry.id === props.target.blockId);
@@ -136,12 +144,12 @@ function LeasedBlock(props: {
     );
   if (snapshot.error !== null) return <Notice>{snapshot.error}</Notice>;
   if (snapshot.loading || !snapshot.session.hydrated || snapshot.window === null)
-    return <Notice>Opening database…</Notice>;
+    return <Notice>{gt`Opening database…`}</Notice>;
   return (
     <Notice>
       {snapshot.window.nextCursor !== null
-        ? "This database is not in the first part of its page. Open the page to find it."
-        : "This database is not on this page any more."}
+        ? gt`This database is not in the first part of its page. Open the page to find it.`
+        : gt`This database is not on this page any more.`}
     </Notice>
   );
 }
@@ -151,6 +159,8 @@ function DatabaseSource(props: {
   block: NonNullable<SpacesDatabaseTarget["block"]>;
   access: SpacesReadAccess;
 }) {
+  const gt = useGT();
+
   const { target, block } = props;
   const { model, isPending, error, refresh } = useDatabaseModel(
     target.environmentId,
@@ -160,9 +170,9 @@ function DatabaseSource(props: {
     return (
       <View className="gap-2">
         <Notice>
-          {isPending ? "Loading database…" : (error ?? "This database could not be loaded.")}
+          {isPending ? gt`Loading database…` : (error ?? gt`This database could not be loaded.`)}
         </Notice>
-        {isPending ? null : <ControlPill variant="pill" label="Retry" onPress={refresh} />}
+        {isPending ? null : <ControlPill variant="pill" label={gt`Retry`} onPress={refresh} />}
       </View>
     );
   if (!model.database.live) return <Notice>{DEAD_DATABASE_MESSAGE}</Notice>;
@@ -177,14 +187,16 @@ function ScreenViews(props: {
   model: DatabaseModel;
   access: SpacesReadAccess;
 }) {
+  const gt = useGT();
+
   const { target, model } = props;
   const views = resolveBlockViews(props.viewIds, model.views);
   const [activeId, setActiveId] = useState<SpaceViewId | undefined>(target.viewId);
   const [month, setMonth] = useState(() => monthOfNow(Date.now(), viewerZone()));
   const active = views.find((view) => view.id === activeId) ?? views[0];
   const dataSource = model.dataSources.find((entry) => entry.id === active?.dataSourceId);
-  if (active === undefined) return <Notice>This database has no views.</Notice>;
-  if (dataSource === undefined) return <Notice>This view is not available.</Notice>;
+  if (active === undefined) return <Notice>{gt`This database has no views.`}</Notice>;
+  if (dataSource === undefined) return <Notice>{gt`This view is not available.`}</Notice>;
   if (isSpecialView(active))
     return (
       <SpecialScreen
@@ -223,6 +235,8 @@ function SpecialScreen(props: {
   dataSource: DatabaseModel["dataSources"][number];
   onSelect: (view: ReturnType<typeof resolveBlockViews>[number]) => void;
 }) {
+  const gt = useGT();
+
   const { target, model, view } = props;
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   return (
@@ -243,7 +257,7 @@ function SpecialScreen(props: {
         <View className="gap-1 pb-2">
           <Text accessibilityRole="header" className="px-4 pt-3 text-xl font-bold text-foreground">
             {model.database.icon ? `${model.database.icon} ` : ""}
-            {model.database.title || "Untitled database"}
+            {model.database.title || gt`Untitled database`}
           </Text>
           <ViewSwitcher views={props.views} activeId={view.id} onSelect={props.onSelect} />
           <View className="px-4">
@@ -266,6 +280,8 @@ function ViewList(props: {
   onSelect: (view: ReturnType<typeof resolveBlockViews>[number]) => void;
   onMonth: (month: string) => void;
 }) {
+  const gt = useGT();
+
   const { target, model, view, dataSource } = props;
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const [adding, setAdding] = useState<{ readonly key: SpaceGroupKey } | null>(null);
@@ -329,7 +345,7 @@ function ViewList(props: {
               className="px-4 pt-3 text-xl font-bold text-foreground"
             >
               {model.database.icon ? `${model.database.icon} ` : ""}
-              {model.database.title || "Untitled database"}
+              {model.database.title || gt`Untitled database`}
             </Text>
             <ViewSwitcher views={props.views} activeId={view.id} onSelect={props.onSelect} />
             <View className="flex-row px-4 pt-1">
@@ -349,7 +365,7 @@ function ViewList(props: {
             {rows.error !== null && items.length > 0 ? (
               <View className="items-start gap-2 px-4 py-2">
                 <Text className="text-sm text-foreground-muted">{rows.error}</Text>
-                <ControlPill variant="pill" label="Retry" onPress={rows.retry} />
+                <ControlPill variant="pill" label={gt`Retry`} onPress={rows.retry} />
               </View>
             ) : null}
             <Text className="px-4 py-1 text-sm text-foreground-muted">
@@ -370,7 +386,7 @@ function ViewList(props: {
             {rows.loadError !== null ? (
               <View className="items-start gap-2 px-4 py-2">
                 <Text className="text-sm text-foreground-muted">{rows.loadError}</Text>
-                <ControlPill variant="pill" label="Retry" onPress={rows.retryLoad} />
+                <ControlPill variant="pill" label={gt`Retry`} onPress={rows.retryLoad} />
               </View>
             ) : null}
           </View>
@@ -379,13 +395,15 @@ function ViewList(props: {
           <View className="items-start gap-2 px-4 py-3">
             <Text className="text-base text-foreground-muted">{empty}</Text>
             {rows.error !== null ? (
-              <ControlPill variant="pill" label="Retry" onPress={rows.retry} />
+              <ControlPill variant="pill" label={gt`Retry`} onPress={rows.retry} />
             ) : null}
           </View>
         }
         ListFooterComponent={
           rows.loadingMore ? (
-            <Text className="px-4 py-3 text-sm text-foreground-muted">Loading more rows…</Text>
+            <Text className="px-4 py-3 text-sm text-foreground-muted">
+              <T>Loading more rows…</T>
+            </Text>
           ) : null
         }
         renderItem={({ item }) => (

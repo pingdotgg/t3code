@@ -10,59 +10,17 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  IssueOperationError,
-  IssueTrackerKind,
-  IssueUnavailableError,
-  issueTrackerBindingScopes,
-  type IssueTrackerAccountId,
-  type IssueCandidates,
-  type IssueCandidatesInput,
-  type IssueCommentInput,
-  type IssueCommentsPage,
-  type IssueCommentsPageInput,
-  type IssueCreateInput,
-  type IssueCreateResult,
-  type IssueDetail,
-  type IssueDetailInput,
-  type IssueError,
-  type IssueListEntry,
-  type IssueListInput,
-  type IssueListProjectError,
-  type IssueListResult,
-  type IssueReactionInput,
-  type IssueRef,
-  type IssueScopeRef,
-  type IssueSetStateInput,
-  type IssueSummariesInput,
-  type IssueSummary,
-  type IssueTemplateList,
-  type IssueTrackerSummary,
-  type IssueTrackerProjectBinding,
-  type IssueUpdateInput,
-} from "@t3tools/contracts/issue";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import {
-  IssueTrackerError,
-  isStandaloneIssueTracker,
-  type IssueInvolvementFilter,
-  type IssueTrackerApi,
-  type StandaloneIssueTrackerApi,
-  type TrackerIssueDetail,
-  type TrackerIssueLink,
-} from "@t3tools/source-control-core/server/IssueTracker";
-import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
-import { parseUrl } from "@t3tools/shared/url";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { IssueOperationError, IssueTrackerKind, IssueUnavailableError, issueTrackerBindingScopes, type IssueTrackerAccountId, type IssueCandidates, type IssueCandidatesInput, type IssueCommentInput, type IssueCommentsPage, type IssueCommentsPageInput, type IssueCreateInput, type IssueCreateResult, type IssueDetail, type IssueDetailInput, type IssueError, type IssueListEntry, type IssueListInput, type IssueListProjectError, type IssueListResult, type IssueReactionInput, type IssueRef, type IssueScopeRef, type IssueSetStateInput, type IssueSummariesInput, type IssueSummary, type IssueTemplateList, type IssueTrackerSummary, type IssueTrackerProjectBinding, type IssueUpdateInput } from "@t2code/contracts/issue";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import { IssueTrackerError, isStandaloneIssueTracker, type IssueInvolvementFilter, type IssueTrackerApi, type StandaloneIssueTrackerApi, type TrackerIssueDetail, type TrackerIssueLink } from "@t2code/source-control-core/server/IssueTracker";
+import { asIssueTrackerAccount } from "@t2code/source-control-core/server/IssueTrackerHost";
+import { parseUrl } from "@t2code/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
-import {
-  type ListSlice,
-  mergeListSlices,
-  parseResumePoint,
-} from "../sourceControl/mergedListPage.ts";
+import { type ListSlice, mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -269,7 +227,7 @@ export class IssueService extends Context.Service<
       IssueError
     >;
   }
->()("t3/issue/IssueService") {}
+>()("@t2code/cli/issue/IssueService") {}
 
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
@@ -1046,7 +1004,7 @@ const make = Effect.gen(function* () {
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
-            detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
+            detail: `No project in T2 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
           });
         }
         return found.resolved;

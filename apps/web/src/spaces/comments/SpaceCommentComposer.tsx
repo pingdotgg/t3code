@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useState } from "react";
 import { commentRunsFromText, submitSpaceComment } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -37,7 +38,7 @@ async function guarded(
 export function SpaceCommentComposer({
   environmentId,
   placeholder,
-  submitLabel = "Comment",
+  submitLabel: defaultSubmitLabel,
   initialText = "",
   allowSend = true,
   write,
@@ -56,6 +57,9 @@ export function SpaceCommentComposer({
   ) => Promise<unknown>;
   readonly onDone?: () => void;
 }) {
+  const gt = useGT();
+  const submitLabel = defaultSubmitLabel ?? gt`Comment`;
+
   const [text, setText] = useState(initialText);
   const [armed, setArmed] = useState<Armed | null>(null);
   const [busy, setBusy] = useState(false);
@@ -120,29 +124,29 @@ export function SpaceCommentComposer({
       <div className="flex items-center justify-end gap-1">
         {armed === null ? null : (
           <span className="mr-auto truncate text-muted-foreground text-xs">
-            {armed.mode === "edit" ? "Ask to edit" : "Message"}: {armed.title}
+            {armed.mode === "edit" ? gt`Ask to edit` : gt`Message`}: {armed.title}
           </span>
         )}
         {unsent !== null && armed !== null ? (
           <>
             <Button size="xs" variant="ghost" disabled={busy} onClick={finish}>
-              Don't send
+              <T>Don't send</T>
             </Button>
             <Button size="xs" variant="outline" disabled={busy} onClick={() => retrySend()}>
-              Retry sending
+              <T>Retry sending</T>
             </Button>
           </>
         ) : null}
         {allowSend && unsent === null ? (
           <SpaceCommentSendControl
             environmentId={environmentId}
-            label="Send to session"
+            label={gt`Send to session`}
             onPick={setArmed}
           />
         ) : null}
         {unsent === null ? (
           <Button size="xs" disabled={!canSubmit} onClick={() => submit()}>
-            {armed === null ? submitLabel : `${submitLabel} and send`}
+            {armed === null ? submitLabel : gt`${{ submitLabel: String(submitLabel) }} and send`}
           </Button>
         ) : null}
       </div>

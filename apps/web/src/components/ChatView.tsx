@@ -771,9 +771,8 @@ export default function ChatView(props: ChatViewProps) {
     if (recoveredFanoutSelections && next === null) {
       toastManager.add({
         type: "warning",
-        title: "Keep the recovered fanout choices",
-        description:
-          "Restore a specific failed model from the stash, or start a fresh draft to choose different models.",
+        title: gt`Keep the recovered fanout choices`,
+        description: gt`Restore a specific failed model from the stash, or start a fresh draft to choose different models.`,
       });
       return;
     }
@@ -2883,9 +2882,11 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironmentUnavailable ||
     feedbackUploading ||
     pendingApprovals.length > 0 ||
-    pendingUserInputs.length > 0 || showPlanFollowUpPrompt;
+    pendingUserInputs.length > 0 ||
+    showPlanFollowUpPrompt;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
   const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
+  const compactDisabledReason = isWorking ? gt`Wait for the current turn to finish.` : null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =

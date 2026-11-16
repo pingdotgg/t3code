@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import { useSyncExternalStore } from "react";
 import { View } from "react-native";
@@ -14,6 +15,8 @@ export const unsavedMessage = (count: number): string =>
 
 /** Refused values, and edits that could not be sent: each with what the person can do about it. */
 export function WriteNotices(props: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+
   const writer = databaseWriter(props.environmentId);
   const { failed } = useSyncExternalStore(writer.subscribe, writer.getSnapshot);
   const refused = failuresOf(
@@ -40,8 +43,12 @@ export function WriteNotices(props: { readonly environmentId: EnvironmentId }) {
             message={`${unsavedMessage(failed)}. ${UNSAVED_WARNING}`}
           />
           <View className="flex-row gap-2">
-            <ControlPill variant="pill" label="Retry" onPress={() => writer.retry()} />
-            <ControlPill variant="pill" label="Discard" onPress={() => writer.discardFailed()} />
+            <ControlPill variant="pill" label={gt`Retry`} onPress={() => writer.retry()} />
+            <ControlPill
+              variant="pill"
+              label={gt`Discard`}
+              onPress={() => writer.discardFailed()}
+            />
           </View>
         </View>
       ) : null}

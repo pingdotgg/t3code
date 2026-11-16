@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 import { XIcon } from "lucide-react";
 import type { SpaceCellValue, SpaceFileItem } from "@t2code/contracts/spaces";
@@ -36,6 +37,8 @@ export function fileFromUrl(text: string): SpaceFileItem | null {
 
 /** Links only: add by URL, remove. Uploads are not part of this editor. */
 export function FilesEditor(props: CellEditorProps) {
+  const gt = useGT();
+
   const { known, value, onChange } = props;
   const database = useOptionalDatabase();
   const max = database?.model.limits.maxCellItems ?? DEFAULT_MAX_ITEMS;
@@ -65,7 +68,11 @@ export function FilesEditor(props: CellEditorProps) {
   return (
     <EditorPopover label={known.name} onClose={cancel}>
       <div className="flex w-full flex-col gap-1 p-2 text-sm">
-        {items.length === 0 ? <p className="px-1 text-muted-foreground">No files</p> : null}
+        {items.length === 0 ? (
+          <p className="px-1 text-muted-foreground">
+            <T>No files</T>
+          </p>
+        ) : null}
         <ul className="flex flex-col">
           {items.map((item, index) => (
             <li
@@ -87,7 +94,7 @@ export function FilesEditor(props: CellEditorProps) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={`Remove ${item.name}`}
+                aria-label={gt`Remove ${{ name: String(item.name) }}`}
                 onClick={() => {
                   const next = items.filter((_, at) => at !== index);
                   onChange?.(next.length === 0 ? null : next);
@@ -99,14 +106,16 @@ export function FilesEditor(props: CellEditorProps) {
           ))}
         </ul>
         {items.length >= max ? (
-          <p className="px-1 text-muted-foreground">{`A cell holds at most ${max} files`}</p>
+          <p className="px-1 text-muted-foreground">
+            {gt`A cell holds at most ${{ max: String(max) }} files`}
+          </p>
         ) : (
           <>
             <input
               autoFocus
-              aria-label="File URL"
+              aria-label={gt`File URL`}
               aria-invalid={invalid}
-              placeholder="Paste a link and press Enter"
+              placeholder={gt`Paste a link and press Enter`}
               value={url}
               className="h-7 rounded-md border bg-transparent px-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onChange={(event) => {
@@ -117,7 +126,7 @@ export function FilesEditor(props: CellEditorProps) {
             />
             {invalid ? (
               <p role="alert" className="px-1 text-destructive-foreground">
-                Enter an http or https link
+                <T>Enter an http or https link</T>
               </p>
             ) : null}
           </>

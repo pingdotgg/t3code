@@ -1,10 +1,10 @@
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { McpStartupFailure } from "@t3tools/contracts/server";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { McpStartupFailure } from "@t2code/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
-import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { getMessages, T, useGT } from "gt-react";
+import { writeAgentMcpServerOff } from "@t2code/client-runtime/state/server";
+import { isAgentMcpServerOff, isT2McpServer } from "@t2code/shared/agentTools";
+import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -19,7 +19,7 @@ const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagati
 
 /**
  * Signs an MCP server in from the notice that says it needs one. "Turn off" keeps the agent's
- * own server out of T3's sessions on this environment without editing its config; a server T3
+ * own server out of T2's sessions on this environment without editing its config; a server T2
  * gives agents offers "Don't ask again", which stops the notice until it is signed in.
  */
 export function McpSignInAction({
@@ -44,9 +44,9 @@ export function McpSignInAction({
   const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
-  // A server T3 gives agents is switched in Settings → Tools; the agent's own one is turned off.
+  // A server T2 gives agents is switched in Settings → Tools; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const ownServer = settings != null && !isT3McpServer(settings, server) && !server.includes(".");
+  const ownServer = settings != null && !isT2McpServer(settings, server) && !server.includes(".");
   const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   if (!allowed) return null;
@@ -70,7 +70,7 @@ export function McpSignInAction({
           />
           {canDismiss && settings != null && ownServer ? (
             <InlineButton
-              aria-label={gt`Turn off ${{ server }} for agents in T3 Code`}
+              aria-label={gt`Turn off ${{ server }} for agents in T2 Code`}
               onClick={(event) => {
                 event.stopPropagation();
                 void writeAgentMcpServerOff(

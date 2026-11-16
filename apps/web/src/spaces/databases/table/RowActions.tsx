@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 import {
   CornerDownRightIcon,
@@ -25,6 +26,8 @@ export function CopyLinkItem({
   readonly spaceId: string;
   readonly pageId: string;
 }) {
+  const gt = useGT();
+
   const router = useRouter();
   return (
     <MenuItem
@@ -34,13 +37,13 @@ export function CopyLinkItem({
           params: { environmentId, spaceId, pageId },
         }).href;
         void navigator.clipboard.writeText(new URL(href, window.location.origin).toString()).then(
-          () => toastManager.add({ type: "success", title: "Link copied" }),
-          () => toastManager.add({ type: "error", title: "Couldn't copy link" }),
+          () => toastManager.add({ type: "success", title: gt`Link copied` }),
+          () => toastManager.add({ type: "error", title: gt`Couldn't copy link` }),
         );
       }}
     >
       <LinkIcon />
-      Copy link
+      <T>Copy link</T>
     </MenuItem>
   );
 }
@@ -64,12 +67,14 @@ export const RowActions = memo(function RowActions({
   readonly canTrash: boolean;
   readonly grid: GridHandlers;
 }) {
+  const gt = useGT();
+
   return (
     <span className="ms-auto flex shrink-0 items-center gap-0.5 ps-1">
       <button
         type="button"
         tabIndex={-1}
-        aria-label="Open row"
+        aria-label={gt`Open row`}
         className={`${BUTTON} ${REVEAL}`}
         onClick={(event) => {
           event.stopPropagation();
@@ -77,14 +82,14 @@ export const RowActions = memo(function RowActions({
         }}
       >
         <ExpandIcon className="size-3" />
-        Open
+        <T>Open</T>
       </button>
       <Menu>
         <MenuTrigger
           render={
             <button
               type="button"
-              aria-label="Row actions"
+              aria-label={gt`Row actions`}
               aria-keyshortcuts="Shift+F10 ContextMenu"
               tabIndex={-1}
               className={`${BUTTON} w-5 ${REVEAL}`}
@@ -97,22 +102,22 @@ export const RowActions = memo(function RowActions({
         <MenuPopup align="end">
           <MenuItem onClick={() => grid.open(pageId)}>
             <ExpandIcon />
-            Open
-            <MenuShortcut>{isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+Enter"}</MenuShortcut>
+            <T>Open</T>
+            <MenuShortcut>{isMacPlatform(navigator.platform) ? "⌘↵" : gt`Ctrl+Enter`}</MenuShortcut>
           </MenuItem>
           <MenuItem onClick={() => grid.open(pageId, "side_peek")}>
             <PanelRightIcon />
-            Open in side peek
+            <T>Open in side peek</T>
           </MenuItem>
           <MenuItem onClick={() => grid.open(pageId, "full_page")}>
             <ExpandIcon />
-            Open as full page
+            <T>Open as full page</T>
           </MenuItem>
           <CopyLinkItem environmentId={environmentId} spaceId={spaceId} pageId={pageId} />
           {grid.canSubItems && canTrash ? (
             <MenuItem onClick={() => grid.addSubItem(pageId)}>
               <CornerDownRightIcon />
-              Add sub-item
+              <T>Add sub-item</T>
             </MenuItem>
           ) : null}
           {canTrash ? (

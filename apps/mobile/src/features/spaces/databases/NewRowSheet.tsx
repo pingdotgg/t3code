@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import type {
   SpaceDataSource,
@@ -27,6 +28,8 @@ export function NewRowSheet(props: {
   readonly onCreated: (pageId: SpacePageId | undefined) => void;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+
   const insets = useSafeAreaInsets();
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,7 +61,7 @@ export function NewRowSheet(props: {
     props.onClose();
   };
   return (
-    <Sheet title="New row" onClose={props.onClose} dismissDisabled={busy}>
+    <Sheet title={gt`New row`} onClose={props.onClose} dismissDisabled={busy}>
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
@@ -67,8 +70,8 @@ export function NewRowSheet(props: {
         keyboardShouldPersistTaps="handled"
       >
         <TextInput
-          accessibilityLabel="Title"
-          placeholder="Title"
+          accessibilityLabel={gt`Title`}
+          placeholder={gt`Title`}
           value={title}
           onChangeText={setTitle}
           editable={!busy}
@@ -84,7 +87,7 @@ export function NewRowSheet(props: {
         <View className="flex-row">
           <ControlPill
             variant="primary"
-            label="Add row"
+            label={gt`Add row`}
             disabled={busy}
             onPress={() => void submit()}
           />

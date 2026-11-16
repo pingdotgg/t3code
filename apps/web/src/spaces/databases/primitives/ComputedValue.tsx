@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
@@ -32,6 +33,8 @@ function Item({
   readonly relatedPages: Readonly<Record<string, SpaceRelatedPage>>;
   readonly timeZone: string;
 }) {
+  const gt = useGT();
+
   switch (value.type) {
     case "string":
       if (value.color !== undefined) return <OptionChip name={value.value} color={value.color} />;
@@ -43,7 +46,7 @@ function Item({
     case "date":
       return <>{formatDate(value.value, {}, timeZone)}</>;
     case "page":
-      return <span className={PAGE_CHIP}>{relatedPages[value.value]?.title || "Untitled"}</span>;
+      return <span className={PAGE_CHIP}>{relatedPages[value.value]?.title || gt`Untitled`}</span>;
     case "array": {
       const seen = new Map<string, number>();
       const last = value.value.length - 1;
@@ -73,10 +76,12 @@ function Item({
 }
 
 function Check({ checked }: { readonly checked: boolean }) {
+  const gt = useGT();
+
   return (
     <span
       role="img"
-      aria-label={checked ? "Checked" : "Unchecked"}
+      aria-label={checked ? gt`Checked` : gt`Unchecked`}
       className={
         checked
           ? "inline-flex size-4 items-center justify-center rounded-sm bg-primary text-primary-foreground"
@@ -108,7 +113,7 @@ export function ComputedValue({
           render={<span className="inline-flex items-center gap-1 text-muted-foreground/70" />}
         >
           <TriangleAlertIcon className="size-3" aria-hidden />
-          Error
+          <T>Error</T>
         </TooltipTrigger>
         <TooltipPopup>{info.error.message}</TooltipPopup>
       </Tooltip>

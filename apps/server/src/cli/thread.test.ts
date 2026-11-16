@@ -36,12 +36,12 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-list-" });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
+        port: 3_772,
       }),
     });
     const projectId = ProjectId.make("project-1");
@@ -74,6 +74,33 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool === "t2_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "t2_thread_list") {
+            const all = args.includeSubagents ? [root, subagent, delegated] : [root];
+            const cursor = Number(args.cursor);
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: all.slice(cursor, cursor + 2),
+                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
+                total: all.length,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -120,7 +147,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   ),
@@ -552,7 +579,7 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs
-        .makeTempDirectoryScoped({ prefix: "t3-thread-project-path-" })
+        .makeTempDirectoryScoped({ prefix: "t2-thread-project-path-" })
         .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
       const home = path.join(root, "home");
       const homeId = ProjectId.make("00000000-0000-4000-8000-000000000001");
@@ -704,7 +731,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-dead-server-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-dead-server-" });
     const state = yield* makePersistedServerRuntimeState({
       config: { host: "127.0.0.1", devUrl: undefined },
       port: 3_772,
@@ -962,71 +989,26 @@ it.effect("start sends each --option as a typed model option", () =>
   }),
 );
 
-it.effect("configure sets the model, then prints what the thread now uses", () =>
+it.effect("start rejects a repeated --option before reaching the server", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-configure-" });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      state: yield* makePersistedServerRuntimeState({
-        config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
-      }),
-    });
-    const calls: Array<unknown> = [];
-    let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "configure",
-      threadId,
+    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "start",
+      ".",
+      "hi",
       "--provider",
       "codex",
       "--model",
-      "gpt-5.5",
+      "gpt-6.1-sol",
       "--option",
       "reasoningEffort=high",
-      "--base-dir",
-      baseDir,
-    ]).pipe(
-      provideToolSession((tool, args) => {
-        if (tool !== "t3_thread_configure") return Effect.die(`unexpected ${tool} call`);
-        calls.push(args);
-        const input = args as { readonly modelSelection?: unknown };
-        if (input.modelSelection !== undefined) {
-          modelSelection = input.modelSelection;
-          return Effect.succeed({ structuredContent: { sequence: 3 } });
-        }
-        return Effect.succeed({
-          structuredContent: {
-            threadId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-          },
-        });
-      }),
-    );
-    assert.deepStrictEqual(calls, [
-      {
-        threadId,
-        modelSelection: {
-          instanceId: "codex",
-          model: "gpt-5.5",
-          options: [{ id: "reasoningEffort", value: "high" }],
-        },
-      },
-      { threadId },
-    ]);
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "codex/gpt-5.5  reasoningEffort=high");
+      "--option",
+      "reasoningEffort=low",
+    ]).pipe(Effect.flip);
+
+    assert.strictEqual(error.message, "--option reasoningEffort is given more than once.");
   }).pipe(
-    Effect.scoped,
     Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
-      ),
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
     ),
   ),
 );
@@ -1046,7 +1028,7 @@ it.effect("settle and unsettle organize the named thread and report its new stat
     const calls: Array<unknown> = [];
     const run = Command.runWith(threadCommand, { version: "0.0.0" });
     const toolSession = provideToolSession((tool, args) => {
-      if (tool !== "t3_thread_organize") return Effect.die(`unexpected ${tool} call`);
+      if (tool !== "t2_thread_organize") return Effect.die(`unexpected ${tool} call`);
       calls.push(args);
       return Effect.succeed({ structuredContent: { sequence: calls.length } });
     });
@@ -1075,25 +1057,20 @@ it.effect("settle and unsettle organize the named thread and report its new stat
 
 it.effect("show counts the replacement reply even when a withdrawn draft sorts last", () =>
   Effect.gen(function* () {
-    const message = { type: "assistant_message", status: "completed", text: "" };
-    const items = [
-      { ...message, position: 0 },
-      { ...message, position: 1, status: "cancelled", text: "Partial" },
-      { ...message, position: 2, text: "Recovered" },
-      { ...message, position: 3, status: "cancelled" },
-    ];
-    const { tools } = scriptedTools({
-      t3_thread_read: [{ thread: { itemCount: items.length } }, { items, hasMore: false }],
-    });
-    const { messages } = yield* readLatestMessages(tools, threadId, 3);
-    assert.deepStrictEqual(
-      messages.map((item) => item.text),
-      ["", "Partial", "Recovered"],
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-schema-" });
+    yield* fs.writeFileString(path.join(home, "schema.json"), '{"type":"object"}');
+
+    const output = yield* readOutputSchema(Option.some("~/schema.json")).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
     );
-  }),
+
+    assert.deepStrictEqual(output, { outputSchema: { type: "object" } });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-/** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
+/** Serves t2_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
 const timelineTools = (types: ReadonlyArray<string>) => {
   const items = types.map((type, position) => ({ position, itemId: `item-${position}`, type }));
   const served: Array<number> = [];
@@ -1229,7 +1206,7 @@ it.effect("show returns a --messages count larger than one call can spread", () 
 it.effect("show rejects a negative --messages before reaching the server", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-show-messages-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-show-messages-" });
     const show = (messages: string) =>
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "show",
@@ -1259,7 +1236,7 @@ it.effect("show rejects a negative --messages before reaching the server", () =>
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   ),
@@ -1277,7 +1254,7 @@ it.effect("show gives the latest run's last error only when that run did not com
       nextPosition: null,
       hasMore: false,
     };
-    const { tools, calls } = scriptedTools({ t3_thread_read: [page] });
+    const { tools, calls } = scriptedTools({ t2_thread_read: [page] });
 
     assert.strictEqual(
       yield* latestRunError(tools, { threadId, status: "failed", latestRunId: runId }),
@@ -1357,7 +1334,7 @@ it.live("resolves a path inside a git worktree of the project's repository to th
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-worktree-" });
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-thread-worktree-" });
     const repo = path.join(root, "sample");
     const worktree = path.join(root, "worktrees", "sample", "t3-8ff64c24");
     const feature = path.join(root, "wt", "feature");

@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { ChevronLeftIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -64,6 +65,8 @@ function PageBody({ page }: { readonly page: Exclude<Page, "main" | "settings"> 
 
 /** The gear popover of the active view: one main page of settings, each opening a page of its own. */
 export function ViewSettings({ viewCount }: { readonly viewCount: number }) {
+  const gt = useGT();
+
   const [control, setControl] = useOpenControl();
   const { model, view, actions } = useViewControls();
   const [sub, setSub] = useState<Page | null>(null);
@@ -92,13 +95,17 @@ export function ViewSettings({ viewCount }: { readonly viewCount: number }) {
           <TooltipTrigger
             render={
               <PopoverTrigger
-                render={<Button variant="ghost-muted" size="icon-sm" aria-label="View settings" />}
+                render={
+                  <Button variant="ghost-muted" size="icon-sm" aria-label={gt`View settings`} />
+                }
               />
             }
           >
             <Settings2Icon className="size-4" />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">View settings</TooltipPopup>
+          <TooltipPopup side="bottom">
+            <T>View settings</T>
+          </TooltipPopup>
         </Tooltip>
         <PopoverPopup align="end" padding="none">
           {page === "main" || page === "settings" ? (
@@ -121,7 +128,7 @@ export function ViewSettings({ viewCount }: { readonly viewCount: number }) {
                 <Button
                   variant="ghost-muted"
                   size="icon-xs"
-                  aria-label="Back"
+                  aria-label={gt`Back`}
                   onClick={() => setSub("main")}
                 >
                   <ChevronLeftIcon />

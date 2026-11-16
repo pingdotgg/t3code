@@ -1,6 +1,6 @@
-import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopPortForward } from "@t3tools/contracts/ipc";
+import { AuthTerminalOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { DesktopPortForward } from "@t2code/contracts/ipc";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, useGT } from "gt-react";
 import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
@@ -9,24 +9,10 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useThreadDiscoveredPorts } from "../portDiscoveryState";
 import { useEnvironments } from "../state/environments";
-import {
-  canForwardPorts,
-  findPortForward,
-  forwardedUrl,
-  forwardPort,
-  forwardLocalitiesAtom,
-  stopPortForward,
-  usePortForwards,
-} from "../state/portForwards";
+import { canForwardPorts, findPortForward, forwardedUrl, forwardPort, forwardLocalitiesAtom, stopPortForward, usePortForwards } from "../state/portForwards";
 import { environmentIdsKey } from "../state/environmentAtomList";
 import { useEnvironmentsWithScope } from "../state/session";
-import {
-  ADDON_ICON_CLASS,
-  ITEM_ICON_CLASS,
-  type CommandPaletteActionItem,
-  type CommandPaletteGroup,
-  type CommandPaletteSubmenuItem,
-} from "./CommandPalette.logic";
+import { ADDON_ICON_CLASS, ITEM_ICON_CLASS, type CommandPaletteActionItem, type CommandPaletteGroup, type CommandPaletteSubmenuItem } from "./CommandPalette.logic";
 import { toastManager } from "./ui/toast";
 
 /** Prefix of this submenu's group values; the palette rebuilds them live while it is open. */

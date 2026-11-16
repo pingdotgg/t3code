@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import type { SpaceDatabaseColor, SpaceOptionId } from "@t2code/contracts/spaces";
 import { MoreHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +19,8 @@ export function OptionMenu({
   readonly known: OptionKnown;
   readonly option: Option;
 }) {
+  const gt = useGT();
+
   const actions = useDatabaseActions();
   const [confirming, setConfirming] = useState(false);
   const optionId = option.id as SpaceOptionId;
@@ -31,7 +34,7 @@ export function OptionMenu({
             variant="ghost-muted"
             size="icon-xs"
             tabIndex={-1}
-            aria-label={`Edit ${option.name}`}
+            aria-label={gt`Edit ${{ name: String(option.name) }}`}
           />
         }
       >
@@ -40,11 +43,17 @@ export function OptionMenu({
       <PopoverPopup side="right" align="start" padding="compact">
         {confirming ? (
           <div className="w-56 space-y-2">
-            <p className="text-sm">Delete “{option.name}”?</p>
-            <p className="text-xs text-muted-foreground">Rows lose this option.</p>
+            <p className="text-sm">
+              <T>
+                Delete “<Var>{option.name}</Var>”?
+              </T>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              <T>Rows lose this option.</T>
+            </p>
             <div className="flex justify-end gap-1.5">
               <Button variant="ghost" size="xs" onClick={() => setConfirming(false)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button
                 variant="destructive"
@@ -64,7 +73,7 @@ export function OptionMenu({
             <DraftInput
               size="compact"
               autoFocus
-              aria-label="Option name"
+              aria-label={gt`Option name`}
               value={option.name}
               onCommit={(name) => {
                 if (name.trim() !== "") update({ name: name.trim() });
@@ -77,10 +86,12 @@ export function OptionMenu({
               onClick={() => setConfirming(true)}
             >
               <Trash2Icon />
-              Delete option
+              <T>Delete option</T>
             </Button>
             <Separator />
-            <span className="text-xs text-muted-foreground">Colors</span>
+            <span className="text-xs text-muted-foreground">
+              <T>Colors</T>
+            </span>
             <ColorSwatches value={option.color} onChange={(color) => update({ color })} />
           </div>
         )}

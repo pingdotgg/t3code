@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { ChevronLeftIcon, DatabaseIcon, PlusIcon } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
 import type { SpaceDatabaseView, SpaceViewId } from "@t2code/contracts/spaces";
@@ -61,6 +62,8 @@ function OverflowBody({
   onCopyLink,
   onClose,
 }: ViewListProps & { readonly onClose: () => void }) {
+  const gt = useGT();
+
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
   const matches = matchViews(views, query);
@@ -72,12 +75,14 @@ function OverflowBody({
           <Button
             variant="ghost-muted"
             size="icon-xs"
-            aria-label="Back"
+            aria-label={gt`Back`}
             onClick={() => setPicking(false)}
           >
             <ChevronLeftIcon />
           </Button>
-          <span className="text-sm font-medium">New view</span>
+          <span className="text-sm font-medium">
+            <T>New view</T>
+          </span>
         </div>
         <NewViewPicker mode="create" model={model} actions={actions} onDone={onClose} />
       </>
@@ -88,8 +93,8 @@ function OverflowBody({
         <Input
           size="compact"
           type="search"
-          aria-label="Search views"
-          placeholder="Search views…"
+          aria-label={gt`Search views`}
+          placeholder={gt`Search views…`}
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -133,7 +138,7 @@ function OverflowBody({
                       <Button
                         variant="ghost-muted"
                         size="icon-xs"
-                        aria-label={`${view.name} view options`}
+                        aria-label={gt`${{ name: String(view.name) }} view options`}
                       />
                     }
                     onRename={() => {
@@ -159,7 +164,7 @@ function OverflowBody({
           <div className="p-1">
             <button type="button" className={ROW_CLASS} onClick={() => setPicking(true)}>
               <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
-              New view
+              <T>New view</T>
             </button>
             {canAddDataSource(model) ? (
               <button
@@ -171,7 +176,7 @@ function OverflowBody({
                 }}
               >
                 <DatabaseIcon className="size-4 shrink-0 text-muted-foreground" />
-                New data source
+                <T>New data source</T>
               </button>
             ) : null}
           </div>

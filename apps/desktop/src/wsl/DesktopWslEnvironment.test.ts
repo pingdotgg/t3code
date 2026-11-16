@@ -205,7 +205,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
   it("stages the runtime under the login shell's T2CODE_HOME and reports it to the launcher", () => {
     const fixture = createFixture();
-    const t3Home = `${fixture.work}/home/.config/t3 home`;
+    const t3Home = `${fixture.work}/home/.config/t2 home`;
     const install = fixture.install(undefined, undefined, t3Home);
     expect(install.status, install.stderr).toBe(0);
     expect(parseWslRuntimeRoot(install.stdout)).toBe(`${t3Home}/wsl-runtime/${fixture.runtimeId}`);
@@ -520,7 +520,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         'touch -d "1 minute ago" "$runtime_parent/sha256-previous"',
         `HOME=${sh(`${fixture.work}/home`)}`,
         "export HOME",
-        buildWslRuntimePruneScript("sha256-current"),
+        buildWslRuntimePruneScript("sha256-current", null),
         `test ! -e ${sh(fixture.runtimeRoot)}`,
       ].join("\n"),
     );
@@ -544,7 +544,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         'touch -d "180 minutes ago" "$stale"',
         `HOME=${sh(`${fixture.work}/home`)}`,
         "export HOME",
-        buildWslRuntimePruneScript(fixture.runtimeId),
+        buildWslRuntimePruneScript(fixture.runtimeId, null),
         'test ! -e "$stale"',
       ].join("\n"),
     );

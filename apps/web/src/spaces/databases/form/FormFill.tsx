@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import {
   formProblems,
   formRowDraft,
@@ -27,7 +28,9 @@ export function FormFill({ questions }: { readonly questions: ReadonlyArray<Form
 
   if (!model.permissions.rows)
     return (
-      <p className="text-muted-foreground text-sm">You can't add responses to this database.</p>
+      <p className="text-muted-foreground text-sm">
+        <T>You can't add responses to this database.</T>
+      </p>
     );
 
   const submit = async () => {
@@ -51,7 +54,7 @@ export function FormFill({ questions }: { readonly questions: ReadonlyArray<Form
       <div role="status" className="flex flex-col items-start gap-3 py-6">
         <p className="flex items-center gap-2 font-medium text-sm">
           <CircleCheckIcon className="size-4" />
-          Response recorded
+          <T>Response recorded</T>
         </p>
         <Button
           variant="outline"
@@ -62,7 +65,7 @@ export function FormFill({ questions }: { readonly questions: ReadonlyArray<Form
             setPhase("idle");
           }}
         >
-          Submit another response
+          <T>Submit another response</T>
         </Button>
       </div>
     );
@@ -100,7 +103,7 @@ export function FormFill({ questions }: { readonly questions: ReadonlyArray<Form
         }
       />
       <Button type="submit" className="self-start" disabled={phase === "sending"}>
-        Submit
+        <T>Submit</T>
       </Button>
     </form>
   );

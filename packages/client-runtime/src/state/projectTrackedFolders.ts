@@ -1,5 +1,5 @@
-import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
-import type { WorkspaceScannedFolder } from "@t3tools/contracts/workspaceFolders";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t2code/contracts/project";
+import type { WorkspaceScannedFolder } from "@t2code/contracts/workspaceFolders";
 
 /**
  * Folders a project's `.code-workspace` file lists that the project does not cover yet. The

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { canonicalJson } from "@t2code/client-runtime/spaces";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 
@@ -19,6 +20,8 @@ const sibling = (item: GridItem | undefined, depth: number | undefined) =>
   item?.kind === "row" && (item.depth ?? 0) === (depth ?? 0);
 
 export default function ListView({ search }: DatabaseViewProps) {
+  const gt = useGT();
+
   const { model, view, known, columns, layout: pageLayout, optionHint } = useDatabase();
   const { query, relatedPages, items, handlers, adding, hasData, noRows, manualOrder, labelOf } =
     useRowList(search, columns, { nested: true });
@@ -31,7 +34,7 @@ export default function ListView({ search }: DatabaseViewProps) {
 
   if (query.status === "error" && !hasData)
     return <RowsError query={query} fallback="Couldn't load the rows." />;
-  if (!hasData) return <RowsLoading label="Loading rows" height={LIST_ROW_HEIGHT - 4} />;
+  if (!hasData) return <RowsLoading label={gt`Loading rows`} height={LIST_ROW_HEIGHT - 4} />;
 
   const canMove = manualOrder && permissions.rows;
   const renderItem = (index: number) => {
@@ -128,7 +131,7 @@ export default function ListView({ search }: DatabaseViewProps) {
     <WindowScroller
       plan={() => listLayout}
       render={renderItem}
-      label="Rows"
+      label={gt`Rows`}
       busy={query.stale}
       pageLayout={pageLayout}
       onNearEnd={() => {

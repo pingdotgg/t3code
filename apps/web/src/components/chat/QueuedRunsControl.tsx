@@ -15,7 +15,7 @@ import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineToken
 import { parseGoalCommand, type ChatAttachment as ContractChatAttachment, type EnvironmentId, type KeybindingShortcut, type MessageId, type RunId, type ThreadId } from "@t2code/contracts";
 import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpIcon, CalendarClockIcon, ChevronDownIcon, ChevronUpIcon, Clock3Icon, GripVerticalIcon, MessagesSquareIcon, PencilIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CalendarClockIcon, ChevronDownIcon, ChevronUpIcon, Clock3Icon, MessagesSquareIcon, PencilIcon, XIcon } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
@@ -828,14 +828,14 @@ export function QueuedEditRecoveryBanner(props: {
     <ComposerBanner.Root role="status">
       <ComposerBanner.Row>
         <ComposerBanner.Content>
-          This run left the queue. Your unsaved edit stays open until recovery is saved.
+          <T>This run left the queue. Your unsaved edit stays open until recovery is saved.</T>
         </ComposerBanner.Content>
         <ComposerBanner.Actions>
           <Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onRecover}>
-            Save recovery
+            <T>Save recovery</T>
           </Button>
           <Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onDiscard}>
-            Discard edit
+            <T>Discard edit</T>
           </Button>
         </ComposerBanner.Actions>
       </ComposerBanner.Row>

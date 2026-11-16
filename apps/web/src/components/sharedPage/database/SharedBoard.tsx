@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 import { SharedCard } from "./SharedCard";
 import { SharedList } from "./SharedList";
@@ -46,7 +47,9 @@ export function SharedBoard(props: ViewProps) {
         })}
       </div>
       {data.groupsTruncated ? (
-        <p className="text-muted-foreground text-xs">Some groups are not shown.</p>
+        <p className="text-muted-foreground text-xs">
+          <T>Some groups are not shown.</T>
+        </p>
       ) : null}
     </div>
   );

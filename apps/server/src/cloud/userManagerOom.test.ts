@@ -16,12 +16,27 @@ it.each([
     "--user set-property --runtime -- -.slice ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=99.00%",
   ],
   [
+    "omits a duration systemd reports as [not set]",
+    { cgroup: userService, mode: "kill", limit: "4252017622", duration: "[not set]" },
+    "--user set-property --runtime -- -.slice ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=99.00%",
+  ],
+  [
+    "keeps a custom duration and an unset limit",
+    { cgroup: userService, mode: "kill", limit: "0", duration: "20s" },
+    "--user set-property --runtime -- -.slice ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=0.00% ManagedOOMMemoryPressureDurationSec=20s",
+  ],
+  [
     "leaves the slice alone when oomd is not told to kill",
     { cgroup: userService, mode: "auto", limit: "0", duration: "infinity" },
     undefined,
   ],
+  [
+    "leaves the slice alone outside a user@ service",
+    { cgroup: "/system.slice/foo.service", mode: "kill", limit: "0", duration: "infinity" },
+    undefined,
+  ],
 ])("%s", (_name, system, expected) => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-oomd-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-oomd-"));
   try {
     const calls = NodePath.join(root, "calls");
     NodeFS.writeFileSync(

@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../../i18n/messages";
 import {
   chartAggregates,
   chartConfig,
@@ -66,6 +68,6 @@ export function chartQueryInput(
 
 /** A value as the accessible list and value labels print it. */
 export function chartValueText(value: number | null): string {
-  if (value === null) return "No value";
+  if (value === null) return m(msg("No value"));
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
 }

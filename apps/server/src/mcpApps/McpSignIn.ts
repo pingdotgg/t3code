@@ -1,33 +1,11 @@
-import {
-  type McpServerConfig,
-  type McpServerTransport,
-  type McpServerName,
-  type ResolvedMcpServer,
-  mcpServerTransportSummary,
-  mcpServerVariableRecord,
-} from "@t3tools/contracts/agentTools";
+import { type McpServerConfig, type McpServerTransport, type McpServerName, type ResolvedMcpServer, mcpServerTransportSummary, mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import {
-  type McpGatewayServerInput,
-  type McpGatewaySignOutInput,
-  type McpGatewayServers,
-  type McpGatewayServersInput,
-  type McpServerIcons as McpServerIconsResult,
-  type McpGatewaySignInCompleteInput,
-  type McpGatewaySignInStartResult,
-  type ProviderMcpSignInCompleteInput,
-  type ProviderMcpSignInCompleteResult,
-  type ProviderMcpSignInStartInput,
-  type ProviderMcpSignInStartResult,
-  ProviderMcpSignInError,
-} from "@t3tools/contracts/provider";
-import type {
-  ServerSettings as ServerSettingsValue,
-  ServerSettingsError,
-} from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { type McpGatewayServerInput, type McpGatewaySignOutInput, type McpGatewayServers, type McpGatewayServersInput, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, ProviderMcpSignInError } from "@t3tools/contracts/provider";
+import type { ServerSettings as ServerSettingsValue, ServerSettingsError } from "@t3tools/contracts/settings";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { type McpGatewayServerInput, type McpGatewaySignOutInput, type McpGatewayServers, type McpGatewayServersInput, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type McpServerConfig, type McpServerTransport, type McpServerName, type ServerSettings as ServerSettingsValue, mcpServerTransportSummary, mcpServerVariableRecord, ProviderMcpSignInError, type ResolvedMcpServer, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, type ProjectId, type ServerSettingsError, type ThreadId } from "@t2code/contracts";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -40,10 +18,7 @@ import * as Schema from "effect/Schema";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
+import { environmentReferenceNames, expandEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -103,7 +78,7 @@ export class McpSignIn extends Context.Service<
       readonly eager?: boolean | undefined;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
->()("t3/mcpApps/McpSignIn") {}
+>()("@t2code/cli/mcpApps/McpSignIn") {}
 
 /** How long a server may take to say whether it takes a sign-in before the page shows none. */
 const GATEWAY_STATUS_WAIT = "10 seconds";
@@ -311,7 +286,7 @@ const make = Effect.gen(function* () {
     );
     if (runtime === undefined) return yield* stopped(input.server);
     if (runtime.mcpSignIn === undefined) {
-      return yield* fail(input.server, "This agent can't sign MCP servers in from T3 Code.");
+      return yield* fail(input.server, "This agent can't sign MCP servers in from T2 Code.");
     }
     return { providerThread, mcpSignIn: runtime.mcpSignIn };
   });
@@ -620,7 +595,7 @@ const make = Effect.gen(function* () {
     const unavailable = unavailableReason(enabled, switchedOn, server);
     if (gatewayDenial !== undefined) return yield* fail(name, gatewayDenial);
     if (unavailable !== undefined || Option.isNone(oauth)) {
-      return yield* fail(name, `T3 Code can't sign ${name} in for the gateway.`);
+      return yield* fail(name, `T2 Code can't sign ${name} in for the gateway.`);
     }
     return { server, oauth: oauth.value };
   });
@@ -812,7 +787,7 @@ const make = Effect.gen(function* () {
           Effect.mapError((error) =>
             fail(
               input.name,
-              `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
+              `Saved, but T2 Code couldn't sign out of the old address: ${error.detail}`,
             ),
           ),
         );

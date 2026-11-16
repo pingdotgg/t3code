@@ -358,7 +358,7 @@ export interface GitRemoteStatusOptions {
  * slow status fetch land. Its status read waits for a running fetch instead of using the last
  * fetched references after five seconds. The fetch keeps its own safety limit.
  */
-export const AwaitStatusFetch = Context.Reference<boolean>("t3/vcs/AwaitStatusFetch", {
+export const AwaitStatusFetch = Context.Reference<boolean>("@t2code/cli/vcs/AwaitStatusFetch", {
   defaultValue: () => false,
 });
 
@@ -406,9 +406,12 @@ export type RepositoryHooksPolicy =
   | { readonly _tag: "none" }
   | { readonly _tag: "approved-push"; readonly digest: string | null };
 
-export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t3/vcs/RepositoryHooks", {
-  defaultValue: () => ({ _tag: "all" }),
-});
+export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>(
+  "@t2code/cli/vcs/RepositoryHooks",
+  {
+    defaultValue: () => ({ _tag: "all" }),
+  },
+);
 
 export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 

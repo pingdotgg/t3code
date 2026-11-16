@@ -1,29 +1,11 @@
-import {
-  buildWorkflowFeed,
-  buildWorkflowTimeline,
-  workflowRunChildren,
-  workflowAgentSummary,
-  isOwnWorkflowAnswer,
-  workflowAnswer,
-  workflowWithdrawal,
-  type WorkflowBeat,
-  type WorkflowRunNode,
-} from "@t3tools/client-runtime/workflows";
-import {
-  answeredAgo,
-  answeredByAgo,
-  answeredByYouAgo,
-} from "@t3tools/client-runtime/relative-time";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { WorkflowRunDetail } from "@t3tools/contracts/workflow";
-import {
-  isAtomCommandInterrupted,
-  atomCommandFailureMessage,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+import { buildWorkflowFeed, buildWorkflowTimeline, workflowRunChildren, workflowAgentSummary, isOwnWorkflowAnswer, workflowAnswer, workflowWithdrawal, type WorkflowBeat, type WorkflowRunNode } from "@t2code/client-runtime/workflows";
+import { answeredAgo, answeredByAgo, answeredByYouAgo } from "@t2code/client-runtime/relative-time";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { WorkflowRunDetail } from "@t2code/contracts/workflow";
+import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { getMessages, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -73,7 +55,7 @@ export function Facts(props: {
       {props.facts.map((fact) => (
         <View key={fact.label} className="max-w-full flex-row gap-1 rounded-md bg-subtle px-2 py-1">
           <Text className="text-xs text-foreground-muted">{fact.label}</Text>
-          <Text className="shrink font-t3-medium text-xs text-foreground">{fact.value}</Text>
+          <Text className="shrink font-t2-medium text-xs text-foreground">{fact.value}</Text>
         </View>
       ))}
     </View>

@@ -1,20 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  boundIssueTrackerScopes,
-  hasIssueTrackerTeams,
-  issueTrackerBindInput,
-  issueTrackerBindingFor,
-  issueTrackerBindings,
-  issueTrackerConnectFailure,
-  issueTrackerScopeOptions,
-  issueTrackerSummary,
-} from "@t3tools/client-runtime/state/issue-trackers";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { boundIssueTrackerScopes, hasIssueTrackerTeams, issueTrackerBindInput, issueTrackerBindingFor, issueTrackerBindings, issueTrackerConnectFailure, issueTrackerScopeOptions, issueTrackerSummary } from "@t2code/client-runtime/state/issue-trackers";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t2code/contracts/issue";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";

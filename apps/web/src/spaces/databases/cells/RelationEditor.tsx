@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { rowTitle } from "@t2code/client-runtime/spaces";
 import { useContext, useEffect, useState, type KeyboardEvent } from "react";
@@ -48,6 +49,8 @@ const searchInput = (
 
 /** Pick pages of the related data source by title, load more, or create one in the target. */
 export function RelationEditor(props: CellEditorProps) {
+  const gt = useGT();
+
   const { value, relatedPages, onChange, onPicked } = props;
   const known = props.known as Extract<typeof props.known, { type: "relation" }>;
   const registry = useContext(RegistryContext);
@@ -188,7 +191,7 @@ export function RelationEditor(props: CellEditorProps) {
                 <span className="truncate">{titleOf(id)}</span>
                 <button
                   type="button"
-                  aria-label={`Remove ${titleOf(id)}`}
+                  aria-label={gt`Remove ${{ value1: String(titleOf(id)) }}`}
                   onClick={() => {
                     const next = selected.filter((entry) => entry !== id);
                     onChange?.(next.length === 0 ? null : next);
@@ -204,8 +207,8 @@ export function RelationEditor(props: CellEditorProps) {
           autoFocus
           role="combobox"
           aria-expanded
-          aria-label={`Search ${known.name}`}
-          placeholder="Search pages"
+          aria-label={gt`Search ${{ name: String(known.name) }}`}
+          placeholder={gt`Search pages`}
           value={query}
           className="h-8 border-b bg-transparent px-2.5 text-sm outline-none"
           onChange={(event) => {
@@ -225,7 +228,7 @@ export function RelationEditor(props: CellEditorProps) {
               onMouseMove={() => setActive(index)}
               onClick={() => toggle(row)}
             >
-              {rowTitle(row) || "Untitled"}
+              {rowTitle(row) || gt`Untitled`}
             </li>
           ))}
           {cursor === null ? null : (
@@ -235,7 +238,7 @@ export function RelationEditor(props: CellEditorProps) {
                 className="w-full rounded-md px-2 py-1 text-start text-muted-foreground hover:bg-accent"
                 onClick={loadMore}
               >
-                {loadingMore ? "Loading" : "Load more"}
+                {loadingMore ? gt`Loading` : gt`Load more`}
               </button>
             </li>
           )}
@@ -246,28 +249,31 @@ export function RelationEditor(props: CellEditorProps) {
                 className="w-full truncate rounded-md px-2 py-1 text-start hover:bg-accent"
                 onClick={() => void create()}
               >
-                Create "{typed}" in {target.title ?? "the related database"}
+                <T>
+                  Create "<Var>{typed}</Var>" in{" "}
+                </T>
+                {target.title ?? gt`the related database`}
               </button>
             </li>
           ) : null}
           {results === null && !failed ? (
             <li role="presentation" className="px-2 py-1 text-muted-foreground">
-              Searching
+              <T>Searching</T>
             </li>
           ) : null}
           {target.deleted ? (
             <li role="alert" className="px-2 py-1 text-muted-foreground">
-              Related database was deleted
+              <T>Related database was deleted</T>
             </li>
           ) : null}
           {failed && !target.deleted ? (
             <li role="alert" className="px-2 py-1 text-muted-foreground">
-              Couldn't search pages
+              <T>Couldn't search pages</T>
             </li>
           ) : null}
           {results !== null && rows.length === 0 && !failed ? (
             <li role="presentation" className="px-2 py-1 text-muted-foreground">
-              No pages
+              <T>No pages</T>
             </li>
           ) : null}
         </ul>

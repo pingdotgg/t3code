@@ -1,8 +1,8 @@
 import {
   worktreeRepositoryChoices,
   type WorktreeRepositoryChoice,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+} from "@t2code/client-runtime/state/thread-repositories";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { useEffect, useEffectEvent } from "react";
 
 import { subscribeDocumentReturn } from "~/lib/documentActivity";
@@ -59,7 +59,7 @@ export function useWorktreeRepositoryChoices(
         projectRoot: project.workspaceRoot,
       }).length === 0);
   const refreshFolders = useEffectEvent(folders.refresh);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the window's return to re-read folders changed outside the app
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to the window's return to re-read folders changed outside the app
   useEffect(() => {
     if (!awaitsChoice) return;
     let timer: ReturnType<typeof setTimeout> | undefined;

@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
@@ -67,5 +67,14 @@ describe("useOpenIssueLink", () => {
       threadRef,
       expect.objectContaining({ tracker: "github", scope: "owner/repo", key: "1" }),
     );
+  });
+
+  it.each(["altKey", "shiftKey"] as const)("leaves %s clicks to the ordinary link", (modifier) => {
+    setup();
+    const event = click({ [modifier]: true });
+    expect(useOpenIssueLink(threadRef)(event, url)).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(event.stopPropagation).not.toHaveBeenCalled();
+    expect(state.openIssue).not.toHaveBeenCalled();
   });
 });

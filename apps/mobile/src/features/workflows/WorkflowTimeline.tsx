@@ -1,17 +1,5 @@
-import {
-  workflowAgentSummary,
-  isOwnWorkflowAnswer,
-  workflowAnswer,
-  workflowWithdrawal,
-  workflowOneLine,
-  workflowResultLines,
-  workflowRunNow,
-  workflowStepTime,
-  type WorkflowBeat,
-  type WorkflowFeedRow,
-  type WorkflowRunNode,
-} from "@t3tools/client-runtime/workflows";
-import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
+import { workflowAgentSummary, isOwnWorkflowAnswer, workflowAnswer, workflowWithdrawal, workflowOneLine, workflowResultLines, workflowRunNow, workflowStepTime, type WorkflowBeat, type WorkflowFeedRow, type WorkflowRunNode } from "@t2code/client-runtime/workflows";
+import type { WorkflowQuestion } from "@t2code/contracts/workflow";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -173,7 +161,7 @@ function TimelineRow(props: {
           numberOfLines={1}
           className={cn(
             "max-w-[60%] text-sm",
-            live ? "font-t3-medium text-foreground" : "text-foreground-secondary",
+            live ? "font-t2-medium text-foreground" : "text-foreground-secondary",
           )}
         >
           {props.name}

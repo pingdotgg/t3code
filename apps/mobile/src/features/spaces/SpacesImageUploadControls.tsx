@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import { useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -16,6 +17,8 @@ export function SpacesImageUploadControls(props: {
   readonly current: () => boolean;
   readonly writable: boolean;
 }) {
+  const gt = useGT();
+
   const owner = props.runtime.owner;
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const [busy, setBusy] = useState(false);
@@ -34,7 +37,7 @@ export function SpacesImageUploadControls(props: {
     void operation()
       .catch((cause) =>
         setError(
-          cause instanceof Error ? cause.message : "Media operation failed; original retained",
+          cause instanceof Error ? cause.message : gt`Media operation failed; original retained`,
         ),
       )
       .finally(() => setBusy(false));
@@ -48,26 +51,30 @@ export function SpacesImageUploadControls(props: {
   };
   return (
     <View className="gap-2 px-4 py-2">
-      <Text className="font-bold text-foreground">Media originals</Text>
+      <Text className="font-bold text-foreground">
+        <T>Media originals</T>
+      </Text>
       <Text className="text-sm text-foreground-muted">
-        Two retained slots, 75 MiB total across Spaces. Image files up to 10 MiB, PDFs up to 25 MiB,
-        MP4/WebM videos up to 50 MiB. Upload, then insert at the end of a complete page.
+        <T>
+          Two retained slots, 75 MiB total across Spaces. Image files up to 10 MiB, PDFs up to 25
+          MiB, MP4/WebM videos up to 50 MiB. Upload, then insert at the end of a complete page.
+        </T>
       </Text>
       <ControlPill
         variant="pill"
-        label="Choose image file"
+        label={gt`Choose image file`}
         disabled={blocked || !props.writable || !props.current()}
         onPress={() => run(() => choose("image"))}
       />
       <ControlPill
         variant="pill"
-        label="Choose PDF file"
+        label={gt`Choose PDF file`}
         disabled={blocked || !props.writable || !props.current()}
         onPress={() => run(() => choose("pdf"))}
       />
       <ControlPill
         variant="pill"
-        label="Choose video file"
+        label={gt`Choose video file`}
         disabled={blocked || !props.writable || !props.current()}
         onPress={() => run(() => choose("video"))}
       />
@@ -80,7 +87,9 @@ export function SpacesImageUploadControls(props: {
             {["original", "minting", "upload"].includes(record.phase) ? (
               <ControlPill
                 variant="pill"
-                label={record.phase === "original" ? "Upload original" : "Continue exact upload"}
+                label={
+                  record.phase === "original" ? gt`Upload original` : gt`Continue exact upload`
+                }
                 disabled={blocked || !props.writable || !props.current()}
                 onPress={() => run(() => owner.upload(record.id))}
               />
@@ -88,7 +97,7 @@ export function SpacesImageUploadControls(props: {
             {record.handle ? (
               <ControlPill
                 variant="pill"
-                label="Recover upload status"
+                label={gt`Recover upload status`}
                 disabled={blocked || !props.current()}
                 onPress={() => run(() => owner.recover(record.id))}
               />
@@ -98,8 +107,8 @@ export function SpacesImageUploadControls(props: {
                 variant="pill"
                 label={
                   record.phase === "ready"
-                    ? `Insert ${record.intent.mediaKind} at page end`
-                    : "Finish exact insertion"
+                    ? gt`Insert ${{ mediaKind: String(record.intent.mediaKind) }} at page end`
+                    : gt`Finish exact insertion`
                 }
                 disabled={blocked || !props.writable || !props.current()}
                 onPress={() => run(() => owner.insert(record.id, target))}
@@ -108,7 +117,7 @@ export function SpacesImageUploadControls(props: {
             {record.phase === "preparing" ? (
               <ControlPill
                 variant="pill"
-                label="Reselect unsent placement"
+                label={gt`Reselect unsent placement`}
                 disabled={blocked || !props.writable || !props.current()}
                 onPress={() => run(() => owner.reselectPlacement(record.id, target))}
               />
@@ -116,14 +125,14 @@ export function SpacesImageUploadControls(props: {
             {record.phase === "drafted" ? (
               <ControlPill
                 variant="pill"
-                label="Save / retry exact page save"
+                label={gt`Save / retry exact page save`}
                 disabled={blocked || !props.writable || !props.current()}
                 onPress={() => run(() => props.reader.editing.save())}
               />
             ) : null}
             <ControlPill
               variant="pill"
-              label="Release local original"
+              label={gt`Release local original`}
               disabled={
                 blocked ||
                 !props.current() ||
@@ -132,9 +141,9 @@ export function SpacesImageUploadControls(props: {
               }
               onPress={() =>
                 Dialog.confirm({
-                  title: "Release retained original?",
-                  message: `${record.intent.name}: its local file is removed only after upload and page-draft ownership checks succeed.`,
-                  confirmText: "Release original",
+                  title: gt`Release retained original?`,
+                  message: gt`${{ name: String(record.intent.name) }}: its local file is removed only after upload and page-draft ownership checks succeed.`,
+                  confirmText: gt`Release original`,
                   destructive: true,
                   onConfirm: () => run(() => owner.release(record.id, target)),
                 })
@@ -143,21 +152,23 @@ export function SpacesImageUploadControls(props: {
           </View>
           {record.phase === "minting" && !record.handle ? (
             <Text className="text-sm text-foreground-muted">
-              The first grant may be uncertain. After restart it cannot be reminted without its
-              original caller proof; the original stays retained.
+              <T>
+                The first grant may be uncertain. After restart it cannot be reminted without its
+                original caller proof; the original stays retained.
+              </T>
             </Text>
           ) : null}
         </View>
       ))}
       {snapshot.records.length > records.length ? (
         <Text className="text-sm text-foreground-muted">
-          Another page retains an original. Open that page to resolve or release it.
+          <T>Another page retains an original. Open that page to resolve or release it.</T>
         </Text>
       ) : null}
       {!snapshot.hydrated ? (
         <ControlPill
           variant="pill"
-          label="Retry original storage"
+          label={gt`Retry original storage`}
           disabled={blocked}
           onPress={() => run(() => owner.hydrate())}
         />
@@ -167,7 +178,7 @@ export function SpacesImageUploadControls(props: {
           {error ??
             (snapshot.error instanceof Error
               ? snapshot.error.message
-              : "Original storage is unavailable; retained data was not removed")}
+              : gt`Original storage is unavailable; retained data was not removed`)}
         </Text>
       ) : null}
     </View>

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { viewTraits } from "@t2code/client-runtime/spaces";
 import { ChevronDownIcon, ChevronsLeftIcon, ChevronsRightIcon, Maximize2Icon } from "lucide-react";
 
@@ -60,6 +61,8 @@ export function DatabaseToolbar({
   readonly onCollapsed: (collapsed: boolean) => void;
   readonly list: ViewListProps;
 }) {
+  const gt = useGT();
+
   const { model, view, layout } = useDatabase();
   const navigation = useDatabasePageNavigation();
   const traits = viewTraits(view.type);
@@ -75,7 +78,7 @@ export function DatabaseToolbar({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <IconAction
-            label="Show views and toolbar"
+            label={gt`Show views and toolbar`}
             expanded={false}
             onClick={() => onCollapsed(false)}
           >
@@ -93,7 +96,7 @@ export function DatabaseToolbar({
         {traits.search ? <ToolbarSearch search={search} onSearch={onSearch} /> : null}
         {layout === "page" ? null : (
           <IconAction
-            label="Open as full page"
+            label={gt`Open as full page`}
             onClick={() =>
               navigation.open({
                 environmentId: model.environmentId,
@@ -107,7 +110,7 @@ export function DatabaseToolbar({
           </IconAction>
         )}
         <ViewSettings viewCount={viewCount} />
-        <IconAction label="Hide views and toolbar" expanded onClick={() => onCollapsed(true)}>
+        <IconAction label={gt`Hide views and toolbar`} expanded onClick={() => onCollapsed(true)}>
           <ChevronsLeftIcon className="size-4" />
         </IconAction>
       </div>

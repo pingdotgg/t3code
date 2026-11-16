@@ -63,7 +63,7 @@ const relayProof = Effect.fn("relayProof")(function* (claims: {
     kid: claims.kid,
     payload: {
       iss: relayIssuer,
-      aud: `t3-env:${claims.environmentId}`,
+      aud: `t2-env:${claims.environmentId}`,
       sub: claims.environmentId,
       jti: `proof:${claims.deliveryId}`,
       iat: now,
@@ -90,7 +90,7 @@ const makeWebhookRouteHarness = (
       PlatformNodeCrypto.layerSignature,
     );
     const layerConfig = ServerConfig.layerTest("/repo", {
-      prefix: "t3-webhook-route-",
+      prefix: "t2-webhook-route-",
     }).pipe(Layer.provide(layerNode));
     const layerSecretStore = ServerSecretStore.layer.pipe(
       Layer.provide(layerConfig),
@@ -302,48 +302,133 @@ describe("webhook route", () => {
     ),
   );
 
-  it.effect("rejects oversized bodies and malformed paths before reaching the service", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        let calls = 0;
-        const { handler } = yield* makeWebhookRouteHarness(() => {
-          calls += 1;
-          return Effect.succeed({ _tag: "not_found" });
-        });
-        const big = new Uint8Array(WEBHOOK_MAX_BODY_BYTES + 1);
-        expect((yield* Effect.promise(() => handler(post("/api/hooks/id/tok", big)))).status).toBe(
-          413,
-        );
-        expect((yield* Effect.promise(() => handler(post("/api/hooks/id", "{}")))).status).toBe(
-          404,
-        );
-        expect(
-          (yield* Effect.promise(() => handler(post("/api/hooks/id/tok/extra", "{}")))).status,
-        ).toBe(404);
-        expect(
-          (yield* Effect.promise(() => handler(post("/api/hooks/%E0/tok", "{}")))).status,
-        ).toBe(404);
-        const chunked = new ReadableStream<Uint8Array>({
-          start(controller) {
-            for (let sent = 0; sent <= WEBHOOK_MAX_BODY_BYTES; sent += 64 * 1024) {
-              controller.enqueue(new Uint8Array(64 * 1024));
-            }
-            controller.close();
-          },
-        });
-        const streamed = yield* Effect.promise(() =>
-          handler(
-            new Request("http://env.local/api/hooks/id/tok", {
-              method: "POST",
-              body: chunked,
-              // Node's fetch needs duplex for streamed bodies.
-              duplex: "half",
-            }),
-          ),
-        );
-        expect(streamed.status).toBe(413);
-        expect(calls).toBe(0);
-      }),
-    ),
-  );
+  it("keeps a browser's session cookie out of the request a task reads", async () => {
+    const received: Array<WebhookTriggerRequest> = [];
+    const { handler, dispose } = handlerFor((request) => {
+      received.push(request);
+      return Effect.succeed({
+        _tag: "accepted",
+        deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+        outcome: "accepted",
+      });
+    });
+    try {
+      const response = await handler(
+        new Request("http://env.local/api/hooks/id/tok", {
+          headers: { Cookie: "t2_session=session-secret", "x-github-event": "push" },
+        }),
+      );
+      expect(response.status).toBe(202);
+      expect(received[0]?.headers).not.toHaveProperty("cookie");
+      expect(received[0]?.headers["x-github-event"]).toBe("push");
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("maps service outcomes to status codes and names each outcome for the relay", async () => {
+    const deliveryId = ScheduledTaskWebhookDeliveryId.make("delivery:1");
+    const cases: ReadonlyArray<[WebhookTriggerResult, number, string]> = [
+      [{ _tag: "accepted", deliveryId, outcome: "accepted" }, 202, "accepted"],
+      [{ _tag: "accepted", deliveryId, outcome: "duplicate" }, 202, "duplicate"],
+      [{ _tag: "accepted", deliveryId, outcome: "prompt_too_long" }, 202, "prompt_too_long"],
+      [{ _tag: "accepted", deliveryId, outcome: "filtered" }, 202, "filtered"],
+      [{ _tag: "not_found" }, 404, "not_found"],
+      [{ _tag: "rejected_signature" }, 401, "rejected_signature"],
+      [{ _tag: "disabled" }, 409, "disabled"],
+      [{ _tag: "blocked_by_policy" }, 403, "blocked_by_policy"],
+      [{ _tag: "rate_limited", outcome: "rate_limited" }, 429, "rate_limited"],
+      [{ _tag: "rate_limited", outcome: "queue_full" }, 429, "queue_full"],
+      [{ _tag: "expired" }, 410, "expired"],
+    ];
+    for (const [result, status, outcome] of cases) {
+      const { handler, dispose } = handlerFor(() => Effect.succeed(result));
+      try {
+        const response = await handler(post("/api/hooks/id/tok", "{}"));
+        expect(response.status).toBe(status);
+        expect(response.headers.get("x-t2-hook-outcome")).toBe(outcome);
+        if (status === 429) expect(await response.json()).toEqual({ error: outcome });
+      } finally {
+        await dispose();
+      }
+    }
+  });
+
+  it("rejects oversized bodies and malformed paths before reaching the service", async () => {
+    let calls = 0;
+    const { handler, dispose } = handlerFor(() => {
+      calls += 1;
+      return Effect.succeed({ _tag: "not_found" });
+    });
+    try {
+      const big = new Uint8Array(WEBHOOK_MAX_BODY_BYTES + 1);
+      expect((await handler(post("/api/hooks/id/tok", big))).status).toBe(413);
+      expect((await handler(post("/api/hooks/id", "{}"))).status).toBe(404);
+      expect((await handler(post("/api/hooks/id/tok/extra", "{}"))).status).toBe(404);
+      expect((await handler(post("/api/hooks/%E0/tok", "{}"))).status).toBe(404);
+      const chunked = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let sent = 0; sent <= WEBHOOK_MAX_BODY_BYTES; sent += 64 * 1024) {
+            controller.enqueue(new Uint8Array(64 * 1024));
+          }
+          controller.close();
+        },
+      });
+      const streamed = await handler(
+        new Request("http://env.local/api/hooks/id/tok", {
+          method: "POST",
+          body: chunked,
+          // Node's fetch needs duplex for streamed bodies.
+          duplex: "half",
+        }),
+      );
+      expect(streamed.status).toBe(413);
+      expect(calls).toBe(0);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("refuses HEAD probes without triggering the hook", async () => {
+    let calls = 0;
+    const { handler, dispose } = handlerFor(() => {
+      calls += 1;
+      return Effect.succeed({
+        _tag: "accepted",
+        deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+        outcome: "accepted",
+      });
+    });
+    try {
+      const response = await handler(
+        new Request("http://env.local/api/hooks/id/tok", { method: "HEAD" }),
+      );
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("GET, POST, PUT, PATCH");
+      expect(response.headers.get("x-t2-hook-outcome")).toBe("method_not_allowed");
+      expect(calls).toBe(0);
+      const get = await handler(new Request("http://env.local/api/hooks/id/tok"));
+      expect(get.status).toBe(202);
+      expect(calls).toBe(1);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("hides service failures and defects behind a fixed 500", async () => {
+    const failures = [
+      Effect.fail(new ScheduledTaskError({ message: "database locked" })),
+      Effect.die(new Error("database exploded")),
+    ];
+    for (const failure of failures) {
+      const { handler, dispose } = handlerFor(() => failure);
+      try {
+        const response = await handler(post("/api/hooks/id/tok", "{}"));
+        expect(response.status).toBe(500);
+        expect(await response.json()).toEqual({ error: "internal_error" });
+      } finally {
+        await dispose();
+      }
+    }
+  });
 });

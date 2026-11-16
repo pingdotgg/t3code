@@ -606,7 +606,7 @@ const RRF_RT_PATH_STRING = 0x6; // REG_SZ | REG_EXPAND_SZ
 type RegistryPathValue = { readonly value: string; readonly expand: boolean };
 export type WindowsPathReader = () => Promise<ReadonlyArray<RegistryPathValue>>;
 export const WindowsPathRegistry = Context.Reference<WindowsPathReader | undefined>(
-  "@t3tools/shared/shell/WindowsPathRegistry",
+  "@t2code/shared/shell/WindowsPathRegistry",
   { defaultValue: () => undefined },
 );
 
@@ -1756,7 +1756,7 @@ interface PathSetupInput {
 
 /**
  * The startup file (`~/...`, or absolute under `configHome`) and line that put `directory` last on
- * PATH for new zsh, bash, or fish terminals, so it never shadows another `t3`. Undefined on Windows (writing PATH there would flatten the registry's
+ * PATH for new zsh, bash, or fish terminals, so it never shadows another `t2`. Undefined on Windows (writing PATH there would flatten the registry's
  * `%VAR%` entries), for other shells, macOS bash, or unsafe paths.
  */
 export function pathSetup(

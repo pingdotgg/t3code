@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { ComposerContextDraft } from "@t2code/contracts";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
@@ -28,7 +29,7 @@ export function ComposerSpaceContextOptions({
   return (
     <fieldset disabled={disabled} className="mb-3 flex min-w-0 flex-col gap-2">
       <legend className="mb-2 text-xs text-secondary-label">
-        Spaces context · captured when sent
+        <T>Spaces context · captured when sent</T>
       </legend>
       {selectors.map((selector) => (
         <label key={selector.contextId} className="flex min-w-0 items-center gap-2 text-xs">
@@ -42,12 +43,13 @@ export function ComposerSpaceContextOptions({
             }
           />
           <span className="min-w-0 truncate">
-            Include child pages: {selector.label || selector.kind}
+            <T>Include child pages: </T>
+            {selector.label || selector.kind}
           </span>
         </label>
       ))}
       <p className="text-xs text-secondary-label">
-        Large selections are shortened to fit capture limits.
+        <T>Large selections are shortened to fit capture limits.</T>
       </p>
     </fieldset>
   );

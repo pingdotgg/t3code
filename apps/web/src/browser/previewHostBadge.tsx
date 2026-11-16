@@ -1,3 +1,5 @@
+import { msg, useMessages } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import type { DesktopPreviewHostState, EnvironmentId } from "@t2code/contracts";
 
 import { Badge } from "~/components/ui/badge";
@@ -15,20 +17,24 @@ export interface PreviewHostBadgeState {
 /** Content for a live hosting session; a closed or unhosted environment shows no badge. */
 function previewHostBadge(
   status: DesktopPreviewHostState["status"] | undefined,
+  resolve: MessageResolver,
 ): PreviewHostBadgeState | null {
   if (status === "connecting") {
     return {
-      label: "On this device",
+      label: resolve(msg("On this device")),
       connecting: true,
-      tooltip: "Connecting your desktop's browser to serve this environment…",
+      tooltip: resolve(msg("Connecting your desktop's browser to serve this environment…")),
     };
   }
   if (status === "connected") {
     return {
-      label: "On this device",
+      label: resolve(msg("On this device")),
       connecting: false,
-      tooltip:
-        "Your desktop's browser serves this environment, so tabs open here instead of in a headless browser on the host.",
+      tooltip: resolve(
+        msg(
+          "Your desktop's browser serves this environment, so tabs open here instead of in a headless browser on the host.",
+        ),
+      ),
     };
   }
   return null;
@@ -37,6 +43,7 @@ function previewHostBadge(
 function usePreviewHostBadge(environmentId: EnvironmentId): PreviewHostBadgeState | null {
   return previewHostBadge(
     usePreviewHostStore((state) => state.statusByEnvironmentId[environmentId]),
+    useMessages(),
   );
 }
 

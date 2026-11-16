@@ -1,5 +1,5 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";

@@ -5,7 +5,8 @@ import type { RelayManagedEndpoint } from "@t2code/contracts/relay";
 import { mSource, msg } from "gt-react";
 
 import { isManagedTunnelActive, t3ConnectMcpUrl } from "@t2code/client-runtime/t3-connect-state";
-import type { MessageResolver } from "~/i18n/messages";
+import { isManagedTunnelActive, t2ConnectMcpUrl } from "~/cloud/t2ConnectState";
+import { m, type MessageResolver } from "~/i18n/messages";
 
 type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "unreachable" }>;
 
@@ -87,7 +88,7 @@ export function resolveMcpGate(
   }
   const { reachability } = input;
   if (reachability === "checking") return { kind: "checking" };
-  const mcpUrl = t3ConnectMcpUrl({
+  const mcpUrl = t2ConnectMcpUrl({
     thisMachine: input.thisMachine,
     tunnelHostname: linkState.tunnelHostname,
     relayEndpoint: endpoint,

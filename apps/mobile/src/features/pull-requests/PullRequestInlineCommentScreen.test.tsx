@@ -35,8 +35,8 @@ vi.mock("expo-file-system", () => ({
 }));
 vi.mock("../../lib/atomic-file", () => ({ writeFileAtomically: mocks.write }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: mocks.uuid }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
-  const runtime = await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>();
+vi.mock("@t2code/client-runtime/state/runtime", async (importOriginal) => {
+  const runtime = await importOriginal<typeof import("@t2code/client-runtime/state/runtime")>();
   return {
     ...runtime,
     // Save gives the press handler no promise, so the test awaits the one save awaits.
@@ -147,4 +147,20 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   expect(
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
+});
+
+it("does not go back again when the editor was dismissed before its save finished", async () => {
+  using _screen = renderScreen();
+  await act(() => mocks.loaded);
+  mocks.goBack.mockClear();
+  act(() => mocks.changeText("Rename this"));
+  const write = Promise.withResolvers<void>();
+  mocks.write.mockImplementationOnce(() => write.promise);
+  act(() => mocks.button?.onPress());
+  mocks.isFocused.mockReturnValue(false);
+  await act(async () => {
+    write.resolve();
+    await mocks.saving;
+  });
+  expect(mocks.goBack).not.toHaveBeenCalled();
 });

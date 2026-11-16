@@ -1,17 +1,11 @@
-import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts/orchestrationV2";
-import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
-import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
+import type { OrchestrationV2FileSearchResult } from "@t2code/contracts/orchestrationV2";
+import { groupFileSearchResults } from "@t2code/client-runtime/work-log/item-detail";
+import { splitSearchText, type SearchRange } from "@t2code/shared/paletteSearch";
 import { useGT, plural, part as gtPart } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
-import {
-  FileToolResultPath,
-  fileToolResultFrameClassName,
-  fileToolResultGridClassName,
-  fileToolResultLineNumberClassName,
-  fileToolResultTextClassName,
-} from "./FileToolResult";
+import { FileToolResultPath, fileToolResultFrameClassName, fileToolResultGridClassName, fileToolResultLineNumberClassName, fileToolResultTextClassName } from "./FileToolResult";
 
 const MAX_HIGHLIGHTS_PER_LINE = 20;
 const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;

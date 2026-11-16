@@ -1,11 +1,11 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A notebook stream erases the old status when the erase sequence contains NUL padding",
   WEB,
-  async ({ t3, app, screen, browser }) => {
+  async ({ t2, app, screen, browser }) => {
     const notebook = {
       nbformat: 4,
       nbformat_minor: 5,
@@ -27,8 +27,8 @@ test(
         },
       ],
     };
-    await t3.project("demo", { "results.ipynb": JSON.stringify(notebook) });
-    await t3.open();
+    await t2.project("demo", { "results.ipynb": JSON.stringify(notebook) });
+    await t2.open();
     await screen.getByTestId("composer-editor").waitFor();
     await browser.keyboard.press("Control+p");
     const readme = screen.getByRole("option", /^README\.md/);

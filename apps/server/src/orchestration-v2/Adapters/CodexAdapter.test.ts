@@ -2944,7 +2944,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         tool_timeout_sec: 3_900,
         http_headers: {
           Authorization: "Bearer secret-codex-token",
-          "t3-direct-tools": "1",
+          "t2-direct-tools": "1",
         },
         enabled_tools: ["t2_thread_wait", "delegate_task"],
         omit_tools_from: ["code_mode", "deferred"],
@@ -4702,7 +4702,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         const older = yield* openCodexHarness({
           scenario: "codex-bg-compaction-flag-older",
           backgroundCompaction: Effect.succeed(true),
-          client: { userAgent: "T3 Code/0.163.0-alpha.1" },
+          client: { userAgent: "T2 Code/0.163.0-alpha.1" },
         });
         const olderStart = older.controller.requests().find((r) => r.method === "thread/start")
           ?.params as {
@@ -7404,7 +7404,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       const item = harness.turnItems().findLast((entry) => entry.type === "dynamic_tool");
       assert.equal(item?.status, "failed");
       assert.deepEqual(item?.output, {
-        error: "The turn ended before T3 Code could deliver the audio.",
+        error: "The turn ended before T2 Code could deliver the audio.",
       });
       assert.isEmpty(harness.eventsOf("message.updated"));
       assert.isFalse(yield* hasPendingBackgroundWork);
@@ -7462,7 +7462,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         .flatMap((item) =>
           item.type === "dynamic_tool" && item.status === "failed" ? [item.output] : [],
         );
-      const notice = { error: "T3 Code could not save the generated audio." };
+      const notice = { error: "T2 Code could not save the generated audio." };
       assert.deepEqual(failures, [[{ type: "text", text: "Quota exceeded" }], notice, notice]);
       assert.isEmpty(harness.eventsOf("message.updated"));
     }).pipe(
@@ -8386,7 +8386,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       name: "to thread start keeps imported history",
       initialNativeTurns: ["imported-turn", "first-t2-turn"],
       target: "thread_start" as const,
-      turns: [{ id: "first-t3", ordinal: 1, nativeId: "first-t2-turn" }],
+      turns: [{ id: "first-t2", ordinal: 1, nativeId: "first-t2-turn" }],
       expected: ["imported-turn"],
     },
     {

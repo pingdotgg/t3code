@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { type GroupLabel } from "@t2code/client-runtime/spaces";
 import { useState, type CSSProperties, type FocusEvent, type ReactNode, type UIEvent } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -57,6 +58,8 @@ export interface GridViewportProps {
 
 /** The scroller: sticky header, title column and footer, with rows and columns windowed by scroll offset. */
 export function GridViewport(props: GridViewportProps) {
+  const gt = useGT();
+
   const { layout, columns, store, grid } = props;
   const [size, setSize] = useState(INITIAL_SIZE);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
@@ -234,7 +237,7 @@ export function GridViewport(props: GridViewportProps) {
     <div
       ref={attach}
       role="grid"
-      aria-label="Rows"
+      aria-label={gt`Rows`}
       aria-rowcount={props.ariaRowCount}
       aria-colcount={columns.length + 1}
       aria-busy={props.busy}

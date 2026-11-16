@@ -717,7 +717,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const parentEnvWithoutT2Home: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(env)) {
     if (key === "T2CODE_HOME") continue;
-    parentEnvWithoutT3Home[key] = value;
+    parentEnvWithoutT2Home[key] = value;
   }
   const wslEnv = mergeWslEnv(parentEnvWithoutT2Home.WSLENV, forwardedEnvNames);
 

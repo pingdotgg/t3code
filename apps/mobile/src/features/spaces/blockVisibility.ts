@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import { isSpaceTabPaneBlock, isSpaceTabsBlock } from "@t2code/client-runtime/spaces";
 import { SpaceBlockId, type SpaceBlock } from "@t2code/contracts/spaces";
 import * as Option from "effect/Option";
@@ -96,9 +98,9 @@ export function visibleSpaceBlocks(
 /** What a synced copy says when its original cannot be shown; null when there is content. */
 export function syncedRefNotice(status: "found" | "deleted" | "unavailable"): string | null {
   return status === "deleted"
-    ? "The original synced block was deleted."
+    ? m(msg("The original synced block was deleted."))
     : status === "unavailable"
-      ? "The original is unavailable (it may be in Trash)."
+      ? m(msg("The original is unavailable (it may be in Trash)."))
       : null;
 }
 

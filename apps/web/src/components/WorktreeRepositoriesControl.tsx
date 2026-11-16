@@ -1,41 +1,21 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import {
-  resolveWorktreeRepositorySelection,
-  type WorktreeRepositoryChoice,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { foldSearchText } from "@t3tools/shared/path";
+import { resolveWorktreeRepositorySelection, type WorktreeRepositoryChoice } from "@t2code/client-runtime/state/thread-repositories";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { foldSearchText } from "@t2code/shared/path";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
-import {
-  rememberWorktreeRepositories,
-  setWorktreeBaseBranch,
-  useRememberedWorktreeRepositories,
-  useWorktreeBaseBranch,
-} from "../worktreeRepositoryChoiceStore";
+import { rememberWorktreeRepositories, setWorktreeBaseBranch, useRememberedWorktreeRepositories, useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { textDirection } from "../textDirection";
 import { cn } from "../lib/utils";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { ComposerControl } from "./chat/ComposerControl";
 import { useComposerMenuProps } from "./chat/composerEventScope";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuItemDetail,
-  MenuItemLabel,
-  MenuPopup,
-  MenuSearchInput,
-  MenuSeparator,
-  MenuTrigger,
-} from "./ui/menu";
+import { Menu, MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuSearchInput, MenuSeparator, MenuTrigger } from "./ui/menu";
 
 /** A checklist this long gets a filter. */
 const FILTER_ABOVE_CHOICES = 8;
@@ -72,7 +52,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const messages = useMessages();
   const noChoice = choices?.length === 0;
   const refreshFolders = useEffectEvent(refresh);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered, as a repository may have had its first commit since. The chat view re-reads them when the user returns.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered, as a repository may have had its first commit since. The chat view re-reads them when the user returns.
   useEffect(() => {
     if (noChoice) refreshFolders();
   }, [noChoice, props.project.environmentId, props.project.id]);

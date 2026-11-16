@@ -45,6 +45,7 @@ const supportsSessionLifecycle = process.env.T2_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.T2_ACP_MCP_ACP === "1";
 const supportsHttpMcp = process.env.T2_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T2_ACP_V2_MANAGEMENT === "1";
+const failDeleteSession = process.env.T2_ACP_FAIL_DELETE_SESSION === "1";
 const advertisedAuthMethodId = process.env.T2_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
@@ -191,10 +192,10 @@ function modeState(): AcpCompat.SessionModeState {
 // Grok ACP advertises versioned model ids, never the CLI product name.
 const grokAcpModels: ReadonlyArray<AcpCompat.ModelInfo> = [
   {
-    modelId: process.env.T2_ACP_GROK_MODEL ?? "grok-4.6",
+    modelId: "grok-4.6",
     name: "Grok 4.6",
     _meta: {
-      totalContextTokens: Number(process.env.T2_ACP_GROK_CONTEXT_TOKENS ?? 500_000),
+      totalContextTokens: 500_000,
       contextWindows: [256_000, 500_000],
       supportsReasoningEffort: true,
       reasoningEffort: "high",
@@ -214,7 +215,7 @@ function modelState(): AcpCompat.SessionModelState {
   }
   const modelId = grokAcpModels.some((model) => model.modelId === currentModelId)
     ? currentModelId
-    : (process.env.T2_ACP_GROK_MODEL ?? "grok-4.6");
+    : "grok-4.6";
   return {
     currentModelId: modelId,
     availableModels: grokAcpModels,
@@ -525,9 +526,6 @@ const program = Effect.gen(function* () {
       const cancelledSessionId = String(sessionId ?? "mock-session-1");
       if (completeFirstPromptOnCancel) {
         yield* Deferred.succeed(nativeCancelRequested, undefined);
-        if (autoFinishCancel) {
-          yield* Deferred.succeed(nativeCancelRelease, undefined);
-        }
         yield* agent.client.sessionUpdate({
           sessionId: cancelledSessionId,
           update: {

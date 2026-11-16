@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { Ref } from "react";
 
 import { cn } from "~/lib/utils";
@@ -48,6 +49,8 @@ export function FormulaInput({
   readonly onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly onCompositionEnd: () => void;
 }) {
+  const gt = useGT();
+
   return (
     <div
       className={cn(
@@ -79,7 +82,7 @@ export function FormulaInput({
         autoCapitalize="off"
         autoComplete="off"
         autoCorrect="off"
-        aria-label="Formula"
+        aria-label={gt`Formula`}
         aria-invalid={invalid}
         aria-describedby={describedBy}
         aria-autocomplete="list"

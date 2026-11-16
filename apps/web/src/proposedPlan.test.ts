@@ -1,4 +1,4 @@
-import { stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { stripDisplayedPlanMarkdown } from "@t2code/shared/proposedPlanText";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,7 +7,7 @@ import {
 } from "./proposedPlan";
 
 describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
-  it.each(["node smoke-check.mjs"])(
+  it.each(["node smoke-check.mjs", "[0]: <>"])(
     "keeps an exact-fit preview with %s in the code example",
     (example) => {
       const body = Array.from({ length: 7 }, (_, index) => `Step ${index + 1}`).join("\n");

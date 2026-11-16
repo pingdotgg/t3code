@@ -8,7 +8,7 @@ import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { composerContextEntry } from "../lib/composerSpaceContext";
 import { requireNativeView } from "expo";
-import { useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { TextInputWrapper } from "expo-paste-input";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
@@ -120,6 +120,8 @@ export function ComposerEditor({
   contentInsetVertical = 0,
   ...props
 }: ComposerEditorProps) {
+  const gt = useGT();
+
   const messages = useMessages();
   const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
@@ -206,6 +208,7 @@ export function ComposerEditor({
       }),
     );
   }, [
+    gt,
     props.value,
     tokens,
     props.context,

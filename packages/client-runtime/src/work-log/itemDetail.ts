@@ -6,7 +6,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t2code/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
 import { collectToolFilePaths, isJavaScriptReplTool, truncatedCommandNotificationPrefix } from "@t2code/shared/toolActivity";
 import { compactDynamicToolOutput, mcpToolResultOutput, THREAD_ACTION_TOOLS, toolOutputImageBlocks, toolOutputImages } from "@t2code/shared/toolOutput";
-import { resolveT3McpToolId } from "@t2code/shared/t3McpToolPresentation";
+import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@t2code/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
@@ -16,7 +16,7 @@ export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
-  if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "t3_thread_read") {
+  if (item?.type !== "dynamic_tool" || resolveT2McpToolId(item.toolName) !== "t2_thread_read") {
     return null;
   }
   const input = isRecord(item.input) ? item.input : undefined;

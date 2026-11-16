@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { CellTextContext } from "@t2code/client-runtime/spaces";
 import type { SpaceDatabaseRow, SpaceGroupKey } from "@t2code/contracts/spaces";
 import type { ReactNode } from "react";
@@ -25,6 +26,8 @@ export function DatabaseListItem(props: {
   readonly context: CellTextContext;
   readonly handlers: DatabaseItemHandlers;
 }) {
+  const gt = useGT();
+
   const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const { item } = props;
   const tinted = (node: ReactNode) => {
@@ -68,7 +71,7 @@ export function DatabaseListItem(props: {
           props.handlers.canAddToGroup?.(item.bucket) === true ? (
             <ControlPill
               icon="plus"
-              accessibilityLabel={`New row in ${item.label.text}`}
+              accessibilityLabel={gt`New row in ${{ text: String(item.label.text) }}`}
               onPress={() => {
                 if (item.bucket !== null)
                   props.handlers.onAddToGroup?.(item.bucket, item.label.text);
@@ -93,7 +96,7 @@ export function DatabaseListItem(props: {
         <View className="items-start px-4 py-2">
           <ControlPill
             variant="pill"
-            label={item.loading ? "Loading…" : item.text}
+            label={item.loading ? gt`Loading…` : item.text}
             disabled={item.loading}
             onPress={() => props.handlers.onMore(item.bucket)}
           />

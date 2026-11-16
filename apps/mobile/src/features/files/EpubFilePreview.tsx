@@ -1,4 +1,4 @@
-import { epubPreviewUrl } from "@t3tools/shared/filePreview";
+import { epubPreviewUrl } from "@t2code/shared/filePreview";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -50,7 +50,7 @@ export function EpubFilePreview(props: {
         mixedContentMode="never"
         textZoom={100}
         injectedJavaScript={
-          'window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable"); true;'
+          'window.ReactNativeWebView.postMessage(document.getElementById("t2-epub-preview") ? "ready" : "unavailable"); true;'
         }
         onMessage={(event) => {
           if (event.nativeEvent.data === "unavailable") setFailed(true);

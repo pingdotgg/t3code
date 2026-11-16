@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 
 /** Where a backend launched without a control channel proves which launch it belongs to. */
-export const DESKTOP_READINESS_PROOF_PATH = "/.well-known/t3/desktop-readiness";
+export const DESKTOP_READINESS_PROOF_PATH = "/.well-known/t2/desktop-readiness";
 export const DESKTOP_READINESS_CHALLENGE_PARAM = "challenge";
 export const DESKTOP_READINESS_CHALLENGE_MAX_LENGTH = 128;
 
@@ -15,7 +15,7 @@ export const desktopReadinessProof = Effect.fn("desktopReadinessProof.derive")(f
 ) {
   const mac = yield* Mac.Mac;
   const key = yield* Mac.key(Mac.hmacSha256, utf8(secret));
-  return Hex.encode(yield* mac.sign(key, utf8(`t3-desktop-readiness:${challenge}`)));
+  return Hex.encode(yield* mac.sign(key, utf8(`t2-desktop-readiness:${challenge}`)));
 }, Effect.orDie);
 
 export const isValidDesktopReadinessProof = Effect.fn("desktopReadinessProof.isValid")(function* (

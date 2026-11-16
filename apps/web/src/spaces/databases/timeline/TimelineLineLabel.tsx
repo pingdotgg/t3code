@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { type GroupLabel } from "@t2code/client-runtime/spaces";
 import { ChevronRightIcon } from "lucide-react";
 import type { SpaceGroupBucket } from "@t2code/contracts/spaces";
@@ -27,7 +28,7 @@ export function TimelineLineLabel({
           <Skeleton className="h-5 w-28" />
         ) : (
           <button type="button" className={BUTTON} onClick={() => groups.loadBucket(line.group)}>
-            Load more
+            <T>Load more</T>
           </button>
         )}
       </div>

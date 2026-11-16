@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { EyeIcon, EyeOffIcon, Trash2Icon } from "lucide-react";
 import type { Command } from "@tiptap/pm/state";
 import type { SpaceBlockId, SpaceDatabaseId } from "@t2code/contracts/spaces";
@@ -28,6 +29,8 @@ export function DatabaseHandleItems({
   /** The confirmation lives outside the menu popup, which unmounts when the menu closes. */
   readonly onDelete: (blockId: SpaceBlockId) => void;
 }) {
+  const gt = useGT();
+
   // A linked view is an ordinary block: deleting it keeps the database, so no confirmation.
   const linked = useIsLinkedBlock(blockId, databaseId);
   const hideable =
@@ -40,7 +43,7 @@ export function DatabaseHandleItems({
         <>
           <MenuItem disabled={!can(toggleTitle)} onClick={() => run(toggleTitle)}>
             {titleHidden ? <EyeIcon /> : <EyeOffIcon />}
-            {titleHidden ? "Show title" : "Hide title"}
+            {titleHidden ? gt`Show title` : gt`Hide title`}
           </MenuItem>
           <MenuSeparator />
         </>
@@ -53,7 +56,7 @@ export function DatabaseHandleItems({
         onClick={() => (linked ? run(adapter.removeDatabase(blockId)) : onDelete(blockId))}
       >
         <Trash2Icon />
-        {linked ? "Delete linked view" : "Delete database"}
+        {linked ? gt`Delete linked view` : gt`Delete database`}
       </MenuItem>
     </>
   );

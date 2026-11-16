@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react-native";
 import {
   arcPath,
   bandLayout,
@@ -39,6 +40,9 @@ export function ChartPanel(props: {
   readonly view: SpaceDatabaseView;
   readonly dataSource: SpaceDataSource;
 }) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const { view, dataSource } = props;
   const setup = chartSetup(view, dataSource);
   const input =
@@ -66,22 +70,33 @@ export function ChartPanel(props: {
     return (
       <View className="items-start gap-2 px-4 py-2">
         <Text className="text-base text-foreground-muted">{rows.error}</Text>
-        <ControlPill variant="pill" label="Retry" onPress={rows.retry} />
+        <ControlPill variant="pill" label={gt`Retry`} onPress={rows.retry} />
       </View>
     );
   if (rows.groups === null)
-    return <Text className="px-4 py-2 text-base text-foreground-muted">Loading chart…</Text>;
-  const { data, omitted } = chartData({
-    groups: rows.groups,
-    config: setup.config,
-    group: setup.group,
-    groupProperty: setup.groupProperty,
-    propertyName: setup.propertyName,
-    optionHint: noHint,
-  });
+    return (
+      <Text className="px-4 py-2 text-base text-foreground-muted">
+        <T>Loading chart…</T>
+      </Text>
+    );
+  const { data, omitted } = chartData(
+    {
+      groups: rows.groups,
+      config: setup.config,
+      group: setup.group,
+      groupProperty: setup.groupProperty,
+      propertyName: setup.propertyName,
+      optionHint: noHint,
+    },
+    resolveSpaceCopy,
+  );
   if (data.length === 0)
-    return <Text className="px-4 py-2 text-base text-foreground-muted">No data to chart.</Text>;
-  const title = chartTitle(setup.config, setup.propertyName, setup.yName);
+    return (
+      <Text className="px-4 py-2 text-base text-foreground-muted">
+        <T>No data to chart.</T>
+      </Text>
+    );
+  const title = chartTitle(setup.config, setup.propertyName, setup.yName, resolveSpaceCopy);
   const colors = palette(scheme);
   return (
     <View className="gap-2 px-4 py-2">
@@ -112,7 +127,9 @@ export function ChartPanel(props: {
         ) : null}
       </View>
       {omitted > 0 ? (
-        <Text className="text-sm text-foreground-muted">{`${omitted} more not shown.`}</Text>
+        <Text className="text-sm text-foreground-muted">
+          {gt`${{ omitted: String(omitted) }} more not shown.`}
+        </Text>
       ) : null}
       <View accessibilityRole="list" className="gap-1" style={{ borderColor: colors.grid }}>
         {data.map((datum) => (

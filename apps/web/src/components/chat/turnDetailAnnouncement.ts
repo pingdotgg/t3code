@@ -3,9 +3,9 @@ import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import type { RunId, ScreenReaderAnnouncements } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
-import { workEntryFileAction } from "@t3tools/client-runtime/work-log/presentation";
-import { searchToolLabelParts } from "@t3tools/shared/toolActivity";
-import { type M, mSource, msg } from "gt-react";
+import { workEntryFileAction } from "@t2code/client-runtime/work-log/presentation";
+import { searchToolLabelParts } from "@t2code/shared/toolActivity";
+import { msg } from "gt-react";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
 import { liveWorkEntryLabel, timelineEntryRunId, timelineEntryStartsResponse } from "./MessagesTimeline.logic";

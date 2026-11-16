@@ -354,7 +354,7 @@ function errorDetails(error: unknown): string {
   try {
     return JSON.stringify(error, null, 2);
   } catch {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- error report pasted into bug reports
+    // oxlint-disable-next-line t2code/no-untranslated-copy -- error report pasted into bug reports
     return "No additional error details are available.";
   }
 }

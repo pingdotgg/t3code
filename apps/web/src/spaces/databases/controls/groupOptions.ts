@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { propertyOptions } from "@t2code/client-runtime/spaces";
 import type {
   SpaceKnownDatabaseProperty,
@@ -21,12 +23,12 @@ export function groupByChoices(type: string): ReadonlyArray<GroupByChoice> {
   if (type === "status")
     return [
       { id: "option", label: "Option", by: "option" },
-      { id: "status_group", label: "Group", by: "status_group" },
+      { id: "status_group", label: m(msg("Group")), by: "status_group" },
     ];
   if (TEXT_TYPES.includes(type))
     return [
-      { id: "exact", label: "Exact", by: "exact" },
-      { id: "alphabetical", label: "Alphabetical", by: "alphabetical" },
+      { id: "exact", label: m(msg("Exact")), by: "exact" },
+      { id: "alphabetical", label: m(msg("Alphabetical")), by: "alphabetical" },
     ];
   if (DATE_TYPES.includes(type))
     return (["day", "week", "month", "year"] as const).map((unit) => ({
@@ -60,11 +62,11 @@ export function listedBuckets(
   by: SpaceKnownGroupBy | undefined,
   type: string = known.type,
 ): ReadonlyArray<{ readonly key: SpaceKnownGroupKey; readonly label: string }> | null {
-  const empty = { key: { kind: "empty" } as const, label: "No value" };
+  const empty = { key: { kind: "empty" } as const, label: m(msg("No value")) };
   if (type === "checkbox")
     return [
-      { key: { kind: "checkbox", value: false }, label: "Unchecked" },
-      { key: { kind: "checkbox", value: true }, label: "Checked" },
+      { key: { kind: "checkbox", value: false }, label: m(msg("Unchecked")) },
+      { key: { kind: "checkbox", value: true }, label: m(msg("Checked")) },
       empty,
     ];
   if (type === "status" && by === "status_group")

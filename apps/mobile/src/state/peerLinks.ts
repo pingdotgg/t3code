@@ -72,7 +72,7 @@ export function useLinkedEnvironments(
     const missing = wantedOthers.filter((id) => !connectedIds.includes(id));
     if (missing.length > 0) peerLinkEnvironment.refreshNamesLacking(registry, queried, missing);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this app are not pushed, so meeting an unknown machine asks the server again
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- links made outside this app are not pushed, so meeting an unknown machine asks the server again
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);

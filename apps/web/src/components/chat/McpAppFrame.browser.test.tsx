@@ -1,11 +1,7 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  injectMcpAppDocumentBootstrap,
-  MCP_APP_DOCUMENT_MESSAGE,
-  MCP_APP_DOCUMENT_TIMEOUT_MS,
-} from "@t3tools/shared/mcpApp";
+import { injectMcpAppDocumentBootstrap, MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t2code/shared/mcpApp";
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
@@ -122,7 +118,7 @@ describe("McpAppFrame", () => {
     await expect
       .element(
         screen.getByText(
-          "The Demo app needs a newer T3 Code server on this environment. Update the server to use it.",
+          "The Demo app needs a newer T2 Code server on this environment. Update the server to use it.",
         ),
       )
       .toBeInTheDocument();

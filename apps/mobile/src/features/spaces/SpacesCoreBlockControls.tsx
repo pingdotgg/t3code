@@ -1,3 +1,4 @@
+import { useMessages, msg, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { SpaceBlockId } from "@t2code/contracts/spaces";
@@ -9,14 +10,14 @@ import type { MobileCoreBlockKind } from "./editing";
 import type { SpacesPageReader } from "./reader";
 
 const choices: readonly { kind: MobileCoreBlockKind; label: string }[] = [
-  { kind: "paragraph", label: "Add paragraph" },
-  { kind: "heading1", label: "Add heading 1" },
-  { kind: "heading2", label: "Add heading 2" },
-  { kind: "heading3", label: "Add heading 3" },
-  { kind: "bulleted_item", label: "Add bulleted item" },
-  { kind: "numbered_item", label: "Add numbered item" },
-  { kind: "todo_item", label: "Add to-do" },
-  { kind: "divider", label: "Add divider" },
+  { kind: "paragraph", label: msg("Add paragraph") },
+  { kind: "heading1", label: msg("Add heading 1") },
+  { kind: "heading2", label: msg("Add heading 2") },
+  { kind: "heading3", label: msg("Add heading 3") },
+  { kind: "bulleted_item", label: msg("Add bulleted item") },
+  { kind: "numbered_item", label: msg("Add numbered item") },
+  { kind: "todo_item", label: msg("Add to-do") },
+  { kind: "divider", label: msg("Add divider") },
 ];
 
 interface CoreBlockProps {
@@ -25,6 +26,9 @@ interface CoreBlockProps {
 }
 
 export function SpacesCoreBlockControls({ reader, current }: CoreBlockProps) {
+  const gt = useGT();
+
+  const resolve = useMessages();
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reason = reader.editing.coreAvailability(current);
@@ -34,14 +38,14 @@ export function SpacesCoreBlockControls({ reader, current }: CoreBlockProps) {
       await reader.editing.insertCore(kind, SpaceBlockId.make(uuidv4()), current);
       setExpanded(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not add this block");
+      setError(cause instanceof Error ? cause.message : gt`Could not add this block`);
     }
   };
   return (
     <View className="gap-2">
       <ControlPill
         variant="pill"
-        label={expanded ? "Cancel add block" : "Add block at page end"}
+        label={expanded ? gt`Cancel add block` : gt`Add block at page end`}
         disabled={!expanded && reason !== null}
         onPress={() => setExpanded(!expanded)}
       />
@@ -51,7 +55,7 @@ export function SpacesCoreBlockControls({ reader, current }: CoreBlockProps) {
             <ControlPill
               key={kind}
               variant="pill"
-              label={label}
+              label={resolve(label)}
               disabled={reason !== null}
               onPress={() => void add(kind)}
             />
@@ -59,7 +63,7 @@ export function SpacesCoreBlockControls({ reader, current }: CoreBlockProps) {
         </View>
       ) : null}
       <Text className="text-sm text-foreground-muted">
-        {reason ?? "New blocks are added to the local draft. Edit text, then use Save."}
+        {reason ?? gt`New blocks are added to the local draft. Edit text, then use Save.`}
       </Text>
       {error ? (
         <Text accessibilityRole="alert" className="text-destructive">
@@ -77,6 +81,8 @@ export function SpacesCoreBlockDelete({
 }: CoreBlockProps & {
   readonly blockId: SpaceBlockId;
 }) {
+  const gt = useGT();
+
   const [error, setError] = useState<string | null>(null);
   const editing = reader.editing;
   if (!editing.canDeleteCoreBlock(blockId)) return null;
@@ -86,19 +92,19 @@ export function SpacesCoreBlockDelete({
     try {
       plan = editing.prepareCoreDeletion(blockId, current);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not prepare deletion");
+      setError(cause instanceof Error ? cause.message : gt`Could not prepare deletion`);
       return;
     }
     Dialog.confirm({
-      title: plan.ids.length > 1 ? "Delete this list subtree?" : "Delete this block?",
-      message: `${plan.label}\nRemove ${plan.ids.length} block${plan.ids.length === 1 ? "" : "s"} from the local draft. Save commits the deletion. Saved content Undo does not restore deleted blocks.`,
-      confirmText: "Delete from draft",
+      title: plan.ids.length > 1 ? gt`Delete this list subtree?` : gt`Delete this block?`,
+      message: gt`${{ label: String(plan.label) }}\nRemove ${{ length: String(plan.ids.length) }} block${{ value3: String(plan.ids.length === 1 ? "" : "s") }} from the local draft. Save commits the deletion. Saved content Undo does not restore deleted blocks.`,
+      confirmText: gt`Delete from draft`,
       destructive: true,
       onConfirm: async () => {
         try {
           await editing.deleteCore(plan);
         } catch (cause) {
-          setError(cause instanceof Error ? cause.message : "Could not delete this block");
+          setError(cause instanceof Error ? cause.message : gt`Could not delete this block`);
         }
       },
     });
@@ -107,7 +113,7 @@ export function SpacesCoreBlockDelete({
     <View className="gap-1 px-4 pb-3">
       <ControlPill
         variant="pill"
-        label="Delete core block"
+        label={gt`Delete core block`}
         disabled={editing.coreAvailability(current) !== null}
         onPress={confirm}
       />

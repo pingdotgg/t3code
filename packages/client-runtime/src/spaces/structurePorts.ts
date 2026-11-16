@@ -1,3 +1,5 @@
+import type { M } from "gt-i18n";
+
 import * as C from "@t2code/contracts/spaces";
 import {
   type SpaceLibraryRequest,
@@ -8,6 +10,7 @@ import {
 } from "./structureJournal.ts";
 
 export interface SpaceRootReorderPorts {
+  readonly resolve?: M;
   readonly store: SpaceStructureStore;
   readonly spaces: (input: C.SpaceListInput) => Promise<C.SpaceListResult>;
   readonly blocks: (input: C.SpaceReadBlocksInput) => Promise<C.SpaceReadBlocksResult>;

@@ -40,21 +40,21 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
       installedBaseDir: "/home/me/.t3",
       otherFromRead: 2,
       removed: [],
-      output: "Left the background service: it now serves another T3 home.",
+      output: "Left the background service: it now serves another T2 home.",
     },
     {
-      // A unit that names no home T3 Code can read, such as a quoted Environment= line.
+      // A unit that names no home T2 Code can read, such as a quoted Environment= line.
       label: "names a service whose home it cannot read instead of saying nothing is installed",
       installedBaseDir: undefined,
       otherFromRead: Infinity,
       removed: [],
       output:
-        "A T3 Code service definition was found, but its T3 home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/t3code.service.",
+        "A T2 Code service definition was found, but its T2 home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/t3code.service.",
     },
   ])("$label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-uninstall-cli-test-" });
       const uninstalls: Array<true> = [];
       let reads = 0;
       vi.spyOn(BootService, "layer").mockReturnValue(
@@ -220,8 +220,8 @@ it.layer(NodeServices.layer)("t2 uninstall launcher", (it) => {
       // recorded launchers: through a symlinked home, and dangling after a prune.
       const throughAlias = path.join(root, "bin/t2-alias");
       const pruned = path.join(root, "bin/t2-pruned");
-      const scriptThroughAlias = path.join(scriptDir, "t3-alias");
-      const prunedScript = path.join(scriptDir, "t3-pruned");
+      const scriptThroughAlias = path.join(scriptDir, "t2-alias");
+      const prunedScript = path.join(scriptDir, "t2-pruned");
       yield* fs.symlink(root, path.join(root, "alias"));
       yield* fs.symlink(path.join(root, "alias/runtime/versions/1.0.0/t2"), throughAlias);
       yield* fs.symlink(path.join(versionsDir, "0.9.0/t2"), pruned);

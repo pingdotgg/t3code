@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -12,7 +12,7 @@ import * as Mcp from "./OrchestratorMcpService.ts";
 const environment = descriptorOf("schedule-test", "Schedule test");
 
 const layerCore = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "t3-mcp-schedules-test-",
+  prefix: "t2-mcp-schedules-test-",
   name: "mcp-schedules-test",
   environmentDescriptor: environment,
 });

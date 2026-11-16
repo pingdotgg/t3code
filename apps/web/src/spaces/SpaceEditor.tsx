@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { Extension } from "@tiptap/core";
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
@@ -167,6 +168,8 @@ export function SpaceEditor({
   readonly mediaEditable?: boolean;
   readonly onBatch?: (batch: SpaceEditorBatch) => void;
 }) {
+  const gt = useGT();
+
   const editor = useEditor(
     {
       extensions: [
@@ -188,7 +191,7 @@ export function SpaceEditor({
       immediatelyRender: false,
       editable,
       editorProps: {
-        attributes: { role: "textbox", "aria-label": "Page editor", "aria-multiline": "true" },
+        attributes: { role: "textbox", "aria-label": gt`Page editor`, "aria-multiline": "true" },
       },
     },
     [adapter, bridge],
@@ -322,7 +325,7 @@ export function SpaceEditor({
   const { selectedId, media } = shell;
   return (
     <section
-      aria-label={embedded ? "Synced block contents" : "Page contents"}
+      aria-label={embedded ? gt`Synced block contents` : gt`Page contents`}
       className="space-y-2"
       data-space-editor=""
       {...(embedded ? { "data-space-nested-editor": "" } : {})}
@@ -361,19 +364,23 @@ export function SpaceEditor({
           ) : null}
           {moreItems || savedHistory ? (
             <Menu>
-              <MenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+              <MenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={gt`More`} />}>
                 <EllipsisIcon />
               </MenuTrigger>
               <MenuPopup align="end">
                 {shell.canSplit ? (
-                  <MenuItem onClick={() => run(adapter.split())}>Split</MenuItem>
+                  <MenuItem onClick={() => run(adapter.split())}>
+                    <T>Split</T>
+                  </MenuItem>
                 ) : null}
                 {shell.canJoin ? (
-                  <MenuItem onClick={() => run(adapter.joinBackward())}>Join previous</MenuItem>
+                  <MenuItem onClick={() => run(adapter.joinBackward())}>
+                    <T>Join previous</T>
+                  </MenuItem>
                 ) : null}
                 {shell.canMove ? (
                   <MenuItem onClick={() => onMoveBlocks?.(editor.state)}>
-                    Move selected blocks…
+                    <T>Move selected blocks…</T>
                   </MenuItem>
                 ) : null}
                 {shell.canRemove && selectedId ? (
@@ -384,7 +391,7 @@ export function SpaceEditor({
                     }
                   >
                     <Trash2Icon />
-                    {media ? "Remove media block" : "Delete block"}
+                    {media ? gt`Remove media block` : gt`Delete block`}
                   </MenuItem>
                 ) : null}
                 {savedHistory ? (
@@ -405,17 +412,17 @@ export function SpaceEditor({
           disabled={!current?.()}
           onClick={() => revealTarget(true)}
         >
-          Show linked block
+          <T>Show linked block</T>
         </Button>
       ) : null}
       {targetBlockId && reveal === "not-loaded" ? (
         <p role="status" className="text-sm text-muted-foreground">
-          The linked block isn't on this part of the page.
+          <T>The linked block isn't on this part of the page.</T>
         </p>
       ) : null}
       {!shell.complete && !embedded ? (
         <p className="text-sm text-muted-foreground">
-          Only part of this page is loaded. Use Load more below to see the rest.
+          <T>Only part of this page is loaded. Use Load more below to see the rest.</T>
         </p>
       ) : null}
       <SpaceEditorAdapterContext.Provider value={adapter}>

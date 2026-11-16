@@ -38,8 +38,8 @@ Enable Clerk's Native API, add `t2code-dev://app/` and `t2code://app/` to the SS
 
 In Clerk **Native applications > Allowlist for mobile SSO redirect**, allow each variant's callback:
 
-| Variant     | Callback                                      |
-| ----------- | --------------------------------------------- |
+| Variant     | Callback                                   |
+| ----------- | ------------------------------------------ |
 | Development | `clerk://codes.t2.mobile.dev.callback`     |
 | Preview     | `clerk://codes.t2.mobile.preview.callback` |
 | Production  | `clerk://codes.t2.mobile.callback`         |

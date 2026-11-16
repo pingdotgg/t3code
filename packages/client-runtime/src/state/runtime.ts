@@ -1190,23 +1190,18 @@ export async function executeScopedEnvironmentRpc<R, ER, TTag extends Environmen
     }),
   );
   // Caller settlement includes RPC interruption finalizers; no cached query can retain the work.
-  return executeAtomCommand(
-    () =>
-      Effect.runPromiseExit(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* AtomRegistry.mount(registry, runtime);
-            const context = yield* AtomRegistry.getResult(registry, runtime, {
-              suspendOnWaiting: true,
-            });
-            return yield* runInEnvironment(target.environmentId, request).pipe(
-              Effect.provide(context),
-            );
-          }),
-        ),
-        { signal: options.signal },
-      ),
+  return settleAtEdge(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* AtomRegistry.mount(registry, runtime);
+        const context = yield* AtomRegistry.getResult(registry, runtime, {
+          suspendOnWaiting: true,
+        });
+        return yield* runInEnvironment(target.environmentId, request).pipe(Effect.provide(context));
+      }),
+    ),
     options,
+    console,
   );
 }
 

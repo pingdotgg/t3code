@@ -65,7 +65,7 @@ const signed = (content: string): Reply => ({ exitCode: 0, write: `${content}+si
 const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Reply>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-jsign-" });
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-jsign-" });
   const file = path.join(dir, "t3.exe");
   yield* fs.writeFileString(file, UNSIGNED);
   const stub = stubJsign(replies);
@@ -141,6 +141,17 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
         assert.strictEqual(result.content, UNSIGNED);
         assert.deepStrictEqual(result.entries, ["t3.exe"]);
       }
+    }),
+  );
+
+  it.effect("gives up after three retries and leaves the input unsigned", () =>
+    Effect.gen(function* () {
+      const result = yield* runSign([{ exitCode: 1, stderr: TRANSIENT_SIGN, write: "MZ junk" }]);
+      assert.isTrue(result.error?._tag === "JsignFailedError" && result.error.transient);
+      assert.strictEqual(result.inputs.length, 4);
+      assert.deepStrictEqual(result.sleeps, [5, 10, 20]);
+      assert.strictEqual(result.content, UNSIGNED);
+      assert.deepStrictEqual(result.entries, ["t3.exe"]);
     }),
   );
 });

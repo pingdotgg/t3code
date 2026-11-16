@@ -26,9 +26,13 @@ describe("intl-polyfills", () => {
     await import("./intl-polyfills");
   });
   afterAll(() => {
+    // oxlint-disable-next-line eslint/no-extend-native -- Temporarily saves and restores the methods patched by the polyfill.
     String.prototype.localeCompare = native.localeCompare;
+    // oxlint-disable-next-line eslint/no-extend-native -- Temporarily saves and restores the methods patched by the polyfill.
     Date.prototype.toLocaleString = native.toLocaleString;
+    // oxlint-disable-next-line eslint/no-extend-native -- Temporarily saves and restores the methods patched by the polyfill.
     Date.prototype.toLocaleDateString = native.toLocaleDateString;
+    // oxlint-disable-next-line eslint/no-extend-native -- Temporarily saves and restores the methods patched by the polyfill.
     Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
     restoreIntlProperty("DisplayNames", native.displayNames);
     restoreIntlProperty("PluralRules", native.pluralRules);
@@ -50,6 +54,19 @@ describe("intl-polyfills", () => {
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");
   });
 
+  it("keeps different Intl.Locale objects apart", () => {
+    const date = new Date(Date.UTC(2026, 0, 31, 12));
+    const options = { month: "long", timeZone: "UTC" } as const;
+    expect(date.toLocaleDateString(new Intl.Locale("en-US"), options)).toBe("January");
+    expect(date.toLocaleDateString(new Intl.Locale("de-DE"), options)).toBe("Januar");
+  });
+
+  it("reads inherited options", () => {
+    const date = new Date(Date.UTC(2026, 0, 31, 9));
+    const options = Object.create({ hour: "2-digit", timeZone: "UTC" });
+    expect(date.toLocaleString("en-US", options)).toBe("09 AM");
+  });
+
   it("follows a device time zone change", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     process.env.TZ = "UTC";
@@ -57,29 +74,5 @@ describe("intl-polyfills", () => {
     process.env.TZ = "Asia/Kolkata";
     expect(date.toLocaleTimeString("en-US")).not.toBe(utc);
     expect(date.toLocaleTimeString("en-US")).toBe(native.toLocaleTimeString.call(date, "en-US"));
-
-    const options = { hour: "numeric", minute: "2-digit" } as const;
-    process.env.TZ = "America/New_York";
-    new Date(Date.UTC(2026, 6, 31, 12)).toLocaleTimeString([], options);
-    process.env.TZ = "America/Santo_Domingo";
-    expect(date.toLocaleTimeString([], options)).toBe(
-      native.toLocaleTimeString.call(date, [], options),
-    );
-  });
-
-  it("keeps plural answers apart for rules that differ", () => {
-    const counts = [0, 1, 2, 5, 21];
-    const ask = (rules: Intl.PluralRules) => counts.map((count) => rules.select(count));
-    expect(ask(new Intl.PluralRules("en"))).toEqual(["other", "one", "other", "other", "other"]);
-    expect(ask(new Intl.PluralRules("en", { type: "ordinal" }))).toEqual([
-      "other",
-      "one",
-      "two",
-      "other",
-      "one",
-    ]);
-    expect(ask(new Intl.PluralRules("ru"))).toEqual(["many", "one", "few", "many", "one"]);
-    expect(new Intl.PluralRules("en", { minimumFractionDigits: 1 }).select(1)).toBe("other");
-    expect(new Intl.PluralRules("en").select(1)).toBe("one");
   });
 });

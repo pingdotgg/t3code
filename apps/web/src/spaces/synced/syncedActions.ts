@@ -1,5 +1,7 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { encodeSyncedClipboard } from "@t2code/client-runtime/spaces";
-import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
+import { runAtomCommand, executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts";
 import { SpaceMutationId, type SpaceBlockId } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
@@ -18,11 +20,11 @@ export async function copySyncedMarker(environmentId: EnvironmentId, blockId: Sp
     await navigator.clipboard.writeText(encodeSyncedClipboard(environmentId, blockId));
     toastManager.add({
       type: "success",
-      title: "Synced block copied",
-      description: "Paste it on any page.",
+      title: m(msg("Synced block copied")),
+      description: m(msg("Paste it on any page.")),
     });
   } catch {
-    toastManager.add({ type: "error", title: "Couldn't copy to the clipboard" });
+    toastManager.add({ type: "error", title: m(msg("Couldn't copy to the clipboard")) });
   }
 }
 
@@ -49,7 +51,7 @@ export async function unsyncCopies(
     const found = read.value;
     if (found.status !== "found") throw new Error("The original synced block is unavailable");
     if (refBlockIds === undefined && found.refCount === 0) return;
-    const result = await spacesEnvironment.unsync.run(registry, {
+    const result = await runAtomCommand(registry, spacesEnvironment.unsync, {
       environmentId,
       input: {
         environmentId,

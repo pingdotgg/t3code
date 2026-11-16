@@ -4,18 +4,10 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  IssueTrackerAccountId,
-  IssueTrackerKind,
-  IssueTrackerProjectBinding,
-} from "@t3tools/contracts/issue";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerAccountId, IssueTrackerKind, IssueTrackerProjectBinding } from "@t2code/contracts/issue";
 
-import {
-  PersistenceDecodeError,
-  PersistenceSqlError,
-  type IssueTrackerBindingsRepositoryError,
-} from "./Errors.ts";
+import { PersistenceDecodeError, PersistenceSqlError, type IssueTrackerBindingsRepositoryError } from "./Errors.ts";
 
 const BindingRow = Schema.Struct({
   projectId: ProjectId,
@@ -75,7 +67,7 @@ export class IssueTrackerBindingsRepository extends Context.Service<
       readonly createdAt: string;
     }) => Effect.Effect<void, IssueTrackerBindingsRepositoryError>;
   }
->()("t3/persistence/IssueTrackerBindings/IssueTrackerBindingsRepository") {}
+>()("@t2code/cli/persistence/IssueTrackerBindings/IssueTrackerBindingsRepository") {}
 
 const encodeAdditionalScopes = Schema.encodeEffect(BindingRow.fields.additionalScopes);
 

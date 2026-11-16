@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { TableIcon } from "lucide-react";
@@ -51,6 +52,8 @@ export function ViewTab({
   readonly onCopyLink: (id: SpaceViewId) => void;
   readonly onMove: (from: number, to: number) => void;
 }) {
+  const gt = useGT();
+
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id: view.id,
     disabled: !canReorder || renaming,
@@ -79,7 +82,7 @@ export function ViewTab({
     return (
       <div ref={setNodeRef} style={style} className="shrink-0 px-1">
         <RenameInput
-          label="View name"
+          label={gt`View name`}
           value={view.name}
           onCommit={(name) => {
             actions.renameView(view.id, name);
@@ -137,7 +140,7 @@ export function ViewTab({
               <Button
                 variant="ghost-muted"
                 size="icon-xs"
-                aria-label={`${view.name} view options`}
+                aria-label={gt`${{ name: String(view.name) }} view options`}
                 tabIndex={-1}
               />
             }

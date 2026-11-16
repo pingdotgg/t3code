@@ -3,11 +3,7 @@ import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title"
 
 import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import type {
-  HeaderBarButtonMailSearchToolbarItem,
-  SearchBarCommands,
-  StackHeaderMenuIOS,
-} from "react-native-screens";
+import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands, StackHeaderMenuIOS } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
@@ -20,10 +16,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
-import {
-  createNativeMailSearchToolbarItem,
-  NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED,
-} from "../../features/layout/native-mail-search-toolbar";
+import { createNativeMailSearchToolbarItem, NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED } from "../../features/layout/native-mail-search-toolbar";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
@@ -363,11 +356,4 @@ export function AppBar(props: AppBarProps) {
   );
 }
 
-export type {
-  AppBarAction,
-  AppBarConfirm,
-  AppBarMenu,
-  AppBarMenuItem,
-  AppBarProps,
-  AppBarSearch,
-} from "./AppBar.types";
+export type { AppBarAction, AppBarConfirm, AppBarMenu, AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";

@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 
 import { catalog } from "@handy-computer/models";
-import policy from "../../../packages/shared/src/speechRecommendationPolicy.json" with { type: "json" };
+import { recommendSpeechModels, speechRecommendationPolicy } from "@t2code/shared/speech";
 import { expect, it } from "vite-plus/test";
 
 import manifest from "../package.json" with { type: "json" };
@@ -17,7 +17,10 @@ const generate = (models = catalog.models) =>
 
 it("reproduces the bundled registry byte for byte without upstream requests", async () => {
   const { fastCpuMaxWaitSeconds, ...methodology } = catalog.methodology;
-  expect(policy).toEqual({ ...methodology, fastMaxWaitSeconds: fastCpuMaxWaitSeconds });
+  expect(speechRecommendationPolicy).toEqual({
+    ...methodology,
+    fastMaxWaitSeconds: fastCpuMaxWaitSeconds,
+  });
   expect(NodeFS.readFileSync(new URL("../src/speech/catalog.json", import.meta.url), "utf8")).toBe(
     await renderSpeechCatalog(
       catalog.data,
@@ -71,6 +74,28 @@ it("reproduces the bundled registry byte for byte without upstream requests", as
   }
 });
 
+it("preserves Handy's accelerated balanced pick after filtering T2's offered candidates", () => {
+  const offered = generate().models;
+  const sources = catalog.models.filter((model) =>
+    offered.some(({ id }) => id === model.repository),
+  );
+  for (const languages of [["en"], ["de"], ["ja"], ["en", "de"], ["en", "fr"], ["hi", "mr"]]) {
+    const expected = catalog
+      .recommendModels(sources, languages)
+      .find((pick) => pick.status !== "unbenchmarked" && pick.roles.includes("best"));
+    expect(
+      recommendSpeechModels(offered, languages, "accelerated").keys().next().value,
+      languages.join(","),
+    ).toBe(expected?.model.repository);
+  }
+  const excluded = { ...catalog.models[0]!, license: "cc-by-nc-4.0" };
+  const allowed = { ...catalog.models[1]!, languages: ["en"] };
+  const filtered = generate([excluded, allowed]).models;
+  expect([...recommendSpeechModels(filtered, ["en"], "accelerated").keys()]).toEqual([
+    allowed.repository,
+  ]);
+});
+
 it("filters restricted licenses, unsupported roles, engines, architectures and files", () => {
   const model = catalog.models[0]!;
   for (const override of [
@@ -110,4 +135,28 @@ it("filters restricted licenses, unsupported roles, engines, architectures and f
     const entry = { ...moonshine, id, repository: `handy-computer/${id}-gguf`, license: "mit" };
     expect(generate([entry]).models, id).toHaveLength(allowed ? 1 : 0);
   }
+});
+
+it("rejects missing defaults, unpinned or corrupt metadata, collisions, and unreviewed engine/schema changes", () => {
+  const model = catalog.models[0]!;
+  const file = model.files[model.quant]!;
+  for (const override of [
+    { files: {} },
+    { revision: "main" },
+    { repository: "../model" },
+    { languages: [] },
+    ...[{ sha256: "bad" }, { size: 0 }, { size: 1.5 }].map((entry) => ({
+      files: { [model.quant]: { ...file, ...entry } },
+    })),
+  ]) {
+    expect(() => generate([{ ...model, ...override }])).toThrow();
+  }
+  expect(() => generate([model, model])).toThrow(/Duplicate/);
+  expect(() => generate([model, { ...model, repository: "handy-computer/another" }])).toThrow(
+    /Duplicate/,
+  );
+  expect(() => generateSpeechCatalog(catalog.data, "0.2.3", "0.4.2")).toThrow(/loader support/);
+  expect(() =>
+    generateSpeechCatalog({ ...catalog.data, schema: 3 as 2 }, "0.2.3", "0.4.1"),
+  ).toThrow(/schema/);
 });

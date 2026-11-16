@@ -10,8 +10,8 @@ Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Ki
 
 - **Bring your own subscription**: Use Claude, Codex, and every other agent you already have installed in one place.
 - **Remote-first**: Run `npx @t2code/cli connect` on any box and drive it from anywhere.
-- **Native mobile app**: Approve steps, review PRs, and steer threads from iOS and Android.
-- **Open source (MIT)**: Fork the source code under your own branding if you ever want something different.
+- **Native mobile app**: Approve steps, review PRs, and steer threads from Android.
+- **Developed in public**: Follow changes in the source repository.
 
 ## Can I use T2 Code with my Claude Code subscription?
 
@@ -20,14 +20,6 @@ Yes.
 ## How much does T2 Code cost?
 
 Nothing. You pay your own model/agent providers. T2 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
-
-## Can I fork or redistribute T2 Code?
-
-Yes, for the source code. The [MIT License](../../LICENSE) covers source code only—not T2 Code's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](../../TRADEMARK.md).
-
-## Can I connect more than 3 machines with T2 Connect?
-
-Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t2-chat).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -39,7 +31,7 @@ Your agents run wherever the T2 Code server runs (desktop, server, or VPS). Run 
 
 ## How do I use T2 Code on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/t2-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=codes.t2.mobile) app and connect it to your computer with T2 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the [Android](https://play.google.com/store/apps/details?id=codes.t2.mobile) app and connect it to your computer with T2 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
 ## Why does T2 Connect keep disconnecting?
 
@@ -61,7 +53,7 @@ Yes. Add another provider instance in **Settings → Providers** with its own en
 
 No. T2 Code focuses on frontier coding agents.
 
-## Does my code go to T3 servers?
+## Does my code go to T2 servers?
 
 No. Code and prompts go directly from your machine to your chosen provider. With T2 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); the T2 relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
@@ -77,7 +69,7 @@ Yes—on-device speech on iOS, Android, and macOS 26+ desktop, or via a paired e
 
 ## Does it work on Windows, Mac, and Linux?
 
-Yes, all three (desktop app and CLI). Note: there is no standalone `t3` binary for Intel Macs (use the desktop app there), and Windows users can also run agents inside WSL. See [Install](./install.md).
+Yes, all three (desktop app and CLI). Note: there is no standalone `t2` binary for Intel Macs (use the desktop app there), and Windows users can also run agents inside WSL. See [Install](./install.md).
 
 ## Why is my provider not showing up?
 

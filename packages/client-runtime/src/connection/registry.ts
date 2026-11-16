@@ -1,4 +1,4 @@
-import { routineSpan } from "@t3tools/shared/routineSpan";
+import { routineSpan } from "@t2code/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";

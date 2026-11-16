@@ -1,17 +1,17 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A long Markdown preview resolves a reference after an unclosed fence in a list item",
   WEB,
-  async ({ t3, app, screen, browser }) => {
+  async ({ t2, app, screen, browser }) => {
     const markdown =
       "[Release notes][release]\n\n" +
       "Background for this release. ".repeat(180) +
       "\n\n## Appendix\n\n1. Example\n   ```text\n   sample\n[release]: https://example.com/releases\n";
-    await t3.project("documentation", { "release.md": markdown });
-    await t3.open();
+    await t2.project("documentation", { "release.md": markdown });
+    await t2.open();
     await screen.getByTestId("composer-editor").waitFor();
     await browser.keyboard.press("Control+p");
     const readme = screen.getByRole("option", /^README\.md/);

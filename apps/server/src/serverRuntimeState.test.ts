@@ -224,7 +224,7 @@ describe("server ownership", () => {
       return Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-lost-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-owner-lost-" });
         const statePath = path.join(root, "server-runtime.json");
         const lockPath = path.join(root, "server-owner.sqlite");
         const replacement = path.join(root, "replacement.sqlite");

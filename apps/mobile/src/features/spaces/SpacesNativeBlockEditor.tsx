@@ -1,3 +1,5 @@
+import { m } from "../../i18n/messages";
+import { msg, useGT, T } from "gt-react-native";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { Pressable, Text, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
@@ -53,6 +55,8 @@ export function SpacesNativeBlockEditor({
   onPublicationBlockedChange?: (blocked: boolean) => void;
   assertCurrent?: () => void;
 }) {
+  const gt = useGT();
+
   const editor = useRef<EditorHandle>(null);
   const state = useSyncExternalStore(publication.subscribe, publication.getSnapshot);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +65,7 @@ export function SpacesNativeBlockEditor({
 
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Focus the native view after its ref attaches on mount.
   useEffect(() => {
-    void editor.current?.focus().catch(() => setError("Could not focus the native editor"));
+    void editor.current?.focus().catch(() => setError(m(msg("Could not focus the native editor"))));
   }, []);
 
   function receive(event: NativeSyntheticEvent<SpacesNativeSnapshot>, change: boolean) {
@@ -74,7 +78,7 @@ export function SpacesNativeBlockEditor({
   function command(run: (handle: EditorHandle) => Promise<boolean>) {
     const handle = editor.current;
     if (!editable || !handle) {
-      setError("Restore edit access before changing this input");
+      setError(gt`Restore edit access before changing this input`);
       return Promise.resolve();
     }
     return Promise.resolve()
@@ -86,10 +90,10 @@ export function SpacesNativeBlockEditor({
       .then(
         (accepted) =>
           setError(
-            accepted ? null : "Selection changed, input is paused or the block limit was reached",
+            accepted ? null : gt`Selection changed, input is paused or the block limit was reached`,
           ),
         (cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : "Could not update native input"),
+          setError(cause instanceof Error ? cause.message : gt`Could not update native input`),
       );
   }
 
@@ -107,7 +111,7 @@ export function SpacesNativeBlockEditor({
     if (!onDone || finishing) return;
     const handle = editor.current;
     if (!handle) {
-      setError("The native input is unavailable");
+      setError(gt`The native input is unavailable`);
       return;
     }
     setFinishing(true);
@@ -118,7 +122,7 @@ export function SpacesNativeBlockEditor({
       })
       .then(async (frozen) => {
         if (!frozen) {
-          setError("Finish the current composition before closing this input");
+          setError(gt`Finish the current composition before closing this input`);
           return;
         }
         if (editor.current !== handle) throw new Error("This native input is no longer mounted");
@@ -126,7 +130,7 @@ export function SpacesNativeBlockEditor({
         publication.receive(JSON.parse(frozen), true);
         const current = publication.getSnapshot();
         if (current.blocked || current.observed.composing) {
-          setError(current.error ?? "The native input is still composing");
+          setError(current.error ?? gt`The native input is still composing`);
           return;
         }
         await onDone();
@@ -134,7 +138,7 @@ export function SpacesNativeBlockEditor({
     void completion.then(
       () => setFinishing(false),
       (cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : "Could not retain this input");
+        setError(cause instanceof Error ? cause.message : gt`Could not retain this input`);
         setFinishing(false);
       },
     );
@@ -149,7 +153,7 @@ export function SpacesNativeBlockEditor({
           <Pressable
             key={mark}
             accessibilityRole="button"
-            accessibilityLabel={`Toggle ${mark === "code" ? "inline code" : mark}`}
+            accessibilityLabel={gt`Toggle ${{ value1: String(mark === "code" ? "inline code" : mark) }}`}
             accessibilityState={{
               checked: publication.markState(mark),
               disabled: disabled || state.blocked,
@@ -158,26 +162,30 @@ export function SpacesNativeBlockEditor({
             onPress={() => void format(mark)}
           >
             <Text className="text-foreground">
-              {mark === "code" ? "Inline code" : mark === "bold" ? "Bold" : "Italic"}
-              {publication.markState(mark) === "mixed" ? " (mixed)" : ""}
+              {mark === "code" ? gt`Inline code` : mark === "bold" ? gt`Bold` : gt`Italic`}
+              {publication.markState(mark) === "mixed" ? gt` (mixed)` : ""}
             </Text>
           </Pressable>
         ))}
         <Pressable
           accessibilityRole="button"
           disabled={disabled}
-          accessibilityLabel="Undo local input"
+          accessibilityLabel={gt`Undo local input`}
           onPress={() => void history(true)}
         >
-          <Text className="text-foreground">Undo input</Text>
+          <Text className="text-foreground">
+            <T>Undo input</T>
+          </Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
           disabled={disabled}
-          accessibilityLabel="Redo local input"
+          accessibilityLabel={gt`Redo local input`}
           onPress={() => void history(false)}
         >
-          <Text className="text-foreground">Redo input</Text>
+          <Text className="text-foreground">
+            <T>Redo input</T>
+          </Text>
         </Pressable>
         {onDone ? (
           <Pressable
@@ -185,7 +193,9 @@ export function SpacesNativeBlockEditor({
             disabled={finishing || state.observed.composing}
             onPress={() => void done()}
           >
-            <Text className="text-foreground">Done editing</Text>
+            <Text className="text-foreground">
+              <T>Done editing</T>
+            </Text>
           </Pressable>
         ) : null}
         {paused ? (
@@ -200,7 +210,9 @@ export function SpacesNativeBlockEditor({
               })
             }
           >
-            <Text className="text-foreground">Resume input</Text>
+            <Text className="text-foreground">
+              <T>Resume input</T>
+            </Text>
           </Pressable>
         ) : null}
       </View>
@@ -212,15 +224,15 @@ export function SpacesNativeBlockEditor({
           documentJson={JSON.stringify(document)}
           onSpacesChange={(event) => receive(event, true)}
           onSpacesSelection={(event) => receive(event, false)}
-          onSpacesLimit={() => setError("Block limit reached. Try a smaller text replacement.")}
+          onSpacesLimit={() => setError(gt`Block limit reached. Try a smaller text replacement.`)}
         />
       ) : (
         <Text className="text-foreground">
-          Update this device’s app to use the native Spaces editor.
+          <T>Update this device’s app to use the native Spaces editor.</T>
         </Text>
       )}
       <Text className="text-foreground-muted">
-        Limit: 16,384 UTF-16 units and 1,024 styled runs. Large pastes may need to be split.
+        <T>Limit: 16,384 UTF-16 units and 1,024 styled runs. Large pastes may need to be split.</T>
       </Text>
       {state.error || error ? (
         <Text accessibilityRole="alert" className="text-destructive">

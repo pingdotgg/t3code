@@ -1,5 +1,5 @@
-import type { IssueDetail, IssueEvent, ThreadIssueLink } from "@t3tools/contracts/issue";
-import { mSource, msg } from "gt-i18n";
+import type { IssueDetail, IssueEvent, ThreadIssueLink } from "@t2code/contracts/issue";
+import { msg, mFallback } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;

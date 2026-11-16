@@ -947,7 +947,7 @@ export const RelayCloudEnvironmentHealthProofPayload = Schema.Struct({
 export type RelayCloudEnvironmentHealthProofPayload =
   typeof RelayCloudEnvironmentHealthProofPayload.Type;
 
-/** Verify x-t3-relay-delivery with the relay mint key before trusting delivery id, time, or trace context. */
+/** Verify x-t2-relay-delivery with the relay mint key before trusting delivery id, time, or trace context. */
 export const RelayHookDeliveryProofPayload = Schema.Struct({
   ...RelaySignedJwtRegisteredClaims,
   environmentId: EnvironmentId,
@@ -1027,6 +1027,9 @@ export const RelayOkResponse = Schema.Struct({
 export type RelayOkResponse = typeof RelayOkResponse.Type;
 
 export const DEFAULT_MANAGED_TUNNEL_LIMIT = 3;
+
+// A linked paid T3 Chat plan raises the default managed tunnel cap.
+export const T3CHAT_PLAN_TUNNEL_LIMITS = { pro: 10, premier: 100 } as const;
 
 export const RelayEnvironmentLabelUpdateRequest = Schema.Struct({
   label: TrimmedNonEmptyString,

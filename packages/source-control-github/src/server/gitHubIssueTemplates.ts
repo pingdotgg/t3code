@@ -3,9 +3,9 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { parse as parseYaml } from "yaml";
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind, type IssueTemplate } from "@t3tools/contracts/issue";
-import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
+import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerKind, type IssueTemplate } from "@t2code/contracts/issue";
+import { IssueTrackerError } from "@t2code/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";
 import { toIssueTemplates } from "./gitHubIssueJson.ts";

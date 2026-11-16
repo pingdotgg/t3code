@@ -1,6 +1,7 @@
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t2code/contracts/desktopBootstrap";
 import * as NetService from "@t2code/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -33,6 +34,13 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
+
+vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
+  make: () => ({
+    track: async () => undefined,
+    recover: async () => undefined,
+  }),
+}));
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.
 const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function* () {

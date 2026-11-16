@@ -327,7 +327,7 @@ describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-stop-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-opencode-stop-" });
       const binaryPath = path.join(tempDir, "opencode");
       // The background child shares the leader's group. The leader reaps it before exiting, so no
       // zombie keeps the group alive under an init that does not reap. The trap is set after the

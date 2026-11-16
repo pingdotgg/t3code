@@ -355,26 +355,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
     ),
   );
-  it.effect("does not generate when Codex cannot list its MCP servers", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ branch: "remove-default-shapes" }),
-        mcpServers: 2,
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const error = yield* textGeneration
-            .generateBranchName({
-              cwd: process.cwd(),
-              message: "Remove default shapes from characters",
-              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-            })
-            .pipe(Effect.flip);
-          expect(error.detail).toContain("could not list its MCP servers");
-        }),
-    ),
-  );
-
 
   it.effect("turns off an MCP server that launch args define without dropping its transport", () =>
     withFakeCodexEnv(

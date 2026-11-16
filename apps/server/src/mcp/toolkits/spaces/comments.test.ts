@@ -1,3 +1,4 @@
+import * as WorkspacePreviewRevisions from "../../../assets/WorkspacePreviewRevisions.ts";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -99,6 +100,7 @@ const fixture = Effect.fn("SpacesCommentsMcpTest.fixture")(function* <A, E, R>(
     ),
     RepositoryIdentityResolver.layer,
     WorkspacePaths.layer,
+    WorkspacePreviewRevisions.layer,
     Favicon.layer.pipe(Layer.provide(WorkspacePaths.layer), Layer.provide(ProjectLoader.layer)),
     NativeIcons.layer.pipe(Layer.provide(configLayer)),
     NodeHttpPlatform.layer,

@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { arcPath, donutAngles, type ChartDatum } from "@t2code/client-runtime/spaces";
 
 import type { SpaceDatabaseColor } from "@t2code/contracts/spaces";
@@ -26,7 +28,10 @@ function slicesOf(data: ReadonlyArray<ChartDatum>, other: number | null): Readon
   }));
   return other === null
     ? slices
-    : [...slices, { key: "other", datum: null, label: "Other", value: other, color: "gray" }];
+    : [
+        ...slices,
+        { key: "other", datum: null, label: m(msg("Other")), value: other, color: "gray" },
+      ];
 }
 
 export function DonutPlot({

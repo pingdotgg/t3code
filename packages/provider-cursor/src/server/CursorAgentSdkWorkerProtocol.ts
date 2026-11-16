@@ -1,20 +1,8 @@
-import type {
-  AgentMessage,
-  InteractionUpdate,
-  RunResult,
-  SDKUserMessage,
-  SteerAckOutcome,
-} from "@cursor/sdk";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
+import type { AgentMessage, InteractionUpdate, RunResult, SDKUserMessage, SteerAckOutcome } from "@cursor/sdk";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
 
-import type {
-  CursorAgentSdkOpenInput,
-  CursorAgentSdkSendInput,
-  CursorAgentSdkProtocolLogEvent,
-  CursorAgentSdkTextGenerateInput,
-  CursorContextUsage,
-} from "./CursorAgentSdk.ts";
+import type { CursorAgentSdkOpenInput, CursorAgentSdkSendInput, CursorAgentSdkProtocolLogEvent, CursorAgentSdkTextGenerateInput, CursorContextUsage } from "./CursorAgentSdk.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
 
 export type SerializedBackgroundShellEvent =

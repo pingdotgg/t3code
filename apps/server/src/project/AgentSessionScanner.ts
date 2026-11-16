@@ -1138,7 +1138,7 @@ export const make = Effect.gen(function* () {
     baseDir: path.resolve(serverConfig.baseDir),
     worktreesDir: path.resolve(serverConfig.worktreesDir),
   };
-  // Resolved candidates are compared with T3's folders as resolved too, so a symlinked base still matches.
+  // Resolved candidates are compared with T2's folders as resolved too, so a symlinked base still matches.
   const realPathOf = (directory: string) =>
     fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
   const realT3Dirs = {
@@ -1168,7 +1168,7 @@ export const make = Effect.gen(function* () {
         normalizeForWorktreeMatch(ancestor, foldWorktreeCase),
       ),
     );
-  const isT3OwnedPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
+  const isT3OwnedPath = (candidatePath: string, t2Dirs = configuredT3Dirs) =>
     normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
       normalizeForWorktreeMatch(t2Dirs.baseDir, foldWorktreeCase),
     ) || isT2ManagedWorktree(candidatePath, t2Dirs.worktreesDir, foldWorktreeCase);
@@ -1982,9 +1982,9 @@ export const make = Effect.gen(function* () {
   });
 
   const isMovableScratchPath = (resolved: string) =>
-    isScratchPath(resolved) && !isT3OwnedPath(resolved);
+    isScratchPath(resolved) && !isT2OwnedPath(resolved);
 
-  // Only chats left in a scratch folder, such as Codex's, take their project's root; T3's own stay excluded.
+  // Only chats left in a scratch folder, such as Codex's, take their project's root; T2's own stay excluded.
   const projectCwd = Effect.fnUntraced(function* (
     cwd: string,
     projectRoots: ReadonlyArray<string> | undefined,

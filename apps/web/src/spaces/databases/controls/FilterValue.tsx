@@ -1,3 +1,4 @@
+import { msg, useGT } from "gt-react";
 import { propertyOptions, operatorNeedsValue } from "@t2code/client-runtime/spaces";
 import type { SpaceKnownDatabaseProperty, SpaceStatusGroup } from "@t2code/contracts/spaces";
 
@@ -11,8 +12,8 @@ const GROUP_CHOICES = (Object.keys(STATUS_GROUP_LABELS) as SpaceStatusGroup[]).m
   label: STATUS_GROUP_LABELS[value],
 }));
 const CHECKED = [
-  { value: "true", label: "Checked" },
-  { value: "false", label: "Unchecked" },
+  { value: "true", label: msg("Checked") },
+  { value: "false", label: msg("Unchecked") },
 ];
 
 /** The value editor of one filter rule; renders nothing for operators without a value. */
@@ -32,6 +33,8 @@ export function FilterValue({
   readonly onChange: (value: unknown) => void;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   if (!operatorNeedsValue(operator)) return null;
   const queryType = queryTypeProp ?? known.type;
   switch (queryType) {
@@ -42,7 +45,7 @@ export function FilterValue({
     case "phone":
       return (
         <DebouncedInput
-          label="Filter value"
+          label={gt`Filter value`}
           disabled={disabled}
           value={typeof value === "string" ? value : ""}
           onCommit={onChange}
@@ -53,7 +56,7 @@ export function FilterValue({
       return (
         <DebouncedInput
           type="number"
-          label="Filter value"
+          label={gt`Filter value`}
           disabled={disabled}
           value={typeof value === "number" ? String(value) : ""}
           onCommit={(next) => {
@@ -65,7 +68,7 @@ export function FilterValue({
     case "checkbox":
       return (
         <OptionSelect
-          label="Filter value"
+          label={gt`Filter value`}
           disabled={disabled}
           value={value === false ? "false" : "true"}
           choices={CHECKED}
@@ -78,7 +81,7 @@ export function FilterValue({
       if (operator === "in_group" || operator === "not_in_group")
         return (
           <OptionSelect
-            label="Filter value"
+            label={gt`Filter value`}
             disabled={disabled}
             value={typeof value === "string" ? (value as SpaceStatusGroup) : null}
             choices={GROUP_CHOICES}
@@ -87,14 +90,14 @@ export function FilterValue({
         );
       return (
         <OptionSelect
-          label="Filter value"
+          label={gt`Filter value`}
           disabled={disabled}
           value={typeof value === "string" ? value : null}
           choices={propertyOptions(known).map((option) => ({
             value: option.id,
             label: option.name,
           }))}
-          placeholder="Choose an option"
+          placeholder={gt`Choose an option`}
           onChange={onChange}
         />
       );

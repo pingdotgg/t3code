@@ -93,7 +93,7 @@ const check = (
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-status-" });
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-fx-status-" });
     const profile = path.join(home, profileInFxHome ? "fx-home" : ".fx");
     yield* fileSystem.makeDirectory(profile);
     yield* fileSystem.writeFileString(
@@ -139,6 +139,21 @@ const check = (
 
 describe("checkFxProviderStatus", () => {
   it.effect.each([
+    {
+      label: "answers after 6 s",
+      versionDelay: "6 seconds",
+      status: "ready",
+      version: "0.0.15",
+      message: undefined,
+      invoked: [
+        "--version",
+        "status --json",
+        "status --json",
+        "status --json",
+        "status --json",
+        "models --json",
+      ],
+    },
     {
       label: "never answers",
       versionDelay: "Infinity",

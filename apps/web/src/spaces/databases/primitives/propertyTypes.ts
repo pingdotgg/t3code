@@ -1,3 +1,4 @@
+import { msg } from "gt-react";
 import {
   AlignLeftIcon,
   ArrowUpRightIcon,
@@ -29,28 +30,28 @@ interface PropertyTypeMeta {
 }
 
 export const PROPERTY_TYPE_META: Record<SpacePropertyType, PropertyTypeMeta> = {
-  title: { label: "Title", icon: TypeIcon, creatable: false },
-  text: { label: "Text", icon: AlignLeftIcon, creatable: true },
-  number: { label: "Number", icon: HashIcon, creatable: true },
-  select: { label: "Select", icon: CircleChevronDownIcon, creatable: true },
-  multi_select: { label: "Multi-select", icon: ListIcon, creatable: true },
-  status: { label: "Status", icon: CircleDashedIcon, creatable: true },
-  date: { label: "Date", icon: CalendarIcon, creatable: true },
-  checkbox: { label: "Checkbox", icon: SquareCheckIcon, creatable: true },
+  title: { label: msg("Title"), icon: TypeIcon, creatable: false },
+  text: { label: msg("Text"), icon: AlignLeftIcon, creatable: true },
+  number: { label: msg("Number"), icon: HashIcon, creatable: true },
+  select: { label: msg("Select"), icon: CircleChevronDownIcon, creatable: true },
+  multi_select: { label: msg("Multi-select"), icon: ListIcon, creatable: true },
+  status: { label: msg("Status"), icon: CircleDashedIcon, creatable: true },
+  date: { label: msg("Date"), icon: CalendarIcon, creatable: true },
+  checkbox: { label: msg("Checkbox"), icon: SquareCheckIcon, creatable: true },
   url: { label: "URL", icon: LinkIcon, creatable: true },
-  email: { label: "Email", icon: AtSignIcon, creatable: true },
-  phone: { label: "Phone", icon: PhoneIcon, creatable: true },
-  files: { label: "Files and media", icon: PaperclipIcon, creatable: true },
-  relation: { label: "Relation", icon: ArrowUpRightIcon, creatable: true },
-  rollup: { label: "Rollup", icon: SigmaIcon, creatable: true },
-  formula: { label: "Formula", icon: SigmaIcon, creatable: true },
-  created_time: { label: "Created time", icon: ClockIcon, creatable: true },
-  last_edited_time: { label: "Last edited time", icon: PenLineIcon, creatable: true },
+  email: { label: msg("Email"), icon: AtSignIcon, creatable: true },
+  phone: { label: msg("Phone"), icon: PhoneIcon, creatable: true },
+  files: { label: msg("Files and media"), icon: PaperclipIcon, creatable: true },
+  relation: { label: msg("Relation"), icon: ArrowUpRightIcon, creatable: true },
+  rollup: { label: msg("Rollup"), icon: SigmaIcon, creatable: true },
+  formula: { label: msg("Formula"), icon: SigmaIcon, creatable: true },
+  created_time: { label: msg("Created time"), icon: ClockIcon, creatable: true },
+  last_edited_time: { label: msg("Last edited time"), icon: PenLineIcon, creatable: true },
   unique_id: { label: "ID", icon: KeyRoundIcon, creatable: true },
 };
 
 const UNKNOWN_META: PropertyTypeMeta = {
-  label: "Unsupported",
+  label: msg("Unsupported"),
   icon: CircleHelpIcon,
   creatable: false,
 };

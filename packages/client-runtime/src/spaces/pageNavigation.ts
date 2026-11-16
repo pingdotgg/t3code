@@ -1,3 +1,6 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
 import type { EnvironmentId } from "@t2code/contracts";
 import {
   SpacePageListResult,
@@ -54,6 +57,7 @@ export class SpacePageNavigation {
   constructor(options: {
     registry: AtomRegistry.AtomRegistry;
     pages: PageQuery;
+    resolve?: M;
     environmentId: EnvironmentId;
     spaceId: SpaceId;
     version: 1 | 2;
@@ -192,7 +196,10 @@ export class SpacePageNavigation {
             ...entry.view,
             data: null,
             pending: false,
-            error: failure instanceof Error ? failure.message : "Could not load pages.",
+            error:
+              failure instanceof Error
+                ? failure.message
+                : (this.#options.resolve ?? mFallback)(msg("Could not load pages.")),
           };
         } else {
           const data = Option.getOrNull(AsyncResult.value(result));
@@ -204,7 +211,9 @@ export class SpacePageNavigation {
                 pending: result.waiting,
                 error: result.waiting
                   ? null
-                  : "The library changed. Refresh to load its current location.",
+                  : (this.#options.resolve ?? mFallback)(
+                      msg("The library changed. Refresh to load its current location."),
+                    ),
               };
               entry.bytes = 0;
               this.#publish();
@@ -254,8 +263,12 @@ export class SpacePageNavigation {
                 data: null,
                 pending: false,
                 error: invalidSelector
-                  ? "Page locations changed. Refresh the library."
-                  : "This page window exceeds the navigation limit.",
+                  ? (this.#options.resolve ?? mFallback)(
+                      msg("Page locations changed. Refresh the library."),
+                    )
+                  : (this.#options.resolve ?? mFallback)(
+                      msg("This page window exceeds the navigation limit."),
+                    ),
               };
             } else {
               entry.bytes = bytes;
@@ -288,6 +301,7 @@ class NavigationTarget extends Data.Class<{
 export function createSpacePageNavigationFactory(options: {
   registry: AtomRegistry.AtomRegistry;
   pages: PageQuery;
+  resolve?: M;
 }) {
   const family = Atom.family(
     (input: { environmentId: EnvironmentId; spaceId: SpaceId; version: 1 | 2; maxRows: number }) =>

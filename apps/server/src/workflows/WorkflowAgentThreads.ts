@@ -1,20 +1,11 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  SUBAGENT_RESULT_TURN_ITEM_TYPES,
-  subagentResultForRun,
-} from "@t3tools/provider-core/server/subagentProjection";
-import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { CommandId, MessageId, ProjectId, ThreadId, type RunId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { SUBAGENT_RESULT_TURN_ITEM_TYPES, subagentResultForRun } from "@t2code/provider-core/server/subagentProjection";
+import { latestRootProviderFailure } from "@t2code/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -33,16 +24,10 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
-import {
-  agentMessageId,
-  isProjectPath,
-  launchOnContinue,
-  WorkflowAgentError,
-  WorkflowAgents,
-} from "./WorkflowAgents.ts";
+import { agentMessageId, isProjectPath, launchOnContinue, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
-import { withoutRoutineSpans } from "@t3tools/shared/observability";
+import { withoutRoutineSpans } from "@t2code/shared/observability";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);

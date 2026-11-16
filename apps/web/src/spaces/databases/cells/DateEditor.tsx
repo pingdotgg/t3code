@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 import type { SpaceDateValue } from "@t2code/contracts/spaces";
 
@@ -31,6 +32,8 @@ function DayField({
   readonly onDay: (day: string) => void;
   readonly autoFocus?: boolean;
 }) {
+  const gt = useGT();
+
   const [text, setText] = useState<string | null>(null);
   const apply = () => {
     const parsed = parseTypedDay(text ?? day);
@@ -40,7 +43,7 @@ function DayField({
   return (
     <input
       aria-label={label}
-      placeholder="YYYY-MM-DD"
+      placeholder={gt`YYYY-MM-DD`}
       autoFocus={autoFocus}
       value={text ?? day}
       className={`${FIELD} flex-1`}
@@ -58,6 +61,8 @@ function DayField({
 
 /** Calendar popover; every change writes at once, like the other multi-step editors. */
 export function DateEditor(props: CellEditorProps) {
+  const gt = useGT();
+
   const { known, value, onChange } = props;
   const [draft, setDraft] = useState<DateDraft>(() =>
     parseDateValue(value as SpaceDateValue | null | undefined),
@@ -93,14 +98,14 @@ export function DateEditor(props: CellEditorProps) {
       <div className="flex w-full flex-col gap-2 p-2 text-sm" onKeyDown={onKeyDown}>
         <div className="flex items-center gap-1.5">
           <DayField
-            label="Start date"
+            label={gt`Start date`}
             day={draft.startDate}
             autoFocus
             onDay={(day) => update({ ...draft, startDate: day })}
           />
           {draft.hasEnd ? (
             <DayField
-              label="End date"
+              label={gt`End date`}
               day={draft.endDate}
               onDay={(day) => update({ ...draft, endDate: day })}
             />
@@ -110,7 +115,7 @@ export function DateEditor(props: CellEditorProps) {
           <div className="flex items-center gap-1.5">
             <input
               type="time"
-              aria-label="Start time"
+              aria-label={gt`Start time`}
               value={draft.startTime}
               className={`${FIELD} flex-1`}
               onChange={(event) => update({ ...draft, startTime: event.target.value })}
@@ -118,7 +123,7 @@ export function DateEditor(props: CellEditorProps) {
             {draft.hasEnd ? (
               <input
                 type="time"
-                aria-label="End time"
+                aria-label={gt`End time`}
                 value={draft.endTime}
                 className={`${FIELD} flex-1`}
                 onChange={(event) => update({ ...draft, endTime: event.target.value })}
@@ -141,7 +146,9 @@ export function DateEditor(props: CellEditorProps) {
           <Calendar mode="single" selected={start} {...month} onSelect={pickDay} />
         )}
         <label className="flex items-center justify-between gap-2">
-          <span>End date</span>
+          <span>
+            <T>End date</T>
+          </span>
           <Switch
             size="sm"
             checked={draft.hasEnd}
@@ -156,7 +163,9 @@ export function DateEditor(props: CellEditorProps) {
           />
         </label>
         <label className="flex items-center justify-between gap-2">
-          <span>Include time</span>
+          <span>
+            <T>Include time</T>
+          </span>
           <Switch
             size="sm"
             checked={draft.hasTime}
@@ -168,7 +177,7 @@ export function DateEditor(props: CellEditorProps) {
           className="rounded-md px-2 py-1 text-start text-muted-foreground hover:bg-accent"
           onClick={() => commit(null)}
         >
-          Clear
+          <T>Clear</T>
         </button>
       </div>
     </EditorPopover>

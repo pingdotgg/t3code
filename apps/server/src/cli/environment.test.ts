@@ -4,15 +4,16 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NetService from "@t2code/shared/Net";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
+import { CliError, Command } from "effect/cli";
 
 import { runCliWith } from "../binCli.ts";
 import { descriptorOf, servePeer } from "../peer/PeerLinks.testkit.ts";
@@ -129,16 +130,47 @@ it.effect("links a file of environments, reports each line, and fails when one d
         secrets,
         [
           `${withSecrets(one.url)} ${firstCode}`,
-          `${withSecrets("http://192.168.1.20:3773")} some-code`,
+          `${withSecrets("http://192.168.1.20:3772")} some-code`,
           `ftp://alice:hunter2@files.example/?token=s3cret some-code`,
         ].join("\n"),
       );
       yield* link(secrets).pipe(Effect.flip);
       const redacted = (yield* reports).at(-1) ?? "";
       expect(redacted).toContain(`${new URL(one.url).origin}: already linked as VM 1`);
-      expect(redacted).toContain("http://192.168.1.20:3773: unreachable: ");
+      expect(redacted).toContain("http://192.168.1.20:3772: unreachable: ");
       expect(redacted).toContain("line 3: unreachable: ");
       expect(redacted).not.toMatch(/alice|hunter2|s3cret/);
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+);
+
+it.effect(
+  "rejects a blank environment id during unlink argument parsing without opening state",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-environment-unlink-cli-" });
+
+        const error = yield* runCli(["environment", "unlink", "--base-dir", baseDir, " "]).pipe(
+          Effect.flip,
+        );
+
+        expect(CliError.isCliError(error)).toBe(true);
+        if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+          expect.unreachable(`Expected ShowHelp, got ${String(error)}`);
+        }
+        expect(error.errors[0]).toMatchObject({
+          _tag: "InvalidValue",
+          option: "environment-id",
+          value: " ",
+        });
+        expect(yield* fs.readDirectory(baseDir)).toEqual([]);
+
+        // Padded nonblank IDs stay untrimmed so unlink never targets a different peer key.
+        yield* runCli(["environment", "unlink", "--base-dir", baseDir, " env-123 "]);
+        const lines = yield* TestConsole.logLines;
+        expect(lines).toContain("No linked environment  env-123 .\n");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );

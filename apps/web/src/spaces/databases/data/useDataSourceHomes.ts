@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import { RegistryContext } from "@effect/atom-react";
 import { findDataSourceHomes, type DataSourceHome } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -49,12 +50,15 @@ export function useDataSourceHomes(
   useEffect(() => {
     if (environmentId === undefined || ids.length === 0 || first === null) return;
     let live = true;
-    void findDataSourceHomes({
-      ids,
-      first,
-      listPage: (cursor, anySpace) =>
-        databasePorts.listPage(registry, environmentId, anySpace ? undefined : spaceId, cursor),
-    }).then(
+    void findDataSourceHomes(
+      {
+        ids,
+        first,
+        listPage: (cursor, anySpace) =>
+          databasePorts.listPage(registry, environmentId, anySpace ? undefined : spaceId, cursor),
+      },
+      m,
+    ).then(
       (found) => {
         if (live) setSettled({ key, homes: found.homes, incomplete: found.incomplete });
       },

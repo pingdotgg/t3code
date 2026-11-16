@@ -151,7 +151,7 @@ it.effect.each([
       module: "ChildProcess",
       method: "spawn",
     });
-    const target = "http://localhost:3773";
+    const target = "http://localhost:3772";
     const spawned: ChildProcess.StandardCommand[] = [];
     yield* ExternalLauncher.ExternalLauncher.use((launcher) => launcher.launchBrowser(target)).pipe(
       Effect.provide(
@@ -412,7 +412,7 @@ it.effect.skipIf(windowsHost)(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-editors-" });
-      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-project-" });
+      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-project-" });
       for (const name of ["code", "zeditor", "idea"]) {
         const executable = path.join(binDir, name);
         yield* fileSystem.writeFileString(executable, "#!/bin/sh\n");
@@ -870,7 +870,7 @@ it.effect.each([
     const desktopHosted = "desktopHosted" in testCase && testCase.desktopHosted;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-editors-" });
     yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
     const spawned: ChildProcess.StandardCommand[] = [];
     const verbatim: Array<readonly [string, ReadonlyArray<string>]> = [];
@@ -1032,7 +1032,7 @@ it.effect(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-ffi-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-editors-ffi-" });
       yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
 
       const runReveal = (
@@ -1053,7 +1053,7 @@ it.effect(
             return yield* launcher
               .launchEditor({
                 editor: "file-manager",
-                cwd: "C:/Users/t3/my project/a,b.ts",
+                cwd: "C:/Users/t2/my project/a,b.ts",
                 reveal: true,
               })
               .pipe(Effect.exit);
@@ -1065,7 +1065,7 @@ it.effect(
               layerTest({
                 platform: "win32",
                 env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
-                existingPaths: ["C:/Users/t3/my project/a,b.ts"],
+                existingPaths: ["C:/Users/t2/my project/a,b.ts"],
                 nativeProbes,
                 onSpawn: (command) => spawned.push(command),
                 ...(options.spawnResult ? { spawnResult: options.spawnResult } : {}),
@@ -1231,7 +1231,7 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-zfs-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-zed-zfs-" });
     const binDir = path.join(home, "bin");
     const systemBin = path.join(home, "system-bin");
     yield* fs.makeDirectory(binDir, { recursive: true });
@@ -1489,7 +1489,7 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-kiro-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-editor-kiro-" });
     const bin = path.join(home, "Applications/Kiro.app/Contents/Resources/app/bin");
     const [bundled, cli, router] = [path.join(bin, "kiro"), `${home}/cli/kiro`, `${home}/r/kiro`];
     // Homebrew links its kiro command to the bundle's `code` shim.

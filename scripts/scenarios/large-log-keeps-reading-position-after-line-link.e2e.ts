@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 // Logs above 64 MiB use the streamed preview. Keep the lines under review near the front.
 const log =
@@ -11,14 +11,14 @@ const log =
 test(
   "A large log opened at a cited line keeps its reading position when switching file tabs",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "app.log": log, "notes.txt": "Review notes" });
-    const thread = await t3.thread({
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo", { "app.log": log, "notes.txt": "Review notes" });
+    const thread = await t2.thread({
       project,
       title: "Review the log",
       messages: ['See :codex-file-citation{path="app.log" line_range_start="1000"}'],
     });
-    await t3.open(thread);
+    await t2.open(thread);
     await browser.locator("button").filter({ hasText: "See :codex-file-citation" }).tap();
     await screen.getByRole("link", /^app\.log/).tap();
     const row = (index: number, text: string) =>

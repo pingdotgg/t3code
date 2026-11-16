@@ -56,6 +56,19 @@ describe("web runtime relay telemetry policy", () => {
       server: false,
       exports: false,
     },
+    {
+      surface: "browser whose server allows it",
+      desktopBridge: undefined,
+      server: true,
+      exports: true,
+    },
+    {
+      // The hosted app is served by no T2 server, so nothing can answer for it.
+      surface: "hosted app",
+      desktopBridge: undefined,
+      location: new URL("https://app.example.test/"),
+      exports: true,
+    },
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;
     vi.resetModules();

@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { Switch } from "~/components/ui/switch";
 import type { LayoutSectionProps } from "../shell/layoutSection";
 import { OptionSelect } from "../controls/OptionSelect";
@@ -12,49 +13,59 @@ export function CalendarLayoutSection({
   editView,
   disabled,
 }: LayoutSectionProps) {
+  const gt = useGT();
+
   if (known?.type !== "calendar") return null;
   const layout = known.layout;
   const change = (patch: Record<string, unknown>) => editView({ layout: { ...layout, ...patch } });
   return (
-    <div className="flex flex-col gap-2" role="group" aria-label="Calendar layout">
+    <div className="flex flex-col gap-2" role="group" aria-label={gt`Calendar layout`}>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>Show calendar by</span>
+        <span>
+          <T>Show calendar by</T>
+        </span>
         <PropertyPicker
           properties={dateProperties(dataSource)}
           value={layout.datePropertyId}
-          label="Show calendar by"
+          label={gt`Show calendar by`}
           disabled={disabled}
           onChange={(datePropertyId) => change({ datePropertyId })}
         />
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>Show by</span>
+        <span>
+          <T>Show by</T>
+        </span>
         <OptionSelect<CalendarMode>
-          label="Calendar range"
+          label={gt`Calendar range`}
           value={layout.mode ?? "month"}
           disabled={disabled}
           choices={[
-            { value: "month", label: "Month" },
-            { value: "week", label: "Week" },
+            { value: "month", label: gt`Month` },
+            { value: "week", label: gt`Week` },
           ]}
           onChange={(mode) => change({ mode })}
         />
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>Week starts on</span>
+        <span>
+          <T>Week starts on</T>
+        </span>
         <OptionSelect<WeekStart>
-          label="Week starts on"
+          label={gt`Week starts on`}
           value={layout.weekStart ?? "sunday"}
           disabled={disabled}
           choices={[
-            { value: "sunday", label: "Sunday" },
-            { value: "monday", label: "Monday" },
+            { value: "sunday", label: gt`Sunday` },
+            { value: "monday", label: gt`Monday` },
           ]}
           onChange={(weekStart) => change({ weekStart })}
         />
       </div>
       <label className="flex items-center justify-between gap-2 text-sm">
-        <span>Show weekends</span>
+        <span>
+          <T>Show weekends</T>
+        </span>
         <Switch
           size="sm"
           checked={layout.showWeekends ?? true}

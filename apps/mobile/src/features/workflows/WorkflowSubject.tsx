@@ -1,11 +1,6 @@
-import {
-  workflowReferenceIssue,
-  workflowReferenceLabel,
-  workflowReferencePullRequest,
-  workflowReferenceThreadId,
-} from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
+import { workflowReferenceIssue, workflowReferenceLabel, workflowReferencePullRequest, workflowReferenceThreadId } from "@t2code/client-runtime/workflows";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { WorkflowRunSubject } from "@t2code/contracts/workflow";
 import { StackActions, useNavigation } from "@react-navigation/native";
 
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";

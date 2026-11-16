@@ -93,7 +93,7 @@ export const revertCodexThreadAfterTurn = Effect.fn("revertCodexThreadAfterTurn"
   }
 });
 
-/** Rewind from the oldest recorded T3 turn still present in Codex's history. */
+/** Rewind from the oldest recorded T2 turn still present in Codex's history. */
 export const revertCodexThreadFromKnownTurns = Effect.fn("revertCodexThreadFromKnownTurns")(
   function* (client: CodexRevertClient, threadId: string, nativeTurnIds: ReadonlyArray<string>) {
     const remaining = new Set(nativeTurnIds);

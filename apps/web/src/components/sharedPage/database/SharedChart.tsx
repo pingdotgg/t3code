@@ -1,3 +1,4 @@
+import { useMessages, T, useGT } from "gt-react";
 import {
   chartData,
   chartTitle,
@@ -51,12 +52,19 @@ function configOf(layout: unknown): ChartConfig {
 }
 
 export function SharedChart(props: ViewProps) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const { view, source, data, known } = props;
   const config = configOf(view.layout);
   const groupId = view.group?.property;
   const groupProperty = groupId === undefined ? undefined : source.properties[groupId];
   if (groupId === undefined || data.groups === null || groupProperty === undefined)
-    return <p className="py-4 text-muted-foreground text-sm">This chart has no X axis yet.</p>;
+    return (
+      <p className="py-4 text-muted-foreground text-sm">
+        <T>This chart has no X axis yet.</T>
+      </p>
+    );
 
   const { y } = config;
   const buckets = orderBuckets(data.groups, view.group?.order).map((bucket): SpaceGroupBucket => ({
@@ -75,16 +83,23 @@ export function SharedChart(props: ViewProps) {
           ),
         }),
   }));
-  const { data: points, omitted } = chartData({
-    groups: buckets,
-    config,
-    group: { property: SpacePropertyId.make(groupId) },
-    groupProperty: known.get(groupId) ?? null,
-    propertyName: groupProperty.name,
-    optionHint: optionHintFor(data.options),
-  });
+  const { data: points, omitted } = chartData(
+    {
+      groups: buckets,
+      config,
+      group: { property: SpacePropertyId.make(groupId) },
+      groupProperty: known.get(groupId) ?? null,
+      propertyName: groupProperty.name,
+      optionHint: optionHintFor(data.options),
+    },
+    resolveSpaceCopy,
+  );
   if (points.length === 0)
-    return <p className="py-4 text-muted-foreground text-sm">No rows to chart.</p>;
+    return (
+      <p className="py-4 text-muted-foreground text-sm">
+        <T>No rows to chart.</T>
+      </p>
+    );
 
   const yProperty = y === null ? undefined : source.properties[y.property];
   const yKnown = y === null ? null : (known.get(y.property) ?? null);
@@ -104,16 +119,18 @@ export function SharedChart(props: ViewProps) {
         kind={config.kind}
         data={shown}
         other={donut?.other ?? null}
-        title={chartTitle(config, groupProperty.name, yProperty?.name ?? null)}
+        title={chartTitle(config, groupProperty.name, yProperty?.name ?? null, resolveSpaceCopy)}
         xLabel={groupProperty.name}
-        yLabel={y === null ? "Count" : (yProperty?.name ?? "Value")}
+        yLabel={y === null ? gt`Count` : (yProperty?.name ?? gt`Value`)}
         format={format}
         showValues={config.showValues}
         colorByOption={config.colorByOption}
         centerLabel={total === null ? null : format(total)}
       />
       {omitted > 0 || data.groupsTruncated ? (
-        <p className="text-muted-foreground text-xs">Some groups are not shown.</p>
+        <p className="text-muted-foreground text-xs">
+          <T>Some groups are not shown.</T>
+        </p>
       ) : null}
     </div>
   );

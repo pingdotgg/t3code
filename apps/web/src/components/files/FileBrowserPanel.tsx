@@ -1,8 +1,7 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { projectEntryPath, projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-
-import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { m } from "~/i18n/messages";
 import type { ContextMenuItem as TreeContextMenuItem, ContextMenuOpenContext as TreeContextMenuOpenContext } from "@pierre/trees";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ContextMenuSource } from "@t2code/contracts/ipc";
@@ -15,12 +14,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, Upload } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { makeWorkspaceFileDropHandlers } from "~/components/chat/workspaceFileDrop";
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -33,6 +31,7 @@ import { readLocalApi } from "~/localApi";
 import { T2_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle, titleClippedPierreTreeRow } from "~/pierre-tree-theme";
 
+import { FileSearchField, RefreshFilesButton } from "./FileBrowserToolbar";
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
@@ -242,14 +241,17 @@ export default function FileBrowserPanel({
         if (query.trim()) pathSearch.refresh();
         toastManager.add({
           type: "success",
-          title: uploaded === 1 ? "File uploaded" : `${uploaded} files uploaded`,
+          title:
+            uploaded === 1
+              ? gt`File uploaded`
+              : gt`${{ uploaded: String(uploaded) }} files uploaded`,
           description: uploaded === 1 ? files[0]?.name : undefined,
         });
       }
       if (failures.length > 0) {
         toastManager.add({
           type: "error",
-          title: uploaded > 0 ? "Some files failed to upload" : "Upload failed",
+          title: uploaded > 0 ? gt`Some files failed to upload` : gt`Upload failed`,
           description: failures
             .slice(0, 3)
             .map((failure) => `${failure.name}: ${failure.reason}`)
@@ -801,12 +803,8 @@ export default function FileBrowserPanel({
       {fileUploadProgress ? (
         <div role="status" className="px-3 py-1 text-xs text-muted-foreground">
           {fileUploadProgress.completedFiles < fileUploadProgress.files
-            ? gt("Uploading {file} of {total} files… {progress}%", {
-                file: fileUploadProgress.completedFiles + 1,
-                total: fileUploadProgress.files,
-                progress: Math.round(fileUploadProgress.fraction * 100),
-              })
-            : gt("Finishing upload…")}
+            ? gt`Uploading ${{ file: fileUploadProgress.completedFiles + 1 }} of ${{ total: fileUploadProgress.files }} files… ${{ progress: Math.round(fileUploadProgress.fraction * 100) }}%`
+            : gt`Finishing upload…`}
         </div>
       ) : null}
       {hasNoSearchMatches ? (

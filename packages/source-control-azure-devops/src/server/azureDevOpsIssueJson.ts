@@ -8,17 +8,9 @@
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type {
-  IssueActor,
-  IssueComment,
-  IssueEvent,
-  IssueLabel,
-  IssueReaction,
-  IssueReactionContent,
-  IssueState,
-} from "@t3tools/contracts/issue";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
+import type { IssueActor, IssueComment, IssueEvent, IssueLabel, IssueReaction, IssueReactionContent, IssueState } from "@t2code/contracts/issue";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
+import type { TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
 
 /** Lowercased names of the states a project treats as finished, read by `closedStateNames`. */
 export type ClosedStates = ReadonlySet<string>;

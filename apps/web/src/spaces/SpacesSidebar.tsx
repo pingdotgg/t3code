@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 import { useAtomMount } from "@effect/atom-react";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
@@ -31,6 +32,8 @@ const NewSpaceButton = lazy(() =>
 );
 
 export function SpacesSidebar() {
+  const gt = useGT();
+
   const params = useParams({ strict: false });
   const environments = useSpacesEnvironments();
   const search = useSearch({ strict: false });
@@ -52,7 +55,9 @@ export function SpacesSidebar() {
         />
       ) : null}
       <div className="flex items-center justify-between pb-1 pl-2">
-        <h2 className="text-xs font-medium text-sidebar-muted-foreground">Spaces</h2>
+        <h2 className="text-xs font-medium text-sidebar-muted-foreground">
+          <T>Spaces</T>
+        </h2>
         {environment ? (
           <Suspense fallback={null}>
             <NewSpaceButton
@@ -81,13 +86,15 @@ export function SpacesSidebar() {
       {environment ? (
         <SpaceWindows key={environment.environmentId} environmentId={environment.environmentId} />
       ) : (
-        <p className="px-2 text-sm text-muted-foreground">No available environments.</p>
+        <p className="px-2 text-sm text-muted-foreground">
+          <T>No available environments.</T>
+        </p>
       )}
     </div>
   );
   return (
     <>
-      <SidebarChromeHeader isElectron={isElectron} title="Spaces" />
+      <SidebarChromeHeader isElectron={isElectron} title={gt`Spaces`} />
       {environment ? (
         <div className="space-y-2 px-2 pt-2">
           <Suspense fallback={null}>
@@ -120,6 +127,8 @@ export function SpacesSidebar() {
 }
 
 function SpaceWindows({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+
   const [cursor, setCursor] = useState<SpaceCursor>();
   const { isMobile, setOpenMobile } = useSidebar();
   const params = useParams({ strict: false });
@@ -147,12 +156,12 @@ function SpaceWindows({ environmentId }: { environmentId: EnvironmentId }) {
               query.refresh();
             }}
           >
-            Retry
+            <T>Retry</T>
           </Button>
         </div>
       ) : !query.data ? (
         <div className="px-2">
-          <SpaceListSkeleton label="Loading spaces" />
+          <SpaceListSkeleton label={gt`Loading spaces`} />
         </div>
       ) : (
         <SidebarMenu>
@@ -182,7 +191,7 @@ function SpaceWindows({ environmentId }: { environmentId: EnvironmentId }) {
         <div className="flex gap-1 px-1">
           {cursor ? (
             <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-              First spaces
+              <T>First spaces</T>
             </Button>
           ) : null}
           {query.data?.nextCursor && !query.error ? (
@@ -195,7 +204,7 @@ function SpaceWindows({ environmentId }: { environmentId: EnvironmentId }) {
                 if (next) setCursor(next);
               }}
             >
-              Next spaces
+              <T>Next spaces</T>
             </Button>
           ) : null}
         </div>
@@ -228,7 +237,9 @@ function LibraryNavigation({ environmentId }: { environmentId: EnvironmentId }) 
               }
             >
               <FilesIcon />
-              <span>All pages</span>
+              <span>
+                <T>All pages</T>
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         ) : null}
@@ -247,7 +258,9 @@ function LibraryNavigation({ environmentId }: { environmentId: EnvironmentId }) 
               }
             >
               <ImageIcon />
-              <span>Media</span>
+              <span>
+                <T>Media</T>
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         ) : null}
@@ -309,6 +322,8 @@ function LibraryGroup({
   query?: LibraryQuery;
   exclude?: ReadonlySet<string>;
 }) {
+  const gt = useGT();
+
   const [cursor, setCursor] = useState<SpaceCursor>();
   const [expanded, setExpanded] = useState(false);
   const { isMobile, setOpenMobile } = useSidebar();
@@ -345,7 +360,7 @@ function LibraryGroup({
   return (
     <div className="mb-2">
       <h2 className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground">
-        {kind === "pins" ? "Pinned" : "Recents"}
+        {kind === "pins" ? gt`Pinned` : gt`Recents`}
       </h2>
       {query.error ? (
         <Button
@@ -356,7 +371,7 @@ function LibraryGroup({
             query.refresh();
           }}
         >
-          Retry
+          <T>Retry</T>
         </Button>
       ) : (
         <SidebarMenu>
@@ -376,7 +391,7 @@ function LibraryGroup({
                 }
               >
                 <SpacePageGlyph icon={page.icon} />
-                <span>{page.title || "Untitled page"}</span>
+                <span>{page.title || gt`Untitled page`}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
@@ -384,7 +399,7 @@ function LibraryGroup({
       )}
       {cursor ? (
         <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-          First
+          <T>First</T>
         </Button>
       ) : null}
       {more && !query.error ? (
@@ -396,7 +411,7 @@ function LibraryGroup({
             else if (!provided && query.data?.nextCursor) setCursor(query.data.nextCursor);
           }}
         >
-          {expanded ? "Next" : "Show more"}
+          {expanded ? gt`Next` : gt`Show more`}
         </Button>
       ) : null}
     </div>

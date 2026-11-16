@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { isElectron } from "../env";
@@ -17,6 +18,8 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 
 function ScheduledTasksRoute() {
+  const gt = useGT();
+
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -42,9 +45,11 @@ function ScheduledTasksRoute() {
       <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none isolate">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
           <WorkspacePageHeader electron={isElectron}>
-            <WorkspaceBreadcrumb ariaLabel="Scheduled tasks">
+            <WorkspaceBreadcrumb ariaLabel={gt`Scheduled tasks`}>
               <WorkspaceBreadcrumbItem current className="truncate">
-                <WorkspaceBreadcrumbText>Scheduled tasks</WorkspaceBreadcrumbText>
+                <WorkspaceBreadcrumbText>
+                  <T>Scheduled tasks</T>
+                </WorkspaceBreadcrumbText>
               </WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
           </WorkspacePageHeader>

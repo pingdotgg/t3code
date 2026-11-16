@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { lazy, Suspense, useEffect, useContext, useState, useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -21,6 +22,8 @@ export function SpaceHeavyMediaView({
   kind: "pdf" | "video";
   current: () => boolean;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const [admission] = useState(() => spaceImagePreviews(registry).watchHeavy());
   const lease = useSyncExternalStore(admission.subscribe, admission.getSnapshot);
@@ -43,15 +46,23 @@ export function SpaceHeavyMediaView({
     <div className="space-y-2">
       {!lease.active ? (
         <>
-          <p role="status">One PDF or video can be open across all views.</p>
+          <p role="status">
+            <T>One PDF or video can be open across all views.</T>
+          </p>
           <Button variant="outline" onClick={admission.retry}>
-            Retry preview admission
+            <T>Retry preview admission</T>
           </Button>
         </>
       ) : src && enabled ? (
         kind === "pdf" ? (
           <div className="flex h-[70vh] min-h-0 flex-col">
-            <Suspense fallback={<p role="status">Loading PDF viewer…</p>}>
+            <Suspense
+              fallback={
+                <p role="status">
+                  <T>Loading PDF viewer…</T>
+                </p>
+              }
+            >
               <PdfViewer
                 key={JSON.stringify([src, source.attempt])}
                 src={src}
@@ -101,7 +112,7 @@ export function SpaceHeavyMediaView({
         )
       ) : (
         <p role="status">
-          {url._tag === "Failure" ? "Media URL unavailable" : "Loading media URL…"}
+          {url._tag === "Failure" ? gt`Media URL unavailable` : gt`Loading media URL…`}
         </p>
       )}
       {source.error || lease.error ? (
@@ -115,13 +126,15 @@ export function SpaceHeavyMediaView({
             void retry().catch(() => {});
           }}
         >
-          Refresh URL / reopen at retained position
+          <T>Refresh URL / reopen at retained position</T>
         </Button>
       ) : null}
       {kind === "pdf" ? (
         <p>
-          Range preview, up to 2,000 pages. Reopen restores the last page; download remains
-          available.
+          <T>
+            Range preview, up to 2,000 pages. Reopen restores the last page; download remains
+            available.
+          </T>
         </p>
       ) : null}
     </div>

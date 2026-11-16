@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../../i18n/messages";
 import {
   buildDateValue,
   nextOptionColor,
@@ -225,11 +227,11 @@ export function commitValue(
     const known = new Set<string>(editor.options.map((option) => option.id));
     const chosen = draft.selected.filter((id) => known.has(id));
     if (chosen.length !== draft.selected.length)
-      return { ok: false, message: "That option no longer exists." };
+      return { ok: false, message: m(msg("That option no longer exists.")) };
     if (chosen.length === 0) return { ok: true, value: null };
     return { ok: true, value: editor.multiple ? chosen : (chosen[0] ?? null) };
   }
-  return { ok: false, message: "That value isn't valid." };
+  return { ok: false, message: m(msg("That value isn't valid.")) };
 }
 
 /** Checkbox cells are true or empty, never false. */

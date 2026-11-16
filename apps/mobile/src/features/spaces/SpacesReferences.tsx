@@ -1,3 +1,4 @@
+import { useMessages, msg, T, Var, useGT } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { SpaceSearchWindow } from "@t2code/client-runtime/spaces";
@@ -17,6 +18,8 @@ export function SpacesReferenceOpen({
   model: MobileSpaceReferenceNavigation;
   environmentId: EnvironmentId;
 }) {
+  const gt = useGT();
+
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const [attempt, setAttempt] = useState(0);
   const destinationEnvironment = state.selection?.environmentId ?? environmentId;
@@ -27,14 +30,16 @@ export function SpacesReferenceOpen({
   return (
     <View className="gap-2 px-4 py-2">
       <Text selectable className="text-foreground-muted">
-        Selected reference · {state.selection.target.kind} ·{" "}
+        <T>
+          Selected reference · <Var>{state.selection.target.kind}</Var> ·<Var> </Var>
+        </T>
         {state.selection.target.kind === "page"
           ? state.selection.target.pageId
           : state.selection.target.blockId}
       </Text>
       <ControlPill
         variant="pill"
-        label={state.busy ? "Resolving current source…" : "Open current source"}
+        label={state.busy ? gt`Resolving current source…` : gt`Open current source`}
         disabled={state.busy || !owner?.canResolve()}
         onPress={() => {
           if (owner) void model.open(owner, destinationEnvironment);
@@ -43,18 +48,24 @@ export function SpacesReferenceOpen({
       {!owner?.current() ? (
         <ControlPill
           variant="pill"
-          label="Retry source connection"
+          label={gt`Retry source connection`}
           onPress={() => setAttempt((value) => value + 1)}
         />
       ) : null}
       {!owner?.canResolve() ? (
         <Text className="text-foreground-muted">
-          Current-source navigation requires this destination environment’s read access, compatible
-          connection and reference-resolution support.
+          <T>
+            Current-source navigation requires this destination environment’s read access,
+            compatible connection and reference-resolution support.
+          </T>
         </Text>
       ) : null}
       {state.title ? (
-        <Text className="text-foreground">Last resolved title: {state.title}</Text>
+        <Text className="text-foreground">
+          <T>
+            Last resolved title: <Var>{state.title}</Var>
+          </T>
+        </Text>
       ) : null}
       {state.error ? (
         <Text accessibilityRole="alert" className="text-destructive">
@@ -71,10 +82,13 @@ const searchMessages = {
   unsupported: "This environment does not advertise compatible search support.",
   unavailable: "Results are stale or unavailable. Request First results again.",
   building: "Search index is building. Retry First results explicitly when ready.",
-  error: "Search failed. Retry First results.",
+  error: msg("Search failed. Retry First results."),
 };
 
 export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+
+  const resolve = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -111,9 +125,11 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
   }
   return (
     <View className="gap-2 border-b border-border py-2">
-      <Text className="px-4 text-base font-bold text-foreground">Search this environment</Text>
+      <Text className="px-4 text-base font-bold text-foreground">
+        <T>Search this environment</T>
+      </Text>
       <TextInput
-        accessibilityLabel="Search Spaces"
+        accessibilityLabel={gt`Search Spaces`}
         className="mx-4 rounded border border-border px-3 py-2 text-foreground"
         value={query}
         onChangeText={(value) => {
@@ -128,41 +144,45 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
       <View className="flex-row flex-wrap gap-2 px-4">
         <ControlPill
           variant="pill"
-          label="First results"
+          label={gt`First results`}
           disabled={!owner?.current()}
           onPress={() => void run()}
         />
         <ControlPill
           variant="pill"
-          label="Next results"
+          label={gt`Next results`}
           disabled={saved?.busy || !ready?.result.nextCursor}
           onPress={() => void run(true)}
         />
         {!owner?.current() ? (
           <ControlPill
             variant="pill"
-            label="Retry search connection"
+            label={gt`Retry search connection`}
             onPress={() => setAttempt((value) => value + 1)}
           />
         ) : null}
       </View>
       {!owner?.current() ? (
         <Text className="px-4 text-foreground-muted">
-          Search requires a live compatible connection and read access.
+          <T>Search requires a live compatible connection and read access.</T>
         </Text>
       ) : null}
-      {saved?.busy ? <Text className="px-4 text-foreground-muted">Searching…</Text> : null}
+      {saved?.busy ? (
+        <Text className="px-4 text-foreground-muted">
+          <T>Searching…</T>
+        </Text>
+      ) : null}
       {window && window.status !== "ready" ? (
         <Text
           accessibilityRole={window.status === "error" ? "alert" : undefined}
           className="px-4 text-foreground-muted"
         >
-          {searchMessages[window.status]}
+          {resolve(searchMessages[window.status])}
         </Text>
       ) : null}
       {window?.status === "ready" && !ready ? (
         <Text className="px-4 text-foreground-muted">
-          Results changed. Request First results again.
+          <T>Results changed. Request First results again.</T>
         </Text>
       ) : null}
       {ready ? (
@@ -170,8 +190,10 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
         <LegendList
           ListHeaderComponent={
             <Text className="px-4 text-foreground-muted">
-              Titles and snippets belong to this search window. Open current source resolves the
-              latest identity and title.
+              <T>
+                Titles and snippets belong to this search window. Open current source resolves the
+                latest identity and title.
+              </T>
             </Text>
           }
           style={{ maxHeight: 240 }}
@@ -181,22 +203,22 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
           ListEmptyComponent={
             <Text className="px-4 text-foreground-muted">
               {ready.result.nextCursor
-                ? "No results in this window. Next results continues the bounded search."
-                : "No results in this window; search has ended."}
+                ? gt`No results in this window. Next results continues the bounded search.`
+                : gt`No results in this window; search has ended.`}
             </Text>
           }
           renderItem={({ item, index }) => (
             <View className="gap-1 px-4 py-2">
               <Text selectable className="text-foreground">
                 {item.page.icon ? `${item.page.icon} ` : ""}
-                {item.page.title || "Untitled page"} · {item.blockId ? "Block" : "Page"}
+                {item.page.title || gt`Untitled page`} · {item.blockId ? gt`Block` : gt`Page`}
               </Text>
               <Text selectable className="text-foreground-muted">
                 {item.snippet}
               </Text>
               <ControlPill
                 variant="pill"
-                label="Select source"
+                label={gt`Select source`}
                 disabled={!ready.current()}
                 onPress={() => {
                   const target = ready.target(index);

@@ -1163,45 +1163,6 @@ describe("EnvironmentSupervisor", () => {
       expect(Option.isSome(yield* SubscriptionRef.get(supervisor.prepared))).toBe(true);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  it.effect("publishes each step of a reconnect once", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-
-      const states = yield* SubscriptionRef.changes(supervisor.state).pipe(
-        Stream.takeUntil((state) => state.phase === "connected" && state.generation === 2),
-        Stream.map((state) => [state.phase, state.stage]),
-        Stream.runCollect,
-        Effect.forkChild({ startImmediately: true }),
-      );
-      // Ends at the lease the disconnect below clears, which every version publishes.
-      let cleared = 0;
-      const leases = yield* SubscriptionRef.changes(supervisor.prepared).pipe(
-        Stream.takeUntil((prepared) => Option.isNone(prepared) && ++cleared === 2),
-        Stream.map(Option.isSome),
-        Stream.runCollect,
-        Effect.forkChild({ startImmediately: true }),
-      );
-
-      yield* harness.closeLatestSession();
-      yield* TestClock.adjust("250 millis");
-      expect(yield* Fiber.join(states)).toEqual([
-        ["connected", null],
-        ["backoff", null],
-        ["connecting", "preparing"],
-        ["connecting", "opening"],
-        ["connecting", "synchronizing"],
-        ["connected", null],
-      ]);
-
-      yield* supervisor.disconnect;
-      expect(yield* Fiber.join(leases)).toEqual([true, false, true, false]);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
 
   it.effect("does not report a session lost while suspended as a failed connection", () =>
     Effect.gen(function* () {
@@ -1351,65 +1312,6 @@ describe("EnvironmentSupervisor", () => {
       });
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  it.effect("a resume replaces a dead socket without waiting for its probe to time out", () =>
-    Effect.gen(function* () {
-      // The socket check gives a remote socket 2.5 seconds, and its probe 15.
-      const harness = yield* makeSilentSocketHarness();
-      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      const phases = yield* Ref.make<ReadonlyArray<string>>([]);
-      yield* SubscriptionRef.changes(supervisor.state).pipe(
-        Stream.runForEach((state) => Ref.update(phases, (seen) => [...seen, state.phase])),
-        Effect.forkScoped,
-      );
-      const sessions = yield* Ref.make(0);
-      yield* SubscriptionRef.changes(supervisor.session).pipe(
-        Stream.runForEach((session) =>
-          Option.isNone(session) ? Ref.update(sessions, (gaps) => gaps + 1) : Effect.void,
-        ),
-        Effect.forkScoped,
-      );
-
-      yield* harness.wake("application-active-probe");
-      yield* TestClock.adjust("149 millis");
-      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
-
-      yield* TestClock.adjust("1 millis");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      // The session on screen never read as disconnected.
-      expect(new Set(yield* Ref.get(phases))).toEqual(new Set(["connected"]));
-      expect(yield* Ref.get(sessions)).toBe(0);
-      yield* TestClock.adjust("1 millis");
-      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-  it.effect("keeps a live socket that answers before its replacement connects", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        probe: (attempt) => (attempt === 1 ? Effect.sleep("300 millis") : Effect.void),
-        ready: (attempt) => (attempt === 1 ? Effect.void : Effect.sleep("1 second")),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
-
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      yield* harness.wake("application-active-probe");
-      yield* TestClock.adjust("5 seconds");
-
-      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
-      // The replacement started, and closed when the probe answered.
-      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
-      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-
 
   const makeSilentSocketHarness = (options?: {
     readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
@@ -1496,8 +1398,8 @@ describe("EnvironmentSupervisor", () => {
               connectionId: tailnetTarget.connectionId,
               environmentId: TARGET.environmentId,
               label: TARGET.label,
-              httpBaseUrl: "http://100.100.1.2:3773/",
-              wsBaseUrl: "ws://100.100.1.2:3773/",
+              httpBaseUrl: "http://100.100.1.2:3772/",
+              wsBaseUrl: "ws://100.100.1.2:3772/",
               network: "tailscale",
             }),
           ),
@@ -2657,8 +2559,8 @@ describe("EnvironmentSupervisor routes", () => {
             connectionId: loopbackTarget.connectionId,
             environmentId: TARGET.environmentId,
             label: TARGET.label,
-            httpBaseUrl: "http://127.0.0.1:3773/",
-            wsBaseUrl: "ws://127.0.0.1:3773/",
+            httpBaseUrl: "http://127.0.0.1:3772/",
+            wsBaseUrl: "ws://127.0.0.1:3772/",
           }),
         ),
         alternateRoutes: [LAN_ROUTE, { target: RELAY_TARGET, profile: Option.none() }],

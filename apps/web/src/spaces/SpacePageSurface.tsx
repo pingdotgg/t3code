@@ -1,3 +1,5 @@
+import { useGT, T, Var } from "gt-react";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   Fragment,
@@ -114,6 +116,8 @@ export default function SpacePageSurface(props: SpacePageSurfaceProps) {
 }
 
 function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
+  const gt = useGT();
+
   const availability = useSpacesAvailability(props.target.environmentId);
   const router = useRouter();
   const current = () => {
@@ -160,7 +164,7 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
   if (!canBrowseSpaces(availability)) return <SpacesUnavailable availability={availability} />;
   return (
     <section
-      aria-label={props.peek ? "Row page" : "Space page"}
+      aria-label={props.peek ? gt`Row page` : gt`Space page`}
       data-space-comments-wide=""
       className="@container/space-page flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
     >
@@ -221,7 +225,9 @@ function EditedMeta({ updatedAt }: { updatedAt: string }) {
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="text-xs text-muted-foreground max-sm:hidden" />}>
-        Edited{" "}
+        <T>
+          Edited<Var> </Var>
+        </T>
         {relative.status === "relative"
           ? relative.suffix
             ? `${relative.value} ${relative.suffix}`
@@ -240,6 +246,8 @@ function SpacePageMetadata({
   peek,
   children,
 }: SpacePageSurfaceProps & { children: ReactNode }) {
+  const gt = useGT();
+
   const availability = useSpacesAvailability(target.environmentId);
   const environment = useEnvironment(target.environmentId);
   const version = environment?.serverConfig?.environment.capabilities.spaces?.version;
@@ -334,18 +342,16 @@ function SpacePageMetadata({
     const key = JSON.stringify([target.environmentId, target.pageId]);
     if (!recentEnabled || !canRecord || !pageReady || recordedPage.current === key || peek) return;
     recordedPage.current = key;
-    void spacesEnvironment.recordRecent
-      .run(registry, {
-        environmentId: target.environmentId,
-        input: { environmentId: target.environmentId, pageId: target.pageId },
-      })
-      .then((result) => {
-        if (result._tag === "Success")
-          registry.update(
-            spacesEnvironment.libraryChanged(target.environmentId),
-            (value) => value + 1,
-          );
-      });
+    void runAtomCommand(registry, spacesEnvironment.recordRecent, {
+      environmentId: target.environmentId,
+      input: { environmentId: target.environmentId, pageId: target.pageId },
+    }).then((result) => {
+      if (result._tag === "Success")
+        registry.update(
+          spacesEnvironment.libraryChanged(target.environmentId),
+          (value) => value + 1,
+        );
+    });
   }, [registry, target.environmentId, target.pageId, recentEnabled, canRecord, pageReady, peek]);
   if (!canBrowseSpaces(availability)) return <SpacesUnavailable availability={availability} />;
   if (query.error)
@@ -355,7 +361,7 @@ function SpacePageMetadata({
         <PageColumn fullPage={fullPage}>
           <p role="alert">{query.error}</p>
           <Button variant="outline" size="sm" onClick={query.refresh}>
-            Retry
+            <T>Retry</T>
           </Button>
           {children}
         </PageColumn>
@@ -371,7 +377,7 @@ function SpacePageMetadata({
         <PageBar fullPage={fullPage} toolbarSlot={setToolbarSlot} />
         <PageColumn fullPage={fullPage}>
           {null}
-          <div className="group/icon" role="status" aria-label="Loading page">
+          <div className="group/icon" role="status" aria-label={gt`Loading page`}>
             <SpaceTitleSkeleton />
           </div>
           {null}
@@ -392,7 +398,7 @@ function SpacePageMetadata({
         toolbarSlot={setToolbarSlot}
         breadcrumb={
           <nav
-            aria-label="Page location"
+            aria-label={gt`Page location`}
             className="flex min-w-0 items-center gap-1 overflow-hidden text-sm text-muted-foreground"
           >
             <Link
@@ -416,14 +422,14 @@ function SpacePageMetadata({
                   className={cn(crumb, "max-w-40 max-sm:hidden")}
                 >
                   {ancestor.icon ? `${ancestor.icon} ` : ""}
-                  {ancestor.title || "Untitled page"}
+                  {ancestor.title || gt`Untitled page`}
                 </Link>
               </Fragment>
             ))}
             <ChevronRightIcon className="size-3.5 shrink-0 max-sm:hidden" aria-hidden />
             <span aria-current="page" className="truncate text-foreground">
               {page.icon ? `${page.icon} ` : ""}
-              {page.title || "Untitled page"}
+              {page.title || gt`Untitled page`}
             </span>
           </nav>
         }
@@ -437,24 +443,26 @@ function SpacePageMetadata({
             <TooltipTrigger
               render={
                 <MenuTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label="More actions" />}
+                  render={<Button variant="ghost" size="icon-sm" aria-label={gt`More actions`} />}
                 />
               }
             >
               <EllipsisIcon />
             </TooltipTrigger>
-            <TooltipPopup side="bottom">More actions</TooltipPopup>
+            <TooltipPopup side="bottom">
+              <T>More actions</T>
+            </TooltipPopup>
           </Tooltip>
           <MenuPopup align="end">
             {version === 2 && !isRow ? (
               <>
                 <MenuItem onClick={() => structure.current?.openMove()}>
                   <FolderInputIcon />
-                  Move to…
+                  <T>Move to…</T>
                 </MenuItem>
                 <MenuItem onClick={() => structure.current?.openChild()}>
                   <FilePlusIcon />
-                  Add sub-page
+                  <T>Add sub-page</T>
                 </MenuItem>
               </>
             ) : null}
@@ -468,13 +476,13 @@ function SpacePageMetadata({
                 void navigator.clipboard
                   .writeText(new URL(href, window.location.origin).toString())
                   .then(
-                    () => toastManager.add({ type: "success", title: "Link copied" }),
-                    () => toastManager.add({ type: "error", title: "Couldn't copy link" }),
+                    () => toastManager.add({ type: "success", title: gt`Link copied` }),
+                    () => toastManager.add({ type: "error", title: gt`Couldn't copy link` }),
                   );
               }}
             >
               <LinkIcon />
-              Copy link
+              <T>Copy link</T>
             </MenuItem>
             <MenuItem
               onClick={() =>
@@ -482,7 +490,7 @@ function SpacePageMetadata({
               }
             >
               <Share2Icon />
-              Share…
+              <T>Share…</T>
             </MenuItem>
             {fullPage && mainAppThreadRef ? (
               <MenuItem
@@ -496,7 +504,7 @@ function SpacePageMetadata({
                 }}
               >
                 <PanelRightIcon />
-                Open beside chat
+                <T>Open beside chat</T>
               </MenuItem>
             ) : null}
             {!fullPage && !peek ? (
@@ -510,17 +518,19 @@ function SpacePageMetadata({
                 }
               >
                 <ArrowUpRightIcon />
-                Open as full page
+                <T>Open as full page</T>
               </MenuItem>
             ) : null}
             {version === 2 ? (
               <>
                 <MenuItem onClick={() => recovery.current?.trash()}>
                   <Trash2Icon />
-                  Move to trash
+                  <T>Move to trash</T>
                 </MenuItem>
                 <MenuSeparator />
-                <MenuItem onClick={() => recovery.current?.openTrash()}>View trash</MenuItem>
+                <MenuItem onClick={() => recovery.current?.openTrash()}>
+                  <T>View trash</T>
+                </MenuItem>
               </>
             ) : null}
           </MenuPopup>
@@ -582,7 +592,7 @@ function SpacePageMetadata({
           <h1>
             <Suspense
               fallback={
-                <span className="block text-4xl font-bold">{page.title || "Untitled"}</span>
+                <span className="block text-4xl font-bold">{page.title || gt`Untitled`}</span>
               }
             >
               <PageTitleField

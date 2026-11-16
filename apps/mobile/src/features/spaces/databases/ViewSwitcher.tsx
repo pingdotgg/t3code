@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { SpaceDatabaseView, SpaceViewId } from "@t2code/contracts/spaces";
 import { ScrollView } from "react-native";
 
@@ -9,6 +10,8 @@ export function ViewSwitcher(props: {
   readonly activeId: SpaceViewId | undefined;
   readonly onSelect: (view: SpaceDatabaseView) => void;
 }) {
+  const gt = useGT();
+
   if (props.views.length < 2) return null;
   return (
     <ScrollView
@@ -21,7 +24,7 @@ export function ViewSwitcher(props: {
       {props.views.map((view) => (
         <Chip
           key={view.id}
-          label={view.name || "Untitled view"}
+          label={view.name || gt`Untitled view`}
           selected={view.id === props.activeId}
           onPress={() => props.onSelect(view)}
         />

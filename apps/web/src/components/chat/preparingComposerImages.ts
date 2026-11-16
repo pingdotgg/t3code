@@ -1,16 +1,10 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Equal from "effect/Equal";
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 
-import {
-  composerDraftHasUserContent,
-  composerTargetKey,
-  type ComposerThreadDraftState,
-  type ComposerThreadTarget,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
+import { composerDraftHasUserContent, composerTargetKey, type ComposerThreadDraftState, type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { composerDraftContentChanged } from "./composerSend.logic";
 
@@ -322,7 +316,7 @@ export function useSubmitAfterPreparingImages(
     readonly attachmentIds: ReadonlySet<string>;
     readonly submit: () => void;
   } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends only after the render where the compressed images joined the draft
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- sends only after the render where the compressed images joined the draft
   useEffect(() => {
     const pending = pendingRef.current;
     if (!pending) return;

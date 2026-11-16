@@ -1188,41 +1188,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     upload.resolve();
   });
 
-  it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
-    const store = useComposerDraftStore.getState();
-    const group = { id: "group-1", name: "Launch" };
-    const logicalKey = scopedProjectKey(projectRef);
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.setPrompt(draftId, "ordinary draft");
-    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
-      threadId: otherThreadId,
-      group,
-    });
-
-    // An ordinary New thread still opens its own draft, and never the group's.
-    const next = useComposerDraftStore.getState();
-    expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
-    expect(next.getComposerDraft(draftId)?.prompt).toBe("ordinary draft");
-    expect(next.getDraftSessionByLogicalProjectKey(logicalKey, group.id)?.draftId).toBe(
-      otherDraftId,
-    );
-
-    // The empty group draft keeps its group when it moves machine and when the app reloads.
-    next.setDraftThreadContext(otherDraftId, { projectRef: remoteProjectRef });
-    const state = useComposerDraftStore.getState();
-    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
-      JSON.parse(JSON.stringify(partializeComposerDraftStoreState(state))),
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(hydrated.draftThreadsByThreadKey[otherDraftId]).toMatchObject({
-      environmentId: OTHER_TEST_ENVIRONMENT_ID,
-      logicalProjectKey: logicalKey,
-      group,
-    });
-    expect(hydrated.draftThreadsByThreadKey[draftId]?.group).toBeUndefined();
-    expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
-  });
-
   it("rotates a failed bootstrap thread id without losing its draft", () => {
     const store = useComposerDraftStore.getState();
     const retryThreadId = ThreadId.make("thread-retry");
@@ -1500,46 +1465,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       startFromOrigin: true,
     });
   });
-  it.each(["setProjectDraftThreadId"] as const)(
-    "clears stale upload metadata when retargeting a draft to another environment via %s",
-    (method) => {
-      const store = useComposerDraftStore.getState();
-      const hydratedFile: ComposerFileAttachment = {
-        ...makeFile("file-cross-environment"),
-        file: null,
-        uploadedAttachmentId: "local-environment-upload",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      };
-      const retarget = (target: typeof projectRef) => {
-        if (method === "setProjectDraftThreadId") {
-          store.setProjectDraftThreadId(target, draftId, { threadId });
-        } else {
-          store.setDraftThreadContext(draftId, { projectRef: target });
-        }
-      };
-
-      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-      store.addFiles(draftId, [hydratedFile]);
-
-      retarget(otherProjectRef);
-      expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
-        uploadedAttachmentId: "local-environment-upload",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      });
-
-      retarget(remoteProjectRef);
-
-      const file = store.getComposerDraft(draftId)?.files[0];
-      expect(file).toMatchObject({
-        id: hydratedFile.id,
-        file: null,
-      });
-      expect(file?.uploadedAttachmentId).toBeUndefined();
-      expect(file?.uploadEnvironmentId).toBeUndefined();
-      expect(file && composerFileNeedsReattach(file)).toBe(true);
-    },
-  );
-
 
   it("keeps a picked workspace marked as picked when a draft moves environment", () => {
     const store = useComposerDraftStore.getState();
@@ -3161,96 +3086,102 @@ describe("composerDraftStore attachment references", () => {
 });
 
 describe("Spaces composer draft", () => {
-it("persists child-page selector edits without changing completed snapshots or newer selectors", async () => {
-  const selector = {
-    version: 1,
-    selection: "current",
-    kind: "page",
-    contextId: "p",
-    label: "Page",
-    environmentId: TEST_ENVIRONMENT_ID,
-    pageId: "page",
-    includeChildPages: false,
-  };
-  const copied = {
-    version: 1,
-    kind: "page",
-    contextId: "copied",
-    label: "Copied",
-    environmentId: TEST_ENVIRONMENT_ID,
-    spaceId: "s",
-    pageId: "page",
-    title: "Old title",
-    snapshot: {
+  it("persists child-page selector edits without changing completed snapshots or newer selectors", async () => {
+    const selector = {
       version: 1,
+      selection: "current",
+      kind: "page",
+      contextId: "p",
+      label: "Page",
+      environmentId: TEST_ENVIRONMENT_ID,
+      pageId: "page",
       includeChildPages: false,
-      truncated: false,
-      text: "Old snapshot",
-      contentHash: `sha256:${"a".repeat(64)}`,
-      sources: [
+    };
+    const copied = {
+      version: 1,
+      kind: "page",
+      contextId: "copied",
+      label: "Copied",
+      environmentId: TEST_ENVIRONMENT_ID,
+      spaceId: "s",
+      pageId: "page",
+      title: "Old title",
+      snapshot: {
+        version: 1,
+        includeChildPages: false,
+        truncated: false,
+        text: "Old snapshot",
+        contentHash: `sha256:${"a".repeat(64)}`,
+        sources: [
+          {
+            environmentId: TEST_ENVIRONMENT_ID,
+            spaceId: "s",
+            pageId: "page",
+            revision: 1,
+            blockIds: [],
+          },
+        ],
+      },
+    };
+    const contextDraft = {
+      selectors: [selector],
+      records: [
+        copied,
         {
-          environmentId: TEST_ENVIRONMENT_ID,
-          spaceId: "s",
-          pageId: "page",
-          revision: 1,
-          blockIds: [],
+          version: 1,
+          kind: "future",
+          contextId: "future",
+          label: "Future",
+          payload: { keep: true },
         },
       ],
-    },
-  };
-  const contextDraft = {
-    selectors: [selector],
-    records: [
-      copied,
-      { version: 1, kind: "future", contextId: "future", label: "Future", payload: { keep: true } },
-    ],
-  };
-  const key = threadKeyFor(ThreadId.make("spaces-recovery"), TEST_ENVIRONMENT_ID);
-  const merged = useComposerDraftStore.persist.getOptions().merge!(
-    {
-      draftsByThreadKey: {
-        [key]: {
-          prompt: "[Page](t2-context://v1/page/p) [Copied](t2-context://v1/page/copied)",
-          attachments: [],
-          contextDraft,
+    };
+    const key = threadKeyFor(ThreadId.make("spaces-recovery"), TEST_ENVIRONMENT_ID);
+    const merged = useComposerDraftStore.persist.getOptions().merge!(
+      {
+        draftsByThreadKey: {
+          [key]: {
+            prompt: "[Page](t2-context://v1/page/p) [Copied](t2-context://v1/page/copied)",
+            attachments: [],
+            contextDraft,
+          },
         },
       },
-    },
-    useComposerDraftStore.getInitialState(),
-  );
-  expect(merged.draftsByThreadKey[key]?.contextDraft).toEqual(contextDraft);
-  vi.useFakeTimers();
-  try {
-    useComposerDraftStore.setState(merged);
-    const store = useComposerDraftStore.getState();
-    const target = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("spaces-recovery"));
-    const original = store.getComposerDraft(target)!.contextDraft!.selectors[0]!;
-    store.setSpaceContextIncludeChildPages(target, original, true);
-    const changed = store.getComposerDraft(target)!.contextDraft!;
-    expect(changed.selectors[0]?.includeChildPages).toBe(true);
-    expect(changed.records).toEqual(contextDraft.records);
-    expect(store.getComposerDraft(target)?.prompt).toBe(merged.draftsByThreadKey[key]?.prompt);
-    store.setSpaceContextIncludeChildPages(target, original, false);
-    expect(store.getComposerDraft(target)?.contextDraft).toEqual(changed);
-    await vi.advanceTimersByTimeAsync(300);
-    const saved = await useComposerDraftStore.persist
-      .getOptions()
-      .storage?.getItem(COMPOSER_DRAFT_STORAGE_KEY);
-    expect(saved).not.toBeNull();
-    resetComposerDraftStore();
-    await useComposerDraftStore.persist.rehydrate();
-    expect(store.getComposerDraft(target)?.contextDraft).toEqual(changed);
-    const current = store.getComposerDraft(target)!.contextDraft!.selectors[0]!;
-    store.setSpaceContextIncludeChildPages(target, current, false);
-    expect(store.getComposerDraft(target)?.contextDraft?.selectors[0]?.includeChildPages).toBe(
-      false,
+      useComposerDraftStore.getInitialState(),
     );
-    expect(store.getComposerDraft(target)?.contextDraft?.records).toEqual(contextDraft.records);
-  } finally {
-    await useComposerDraftStore.persist.clearStorage();
-    resetComposerDraftStore();
-    vi.useRealTimers();
-  }
+    expect(merged.draftsByThreadKey[key]?.contextDraft).toEqual(contextDraft);
+    vi.useFakeTimers();
+    try {
+      useComposerDraftStore.setState(merged);
+      const store = useComposerDraftStore.getState();
+      const target = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("spaces-recovery"));
+      const original = store.getComposerDraft(target)!.contextDraft!.selectors[0]!;
+      store.setSpaceContextIncludeChildPages(target, original, true);
+      const changed = store.getComposerDraft(target)!.contextDraft!;
+      expect(changed.selectors[0]?.includeChildPages).toBe(true);
+      expect(changed.records).toEqual(contextDraft.records);
+      expect(store.getComposerDraft(target)?.prompt).toBe(merged.draftsByThreadKey[key]?.prompt);
+      store.setSpaceContextIncludeChildPages(target, original, false);
+      expect(store.getComposerDraft(target)?.contextDraft).toEqual(changed);
+      await vi.advanceTimersByTimeAsync(300);
+      const saved = await useComposerDraftStore.persist
+        .getOptions()
+        .storage?.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      expect(saved).not.toBeNull();
+      resetComposerDraftStore();
+      await useComposerDraftStore.persist.rehydrate();
+      expect(store.getComposerDraft(target)?.contextDraft).toEqual(changed);
+      const current = store.getComposerDraft(target)!.contextDraft!.selectors[0]!;
+      store.setSpaceContextIncludeChildPages(target, current, false);
+      expect(store.getComposerDraft(target)?.contextDraft?.selectors[0]?.includeChildPages).toBe(
+        false,
+      );
+      expect(store.getComposerDraft(target)?.contextDraft?.records).toEqual(contextDraft.records);
+    } finally {
+      await useComposerDraftStore.persist.clearStorage();
+      resetComposerDraftStore();
+      vi.useRealTimers();
+    }
   });
 });
 

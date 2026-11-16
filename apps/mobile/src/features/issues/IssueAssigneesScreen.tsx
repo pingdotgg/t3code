@@ -1,18 +1,10 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtom } from "@effect/atom-react";
-import {
-  issueAssigneeHeld,
-  issueAssigneeSearchView,
-  issueAssigneesAfterPicks,
-  issuePicksAfterFailedWrite,
-  issuePicksFor,
-  issueWriteAfterPicks,
-  noIssuePicks,
-} from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import type { IssueAssigneeCandidate } from "@t3tools/contracts/issue";
-import { useMessages, msg, useGT } from "gt-react-native";
-import { useEffectEvent, useEffect, useState } from "react";
+import { issueAssigneeHeld, issueAssigneeSearchView, issueAssigneesAfterPicks, issuePicksAfterFailedWrite, issuePicksFor, issueWriteAfterPicks, noIssuePicks } from "@t2code/client-runtime/issue-selection";
+import { isSelected, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
+import type { IssueAssigneeCandidate } from "@t2code/contracts/issue";
+import { msg, useGT } from "gt-react-native";
+import { useEffect, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
@@ -66,7 +58,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   const held = (candidate: IssueAssigneeCandidate) =>
     detail ? issueAssigneeHeld(detail, candidate) : false;
   const candidates = view.candidates;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {

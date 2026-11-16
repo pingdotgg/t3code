@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useContext, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { nextOptionColor } from "@t2code/client-runtime/spaces";
@@ -23,6 +24,9 @@ import { useSettleOnce } from "./settle";
 
 /** Select, multi-select and status pickers in a popover with a search field. */
 export function OptionEditor(props: CellEditorProps) {
+  const gt = useGT();
+
+  const resolve = useMessages();
   const { value, seed, onChange } = props;
   const known = props.known as OptionKnown;
   // Null on a row page, where no database surface exists.
@@ -38,7 +42,7 @@ export function OptionEditor(props: CellEditorProps) {
   const { commit, cancel } = useSettleOnce(props);
   const selected = idsOf(value);
   const chosen = selectedOptions(known, value);
-  const rows = optionRows(known, query, { canCreate: canManage, createGroup });
+  const rows = optionRows(known, query, { canCreate: canManage, createGroup }, resolve);
   const pickable = rows.filter((row) => row.kind !== "heading");
   // Enter prefers an existing match over the create row, which a status can list first.
   const firstOption = pickable.findIndex((row) => row.kind === "option");
@@ -181,7 +185,7 @@ export function OptionEditor(props: CellEditorProps) {
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={`Add an option to ${row.label}`}
+              aria-label={gt`Add an option to ${{ label: String(row.label) }}`}
               onClick={() => {
                 setCreateGroup(row.group);
                 input.current?.focus();
@@ -205,7 +209,7 @@ export function OptionEditor(props: CellEditorProps) {
           onMouseMove={() => setActive(index)}
           onClick={() => choose(row)}
         >
-          Create
+          <T>Create</T>
           <OptionChip
             name={row.name}
             color={nextOptionColor(known.config.options.map((option) => option.color))}
@@ -235,8 +239,8 @@ export function OptionEditor(props: CellEditorProps) {
             aria-expanded
             aria-controls={listId}
             aria-activedescendant={pickable.length > 0 ? `${listId}-${current}` : undefined}
-            aria-label={`Search ${known.name}`}
-            placeholder={chosen.length === 0 ? "Search for an option…" : undefined}
+            aria-label={gt`Search ${{ name: String(known.name) }}`}
+            placeholder={chosen.length === 0 ? gt`Search for an option…` : undefined}
             value={query}
             className="h-6 min-w-16 flex-1 bg-transparent text-sm outline-none"
             onChange={(event) => {
@@ -247,7 +251,7 @@ export function OptionEditor(props: CellEditorProps) {
           />
         </div>
         <span className="px-2.5 pt-2 pb-1 text-xs text-muted-foreground">
-          {canManage ? "Select an option or create one" : "Select an option"}
+          {canManage ? gt`Select an option or create one` : gt`Select an option`}
         </span>
         <div
           id={listId}
@@ -258,7 +262,7 @@ export function OptionEditor(props: CellEditorProps) {
           {list}
           {pickable.length === 0 ? (
             <div role="presentation" className="px-2 py-1 text-muted-foreground">
-              No options
+              <T>No options</T>
             </div>
           ) : null}
         </div>

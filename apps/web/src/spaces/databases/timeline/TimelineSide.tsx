@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { type GroupLabel, rowTitle } from "@t2code/client-runtime/spaces";
 import { memo, useRef, type PointerEvent } from "react";
 import type { SpaceGroupBucket, SpacePageId } from "@t2code/contracts/spaces";
@@ -31,6 +32,8 @@ export const TimelineSide = memo(function TimelineSide({
   readonly onOpen: (pageId: SpacePageId) => void;
   readonly onWidth: (width: number) => void;
 }) {
+  const gt = useGT();
+
   const pane = useRef<HTMLDivElement>(null);
   const drag = useRef<{ startX: number; start: number; width: number } | null>(null);
   const clamp = (value: number) =>
@@ -52,7 +55,7 @@ export const TimelineSide = memo(function TimelineSide({
     <div
       ref={pane}
       role="list"
-      aria-label="Items"
+      aria-label={gt`Items`}
       className="sticky left-0 z-10 shrink-0 border-e bg-background"
       style={{ width, height: lines.length * ROW_HEIGHT }}
     >
@@ -82,7 +85,7 @@ export const TimelineSide = memo(function TimelineSide({
               className="min-w-0 flex-1 truncate px-2 text-start text-sm outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={() => onOpen(line.row.page.id)}
             >
-              {title === "" ? "Untitled" : title}
+              {title === "" ? gt`Untitled` : title}
             </button>
           </div>
         );
@@ -91,7 +94,7 @@ export const TimelineSide = memo(function TimelineSide({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize item names"
+          aria-label={gt`Resize item names`}
           className="absolute inset-y-0 -end-1 z-10 w-2 cursor-col-resize touch-none"
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);

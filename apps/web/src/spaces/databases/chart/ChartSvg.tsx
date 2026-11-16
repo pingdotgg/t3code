@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { ChartDatum, ChartKind } from "@t2code/client-runtime/spaces";
 import { useState } from "react";
 
@@ -63,6 +64,8 @@ function Tooltip({
 
 /** The figure: a title, the chart drawn as SVG, and the same data as a table behind a toggle. */
 export function ChartFigure(props: ChartFigureProps) {
+  const gt = useGT();
+
   const { kind, data, other, title, xLabel, yLabel, format, onSelect } = props;
   const [ref, width] = useChartWidth();
   const [hover, setHover] = useState<Hover | null>(null);
@@ -87,7 +90,7 @@ export function ChartFigure(props: ChartFigureProps) {
             setAsTable(!asTable);
           }}
         >
-          {asTable ? "View as chart" : "View as table"}
+          {asTable ? gt`View as chart` : gt`View as table`}
         </Button>
       </figcaption>
       {asTable ? null : (

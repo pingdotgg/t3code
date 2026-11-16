@@ -12,29 +12,13 @@ import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import {
-  IssueTrackerAccountId,
-  IssueTrackerConnectionError,
-  IssueTrackerKind,
-  type IssueTrackerBindProjectInput,
-  type IssueTrackerConnectInput,
-  type IssueTrackerConnection,
-  type IssueTrackerConnectionList,
-} from "@t3tools/contracts/issue";
-import {
-  isStandaloneIssueTracker,
-  type IssueTrackerCredential,
-  type StandaloneIssueTrackerApi,
-} from "@t3tools/source-control-core/server/IssueTracker";
+import { IssueTrackerAccountId, IssueTrackerConnectionError, IssueTrackerKind, type IssueTrackerBindProjectInput, type IssueTrackerConnectInput, type IssueTrackerConnection, type IssueTrackerConnectionList } from "@t2code/contracts/issue";
+import { isStandaloneIssueTracker, type IssueTrackerCredential, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as IssueService from "./IssueService.ts";
-import {
-  decodeIssueTrackerCredential,
-  encodeIssueTrackerCredential,
-  issueTrackerSecretName,
-} from "./IssueTrackerHostLive.ts";
+import { decodeIssueTrackerCredential, encodeIssueTrackerCredential, issueTrackerSecretName } from "./IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const decoder = new TextDecoder();
@@ -56,7 +40,7 @@ export class IssueTrackerConnections extends Context.Service<
       input: IssueTrackerBindProjectInput,
     ) => Effect.Effect<void, IssueTrackerConnectionError>;
   }
->()("t3/issue/IssueTrackerConnections") {}
+>()("@t2code/cli/issue/IssueTrackerConnections") {}
 
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;

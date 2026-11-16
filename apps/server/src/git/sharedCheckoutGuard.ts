@@ -1,7 +1,7 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { GitCommandError } from "@t3tools/contracts/git";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import { isNetworkPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { GitCommandError } from "@t2code/contracts/git";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import { isNetworkPath, workspaceRelativeFilePath } from "@t2code/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";

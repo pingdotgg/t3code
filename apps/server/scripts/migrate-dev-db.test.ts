@@ -195,7 +195,9 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
   return databasePath;
 });
 
-const layer = SpacesDatabaseTools.layer.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)));
+const layer = SpacesDatabaseTools.layer.pipe(
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)),
+);
 
 it.layer(layer)("migrate-dev-db", (it) => {
   it.effect.each([
@@ -1309,7 +1311,6 @@ it.layer(layer)("migrate-dev-db", (it) => {
   );
 
   it.effect("refuses userdata linked into the protected shared home", () =>
-
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

@@ -1,4 +1,4 @@
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { IssueTrackerKind } from "@t2code/contracts/issue";
 
 export const LINEAR_KIND = IssueTrackerKind.make("linear");
 export const LINEAR_HOST = "linear.app";

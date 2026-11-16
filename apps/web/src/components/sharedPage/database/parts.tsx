@@ -1,3 +1,5 @@
+import { m } from "~/i18n/messages";
+import { useGT, T, Var } from "gt-react";
 import type { SpaceDatabaseColor, SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 import type {
   SpaceSharedDataSource,
@@ -72,6 +74,8 @@ export function RowLink({
   readonly row: Pick<SpaceSharedDatabaseRow, "id" | "title" | "icon">;
   readonly showIcon?: boolean;
 }) {
+  const gt = useGT();
+
   return (
     <a
       href={env.rowHref(viewId, row.id)}
@@ -81,7 +85,7 @@ export function RowLink({
       {showIcon && row.icon ? (
         <SpacePageGlyph icon={row.icon} className="size-4 shrink-0 text-center" />
       ) : null}
-      <span className="truncate">{row.title || "Untitled"}</span>
+      <span className="truncate">{row.title || gt`Untitled`}</span>
     </a>
   );
 }
@@ -102,17 +106,25 @@ export function ShowMore({
   readonly problem: Problem | null;
   readonly onClick: () => void;
 }) {
+  const gt = useGT();
+
   if (!hasMore) return null;
   if (loaded >= cap)
-    return <p className="py-2 text-muted-foreground text-xs">Showing the first {cap} rows.</p>;
+    return (
+      <p className="py-2 text-muted-foreground text-xs">
+        <T>
+          Showing the first <Var>{cap}</Var> rows.
+        </T>
+      </p>
+    );
   return (
     <div className="flex items-center gap-3 py-2">
       <Button variant="outline" size="sm" disabled={busy} onClick={onClick}>
-        {busy ? "Loading…" : "Show more"}
+        {busy ? gt`Loading…` : gt`Show more`}
       </Button>
       {problem ? (
         <span role="alert" className="text-muted-foreground text-xs">
-          {problem === "ended" ? PROBLEM_TEXT.ended : "Couldn't load more rows."}
+          {problem === "ended" ? PROBLEM_TEXT.ended : gt`Couldn't load more rows.`}
         </span>
       ) : null}
     </div>
@@ -129,6 +141,7 @@ function bucketLabel(props: ViewProps, bucket: NonNullable<WindowData["groups"]>
     propertyId === undefined ? null : (props.known.get(propertyId) ?? null),
     property?.name ?? "value",
     optionHintFor(props.data.options),
+    m,
   );
 }
 
@@ -203,7 +216,9 @@ export function Sections({
         </section>
       ))}
       {data.groupsTruncated ? (
-        <p className="text-muted-foreground text-xs">Some groups are not shown.</p>
+        <p className="text-muted-foreground text-xs">
+          <T>Some groups are not shown.</T>
+        </p>
       ) : null}
     </div>
   );
@@ -231,7 +246,7 @@ export function ProblemNote({
       <p>{text ?? PROBLEM_TEXT[problem]}</p>
       {problem === "offline" ? (
         <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
-          Try again
+          <T>Try again</T>
         </Button>
       ) : null}
     </div>

@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import type { SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 
 import { DebouncedInput } from "./DebouncedInput";
@@ -22,12 +23,16 @@ export function NumberFormatSelect({
   readonly disabled: boolean;
   readonly onConfig: (config: ConfigObject) => void;
 }) {
+  const gt = useGT();
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Number format</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Number format</T>
+        </span>
         <OptionSelect
-          label="Number format"
+          label={gt`Number format`}
           value={known.config.format ?? defaultFormat}
           choices={CHOICES}
           disabled={disabled}
@@ -35,10 +40,12 @@ export function NumberFormatSelect({
         />
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Decimal places</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Decimal places</T>
+        </span>
         <DebouncedInput
           type="number"
-          label="Decimal places"
+          label={gt`Decimal places`}
           disabled={disabled}
           value={known.config.decimals === undefined ? "" : String(known.config.decimals)}
           onCommit={(text) => {

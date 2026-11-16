@@ -1,3 +1,4 @@
+import { msg, T, useGT } from "gt-react";
 import {
   childrenOf,
   connectiveOf,
@@ -33,8 +34,8 @@ export interface FilterContext {
 }
 
 const CONNECTIVES = [
-  { value: "and", label: "And" },
-  { value: "or", label: "Or" },
+  { value: "and", label: msg("And") },
+  { value: "or", label: msg("Or") },
 ] as const;
 
 /** The first property a new rule can start on: the title, else the first filterable one. */
@@ -61,13 +62,19 @@ function Lead({
   readonly disabled: boolean;
   readonly onConnective: (next: FilterConnective) => void;
 }) {
+  const gt = useGT();
+
   if (index === 0)
-    return <span className="w-14 shrink-0 text-xs text-muted-foreground">Where</span>;
+    return (
+      <span className="w-14 shrink-0 text-xs text-muted-foreground">
+        <T>Where</T>
+      </span>
+    );
   if (index === 1)
     return (
       <div className="w-14 shrink-0">
         <OptionSelect
-          label="Connective"
+          label={gt`Connective`}
           value={connective}
           choices={CONNECTIVES}
           disabled={disabled}
@@ -77,7 +84,7 @@ function Lead({
     );
   return (
     <span className="w-14 shrink-0 text-xs text-muted-foreground">
-      {connective === "and" ? "And" : "Or"}
+      {connective === "and" ? gt`And` : gt`Or`}
     </span>
   );
 }
@@ -91,6 +98,8 @@ export function FilterGroup({
   readonly path: FilterPath;
   readonly context: FilterContext;
 }) {
+  const gt = useGT();
+
   const group = nodeAt(root, path);
   if (group === undefined || !isFilterGroup(group)) return null;
   const { disabled, commit } = context;
@@ -118,7 +127,7 @@ export function FilterGroup({
               {lead}
               <div
                 role="group"
-                aria-label="Filter group"
+                aria-label={gt`Filter group`}
                 className="min-w-0 flex-1 space-y-1.5 rounded-md border bg-muted/30 p-1.5"
               >
                 <FilterGroup root={root} path={childPath} context={context} />
@@ -129,7 +138,7 @@ export function FilterGroup({
                   onClick={() => commit(removeAt(root, childPath))}
                 >
                   <Trash2Icon />
-                  Remove group
+                  <T>Remove group</T>
                 </Button>
               </div>
             </div>
@@ -158,7 +167,7 @@ export function FilterGroup({
           onClick={() => starting !== null && commit(insertAt(root, path, starting))}
         >
           <PlusIcon />
-          Add rule
+          <T>Add rule</T>
         </Button>
         {path.length + 2 <= context.maxDepth ? (
           <Button
@@ -168,7 +177,7 @@ export function FilterGroup({
             onClick={() => starting !== null && commit(insertAt(root, path, { and: [starting] }))}
           >
             <PlusIcon />
-            Add group
+            <T>Add group</T>
           </Button>
         ) : null}
       </div>

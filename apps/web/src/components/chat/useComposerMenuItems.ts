@@ -222,7 +222,7 @@ export function useComposerMenuItems({
           ...window.result.items.map((hit, index) => ({
             id: `space:${hit.page.id}:${hit.blockId ?? "page"}`,
             type: "space-context" as const,
-            label: hit.page.title || "Untitled page",
+            label: hit.page.title || gt`Untitled page`,
             description: `${hit.blockId ? "Block" : "Page"}${includeChildPages ? " + child pages" : ""} · ${hit.snippet}`,
             query: window.query,
             select: (id: import("@t2code/contracts").ComposerContextId) => {
@@ -237,8 +237,8 @@ export function useComposerMenuItems({
             id: "space:include-children",
             type: "space-action",
             query: window.query,
-            label: `Include child pages: ${includeChildPages ? "on" : "off"}`,
-            description: "For the next Spaces selection; capture limits still apply",
+            label: gt`Include child pages: ${{ value1: String(includeChildPages ? "on" : "off") }}`,
+            description: gt`For the next Spaces selection; capture limits still apply`,
             perform: () => setIncludeChildPages(!includeChildPages),
           });
         if (window.result.nextCursor)
@@ -246,10 +246,10 @@ export function useComposerMenuItems({
             id: "space:next",
             type: "space-action",
             query: composerTrigger.query,
-            label: "More Spaces results",
+            label: gt`More Spaces results`,
             description: window.result.items.length
-              ? "Continue search"
-              : "No hits in this window; continue search",
+              ? gt`Continue search`
+              : gt`No hits in this window; continue search`,
             perform: () => {
               void spaceSearch.next();
             },
@@ -260,19 +260,19 @@ export function useComposerMenuItems({
           type: "space-notice",
           label:
             window.status === "building"
-              ? "Spaces search is building"
+              ? gt`Spaces search is building`
               : window.status === "invalid-query"
-                ? "Spaces query exceeds search limits"
-                : "Spaces search unavailable",
-          description: "Files and threads can still be searched",
+                ? gt`Spaces query exceeds search limits`
+                : gt`Spaces search unavailable`,
+          description: gt`Files and threads can still be searched`,
         });
         if (window.status === "building" || window.status === "unavailable")
           spaces.push({
             id: "space:retry",
             type: "space-action",
             query: composerTrigger.query,
-            label: "Retry Spaces search",
-            description: "Request one search window",
+            label: gt`Retry Spaces search`,
+            description: gt`Request one search window`,
             perform: () => {
               void spaceSearch.retry();
             },

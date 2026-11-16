@@ -242,7 +242,7 @@ const entryLines = (entry: TriageEntry) =>
   entry.kind === "cli"
     ? {
         generatedBy: "`t2code triage`",
-        before: `- Triage CLI version: ${entry.cliVersion} (the \`t3\` that ran this command; the bug may have happened on another build)`,
+        before: `- Triage CLI version: ${entry.cliVersion} (the \`t2\` that ran this command; the bug may have happened on another build)`,
         after: `- CLI launched as: ${entry.launchedAs}`,
       }
     : {

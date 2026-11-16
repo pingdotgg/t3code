@@ -1,4 +1,4 @@
-import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
+import { vcsActionLabelText } from "@t2code/client-runtime/state/vcs";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
 

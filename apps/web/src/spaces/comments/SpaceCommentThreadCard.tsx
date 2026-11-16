@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
@@ -38,14 +39,19 @@ function Author({
   readonly environmentId: EnvironmentId;
   readonly comment: SpaceComment;
 }) {
-  if (comment.author.kind === "user") return <span className="font-medium">You</span>;
+  if (comment.author.kind === "user")
+    return (
+      <span className="font-medium">
+        <T>You</T>
+      </span>
+    );
   return (
     <Link
       className="font-medium underline-offset-2 hover:underline"
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(scopeThreadRef(environmentId, comment.author.threadId))}
     >
-      Agent
+      <T>Agent</T>
     </Link>
   );
 }
@@ -63,6 +69,8 @@ function CommentRow({
   readonly comment: SpaceComment;
   readonly first: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useSpaceCommentActions(environmentId, pageId);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -77,12 +85,14 @@ function CommentRow({
         {own ? (
           <Menu>
             <MenuTrigger
-              render={<Button variant="ghost" size="icon-micro" aria-label="Comment actions" />}
+              render={<Button variant="ghost" size="icon-micro" aria-label={gt`Comment actions`} />}
             >
               <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
+              <MenuItem onClick={() => setEditing(true)}>
+                <T>Edit</T>
+              </MenuItem>
               <MenuItem
                 variant="destructive"
                 onClick={() => (first ? setConfirming(true) : void remove())}
@@ -96,8 +106,8 @@ function CommentRow({
       {editing ? (
         <SpaceCommentComposer
           environmentId={environmentId}
-          placeholder="Edit comment"
-          submitLabel="Save"
+          placeholder={gt`Edit comment`}
+          submitLabel={gt`Save`}
           initialText={commentText(comment.body)}
           allowSend={false}
           write={(body) => actions.edit(comment.id, body)}
@@ -112,7 +122,7 @@ function CommentRow({
           <div className="flex">
             <SpaceCommentSendControl
               environmentId={environmentId}
-              label="Send to session…"
+              label={gt`Send to session…`}
               onPick={(choice) =>
                 void actions.dispatch(comment.id, choice).catch(failure("Couldn't send"))
               }
@@ -128,16 +138,18 @@ function CommentRow({
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {removesThread ? "Delete this thread?" : "Delete this comment?"}
+              {removesThread ? gt`Delete this thread?` : gt`Delete this comment?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {removesThread
-                ? "Deleting the first comment deletes the whole thread, including its replies."
-                : "This comment will be removed from the thread."}
+                ? gt`Deleting the first comment deletes the whole thread, including its replies.`
+                : gt`This comment will be removed from the thread.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => void remove()}
@@ -166,13 +178,15 @@ export function SpaceCommentThreadCard({
   /** The quoted text no longer exists in the block, so the comment sits on the whole block. */
   readonly textGone?: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useSpaceCommentActions(environmentId, pageId);
   const open = thread.status === "open";
   const detached = thread.anchorState === "detached";
   return (
     <article
       className="flex flex-col gap-2 rounded-lg border p-3"
-      aria-label="Comment thread"
+      aria-label={gt`Comment thread`}
       data-space-comment-card={thread.id}
     >
       {thread.anchor.kind === "range" ? (
@@ -182,7 +196,7 @@ export function SpaceCommentThreadCard({
       ) : null}
       {detached || textGone ? (
         <p className="text-muted-foreground text-xs">
-          {detached ? "This block was removed" : "The text this comment was on is gone"}
+          {detached ? gt`This block was removed` : gt`The text this comment was on is gone`}
         </p>
       ) : null}
       <ul className="flex flex-col gap-3">
@@ -200,8 +214,8 @@ export function SpaceCommentThreadCard({
       {actions.writable && open ? (
         <SpaceCommentComposer
           environmentId={environmentId}
-          placeholder="Reply"
-          submitLabel="Reply"
+          placeholder={gt`Reply`}
+          submitLabel={gt`Reply`}
           write={(body) => actions.reply(thread.id, body)}
           dispatch={actions.dispatch}
         />
@@ -209,7 +223,7 @@ export function SpaceCommentThreadCard({
       <div className="flex items-center justify-end gap-1">
         {onShowInPage && !detached ? (
           <Button variant="ghost" size="xs" onClick={onShowInPage}>
-            Show in page
+            <T>Show in page</T>
           </Button>
         ) : null}
         {actions.writable ? (
@@ -222,7 +236,7 @@ export function SpaceCommentThreadCard({
               )
             }
           >
-            {open ? "Resolve" : "Reopen"}
+            {open ? gt`Resolve` : gt`Reopen`}
           </Button>
         ) : null}
       </div>

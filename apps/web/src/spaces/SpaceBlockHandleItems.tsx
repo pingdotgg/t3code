@@ -1,3 +1,4 @@
+import { useMessages, T, useGT } from "gt-react";
 import type { Editor } from "@tiptap/core";
 import type { Command } from "@tiptap/pm/state";
 import { CopyIcon, MessageSquarePlusIcon, Trash2Icon } from "lucide-react";
@@ -45,20 +46,25 @@ export function SpaceBlockHandleItems({
   readonly onMoveTo: () => void;
   readonly onComment: (() => void) | null;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
+
   return (
     <>
       {onComment ? (
         <>
           <MenuItem onClick={onComment}>
             <MessageSquarePlusIcon />
-            Comment
+            <T>Comment</T>
           </MenuItem>
           <MenuSeparator />
         </>
       ) : null}
       {convertible ? (
         <MenuSub>
-          <MenuSubTrigger>Turn into</MenuSubTrigger>
+          <MenuSubTrigger>
+            <T>Turn into</T>
+          </MenuSubTrigger>
           <MenuSubPopup>
             {TURN_INTO.map((entry) => (
               <MenuItem
@@ -67,7 +73,7 @@ export function SpaceBlockHandleItems({
                 onClick={() => runTurnInto(editor, editable, adapter, blockId, entry)}
               >
                 <entry.icon />
-                {entry.label}
+                {resolve(entry.label)}
               </MenuItem>
             ))}
           </MenuSubPopup>
@@ -87,11 +93,15 @@ export function SpaceBlockHandleItems({
           onClick={() => run(adapter.duplicate(blockId))}
         >
           <CopyIcon />
-          Duplicate
+          <T>Duplicate</T>
         </MenuItem>
       )}
       <MoveBlockItems adapter={adapter} blockId={blockId} can={can} run={run} />
-      {canMove ? <MenuItem onClick={onMoveTo}>Move to…</MenuItem> : null}
+      {canMove ? (
+        <MenuItem onClick={onMoveTo}>
+          <T>Move to…</T>
+        </MenuItem>
+      ) : null}
       <MenuSeparator />
       <MenuItem
         variant="destructive"
@@ -103,7 +113,7 @@ export function SpaceBlockHandleItems({
         onClick={() => run(media ? adapter.removeMedia(blockId) : adapter.remove(blockId))}
       >
         <Trash2Icon />
-        {media ? "Remove media block" : "Delete block"}
+        {media ? gt`Remove media block` : gt`Delete block`}
       </MenuItem>
     </>
   );

@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import type { ChartDatum } from "@t2code/client-runtime/spaces";
 
 import { cn } from "~/lib/utils";
@@ -22,6 +23,8 @@ export function ChartTable({
   readonly visible: boolean;
   readonly onSelect?: (datum: ChartDatum) => void;
 }) {
+  const gt = useGT();
+
   return (
     <table className={cn("w-full text-xs", visible ? "" : "sr-only")}>
       <caption className="sr-only">{title}</caption>
@@ -35,7 +38,9 @@ export function ChartTable({
           </th>
           {onSelect === undefined ? null : (
             <th scope="col" className="px-2 py-1.5">
-              <span className="sr-only">Rows</span>
+              <span className="sr-only">
+                <T>Rows</T>
+              </span>
             </th>
           )}
         </tr>
@@ -47,17 +52,17 @@ export function ChartTable({
               {datum.label}
             </th>
             <td className="px-2 py-1.5 text-right tabular-nums">
-              {datum.value === null ? "No value" : format(datum.value)}
+              {datum.value === null ? gt`No value` : format(datum.value)}
             </td>
             {onSelect === undefined ? null : (
               <td className="px-2 py-1.5 text-right">
                 <button
                   type="button"
-                  aria-label={`Show rows for ${datum.label}`}
+                  aria-label={gt`Show rows for ${{ label: String(datum.label) }}`}
                   className="rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                   onClick={() => onSelect(datum)}
                 >
-                  Show rows
+                  <T>Show rows</T>
                 </button>
               </td>
             )}
@@ -66,7 +71,7 @@ export function ChartTable({
         {other === null ? null : (
           <tr className="border-b last:border-0">
             <th scope="row" className="px-2 py-1.5 text-left font-normal">
-              Other
+              <T>Other</T>
             </th>
             <td className="px-2 py-1.5 text-right tabular-nums">{format(other)}</td>
             {onSelect === undefined ? null : <td />}

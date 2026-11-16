@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { newRowCells, seedCellsForView } from "@t2code/client-runtime/spaces";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 import { ChevronDownIcon, FileIcon, PlusIcon } from "lucide-react";
@@ -22,6 +23,8 @@ const localDay = () => {
 
 /** `New` creates from the default template; the caret picks another template or a blank page. */
 export function NewRowMenu() {
+  const gt = useGT();
+
   const { model, view, known, columns, dataSource } = useDatabase();
   const actions = useDatabaseActions();
   const { templates, defaultTemplateId } = dataSource;
@@ -55,25 +58,29 @@ export function NewRowMenu() {
     <div className="flex items-center gap-1">
       <Button size="xs" disabled={!canCreate} onClick={() => create()}>
         <PlusIcon />
-        New
+        <T>New</T>
       </Button>
       {templates.length === 0 && !canManage ? null : (
         <Menu>
           <MenuTrigger
-            render={<Button size="icon-xs" aria-label="New row options" disabled={!canCreate} />}
+            render={
+              <Button size="icon-xs" aria-label={gt`New row options`} disabled={!canCreate} />
+            }
           >
             <ChevronDownIcon />
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem onClick={() => create(null)}>
               <FileIcon />
-              Empty page
+              <T>Empty page</T>
             </MenuItem>
             {templates.map((template) => (
               <MenuItem key={template.pageId} onClick={() => create(template.pageId)}>
-                <span className="min-w-0 flex-1 truncate">{template.title || "Untitled"}</span>
+                <span className="min-w-0 flex-1 truncate">{template.title || gt`Untitled`}</span>
                 {template.pageId === defaultTemplateId ? (
-                  <span className="text-xs text-muted-foreground">Default</span>
+                  <span className="text-xs text-muted-foreground">
+                    <T>Default</T>
+                  </span>
                 ) : null}
               </MenuItem>
             ))}
@@ -82,18 +89,20 @@ export function NewRowMenu() {
                 <MenuSeparator />
                 <MenuItem onClick={addTemplate}>
                   <PlusIcon />
-                  New template
+                  <T>New template</T>
                 </MenuItem>
                 {templates.length > 0 ? (
                   <MenuSub>
-                    <MenuSubTrigger>Manage templates</MenuSubTrigger>
+                    <MenuSubTrigger>
+                      <T>Manage templates</T>
+                    </MenuSubTrigger>
                     <MenuSubPopup>
                       {templates.map((template) => (
                         <MenuSub key={template.pageId}>
-                          <MenuSubTrigger>{template.title || "Untitled"}</MenuSubTrigger>
+                          <MenuSubTrigger>{template.title || gt`Untitled`}</MenuSubTrigger>
                           <MenuSubPopup>
                             <MenuItem onClick={() => actions.openRow(template.pageId)}>
-                              Edit
+                              <T>Edit</T>
                             </MenuItem>
                             <MenuItem
                               onClick={() =>
@@ -103,8 +112,8 @@ export function NewRowMenu() {
                               }
                             >
                               {template.pageId === defaultTemplateId
-                                ? "Remove as default"
-                                : "Set as default"}
+                                ? gt`Remove as default`
+                                : gt`Set as default`}
                             </MenuItem>
                             <MenuItem
                               variant="destructive"

@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceBlock } from "@t2code/contracts/spaces";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
@@ -19,6 +20,8 @@ export function SpacesSyncedRef(props: {
   readonly onImage: (block: SpaceBlock) => void;
   readonly onOpen: (target: MobileSpaceReference) => void;
 }) {
+  const gt = useGT();
+
   const query = useEnvironmentQuery(
     spacesEnvironment.readSubtree({
       environmentId: props.environmentId,
@@ -30,11 +33,13 @@ export function SpacesSyncedRef(props: {
   return (
     <View style={{ marginLeft: props.depth * 16 }}>
       <Text className="px-4 pt-3 text-sm text-foreground-muted">
-        {result?.status === "found" ? `Synced from ${result.page.title}` : "Synced block"}
+        {result?.status === "found"
+          ? gt`Synced from ${{ title: String(result.page.title) }}`
+          : gt`Synced block`}
       </Text>
       {!result ? (
         <Text className="px-4 py-3 text-foreground-muted">
-          {query.error ? "Could not load the original." : "Loading the original…"}
+          {query.error ? gt`Could not load the original.` : gt`Loading the original…`}
         </Text>
       ) : notice ? (
         <Text accessibilityLiveRegion="polite" className="px-4 py-3 text-foreground-muted">
@@ -55,7 +60,7 @@ export function SpacesSyncedRef(props: {
           ))}
           {!result.complete ? (
             <Text className="px-4 py-3 text-sm text-foreground-muted">
-              The original is longer than this preview. Open it on its page to read the rest.
+              <T>The original is longer than this preview. Open it on its page to read the rest.</T>
             </Text>
           ) : null}
         </>

@@ -15,14 +15,14 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../composerDraftStore";
+import { useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../composerDraftStore";
+import { resolveCurrentFileDraftTarget, stampDraftFileUpload } from "./attachmentDraftFile";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { queuedRunEdits } from "../components/chat/queuedRunEditState";
 import { environmentCatalog } from "../connection/catalog";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
-import { uploadBytes } from "./uploadBytes";
 import { MAX_STASH_ENTRIES, usePromptStashStore } from "../promptStashStore";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
@@ -46,8 +46,6 @@ interface UploadJob {
   /** Draft-owned; delete only through releasePersistedAttachmentUpload, never queue cancel/retry. */
   readonly persistedAttachmentId?: string;
 }
-
-type DraftFileOwner = Pick<UploadJob, "image" | "environmentId" | "draftTarget">;
 
 /** The upload each image holds; a failed one stays held for its retry. */
 interface HeldUpload {
@@ -78,44 +76,6 @@ function clearUploadState(imageId: string): void {
 
 export function readAttachmentUpload(imageId: string): AttachmentUploadState | undefined {
   return useAttachmentUploadStore.getState().uploadsByImageId[imageId];
-}
-
-function resolveCurrentFileDraftTarget(job: DraftFileOwner): ComposerThreadTarget | undefined {
-  if (job.draftTarget === undefined || job.image.type !== "file") {
-    return undefined;
-  }
-  const store = useComposerDraftStore.getState();
-  for (const [key, draft] of Object.entries(store.draftsByThreadKey)) {
-    if (!draft.files.some((file) => file.id === job.image.id)) {
-      continue;
-    }
-    const draftSession = store.draftThreadsByThreadKey[key];
-    if (draftSession !== undefined) {
-      if (draftSession.environmentId === job.environmentId) {
-        return DraftId.make(key);
-      }
-      continue;
-    }
-    if (typeof job.draftTarget === "string" && job.draftTarget === key) {
-      return DraftId.make(key);
-    }
-    const threadRef = parseScopedThreadKey(key);
-    if (threadRef?.environmentId === job.environmentId) {
-      return threadRef;
-    }
-  }
-  return undefined;
-}
-
-/** Persist background completions even when no composer is mounted. */
-function stampDraftFileUpload(job: DraftFileOwner, attachmentId: string): void {
-  const draftTarget = resolveCurrentFileDraftTarget(job);
-  if (draftTarget === undefined) {
-    return;
-  }
-  useComposerDraftStore
-    .getState()
-    .setFileUpload(draftTarget, job.image.id, job.environmentId, attachmentId);
 }
 
 function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string): void {
@@ -561,12 +521,12 @@ function hasAttachmentOwner(input: {
       if (ownsRecords(draft.contextDraft?.records)) return true;
     }
   }
-  for (const [id, job] of jobsByImageId) {
+  for (const [id, { job }] of heldUploads) {
     if (++inspected > MAX_ATTACHMENT_OWNERS_TO_INSPECT) return true;
     if (
       id !== input.id &&
       job.environmentId === input.environmentId &&
-      (job.persistedAttachmentId === input.attachmentId || job.attachmentId === input.attachmentId)
+      (job.persistedAttachmentId === input.attachmentId || ownsUpload(readAttachmentUpload(id)))
     )
       return true;
   }

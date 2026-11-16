@@ -140,15 +140,7 @@ export class MigrateDevDbDestinationBusyError extends Schema.TaggedError<Migrate
 export class MigrateDevDbPhaseError extends Schema.TaggedError<MigrateDevDbPhaseError>()(
   "MigrateDevDbPhaseError",
   {
-    phase: Schema.Literals([
-      "lock",
-      "snapshot",
-      "prune",
-      "compact",
-      "migrate",
-      "verify",
-      "spaces",
-    ]),
+    phase: Schema.Literals(["lock", "snapshot", "prune", "compact", "migrate", "verify", "spaces"]),
     databasePath: Schema.String,
     cause: Schema.Defect(),
   },
@@ -454,7 +446,7 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
       Effect.map((info) => Option.map(info.ino, (ino) => `${info.dev}:${ino}`)),
       Effect.orElseSucceed(() => Option.none<string>()),
     );
-  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t3"));
+  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t2"));
   const liveDatabase = path.join(sharedHome, "userdata", "statev2.sqlite");
   const [target, live] = yield* Effect.all([resolve(databasePath), resolve(liveDatabase)]);
   const targetIdentity = yield* identity(target);
@@ -839,9 +831,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   }
 
   // The seed deletes or writes the lock file; reject sources resolving to it.
-  const canonicalLockPath = yield* fs
-    .realPath(lockPath)
-    .pipe(Effect.orElseSucceed(() => lockPath));
+  const canonicalLockPath = yield* fs.realPath(lockPath).pipe(Effect.orElseSucceed(() => lockPath));
   if (canonicalSourcePath === canonicalLockPath) {
     return yield* new MigrateDevDbSourceIsDestinationError({ sourcePath });
   }
@@ -1022,7 +1012,11 @@ export const migrateDevDbCommand = Command.make(
 
 if (import.meta.main) {
   Command.run(migrateDevDbCommand, { version: "0.0.0" }).pipe(
-    Effect.provide(SpacesDatabaseTools.layer.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)))),
+    Effect.provide(
+      SpacesDatabaseTools.layer.pipe(
+        Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)),
+      ),
+    ),
     NodeRuntime.runMain,
   );
 }

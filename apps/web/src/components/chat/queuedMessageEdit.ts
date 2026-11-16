@@ -7,6 +7,7 @@ import type { ChatFileAttachment, ChatImageAttachment, ComposerContextId, Compos
 import * as Equal from "effect/Equal";
 import { composerTargetKey, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../../composerDraftStore";
 import { AuthOrchestrationOperateScope, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ChatAttachment, type ComposerContextDraft, type EnvironmentId, type MessageId, type OrchestrationMessageContext, type RunId, type ThreadId } from "@t2code/contracts";
+import { composerDraftHasUserContent } from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
 
 import { movePendingKeys } from "./pendingKeys";
@@ -268,6 +269,7 @@ export async function stashExitedQueuedMessageEdit(input: {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(input.environmentId);
       const reason = fileAttachmentCapabilityBlockReason({
         files: filesWithoutHandles,
+        environmentId: input.environmentId,
         attachmentUploadsCapabilityKnown: config !== undefined,
         supportsAttachmentUploads: config?.environment.capabilities.attachmentUploads === true,
         maxFileAttachmentBytes:

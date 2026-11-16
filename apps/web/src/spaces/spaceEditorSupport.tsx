@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { toastManager } from "../components/ui/toast";
 import { type Editor } from "@tiptap/core";
 import { createContext } from "react";
@@ -45,16 +47,21 @@ export const TURN_INTO: readonly {
   readonly type: ConvertType;
   readonly level?: 1 | 2 | 3;
 }[] = [
-  { key: "paragraph", label: "Paragraph", icon: PilcrowIcon, type: "paragraph" },
-  { key: "heading-1", label: "Heading 1", icon: Heading1Icon, type: "heading", level: 1 },
-  { key: "heading-2", label: "Heading 2", icon: Heading2Icon, type: "heading", level: 2 },
-  { key: "heading-3", label: "Heading 3", icon: Heading3Icon, type: "heading", level: 3 },
-  { key: "quote", label: "Quote", icon: QuoteIcon, type: "quote" },
-  { key: "callout", label: "Callout", icon: MessageSquareIcon, type: "callout" },
-  { key: "bulleted_item", label: "Bullet list", icon: ListIcon, type: "bulleted_item" },
-  { key: "numbered_item", label: "Numbered list", icon: ListOrderedIcon, type: "numbered_item" },
-  { key: "todo_item", label: "To-do", icon: ListTodoIcon, type: "todo_item" },
-  { key: "toggle", label: "Toggle list", icon: ListCollapseIcon, type: "toggle" },
+  { key: "paragraph", label: msg("Paragraph"), icon: PilcrowIcon, type: "paragraph" },
+  { key: "heading-1", label: msg("Heading 1"), icon: Heading1Icon, type: "heading", level: 1 },
+  { key: "heading-2", label: msg("Heading 2"), icon: Heading2Icon, type: "heading", level: 2 },
+  { key: "heading-3", label: msg("Heading 3"), icon: Heading3Icon, type: "heading", level: 3 },
+  { key: "quote", label: msg("Quote"), icon: QuoteIcon, type: "quote" },
+  { key: "callout", label: msg("Callout"), icon: MessageSquareIcon, type: "callout" },
+  { key: "bulleted_item", label: msg("Bullet list"), icon: ListIcon, type: "bulleted_item" },
+  {
+    key: "numbered_item",
+    label: msg("Numbered list"),
+    icon: ListOrderedIcon,
+    type: "numbered_item",
+  },
+  { key: "todo_item", label: msg("To-do"), icon: ListTodoIcon, type: "todo_item" },
+  { key: "toggle", label: msg("Toggle list"), icon: ListCollapseIcon, type: "toggle" },
 ];
 
 type TurnIntoEntry = (typeof TURN_INTO)[number];
@@ -125,11 +132,11 @@ export function runCommand(editor: Editor, editable: boolean, command: Command) 
   if (editor.isDestroyed || !editable) return;
   try {
     if (!command(editor.state, editor.view.dispatch))
-      toastManager.add({ type: "error", title: "That action isn't available here" });
+      toastManager.add({ type: "error", title: m(msg("That action isn't available here")) });
   } catch (error) {
     toastManager.add({
       type: "error",
-      title: "Couldn't apply that change",
+      title: m(msg("Couldn't apply that change")),
       description: error instanceof Error ? error.message : undefined,
     });
   }

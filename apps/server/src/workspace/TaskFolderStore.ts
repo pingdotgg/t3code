@@ -1,9 +1,5 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  TaskFolder,
-  TaskFolderError,
-  TaskFolderRepository,
-} from "@t3tools/contracts/workspaceFolders";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { TaskFolder, TaskFolderError, TaskFolderRepository } from "@t2code/contracts/workspaceFolders";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,7 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
@@ -28,7 +24,7 @@ export class TaskFolderStore extends Context.Service<
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
   }
->()("t3/workspace/TaskFolderStore") {}
+>()("@t2code/cli/workspace/TaskFolderStore") {}
 
 const TaskFolderRow = Schema.Struct({
   root: Schema.String,

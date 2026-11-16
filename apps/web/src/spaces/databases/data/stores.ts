@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import type { EnvironmentId } from "@t2code/contracts";
 import { DatabaseWriter, type PendingCellEdit } from "@t2code/client-runtime/spaces";
 import { SPACE_TITLE_PROPERTY_ID, type SpaceViewId } from "@t2code/contracts/spaces";
@@ -80,8 +82,8 @@ export function databaseStores(registry: AtomRegistry.AtomRegistry): DatabaseSto
         report: (error: unknown, _edits: ReadonlyArray<PendingCellEdit>) => {
           toastManager.add({
             type: "error",
-            title: "Couldn't save a change",
-            description: databaseErrorMessage(error),
+            title: m(msg("Couldn't save a change")),
+            description: databaseErrorMessage(error, m),
           });
         },
       });

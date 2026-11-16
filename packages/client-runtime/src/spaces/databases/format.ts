@@ -1,3 +1,6 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
 // @effect-diagnostics globalDate:off -- Display formatting: a relative date reads the device clock when it is drawn.
 import { knownComputedValue } from "./computed.ts";
 import type {
@@ -247,6 +250,7 @@ const isDateValue = (value: unknown): value is SpaceDateValue =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "start") === "string";
 
 export interface CellTextContext {
+  readonly resolve?: M;
   readonly relatedPages: Readonly<Record<string, SpaceRelatedPage>>;
   readonly optionHint: OptionHint;
   readonly timeZone: string;
@@ -287,7 +291,7 @@ export function cellPlainText(
     case "number":
       return typeof value === "number" ? formatNumber(value, known.config) : "";
     case "checkbox":
-      return value === true ? "Checked" : "";
+      return value === true ? (context.resolve ?? mFallback)(msg("Checked")) : "";
     case "select":
     case "status":
       return typeof value === "string" ? (optionLabel(known, value, context.optionHint) ?? "") : "";
@@ -362,11 +366,13 @@ function computedText(
     case "number":
       return formatNumber(parsed.value, computedNumberConfig(known));
     case "boolean":
-      return parsed.value ? "Checked" : "";
+      return parsed.value ? (context.resolve ?? mFallback)(msg("Checked")) : "";
     case "date":
       return formatDate(parsed.value, {}, context.timeZone);
     case "page":
-      return context.relatedPages[parsed.value]?.title || "Untitled";
+      return (
+        context.relatedPages[parsed.value]?.title || (context.resolve ?? mFallback)(msg("Untitled"))
+      );
     case "array": {
       const items = parsed.value
         .map((item) => computedText(item, known, context))

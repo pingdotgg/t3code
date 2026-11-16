@@ -139,6 +139,7 @@ const setupRuntime = Effect.fn("SpacePageNavigationTest.setupRuntime")(function*
   } as unknown as WsRpcProtocolClient;
   const makeSession = (): RpcSession => ({
     client,
+    awaitingReply: Effect.succeed(false),
     initialConfig: Effect.never,
     subscribeServerConfig: () => Stream.never,
     ready: Effect.void,

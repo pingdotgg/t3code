@@ -1,3 +1,4 @@
+import { msg, useGT } from "gt-react";
 import { SPACE_RELATIVE_DATES } from "@t2code/contracts/spaces";
 import { CalendarIcon } from "lucide-react";
 
@@ -15,7 +16,7 @@ const EXACT = "exact";
 
 const DATE_CHOICES: ReadonlyArray<SelectChoice<string>> = [
   ...SPACE_RELATIVE_DATES.map((value) => ({ value, label: RELATIVE_DATE_LABELS[value] })),
-  { value: EXACT, label: "Exact date" },
+  { value: EXACT, label: msg("Exact date") },
 ];
 const DIRECTIONS = (Object.keys(WITHIN_DIRECTION_LABELS) as Direction[]).map((value) => ({
   value,
@@ -39,6 +40,8 @@ function Within({
   readonly onChange: (value: { direction: Direction; unit: Unit; count?: number }) => void;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   const direction: Direction =
     value.direction === "next" || value.direction === "this" ? value.direction : "past";
   const unit: Unit =
@@ -56,7 +59,7 @@ function Within({
   return (
     <div className="flex items-center gap-1">
       <OptionSelect
-        label="Direction"
+        label={gt`Direction`}
         value={direction}
         choices={DIRECTIONS}
         disabled={disabled}
@@ -65,7 +68,7 @@ function Within({
       {direction === "this" ? null : (
         <DebouncedInput
           type="number"
-          label="Count"
+          label={gt`Count`}
           disabled={disabled}
           value={String(count)}
           onCommit={(next) => {
@@ -75,7 +78,7 @@ function Within({
         />
       )}
       <OptionSelect
-        label="Unit"
+        label={gt`Unit`}
         value={unit}
         choices={(Object.keys(WITHIN_UNIT_LABELS) as Unit[]).map((key) => ({
           value: key,
@@ -100,6 +103,8 @@ export function FilterDateValue({
   readonly onChange: (value: unknown) => void;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   if (operator === "within")
     return (
       <Within
@@ -117,7 +122,7 @@ export function FilterDateValue({
   return (
     <div className="flex items-center gap-1">
       <OptionSelect
-        label="Date"
+        label={gt`Date`}
         value={relative ?? EXACT}
         choices={DATE_CHOICES}
         disabled={disabled}
@@ -127,7 +132,12 @@ export function FilterDateValue({
         <Popover>
           <PopoverTrigger
             render={
-              <Button variant="outline" size="xs" disabled={disabled} aria-label="Pick a date" />
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={disabled}
+                aria-label={gt`Pick a date`}
+              />
             }
           >
             <CalendarIcon />

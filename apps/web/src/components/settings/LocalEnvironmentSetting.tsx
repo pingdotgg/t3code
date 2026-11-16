@@ -1,6 +1,6 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
-import { useMessages, T, useGT } from "gt-react";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { m } from "~/i18n/messages";
+import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";

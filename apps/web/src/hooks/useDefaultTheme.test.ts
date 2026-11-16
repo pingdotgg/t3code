@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const server = vi.hoisted(() => ({
@@ -9,7 +9,7 @@ const server = vi.hoisted(() => ({
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
-  const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts/settings");
+  const { DEFAULT_SERVER_SETTINGS } = await import("@t2code/contracts/settings");
   server.settings = Atom.make<ServerSettings>(DEFAULT_SERVER_SETTINGS);
   server.configs = Atom.make<ReadonlyMap<string, { readonly settings: ServerSettings }>>(new Map());
   const nightfall = {
@@ -54,11 +54,7 @@ vi.mock(import("../state/primaryEnvironment"), async () => {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "../themePalette";
-import {
-  defaultThemeGeneration,
-  defaultThemeToApply,
-  startDefaultThemeAdoption,
-} from "./useDefaultTheme";
+import { defaultThemeGeneration, defaultThemeToApply, startDefaultThemeAdoption, themeSetsOwnMode } from "./useDefaultTheme";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
 
 const BASE = {
@@ -147,6 +143,13 @@ describe("adopting both defaults together", () => {
       defaultAppearance: "light" as const,
       defaultAppearanceSetAt: "2026-11-13T09:00:00.000Z",
       expected: { theme: "nightfall", appearanceMode: "dark" },
+    },
+    {
+      name: "the stock theme takes the mode set with it",
+      defaultTheme: "",
+      defaultAppearance: "dark" as const,
+      defaultAppearanceSetAt: "2026-11-13T10:00:00.000Z",
+      expected: { theme: "dark", appearanceMode: "dark" },
     },
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);

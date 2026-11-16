@@ -1,11 +1,8 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t2code/shared/HostProcess";
-import * as NetService from "@t2code/shared/Net";
 import { expect } from "e2e";
 
-import { APP_DIR, T2_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Removing an environment closes the in-app notifications it raised",

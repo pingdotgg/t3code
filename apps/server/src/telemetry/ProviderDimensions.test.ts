@@ -205,8 +205,8 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
     outcome: "error",
     errorCode: "exception",
   });
-  expect(handoffSettings("t3_thread_send", {}, { delivery: "queued" })).toEqual({
+  expect(handoffSettings("t2_thread_send", {}, { delivery: "queued" })).toEqual({
     delivery: "queued",
   });
-  expect(handoffSettings("t3_thread_send", {}, { delivery: "/Users/julius" })).toEqual({});
+  expect(handoffSettings("t2_thread_send", {}, { delivery: "/Users/julius" })).toEqual({});
 });

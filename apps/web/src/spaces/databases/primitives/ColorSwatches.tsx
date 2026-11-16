@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { SPACE_DATABASE_COLORS, type SpaceDatabaseColor } from "@t2code/contracts/spaces";
 
 import { cn } from "~/lib/utils";
@@ -12,8 +13,10 @@ export function ColorSwatches({
   readonly onChange: (color: SpaceDatabaseColor) => void;
   readonly disabled?: boolean;
 }) {
+  const gt = useGT();
+
   return (
-    <div role="radiogroup" aria-label="Color" className="flex flex-wrap gap-1.5 p-1">
+    <div role="radiogroup" aria-label={gt`Color`} className="flex flex-wrap gap-1.5 p-1">
       {SPACE_DATABASE_COLORS.map((color) => (
         <button
           key={color}

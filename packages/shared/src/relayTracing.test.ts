@@ -121,11 +121,11 @@ it.effect.each([
   return Effect.logWarning("private error detail").pipe(
     Effect.withSpan("relay.request", {
       attributes: {
-        "url.full": "http://studio-mac.local:3773/api/threads?cursor=secret",
+        "url.full": "http://studio-mac.local:3772/api/threads?cursor=secret",
         "url.path": "/api/threads",
         "url.query": "cursor=secret",
         "server.address": "studio-mac.local",
-        "server.port": 3773,
+        "server.port": 3772,
       },
     }),
     withRelayClientTracing,

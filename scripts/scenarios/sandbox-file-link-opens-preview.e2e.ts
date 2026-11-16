@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 const LABEL = "Open the generated checklist";
 const FILE = "generated-checklist.txt";
@@ -13,8 +13,8 @@ const CONTENT = "Example checklist content";
 test(
   "A labeled sandbox link opens an absolute file in the thread's right panel",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
     const destination = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -24,12 +24,12 @@ test(
         return `sandbox:${(yield* path.toFileUrl(file)).pathname}`;
       }),
     );
-    const thread = await t3.thread({
+    const thread = await t2.thread({
       project,
       title: "Review generated checklist",
       messages: [`See [${LABEL}](${destination})`],
     });
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", /^Agent See/).tap();
 
     try {

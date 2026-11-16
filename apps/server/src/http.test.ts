@@ -28,6 +28,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Tracer from "effect/Tracer";
+import { openMediaFile } from "./assets/MediaFile.ts";
 
 import { injectMcpAppCsp, injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap, MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
@@ -119,7 +120,7 @@ describe("workspace page preview responses", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-preview-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-file-preview-" });
       const page = path.join(directory, "report.html");
       const style = path.join(directory, "report.css");
       const html = "<!doctype html><html><body>☃</body></html>";
@@ -161,7 +162,7 @@ describe("workspace page preview responses", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-preview-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-file-preview-" });
       const page = path.join(directory, "report.html");
       const style = path.join(directory, "report.css");
       yield* fs.writeFileString(page, "<!doctype html><html><body>☃</body></html>");
@@ -465,7 +466,7 @@ describe("desktop readiness proof", () => {
           (query: string) =>
             Effect.promise(() =>
               handler(
-                new Request(`http://172.20.84.98:3773${DESKTOP_READINESS_PROOF_PATH}${query}`),
+                new Request(`http://172.20.84.98:3772${DESKTOP_READINESS_PROOF_PATH}${query}`),
               ),
             ),
       ),

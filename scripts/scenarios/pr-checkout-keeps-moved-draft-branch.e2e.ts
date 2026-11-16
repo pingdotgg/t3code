@@ -1,9 +1,9 @@
 /// <reference lib="dom" />
-import type { GitPreparePullRequestThreadResult } from "@t3tools/contracts/git";
+import type { GitPreparePullRequestThreadResult } from "@t2code/contracts/git";
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 declare global {
   interface Window {
@@ -17,8 +17,8 @@ declare global {
 test(
   "A pull request checkout cannot change the branch after the draft moves to another project",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo", {
       "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     await runPromise(
@@ -27,7 +27,7 @@ test(
       }),
     );
 
-    await t3.project("other-project", {
+    await t2.project("other-project", {
       "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const worktree = `${project}-review`;
@@ -79,7 +79,7 @@ test(
       };
     }, prepared);
 
-    await t3.open("/new?pr=example/demo/42");
+    await t2.open("/new?pr=example/demo/42");
     await screen.getByRole("button", "Check out", { exact: true }).tap();
     const composer = screen.getByRole("textbox");
     const prompt = "Explain the pull request changes";

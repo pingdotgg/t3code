@@ -28,11 +28,7 @@ const iso = (ctx: Context) => isoNow(ctx.now);
 
 const reload = (ctx: Context) => SchemaStore.load(ctx.dataSourceId);
 
-const stripStatusDefault = (
-  config: JsonObject,
-  optionIds: readonly string[],
-  propertyId: string,
-) =>
+const stripStatusDefault = (config: JsonObject, optionIds: readonly string[], propertyId: string) =>
   typeof config.defaultOptionId === "string" && !optionIds.includes(config.defaultOptionId)
     ? dbError("invalid_property_config", propertyId)
     : Effect.void;

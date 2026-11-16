@@ -43,7 +43,7 @@ export const HostPressure = Schema.Struct({
   cpu: HostPressureLevel,
   /** Work waiting on storage reads and writes. */
   io: HostPressureLevel,
-  /** Free space where T3 keeps its data and worktrees. */
+  /** Free space where T2 keeps its data and worktrees. */
   disk: HostPressureLevel,
   /** Free bytes on the fullest of those volumes, coarsely rounded; null when unreadable. */
   diskFreeBytes: Schema.NullOr(NonNegativeInt),
@@ -121,7 +121,7 @@ export const HostDiskSnapshot = Schema.Struct({
   label: Schema.optionalKey(TrimmedNonEmptyString),
   freeBytes: NonNegativeInt,
   totalBytes: NonNegativeInt,
-  /** True when T3 Code keeps its data or worktrees on this volume. */
+  /** True when T2 Code keeps its data or worktrees on this volume. */
   isT3Storage: Schema.optionalKey(Schema.Boolean),
   /** A Windows drive mounted in WSL can also hold the distro's virtual disk. */
   isWslDrive: Schema.optionalKey(Schema.Boolean),

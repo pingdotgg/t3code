@@ -1,17 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  linkBatchBlockLabel,
-  linkBatchCandidates,
-  linkBatchFailureLabel,
-  type LinkBatchOutcome,
-  linkBatchSummary,
-  linkListState,
-  runLinkBatch,
-} from "@t3tools/client-runtime/link-batch";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { linkBatchBlockLabel, linkBatchCandidates, linkBatchFailureLabel, type LinkBatchOutcome, linkBatchSummary, linkListState, runLinkBatch } from "@t2code/client-runtime/link-batch";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Result from "effect/Result";
 import { T, useGT, useMessages, plural, part, n } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Starts the agenda on the viewer's current month.
+import { T, useGT } from "gt-react";
 import { addMonths, isoDay, startOfMonth } from "@t2code/client-runtime/spaces";
 import type { SpaceSharedDataSource, SpaceSharedDatabaseView } from "@t2code/contracts";
 import { useState } from "react";
@@ -30,7 +30,7 @@ export function SharedView(props: SharedViewProps) {
   if (!isViewType(type))
     return (
       <p className="py-4 text-muted-foreground text-sm">
-        This view type can't be shown on a shared link.
+        <T>This view type can't be shown on a shared link.</T>
       </p>
     );
   // A form never fetches a window: its questions come from the form route.
@@ -40,6 +40,8 @@ export function SharedView(props: SharedViewProps) {
 }
 
 function ViewWindow({ env, view, source, type }: SharedViewProps & { readonly type: ViewType }) {
+  const gt = useGT();
+
   const agenda = type === "calendar" || type === "timeline";
   const [month, setMonth] = useState(() => startOfMonth(isoDay(Date.now(), env.zone)));
   const range = agenda ? monthRange(month) : undefined;
@@ -53,7 +55,7 @@ function ViewWindow({ env, view, source, type }: SharedViewProps & { readonly ty
   });
   if (state.status === "loading")
     return (
-      <div role="status" aria-label="Loading rows" className="flex flex-col gap-1.5 py-2">
+      <div role="status" aria-label={gt`Loading rows`} className="flex flex-col gap-1.5 py-2">
         {Array.from({ length: 4 }, (_, index) => (
           <Skeleton key={index} className="h-7 w-full" />
         ))}
@@ -91,7 +93,12 @@ function ViewWindow({ env, view, source, type }: SharedViewProps & { readonly ty
     );
   const empty =
     data.groups === null ? data.rows.length === 0 : data.groups.every((b) => b.rows.length === 0);
-  if (empty) return <p className="py-4 text-muted-foreground text-sm">No rows to show.</p>;
+  if (empty)
+    return (
+      <p className="py-4 text-muted-foreground text-sm">
+        <T>No rows to show.</T>
+      </p>
+    );
   switch (type) {
     case "table":
       return <SharedTable {...props} />;

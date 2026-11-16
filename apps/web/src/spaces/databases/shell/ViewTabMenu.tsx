@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import {
   CopyIcon,
   LinkIcon,
@@ -66,19 +67,19 @@ export function ViewMenu({
         <MenuPopup align="start">
           <MenuItem onClick={onRename}>
             <PencilIcon />
-            Rename
+            <T>Rename</T>
           </MenuItem>
           <MenuItem onClick={onEdit}>
             <Settings2Icon />
-            Edit view
+            <T>Edit view</T>
           </MenuItem>
           <MenuItem onClick={onCopyLink}>
             <LinkIcon />
-            Copy link to view
+            <T>Copy link to view</T>
           </MenuItem>
           <MenuItem onClick={() => void actions.duplicateView(view.id)}>
             <CopyIcon />
-            Duplicate
+            <T>Duplicate</T>
           </MenuItem>
           <MenuSeparator />
           <MenuItem
@@ -87,7 +88,7 @@ export function ViewMenu({
             onClick={() => setDeleteRequested(true)}
           >
             <Trash2Icon />
-            Delete view
+            <T>Delete view</T>
           </MenuItem>
         </MenuPopup>
       </Menu>
@@ -114,16 +115,22 @@ export function DeleteViewDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogPopup>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete this view?</AlertDialogTitle>
+          <AlertDialogTitle>
+            <T>Delete this view?</T>
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            The rows stay. The view and its filters, sorts and layout are removed, and this can't be
-            undone.
+            <T>
+              The rows stay. The view and its filters, sorts and layout are removed, and this can't
+              be undone.
+            </T>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+          <AlertDialogClose render={<Button variant="ghost" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
           <AlertDialogClose render={<Button variant="destructive" />} onClick={onConfirm}>
-            Delete view
+            <T>Delete view</T>
           </AlertDialogClose>
         </AlertDialogFooter>
       </AlertDialogPopup>

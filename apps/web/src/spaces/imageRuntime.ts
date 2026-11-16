@@ -102,7 +102,7 @@ export function spaceImages(registry: AtomRegistry.AtomRegistry): SpaceImageUplo
     mint: async (input) => {
       access(input.environmentId, true);
       return unwrap(
-        await spacesEnvironment.createImageUpload.run(registry, {
+        await runAtomCommand(registry, spacesEnvironment.createImageUpload, {
           environmentId: input.environmentId,
           input,
         }),
@@ -111,7 +111,7 @@ export function spaceImages(registry: AtomRegistry.AtomRegistry): SpaceImageUplo
     finalize: async (input) => {
       access(input.environmentId, true);
       return unwrap(
-        await spacesEnvironment.finalizeImageUpload.run(registry, {
+        await runAtomCommand(registry, spacesEnvironment.finalizeImageUpload, {
           environmentId: input.environmentId,
           input,
         }),

@@ -37,7 +37,7 @@ import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdap
 import type { ProviderTextGeneration } from "@t2code/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t2code/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
-import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
+import { withUsageAccess, workspaceUsage } from "@t2code/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import { checkOpenCodeProviderStatus, followOpenCode2Scans, loadOpenCode2Workspace, makeOpenCode2CatalogWatch, makeOpenCode2ModelLoader, makePendingOpenCodeProvider, openCode2CommandsToServerProviderSlashCommands, openCode2ProviderModels, openCode2SkillsToServerProviderSkills, openCodeSkillsToServerProviderSkills, openCodeCommandsToServerProviderSlashCommands, openCodeProviderModels, readSettledOpenCode2Catalog, withOpenCode2Catalog, type OpenCode2Model } from "./status.ts";
@@ -404,14 +404,14 @@ export const OpenCodeDriver: ProviderDriver<
         connection.events,
         loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
       );
-    // Locations whose scan T3 saw end on the current server; a scan is announced only once.
+    // Locations whose scan T2 saw end on the current server; a scan is announced only once.
     let scans = { url: "", scanned: new Set<string>() };
     // Skills that appear after a location's scan, such as a new SKILL.md or an MCP server's skills,
     // are announced by another skill.updated.
     const skillRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(skillRescans));
     const skillUpdates = new Map<string, number>();
-    // Locations T3 has listed, by the cwd the registry asked for.
+    // Locations T2 has listed, by the cwd the registry asked for.
     const listed = new Map<string, string>();
     const driverScope = yield* Effect.scope;
     // A configured server keeps one connection, so a dropped event stream is resubscribed on read.
@@ -522,7 +522,7 @@ export const OpenCodeDriver: ProviderDriver<
             stream._tag === "None" || seen.has(directory),
             processEnv,
           );
-          // A location loaded before T3 watched never announces its scan; wait for it only once.
+          // A location loaded before T2 watched never announces its scan; wait for it only once.
           seen.add(directory);
           listed.set(directory, cwd);
           // The listener rescans a listed location itself; a first read may miss what it announced.
@@ -594,7 +594,7 @@ export const OpenCodeDriver: ProviderDriver<
       return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
     }).pipe(
       // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,
-      // so cold starts and T3CODE_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.
+      // so cold starts and T2CODE_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) => ({
           checkedAt: DateTime.formatIso(now),

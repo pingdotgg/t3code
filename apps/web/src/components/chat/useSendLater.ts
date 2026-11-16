@@ -1,3 +1,4 @@
+import { useMessages, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -47,6 +48,9 @@ export function useSendLater(input: {
   keybindings: ResolvedKeybindingsConfig;
   onScheduled: () => void;
 }) {
+  const resolve = useMessages();
+  const gt = useGT();
+
   const router = useRouter();
   const canSchedule = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(input.environmentId),
@@ -55,14 +59,17 @@ export function useSendLater(input: {
     label: "send later",
   });
 
-  const disabledReason = sendLaterDisabledReason({
-    isServerThread: input.threadId !== null && input.projectId !== null,
-    environmentAvailable: input.environmentAvailable,
-    canSchedule,
-    isEditingQueuedMessage: input.isEditingQueuedMessage,
-    hasNonTextContent: input.hasNonTextContent,
-    prompt: input.prompt,
-  });
+  const disabledReason = sendLaterDisabledReason(
+    {
+      isServerThread: input.threadId !== null && input.projectId !== null,
+      environmentAvailable: input.environmentAvailable,
+      canSchedule,
+      isEditingQueuedMessage: input.isEditingQueuedMessage,
+      hasNonTextContent: input.hasNonTextContent,
+      prompt: input.prompt,
+    },
+    resolve,
+  );
 
   const schedule = useStableCallback(async () => {
     const { threadId, projectId } = input;
@@ -100,7 +107,7 @@ export function useSendLater(input: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not schedule message",
+            title: gt`Could not schedule message`,
             description: String(squashAtomCommandFailure(result)),
           }),
         );
@@ -112,10 +119,10 @@ export function useSendLater(input: {
     const toastId = toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: `Message scheduled for ${formatSendLaterLabel(at, new Date())}`,
-        description: "Change the time or cancel it from Scheduled tasks.",
+        title: gt`Message scheduled for ${{ value1: String(formatSendLaterLabel(at, new Date())) }}`,
+        description: gt`Change the time or cancel it from Scheduled tasks.`,
         actionProps: {
-          children: "View",
+          children: gt`View`,
           onClick: () => {
             toastManager.close(toastId);
             void router.navigate({
@@ -136,7 +143,7 @@ export function useSendLater(input: {
       toastManager.add(
         stackedThreadToast({
           type: "info",
-          title: "Cannot send later",
+          title: gt`Cannot send later`,
           description: disabledReason,
         }),
       );

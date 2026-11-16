@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import { assertTurnInterruptMidToolOutput } from "./shared_output.ts";
@@ -13,7 +13,7 @@ function acpFrame(entry: ProviderReplayTranscript["entries"][number]) {
       });
 }
 
-/** fx 0.0.15 answers Stop by failing the running command itself; T3 still shows it interrupted. */
+/** fx 0.0.15 answers Stop by failing the running command itself; T2 still shows it interrupted. */
 export function assertTurnInterruptMidToolFxOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,

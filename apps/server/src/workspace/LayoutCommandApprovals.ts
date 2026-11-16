@@ -1,8 +1,5 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  TaskFolderError,
-  type WorktreeLayoutCommandKind,
-} from "@t3tools/contracts/workspaceFolders";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { TaskFolderError, type WorktreeLayoutCommandKind } from "@t2code/contracts/workspaceFolders";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -27,7 +24,7 @@ export class LayoutCommandApprovals extends Context.Service<
       readonly command: string;
     }) => Effect.Effect<boolean, TaskFolderError>;
   }
->()("t3/workspace/LayoutCommandApprovals") {}
+>()("@t2code/cli/workspace/LayoutCommandApprovals") {}
 
 export const failed = (cause: unknown) =>
   new TaskFolderError({

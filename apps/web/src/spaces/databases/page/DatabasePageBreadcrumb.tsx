@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceDatabase } from "@t2code/contracts/spaces";
@@ -20,6 +21,8 @@ export function DatabasePageBreadcrumb({
   readonly database: SpaceDatabase;
   readonly home: NonNullable<SpaceDatabase["home"]>;
 }) {
+  const gt = useGT();
+
   const version =
     useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.version;
   // Each caller owns its location query; the family is created once.
@@ -35,7 +38,7 @@ export function DatabasePageBreadcrumb({
   const current = query.isSuccess ? query.data?.current() : null;
   return (
     <nav
-      aria-label="Database location"
+      aria-label={gt`Database location`}
       className="flex min-w-0 items-center gap-1 overflow-hidden text-sm text-muted-foreground"
     >
       {current ? (
@@ -57,7 +60,7 @@ export function DatabasePageBreadcrumb({
                 className={crumb}
               >
                 {page.icon ? `${page.icon} ` : ""}
-                {page.title || "Untitled page"}
+                {page.title || gt`Untitled page`}
               </Link>
             </Fragment>
           ))}
@@ -66,7 +69,7 @@ export function DatabasePageBreadcrumb({
       ) : null}
       <span aria-current="page" className="truncate text-foreground">
         {database.icon ? `${database.icon} ` : ""}
-        {database.title || "Untitled database"}
+        {database.title || gt`Untitled database`}
       </span>
     </nav>
   );

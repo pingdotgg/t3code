@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import { SendIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { spaceCommentThreadChoices } from "@t2code/client-runtime/spaces";
@@ -30,13 +31,19 @@ export function SpaceCommentSendControl({
   readonly trigger?: ReactNode;
   readonly onPick: (choice: SpaceCommentSendChoice & { readonly title: string }) => void;
 }) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<SpaceCommentDispatchMode>("edit");
   const [query, setQuery] = useState("");
   const [now] = useState(() => Date.now());
   const shells = useVisibleThreadShells(open);
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const choices = spaceCommentThreadChoices({ shells, environmentId, query, now });
+  const choices = spaceCommentThreadChoices(
+    { shells, environmentId, query, now },
+    resolveSpaceCopy,
+  );
   const pick = (choice: SpaceCommentSendChoice & { readonly title: string }) => {
     onPick(choice);
     setOpen(false);
@@ -63,20 +70,24 @@ export function SpaceCommentSendControl({
               const next = value[0];
               if (next === "edit" || next === "message") setMode(next);
             }}
-            aria-label="What the session does"
+            aria-label={gt`What the session does`}
           >
-            <ToggleGroupItem value="edit">Ask to edit</ToggleGroupItem>
-            <ToggleGroupItem value="message">Just message</ToggleGroupItem>
+            <ToggleGroupItem value="edit">
+              <T>Ask to edit</T>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="message">
+              <T>Just message</T>
+            </ToggleGroupItem>
           </ToggleGroup>
           <Input
             type="search"
             size="sm"
-            placeholder="Find a session"
-            aria-label="Find a session"
+            placeholder={gt`Find a session`}
+            aria-label={gt`Find a session`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <ul className="flex max-h-48 flex-col overflow-y-auto" aria-label="Sessions">
+          <ul className="flex max-h-48 flex-col overflow-y-auto" aria-label={gt`Sessions`}>
             {choices.map((choice) => (
               <li key={choice.id}>
                 <Button
@@ -110,8 +121,8 @@ export function SpaceCommentSendControl({
               }}
               items={projects.map((project) => ({ value: project.id, label: project.title }))}
             >
-              <SelectTrigger size="sm" aria-label="New session in">
-                <SelectValue placeholder="New session in…" />
+              <SelectTrigger size="sm" aria-label={gt`New session in`}>
+                <SelectValue placeholder={gt`New session in…`} />
               </SelectTrigger>
               <SelectPopup>
                 {projects.map((project) => (

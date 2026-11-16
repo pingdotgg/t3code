@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { WorkflowHook, WorkflowRun } from "@t3tools/contracts/workflow";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { WorkflowHook, WorkflowRun } from "@t2code/contracts/workflow";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
@@ -166,6 +166,76 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
   }),
 );
 
+it.effect("questions are narrowed to a kind, and runs to a tag", () =>
+  Effect.gen(function* () {
+    const filters: Array<unknown> = [];
+    const question = (name: string, kind?: string) => ({
+      runId: "run-1",
+      name,
+      request: { title: name, choices: ["Yes"] },
+      ...(kind === undefined ? {} : { kind }),
+      askedAt: "2026-11-20T00:00:00.000Z",
+      thread: null,
+    });
+    const results = yield* Effect.gen(function* () {
+      const toolkit = yield* WorkflowToolkit;
+      return yield* Effect.forEach(
+        [
+          { action: "questions" as const, kind: "feature" },
+          { action: "questions" as const },
+          { action: "list" as const, tag: "backlog" },
+        ],
+        (input) =>
+          toolkit.handle("t2_workflow", input).pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((parts) => parts.at(-1)?.result),
+          ),
+      );
+    }).pipe(
+      Effect.provide(
+        handlersWith({
+          questions: Effect.succeed([
+            question("wanted", "feature"),
+            question("meant", "intended"),
+            question("plain"),
+          ]),
+          list: (filter) =>
+            Effect.sync(() => {
+              filters.push(filter);
+              return [];
+            }),
+        }),
+      ),
+    );
+    expect(results[0]).toMatchObject({ questions: [{ name: "wanted" }] });
+    expect(results[1]).toMatchObject({
+      questions: [{ name: "wanted" }, { name: "meant" }, { name: "plain" }],
+    });
+    expect(filters).toEqual([{ tag: "backlog" }]);
+  }),
+);
+
+it.effect("an answer sent through the tool names the client that sent it", () =>
+  Effect.gen(function* () {
+    const named: Array<string | undefined> = [];
+    yield* call({
+      action: "signal",
+      runId: "run-1",
+      wait: "review",
+      value: { choice: "Yes" },
+    }).pipe(
+      Effect.provide(
+        handlersWith({
+          signal: (_address, _value, options) =>
+            Effect.sync(() => (named.push(options.answeredBy), "delivered" as const)),
+        }),
+      ),
+    );
+    expect(named).toEqual(["t3 CLI"]);
+  }),
+);
+
 it.effect(
   "the server refuses a thread's call, so no answer sent through the tool lacks a client",
   () =>
@@ -189,7 +259,7 @@ it.effect(
         const answer = (invocation: McpInvocationContext.McpInvocationScope) =>
           server
             .callTool({
-              name: "t3_workflow",
+              name: "t2_workflow",
               arguments: {
                 action: "signal",
                 runId: "run-1",
@@ -245,15 +315,15 @@ it.effect(
         ),
       );
       expect(result.refusals).toEqual([
-        "Tool 't3_workflow' not found",
-        "Tool 't3_workflow' not found",
+        "Tool 't2_workflow' not found",
+        "Tool 't2_workflow' not found",
       ]);
       expect(result.sent).toBe(false);
       expect(named).toEqual(["t3 CLI"]);
     }),
 );
 
-it.effect("a paged list asks for one run more than its limit to say whether more follow", () =>
+it.effect("withdraw names the caller who withdrew the question and says whether it was open", () =>
   Effect.gen(function* () {
     const asked: Array<unknown> = [];
     const runs = ["r1", "r2", "r3"].map(makeRun);

@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
-import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { ActiveTurnComposerAction } from "@t2code/client-runtime/state/composer-dispatch";
 
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
 type PasteState = {
@@ -119,7 +119,7 @@ export function useSubmitAfterNativeImages(props: {
     if (generation === props.readResetGeneration() && queue.take(send))
       props.onSubmit(send.followUp);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submit from the render containing both the transcript and imported paste
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- submits from the render where the native images joined the draft
   useEffect(() => {
     if (released && !props.blocked) sendReleased(released);
   }, [released, props.blocked]);

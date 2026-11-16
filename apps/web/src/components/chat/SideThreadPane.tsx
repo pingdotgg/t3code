@@ -1,23 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
-import {
-  normalizeSubagentStatus,
-  reconcileProjectedSubagentWithShell,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import {
-  isAtomCommandInterrupted,
-  settlePromise,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { sideThreadKindOf } from "@t2code/client-runtime/side-thread";
+import { formatSubagentDisplayTitle } from "@t2code/client-runtime/state/subagent-display";
+import { selectLatestSubagentsByChildThread } from "@t2code/client-runtime/state/thread-relationships";
+import { normalizeSubagentStatus, reconcileProjectedSubagentWithShell } from "@t2code/client-runtime/state/thread-subagents";
+import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t2code/contracts/orchestrationV2";
+import { threadContextRecord } from "@t2code/shared/composerContextReferences";
+import { deriveSubagentElapsedMs } from "@t2code/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -29,22 +22,14 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
-import {
-  hostRightPanel,
-  rightPanelHostRef,
-  type ThreadSurface,
-  useRightPanelStore,
-} from "../../rightPanelStore";
+import { hostRightPanel, rightPanelHostRef, type ThreadSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
-import {
-  isThreadRouteSnapshotAuthoritative,
-  resolveThreadRouteRenderState,
-} from "../../threadRoutes";
+import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../../threadRoutes";
 import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPopout } from "../../threadPopoutStore";
@@ -58,11 +43,7 @@ import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { closeThreadFindIn } from "./threadFindStore";
-import {
-  projectionToTimingSource,
-  resolvePanelSubagentStopTarget,
-  toSubagentElapsedInput,
-} from "./threadSubagentsPanel.logic";
+import { projectionToTimingSource, resolvePanelSubagentStopTarget, toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SubagentPaneHeader(props: {
@@ -144,7 +125,7 @@ export default function SideThreadPane(props: {
   const m = useMessages();
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
     // A popped-out thread is not shown here, so its panel actions stay its own.
     if (poppedOut) return;

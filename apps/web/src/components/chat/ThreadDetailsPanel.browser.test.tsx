@@ -27,8 +27,8 @@ const state = vi.hoisted(() => ({
   refsAtom: null as unknown,
 }));
 
-// The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
-const t3File = vi.hoisted(() => ({
+// The read of t2.json is a cache: a re-read is the only way to see what is on disk now.
+const t2File = vi.hoisted(() => ({
   disk: "",
   cached: "",
   listeners: new Set<() => void>(),
@@ -42,17 +42,17 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
     useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
       const contents = useSyncExternalStore(
         (listener) => {
-          t3File.listeners.add(listener);
-          return () => t3File.listeners.delete(listener);
+          t2File.listeners.add(listener);
+          return () => t2File.listeners.delete(listener);
         },
-        () => t3File.cached,
+        () => t2File.cached,
       );
       const refresh = () => {
-        t3File.cached = t3File.disk;
-        for (const listener of t3File.listeners) listener();
+        t2File.cached = t2File.disk;
+        for (const listener of t2File.listeners) listener();
       };
       const data =
-        relativePath === "t3.json" && contents !== ""
+        relativePath === "t2.json" && contents !== ""
           ? { relativePath, contents, byteLength: contents.length, truncated: false }
           : null;
       return {
@@ -136,7 +136,7 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
         policy: "remote-reachable",
         bootstrapMethods: ["one-time-token"],
         sessionMethods: ["bearer-access-token"],
-        sessionCookieName: "t3_session",
+        sessionCookieName: "t2_session",
       },
     } as const satisfies AuthSessionState),
   );
@@ -202,9 +202,9 @@ const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 const linkedPullRequest: ThreadPullRequestLink = {
   host: "github.com",
-  repository: "pingdotgg/t2code",
+  repository: "pingdotgg/t3code",
   number: 27513,
-  url: "https://github.com/pingdotgg/t2code/pull/27513",
+  url: "https://github.com/pingdotgg/t3code/pull/27513",
   source: "manual",
   linkedAt: "2026-10-30T00:00:00.000Z",
   snapshot: null,
@@ -436,12 +436,12 @@ it("offers no Initialize Git before the server config says where No project live
     .not.toBeInTheDocument();
 });
 
-it("lists the t3.json actions on disk when the actions menu opens again after the file changed", async () => {
+it("lists the t2.json actions on disk when the actions menu opens again after the file changed", async () => {
   using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
-  const t3Json = (name: string) =>
+  const t2Json = (name: string) =>
     JSON.stringify({ scripts: [{ name, command: `npm run dev -- --port ${name.slice(-4)}` }] });
-  t3File.disk = t3Json("Dev 4100");
-  t3File.cached = t3File.disk;
+  t2File.disk = t2Json("Dev 4100");
+  t2File.cached = t2File.disk;
   await using _screen = await render(<Panel fixture={fixture} withScripts />);
 
   const chooser = page.getByRole("button", { name: "Choose project action" });
@@ -450,8 +450,8 @@ it("lists the t3.json actions on disk when the actions menu opens again after th
   await chooser.click();
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 
-  // A setup hook rewrites this checkout's t3.json outside T2 Code.
-  t3File.disk = t3Json("Dev 4200");
+  // A setup hook rewrites this checkout's t2.json outside T2 Code.
+  t2File.disk = t2Json("Dev 4200");
 
   await chooser.click();
   await expect.element(page.getByRole("menuitem", { name: /Dev 4200/ })).toBeVisible();

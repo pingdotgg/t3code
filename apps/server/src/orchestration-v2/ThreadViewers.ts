@@ -1,4 +1,4 @@
-import type { HtmlPreviewTheme } from "@t3tools/contracts/preview";
+import type { HtmlPreviewTheme } from "@t2code/contracts/preview";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,7 @@ export class ThreadViewers extends Context.Service<
     readonly previewTheme: (threadId: string) => HtmlPreviewTheme | undefined;
     readonly watchPreviewTheme: (threadId: string, theme: HtmlPreviewTheme) => Stream.Stream<true>;
   }
->()("t3/orchestration-v2/ThreadViewers") {}
+>()("@t2code/cli/orchestration-v2/ThreadViewers") {}
 
 export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();

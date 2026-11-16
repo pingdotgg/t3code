@@ -1,7 +1,7 @@
-import { gitCommandErrorDetail, markedTextEnglish, type MarkedText, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, sessionGrantsScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { gitCommandErrorDetail, thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, sessionGrantsScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { parseScopedThreadKey, scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t2code/client-runtime/state/thread-settled";

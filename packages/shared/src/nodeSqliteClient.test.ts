@@ -500,7 +500,7 @@ it.effect("waits for another process's lock while the database opens", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-open-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-sqlite-open-" });
     const filename = path.join(directory, "state.sqlite");
     const seed = new NodeSqlite.DatabaseSync(filename);
     seed.exec("PRAGMA journal_mode = WAL; CREATE TABLE entries(name TEXT NOT NULL)");
@@ -1220,7 +1220,7 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-pinned-wal-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-sqlite-pinned-wal-" });
     const filename = path.join(directory, "state.sqlite");
     // Stands in for `sqlite3 statev2.sqlite` or a backup script reading the database.
     const outside = yield* Effect.acquireRelease(

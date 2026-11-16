@@ -3778,7 +3778,7 @@ describe("PreviewManager", () => {
     ) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-artifacts-test-" });
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-preview-artifacts-test-" });
         return yield* Effect.gen(function* () {
           const manager = yield* PreviewManager.PreviewManager;
           return yield* use(manager, dir, fs);

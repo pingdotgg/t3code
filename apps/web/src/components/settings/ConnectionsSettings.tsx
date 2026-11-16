@@ -1,19 +1,19 @@
-import { delegatableScopes, endpointDefaultPreferenceKey, environmentAccessLists, isTailscaleHttpsEndpoint, selectPairingEndpoint } from "@t3tools/client-runtime/environment-access";
-import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { delegatableScopes, endpointDefaultPreferenceKey, environmentAccessLists, isTailscaleHttpsEndpoint, selectPairingEndpoint } from "@t2code/client-runtime/environment-access";
+import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { m as resolveMessage } from "~/i18n/messages";
+import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, type AuthPairingCredentialResult } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopServerExposureState, DesktopWslState } from "@t3tools/contracts/ipc";
-import { allowsPreviewTunnel, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, type AuthPairingCredentialResult } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { DesktopServerExposureState, DesktopWslState } from "@t2code/contracts/ipc";
+import { allowsPreviewTunnel, isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import type { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, allowsPreviewTunnel, isManagedSettingPath, type AuthClientSession, type AuthPairingLink, type AuthPairingCredentialResult, type AdvertisedEndpoint, type DesktopServerExposureState, type DesktopWslState, EnvironmentId, resolveEnvironmentMachineKind, AuthOrchestrationOperateScope } from "@t2code/contracts";
 import { orderPinnedEnvironmentsFirst } from "@t2code/client-runtime/state/presentation";
 import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -1548,8 +1548,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <LocalEnvironmentSetting />
           {primaryEnvironment && primaryEnvironmentId ? (
             <SettingsRow
-              title="Environment name"
-              description="Shown to clients connected to this environment. Clear the name to use the machine name."
+              title={gt`Environment name`}
+              description={gt`Shown to clients connected to this environment. Clear the name to use the machine name.`}
               control={
                 <EnvironmentLabelControl
                   environmentId={primaryEnvironmentId}

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import type { SpaceDatabaseColor } from "@t2code/contracts/spaces";
 
@@ -14,6 +15,8 @@ export function OptionChip({
   readonly color: SpaceDatabaseColor | string;
   readonly onRemove?: () => void;
 }) {
+  const gt = useGT();
+
   return (
     <span
       className={cn(
@@ -25,7 +28,7 @@ export function OptionChip({
       {onRemove ? (
         <button
           type="button"
-          aria-label={`Remove ${name}`}
+          aria-label={gt`Remove ${{ name: String(name) }}`}
           className="-me-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm hover:bg-foreground/10"
           onClick={onRemove}
         >

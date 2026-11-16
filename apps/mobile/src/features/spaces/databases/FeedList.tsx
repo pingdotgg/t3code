@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { viewDependencies, type CellTextContext } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -74,6 +75,8 @@ export function FeedList(props: {
   readonly header?: ReactElement;
   readonly windowed?: boolean;
 }) {
+  const gt = useGT();
+
   const { view, dataSource, environmentId } = props;
   const input = feedQueryInput(view, dataSource, {
     environmentId,
@@ -92,12 +95,16 @@ export function FeedList(props: {
     rows.error !== null ? (
       <View className="items-start gap-2 px-4 py-2">
         <Text className="text-base text-foreground-muted">{rows.error}</Text>
-        <ControlPill variant="pill" label="Retry" onPress={rows.retry} />
+        <ControlPill variant="pill" label={gt`Retry`} onPress={rows.retry} />
       </View>
     ) : rows.status === "loading" && rows.rows.length === 0 ? (
-      <Text className="px-4 py-2 text-base text-foreground-muted">Loading rows…</Text>
+      <Text className="px-4 py-2 text-base text-foreground-muted">
+        <T>Loading rows…</T>
+      </Text>
     ) : rows.rows.length === 0 ? (
-      <Text className="px-4 py-2 text-base text-foreground-muted">No rows.</Text>
+      <Text className="px-4 py-2 text-base text-foreground-muted">
+        <T>No rows.</T>
+      </Text>
     ) : null;
   if (props.windowed === true)
     return (
@@ -117,7 +124,9 @@ export function FeedList(props: {
         ListEmptyComponent={status}
         ListFooterComponent={
           rows.loadingMore ? (
-            <Text className="px-4 py-3 text-sm text-foreground-muted">Loading more rows…</Text>
+            <Text className="px-4 py-3 text-sm text-foreground-muted">
+              <T>Loading more rows…</T>
+            </Text>
           ) : null
         }
         renderItem={({ item }) => (

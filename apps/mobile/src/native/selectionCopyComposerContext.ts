@@ -1,12 +1,9 @@
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
-import {
-  formatComposerContextReference,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
+import { formatComposerContextReference, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import type { SelectionCopyEvent } from "react-native-enriched-markdown";
 
 /**
- * Attaches T3 context metadata when a copied selection includes a context reference backed by
+ * Attaches T2 context metadata when a copied selection includes a context reference backed by
  * `fragment`, canonicalizing matched link labels to their record labels. Selections without
  * matching records leave the native clipboard untouched.
  */

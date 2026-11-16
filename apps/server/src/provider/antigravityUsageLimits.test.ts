@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
@@ -68,7 +68,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-usage-" });
   const profileDirectory = path.join(root, "profile");
   if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
@@ -124,6 +124,13 @@ describe("Antigravity usage limits", () => {
         );
         expect(yield* usage.accountEmail).toBeUndefined();
         expect(limits.windows).toEqual([
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
           {
             id: "gemini-5h",
             kind: "session",

@@ -5,22 +5,17 @@ import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import { filterSearchableThreads, leadFor, nextShownOrder, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
-import { foldSearchQuery, isMessageWordMatch, PALETTE_MESSAGE_LIMIT, projectSearchPathTerm, rankMessageMatches, splitSearchText, pickedQuery, threadRecentUse } from "@t2code/shared/paletteSearch";
-import { searchMatchHintLabel } from "@t2code/shared/paletteSearchCopy";
-import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t2code/shared/textDirection";
+import { foldSearchQuery, isMessageWordMatch, PALETTE_MESSAGE_LIMIT, projectSearchPathTerm, rankMessageMatches, pickedQuery, threadRecentUse } from "@t2code/shared/paletteSearch";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Pressable, Text as NativeText, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
+import { KeyboardAvoidingView, Modal, Pressable, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
 
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
-import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { RowPressable } from "../../components/ui/RowPressable";
 import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { cn } from "../../lib/cn";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
@@ -28,7 +23,6 @@ import { T2KeyboardCommands } from "../../native/T2KeyboardCommands";
 import { readThreadShell, usePaletteThreadShells, useProjects, useQuietThreadShell } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "@t2code/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -43,13 +37,12 @@ import { serverEnvironment } from "../../state/server";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { useStartTriage } from "../triage/useStartTriage";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import { filterCommandPaletteItems, nextPaletteIndex, type CommandPaletteItem, type CommandPaletteResult } from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
+import { PaletteRow, ROW_MIN_HEIGHT } from "./PaletteRow";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
-import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -72,7 +65,6 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   settings: "gearshape",
   spaces: "doc.text",
   appearance: "paintbrush",
-  toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
@@ -113,13 +105,11 @@ function PaletteRow(props: {
   ) : props.item.matchHint ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
       {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
-      {textDirectionIsolate(props.item.matchHint.text)}
       {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
         <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t2-bold")}>
           {part.text}
         </Text>
       ))}
-      {POP_DIRECTIONAL_ISOLATE}
     </Text>
   ) : props.item.detail ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
@@ -303,7 +293,7 @@ export function CommandPalette(props: {
       {
         key: "spaces",
         kind: "action",
-        title: "Open Spaces",
+        title: gt`Open Spaces`,
         searchTerms: ["pages", "library", "documents"],
         run: () => navigation.push("SpacesLibrary"),
       },
@@ -387,20 +377,6 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
-    if (boringSidebarEnabled !== null) {
-      actions.push({
-        key: "toggleBoringSidebar",
-        kind: "action",
-        title: boringSidebarEnabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`,
-        searchTerms: [
-          "toggle boring sidebar",
-          "group by project",
-          "project folders",
-          gt`Boring sidebar (group by project)`,
-        ],
-        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
-      });
-    }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -533,11 +509,7 @@ export function CommandPalette(props: {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
-        // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
-          .filter(Boolean)
-          .map((label) => `\u2068${label}\u2069`)
-          .join(" · "),
+        detail: [project?.title, environment].filter(Boolean).join(" · "),
         searchTerms: [],
         threadSearch: threadOpens.subject(
           thread,
@@ -566,8 +538,6 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
-    boringSidebarEnabled,
-    savePreferences,
     environments.length,
     canTriage,
     canShareWithGuest,

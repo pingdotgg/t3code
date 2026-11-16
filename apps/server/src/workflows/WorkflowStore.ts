@@ -1,14 +1,7 @@
 import { type MilestoneEvent, MilestoneId } from "@t3tools/contracts/milestones";
-import {
-  type WorkflowCounts,
-  type WorkflowRunProgress,
-  type WorkflowRunReference,
-  type WorkflowRunSubject,
-  WorkflowReferenceKind,
-  WorkflowRun,
-  WorkflowRunStatus,
-  WorkflowStep,
-} from "@t3tools/contracts/workflow";
+import { type WorkflowCounts, type WorkflowRunProgress, type WorkflowRunReference, type WorkflowRunSubject, WorkflowReferenceKind, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "@t3tools/contracts/workflow";
+import { type MilestoneEvent, MilestoneId, type WorkflowCounts, type WorkflowRunProgress, WorkflowReferenceKind, WorkflowRun, type WorkflowRunReference, WorkflowRunStatus, type WorkflowRunSubject, WorkflowStep } from "@t2code/contracts";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -581,7 +574,7 @@ export class WorkflowStore extends Context.Service<
      */
     readonly placesUnwoken: Effect.Effect<ReadonlyArray<PlaceRow>>;
   }
->()("t3/workflows/WorkflowStore") {}
+>()("@t2code/cli/workflows/WorkflowStore") {}
 
 /** A place in a pool as it was given: `state` is what it was before, `queued` or `returning`. */
 export interface PlaceRow {

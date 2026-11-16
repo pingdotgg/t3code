@@ -504,7 +504,7 @@ function PreviewStreamDocumentView({
             setSelectMenu((current) => (current?.id === selectMenu.id ? null : current))
           }
         >
-          {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; the sheet keeps its own header handling. */}
+          {/* oxlint-disable-next-line t2code/require-registered-list-scroll -- Sheet content; the sheet keeps its own header handling. */}
           <LegendList
             data={selectMenu.options}
             // The page answers by option index.

@@ -1,5 +1,5 @@
-import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isLinkedThreadWorking, linkedThreadFailure } from "@t2code/client-runtime/linked-thread";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
@@ -8,20 +8,12 @@ import { SubagentPaneHeader } from "./SideThreadPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
 import { useEnvironmentLabel } from "../../state/environments";
-import {
-  linkedThreadItemSource,
-  useConnectLinkedEnvironment,
-  useLinkedThreadView,
-} from "../../state/linkedThreadView";
+import { linkedThreadItemSource, useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThreadView";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerSurface } from "./ComposerSurface";
-import {
-  ReadOnlyComposerBar,
-  ReadOnlyComposerLead,
-  ReadOnlyComposerStatus,
-} from "./ReadOnlyComposerBar";
+import { ReadOnlyComposerBar, ReadOnlyComposerLead, ReadOnlyComposerStatus } from "./ReadOnlyComposerBar";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
@@ -107,7 +99,7 @@ export function LinkedThread(props: {
     autoConnectTried.add(surface.environmentId);
     void connection.connect({ unasked: true });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
   useEffect(() => autoConnect(), []);
   const connect = async () => {
     const outcome = await connection.connect();

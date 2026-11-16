@@ -1,25 +1,11 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount } from "@t2code/client-runtime/diff-count";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  addableTaskFolderRepositories,
-  pinnableThreadRepositories,
-  repositorySectionSummary,
-  THREAD_REPOSITORY_SECTIONS_VISIBLE,
-  threadChangedRepositories,
-  threadRepositorySections,
-  type PinnedThreadRepository,
-  type RepositorySectionSummary,
-  type ThreadRepositorySection,
-  type ThreadRepositorySections,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { addableTaskFolderRepositories, pinnableThreadRepositories, repositorySectionSummary, THREAD_REPOSITORY_SECTIONS_VISIBLE, threadChangedRepositories, threadRepositorySections, type PinnedThreadRepository, type RepositorySectionSummary, type ThreadRepositorySection, type ThreadRepositorySections } from "@t2code/client-runtime/state/thread-repositories";
+import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { TaskFolder } from "@t2code/contracts/workspaceFolders";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { memo, useState } from "react";
 
@@ -31,10 +17,7 @@ import type { MessageResolver } from "../../../i18n/messages";
 import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
-import {
-  pinRepositoryToThread,
-  useThreadRepositoryPins,
-} from "../../../state/thread-repository-pins";
+import { pinRepositoryToThread, useThreadRepositoryPins } from "../../../state/thread-repository-pins";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../../state/use-thread-detail";
 import { vcsEnvironment } from "../../../state/vcs";

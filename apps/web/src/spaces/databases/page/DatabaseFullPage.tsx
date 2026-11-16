@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
@@ -109,7 +110,7 @@ function Content({ environmentId, spaceId, databaseId, viewId }: DatabaseFullPag
             <AlertDescription>{error}</AlertDescription>
             <AlertAction>
               <Button variant="outline" size="xs" onClick={refresh}>
-                Retry
+                <T>Retry</T>
               </Button>
             </AlertAction>
           </Alert>
@@ -122,7 +123,9 @@ function Content({ environmentId, spaceId, databaseId, viewId }: DatabaseFullPag
       <>
         <Bar />
         <Note>
-          <p role="status">This database is in the trash or was deleted.</p>
+          <p role="status">
+            <T>This database is in the trash or was deleted.</T>
+          </p>
           <button
             type="button"
             className="rounded-md px-2 py-1 underline outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -133,7 +136,7 @@ function Content({ environmentId, spaceId, databaseId, viewId }: DatabaseFullPag
               })
             }
           >
-            Go to the space
+            <T>Go to the space</T>
           </button>
         </Note>
       </>
@@ -142,6 +145,8 @@ function Content({ environmentId, spaceId, databaseId, viewId }: DatabaseFullPag
 }
 
 export default function DatabaseFullPage(props: DatabaseFullPageProps) {
+  const gt = useGT();
+
   const { environmentId, databaseId } = props;
   const availability = useSpacesAvailability(environmentId);
   const capability = useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces;
@@ -158,7 +163,11 @@ export default function DatabaseFullPage(props: DatabaseFullPageProps) {
       capability.limits.databases
     )
   )
-    return <Note>Databases need a newer T2 Code server.</Note>;
+    return (
+      <Note>
+        <T>Databases need a newer T2 Code server.</T>
+      </Note>
+    );
   const openPeek = (pageId: SpacePageId) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setPeeked({ key: ownerKey, pageId });
@@ -168,7 +177,7 @@ export default function DatabaseFullPage(props: DatabaseFullPageProps) {
       <RowPeekContext.Provider value={openPeek}>
         <div className="relative flex h-full min-h-0 min-w-0 flex-1">
           <section
-            aria-label="Database"
+            aria-label={gt`Database`}
             className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
           >
             <Content {...props} />

@@ -1,14 +1,10 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type {
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
-} from "@t3tools/contracts/providerUsageLimits";
-import type { AntigravitySettings } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { sortUsageWindows } from "@t3tools/shared/usageLimits";
-import * as Digest from "effect/crypto/Digest";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
+import type { AntigravitySettings } from "@t2code/contracts/settings";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { compareSemverVersions } from "@t2code/shared/semver";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
+import { sortUsageWindows } from "@t2code/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -20,16 +16,10 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-} from "@t3tools/provider-core/server/usageLimits";
+import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
+import { clampPercent, makeUnavailableUsageLimits } from "@t2code/provider-core/server/usageLimits";
 
-import {
-  antigravityUsageEnvironment,
-  resolveAntigravityCaBundle,
-} from "./antigravityAuthSupport.ts";
+import { antigravityUsageEnvironment, resolveAntigravityCaBundle } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 
 /** The first release with `agy usage`. */

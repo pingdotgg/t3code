@@ -65,9 +65,12 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
  * A provider that also records check results in its own state must leave that failure out of it.
  */
-export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
-  defaultValue: () => false,
-});
+export const DeferringFailedCheck = Context.Reference<boolean>(
+  "@t2code/provider-core/managedProvider/DeferringFailedCheck",
+  {
+    defaultValue: () => false,
+  },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]

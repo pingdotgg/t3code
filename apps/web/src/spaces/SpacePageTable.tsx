@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { SpacePageGlyph } from "./SpacePageGlyph";
@@ -51,6 +52,8 @@ function Pages({
   spaceId: SpaceId;
   limit: number;
 }) {
+  const gt = useGT();
+
   const [cursor, setCursor] = useState<SpaceCursor>();
   const query = useEnvironmentQuery(
     spacesEnvironment.pages({
@@ -74,11 +77,11 @@ function Pages({
               query.refresh();
             }}
           >
-            Retry
+            <T>Retry</T>
           </Button>
         </div>
       ) : !items ? (
-        <div role="status" aria-label="Loading pages" className="space-y-2">
+        <div role="status" aria-label={gt`Loading pages`} className="space-y-2">
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
@@ -86,20 +89,34 @@ function Pages({
       ) : !items.length && !cursor ? (
         <Empty size="compact">
           <EmptyHeader>
-            <EmptyTitle>No pages in this space</EmptyTitle>
-            <EmptyDescription>Create a page to start writing.</EmptyDescription>
+            <EmptyTitle>
+              <T>No pages in this space</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>Create a page to start writing.</T>
+            </EmptyDescription>
           </EmptyHeader>
           <Suspense fallback={null}>
-            <CreatePageButton environmentId={environmentId} spaceId={spaceId} label="New page" />
+            <CreatePageButton
+              environmentId={environmentId}
+              spaceId={spaceId}
+              label={gt`New page`}
+            />
           </Suspense>
         </Empty>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead className="w-40 text-right">Last activity</TableHead>
-              <TableHead className="w-12">Pinned</TableHead>
+              <TableHead>
+                <T>Name</T>
+              </TableHead>
+              <TableHead className="w-40 text-right">
+                <T>Last activity</T>
+              </TableHead>
+              <TableHead className="w-12">
+                <T>Pinned</T>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -116,7 +133,7 @@ function Pages({
                       icon={page.icon}
                       className="size-4 text-center text-muted-foreground"
                     />
-                    <span className="truncate">{page.title || "Untitled page"}</span>
+                    <span className="truncate">{page.title || gt`Untitled page`}</span>
                   </Link>
                 </TableCell>
                 <TableCell className="text-right">
@@ -136,7 +153,7 @@ function Pages({
         <div className="flex gap-2">
           {cursor ? (
             <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-              First pages
+              <T>First pages</T>
             </Button>
           ) : null}
           {query.data?.nextCursor && !query.error ? (
@@ -149,7 +166,7 @@ function Pages({
                 if (next) setCursor(next);
               }}
             >
-              Next pages
+              <T>Next pages</T>
             </Button>
           ) : null}
         </div>

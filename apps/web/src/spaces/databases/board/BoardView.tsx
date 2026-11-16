@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import {
   DndContext,
   DragOverlay,
@@ -65,8 +66,10 @@ const localDay = () => {
 };
 
 function BoardLoading() {
+  const gt = useGT();
+
   return (
-    <div role="status" aria-label="Loading cards" className="flex gap-3">
+    <div role="status" aria-label={gt`Loading cards`} className="flex gap-3">
       {Array.from({ length: 3 }, (_, index) => (
         <Skeleton key={index} className="h-48 w-68 shrink-0" />
       ))}
@@ -84,6 +87,9 @@ export default function BoardView({ search }: DatabaseViewProps) {
 }
 
 function Board({ search }: DatabaseViewProps) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const { model, view, known: knownView, columns, layout: pageLayout, optionHint } = useDatabase();
   const actions = useDatabaseActions();
   const { permissions, limits } = model;
@@ -210,16 +216,16 @@ function Board({ search }: DatabaseViewProps) {
   if (query.status === "error" && !hasData)
     return (
       <div role="alert" className="flex items-center gap-2 rounded-lg border px-3 py-4 text-sm">
-        <span className="min-w-0 flex-1">{query.error ?? "Couldn't load the cards."}</span>
+        <span className="min-w-0 flex-1">{query.error ?? gt`Couldn't load the cards.`}</span>
         <Button size="xs" variant="outline" onClick={query.retry}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );
   if (!hasData) return <BoardLoading />;
 
   const labelOf = (bucket: (typeof shown)[number]) =>
-    groupLabel(bucket, known, groupColumn.property.name, optionHint);
+    groupLabel(bucket, known, groupColumn.property.name, optionHint, resolveSpaceCopy);
   const tint = boardLayout?.colorColumns === true;
   const size = boardLayout?.cardSize;
   const width = boardColumnWidth(size);
@@ -320,7 +326,9 @@ function Board({ search }: DatabaseViewProps) {
               })
             }
             headerOf={(bucket) => ({ label: labelOf(bucket), aggregates: aggregatesOf(bucket) })}
-            laneLabelOf={(lane) => groupLabel({ key: lane }, subKnown, subName, optionHint)}
+            laneLabelOf={(lane) =>
+              groupLabel({ key: lane }, subKnown, subName, optionHint, resolveSpaceCopy)
+            }
             columnWidth={width}
             renderCell={(bucket, lane, cell) => renderColumn(bucket, lane, cell)}
           />
@@ -341,9 +349,11 @@ function Board({ search }: DatabaseViewProps) {
           role="alert"
           className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
         >
-          <span className="min-w-0 flex-1">Couldn't load more.</span>
+          <span className="min-w-0 flex-1">
+            <T>Couldn't load more.</T>
+          </span>
           <Button size="xs" variant="outline" onClick={query.retryLoad}>
-            Retry
+            <T>Retry</T>
           </Button>
         </div>
       ) : null}

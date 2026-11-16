@@ -1,3 +1,4 @@
+import { useMessages, msg, T, useGT } from "gt-react";
 import {
   SPACE_PAGE_SHARE_ASSET_PARAM,
   SPACE_PAGE_SHARE_ASSET_ROUTE,
@@ -47,19 +48,19 @@ type Loaded =
 
 const PROBLEM_COPY: Record<Problem, { title: string; body: string }> = {
   ended: {
-    title: "This link no longer works",
+    title: msg("This link no longer works"),
     body: "It was stopped, replaced or has expired. Ask the owner for a new link.",
   },
   invalid: {
-    title: "This link isn't valid",
+    title: msg("This link isn't valid"),
     body: "Check that you copied the whole link, or ask the owner to share it again.",
   },
   unavailable: {
-    title: "This page isn't available",
+    title: msg("This page isn't available"),
     body: "It may have been moved or deleted by its owner.",
   },
   offline: {
-    title: "Can't reach the owner right now",
+    title: msg("Can't reach the owner right now"),
     body: "Their computer may be offline or asleep. Try again in a moment.",
   },
 };
@@ -188,7 +189,7 @@ export function SharedPage() {
           <Suspense
             fallback={
               <p role="status" className="py-24 text-center text-muted-foreground text-sm">
-                Loading form…
+                <T>Loading form…</T>
               </p>
             }
           >
@@ -204,7 +205,7 @@ export function SharedPage() {
         <Suspense
           fallback={
             <p role="status" className="px-6 py-24 text-center text-muted-foreground text-sm">
-              Loading page…
+              <T>Loading page…</T>
             </p>
           }
         >
@@ -233,7 +234,7 @@ export function SharedPage() {
         />
       ) : (
         <p role="status" className="px-6 py-24 text-center text-muted-foreground text-sm">
-          Loading page…
+          <T>Loading page…</T>
         </p>
       )}
     </main>
@@ -262,14 +263,15 @@ function rowHref(
 }
 
 function Notice({ problem, onRetry }: { problem: Problem; onRetry: (() => void) | undefined }) {
+  const resolve = useMessages();
   const copy = PROBLEM_COPY[problem];
   return (
     <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-2 px-6 py-24">
-      <h1 className="font-semibold text-xl">{copy.title}</h1>
-      <p className="text-center text-muted-foreground text-sm">{copy.body}</p>
+      <h1 className="font-semibold text-xl">{resolve(copy.title)}</h1>
+      <p className="text-center text-muted-foreground text-sm">{resolve(copy.body)}</p>
       {onRetry ? (
         <Button variant="outline" onClick={onRetry}>
-          Try again
+          <T>Try again</T>
         </Button>
       ) : null}
     </div>
@@ -291,6 +293,8 @@ function SharedDocument({
   onOpen: (event: MouseEvent<HTMLAnchorElement>, pageId: string) => void;
   onOpenHref: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }) {
+  const gt = useGT();
+
   const { page, window: blocks, breadcrumb, children } = shared;
   const [adapter] = useState(() => staticAdapter(shared.page.id, shared.window));
   const [synced] = useState(
@@ -311,7 +315,7 @@ function SharedDocument({
         <Suspense
           fallback={
             <p role="status" className="py-4 text-muted-foreground text-sm">
-              Loading database…
+              <T>Loading database…</T>
             </p>
           }
         >
@@ -352,7 +356,7 @@ function SharedDocument({
           className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent"
         >
           <FileTextIcon className="size-4" />
-          Open PDF
+          <T>Open PDF</T>
         </a>
       );
     }
@@ -371,7 +375,7 @@ function SharedDocument({
     >
       <title>{`${page.icon ? `${page.icon} ` : ""}${page.title || "Untitled page"}`}</title>
       {breadcrumb.length > 1 ? (
-        <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-1 text-sm">
+        <nav aria-label={gt`Breadcrumb`} className="mb-6 flex flex-wrap items-center gap-1 text-sm">
           {breadcrumb.map((crumb, index) => {
             const last = index === breadcrumb.length - 1;
             return (
@@ -380,7 +384,7 @@ function SharedDocument({
                 {last ? (
                   <span aria-current="page" className="text-foreground">
                     {crumb.icon ? `${crumb.icon} ` : ""}
-                    {crumb.title || "Untitled page"}
+                    {crumb.title || gt`Untitled page`}
                   </span>
                 ) : (
                   <a
@@ -389,7 +393,7 @@ function SharedDocument({
                     className="text-muted-foreground hover:text-foreground hover:underline"
                   >
                     {crumb.icon ? `${crumb.icon} ` : ""}
-                    {crumb.title || "Untitled page"}
+                    {crumb.title || gt`Untitled page`}
                   </a>
                 )}
               </span>
@@ -402,12 +406,12 @@ function SharedDocument({
           {page.icon}
         </p>
       ) : null}
-      <h1 className="mb-6 font-bold text-4xl leading-tight">{page.title || "Untitled page"}</h1>
+      <h1 className="mb-6 font-bold text-4xl leading-tight">{page.title || gt`Untitled page`}</h1>
       <SyncedStaticContext.Provider value={synced}>
         <SpaceEditor adapter={adapter} editable={false} renderChild={renderBlock} />
       </SyncedStaticContext.Provider>
       {unlisted.length > 0 ? (
-        <section aria-label="Sub-pages" className="mt-8 flex flex-col">
+        <section aria-label={gt`Sub-pages`} className="mt-8 flex flex-col">
           {unlisted.map((child) => (
             <PageRow
               key={child.id}
@@ -434,6 +438,8 @@ function PageRow({
   href: string;
   onOpen: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
+  const gt = useGT();
+
   return (
     <a
       href={href}
@@ -441,7 +447,7 @@ function PageRow({
       className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
     >
       <SpacePageGlyph icon={icon} className="size-4 text-center text-muted-foreground" />
-      <span className="truncate">{title || "Untitled page"}</span>
+      <span className="truncate">{title || gt`Untitled page`}</span>
     </a>
   );
 }

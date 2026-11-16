@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
@@ -17,6 +18,8 @@ export type SettingsEnvironmentRenameParams = {
 export function SettingsEnvironmentRenameRouteScreen({
   route,
 }: StaticScreenProps<SettingsEnvironmentRenameParams>) {
+  const gt = useGT();
+
   const navigation = useNavigation();
   const { connectedEnvironments } = useRemoteConnections();
   const environment = connectedEnvironments.find(
@@ -39,11 +42,11 @@ export function SettingsEnvironmentRenameRouteScreen({
       );
     if (duplicate) {
       Alert.alert(
-        "Duplicate environment name",
-        `Another environment is already named "${nextLabel}". Use this name for both environments?`,
+        gt`Duplicate environment name`,
+        gt`Another environment is already named "${{ nextLabel: String(nextLabel) }}". Use this name for both environments?`,
         [
-          { text: "Cancel", style: "cancel" },
-          { text: "Use Name", onPress: () => void submit(nextLabel) },
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Use Name`, onPress: () => void submit(nextLabel) },
         ],
       );
       return;
@@ -61,8 +64,8 @@ export function SettingsEnvironmentRenameRouteScreen({
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       Alert.alert(
-        "Could not rename environment",
-        error instanceof Error ? error.message : "The environment name was not saved.",
+        gt`Could not rename environment`,
+        error instanceof Error ? error.message : gt`The environment name was not saved.`,
       );
       return;
     }
@@ -73,14 +76,14 @@ export function SettingsEnvironmentRenameRouteScreen({
     <View className="flex-1 gap-5 bg-sheet px-5 pt-5">
       <View className="gap-1.5">
         <Text className="text-sm text-foreground-muted">
-          Clear the name to use the environment's machine name.
+          <T>Clear the name to use the environment's machine name.</T>
         </Text>
         <TextInput
           autoFocus
           autoCapitalize="words"
           autoCorrect={false}
           maxLength={40}
-          placeholder="Environment name"
+          placeholder={gt`Environment name`}
           value={label}
           editable={!saving && environment !== undefined}
           onChangeText={setLabel}
@@ -94,7 +97,9 @@ export function SettingsEnvironmentRenameRouteScreen({
           disabled={saving}
           onPress={() => navigation.goBack()}
         >
-          <Text className="font-t2-bold text-foreground">Cancel</Text>
+          <Text className="font-t2-bold text-foreground">
+            <T>Cancel</T>
+          </Text>
         </Pressable>
         <Pressable
           className="min-h-[46px] flex-1 items-center justify-center rounded-[14px] bg-primary active:opacity-70 disabled:opacity-50"
@@ -104,7 +109,9 @@ export function SettingsEnvironmentRenameRouteScreen({
           {saving ? (
             <ActivityIndicator color="white" />
           ) : (
-            <Text className="font-t2-bold text-primary-foreground">Save</Text>
+            <Text className="font-t2-bold text-primary-foreground">
+              <T>Save</T>
+            </Text>
           )}
         </Pressable>
       </View>

@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import {
   chartGroupForTypeChange,
   datePropertyCandidates,
@@ -121,7 +123,7 @@ export interface ActionsDeps {
 }
 
 const fail = (title: string, failure: unknown) =>
-  toastManager.add({ type: "error", title, description: databaseErrorMessage(failure) });
+  toastManager.add({ type: "error", title, description: databaseErrorMessage(failure, m) });
 
 const DATE_PROPERTY_NAME = "Date";
 const newPropertyId = () => randomUUID().replaceAll("-", "").slice(0, 6);
@@ -379,7 +381,7 @@ export function createDatabaseActions(deps: ActionsDeps): DatabaseActions {
           await databasePorts.trashRow(registry, model.environmentId, pageId, dataSource.id);
           return { dataRevision: -1 };
         });
-        toastManager.add({ type: "success", title: "Moved to trash" });
+        toastManager.add({ type: "success", title: m(msg("Moved to trash")) });
         return true;
       } catch (failure) {
         fail("Couldn't move the row to trash", failure);
@@ -493,7 +495,7 @@ export function createDatabaseActions(deps: ActionsDeps): DatabaseActions {
       const source = model.views.find((view) => view.id === viewId);
       const known = source === undefined ? null : knownView(source);
       if (source === undefined || known === null) {
-        toastManager.add({ type: "error", title: "This view can't be duplicated here" });
+        toastManager.add({ type: "error", title: m(msg("This view can't be duplicated here")) });
         return;
       }
       try {

@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { FormAnswer, FormAnswers, FormQuestionModel } from "@t2code/client-runtime/spaces";
 import {
   SPACE_FORM_SHORT_MAX,
@@ -113,7 +114,7 @@ function Field({
               checked={answer === true}
               onCheckedChange={(checked) => onChange(checked)}
             />
-            Yes
+            <T>Yes</T>
           </Label>
         );
       case "select":
@@ -144,7 +145,7 @@ function Field({
                 disabled={disabled}
                 onClick={() => onChange(null)}
               >
-                Clear
+                <T>Clear</T>
               </Button>
             ) : null}
           </div>

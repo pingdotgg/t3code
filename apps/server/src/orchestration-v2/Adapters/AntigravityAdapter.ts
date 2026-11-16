@@ -158,7 +158,7 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory,
               "antigravity-acp",
               "log",
-              `acp-server-t3-${yield* options.random.uuidV4()}.log`,
+              `acp-server-t2-${yield* options.random.uuidV4()}.log`,
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
@@ -170,7 +170,7 @@ export function makeAntigravityAcpAdapterFlavor(
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
+            eagerMcpServers: ["t2-code"],
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -356,7 +356,7 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
-    // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
+    // Antigravity freezes its toolbox per turn, so optional T2 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
@@ -374,7 +374,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // Loading history replays tool calls; resume avoids replay.
     preferResumeSession: true,
     idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
-    // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
+    // agy auto-resumes interrupted sessions during startup before session/resume attaches T2 MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
     cancelResumedSessionBeforeRestartContinuation: true,
     subagentsIdleOnTurnCompletion: true,

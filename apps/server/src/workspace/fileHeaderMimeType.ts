@@ -1,4 +1,4 @@
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 
 export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
   const imageMimeType = imageMimeTypeFromBytes(bytes);

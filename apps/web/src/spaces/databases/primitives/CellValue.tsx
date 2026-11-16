@@ -1,3 +1,4 @@
+import { useMessages, useGT } from "gt-react";
 import {
   type CellTextContext,
   cellPlainText,
@@ -89,6 +90,9 @@ function NumberValue({
 }
 
 function Content({ known, value, relatedPages, optionHint, timeZone }: CellValueProps) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   if (known === null) return muted("Unsupported");
   if (known.type === "formula" || known.type === "rollup")
     return (
@@ -115,7 +119,7 @@ function Content({ known, value, relatedPages, optionHint, timeZone }: CellValue
       return value === true ? (
         <span
           role="img"
-          aria-label="Checked"
+          aria-label={gt`Checked`}
           className="inline-flex size-4 items-center justify-center rounded-sm bg-primary text-primary-foreground"
         >
           <CheckIcon className="size-3" />
@@ -130,7 +134,7 @@ function Content({ known, value, relatedPages, optionHint, timeZone }: CellValue
                 key={String(id)}
                 className="truncate rounded-sm bg-foreground/6 px-1.5 text-xs/5"
               >
-                {page.title || "Untitled"}
+                {page.title || gt`Untitled`}
               </span>
             );
           })
@@ -158,6 +162,7 @@ function Content({ known, value, relatedPages, optionHint, timeZone }: CellValue
       return (
         <>
           {cellPlainText(value as SpaceCellValue | SpaceDateValue, known, {
+            resolve: resolveSpaceCopy,
             relatedPages,
             optionHint,
             timeZone,

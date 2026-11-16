@@ -10,6 +10,19 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 
 describe("resolveOpenCodeServerPassword", () => {
+  it("uses the settings password when local settings and environment differ", () => {
+    expect(
+      OpenCodeRuntime.resolveOpenCodeServerPassword(
+        {
+          external: false,
+          serverPassword: "settings-password",
+          environment: { OPENCODE_SERVER_PASSWORD: "environment-password" },
+        },
+        {},
+      ),
+    ).toBe("settings-password");
+  });
+
   it("does not send an inherited local password to an external server", () => {
     expect(
       OpenCodeRuntime.resolveOpenCodeServerPassword(
@@ -25,7 +38,7 @@ describe("startOpenCodeServerProcess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-password-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-opencode-password-" });
       const binaryPath = path.join(tempDir, "opencode");
       const receivedPath = path.join(tempDir, "received");
       yield* fs.writeFileString(

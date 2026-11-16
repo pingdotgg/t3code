@@ -8,7 +8,7 @@ pnpm voice-cleanup --model <model> --out runs/voice-new --baseline runs/voice/re
 pnpm voice-cleanup --provider opencode --model opencode/deepseek-v4.1-flash-free --out runs/voice-opencode
 ```
 
-Codex is the default and enforces an output schema. `--provider opencode` runs the `opencode` on PATH, which must be OpenCode 2, through T3's text generation without schema enforcement, so it shows whether the prompt alone yields the JSON reply the server decodes. It starts its own server in a temporary workspace and uses the CLI's configured credentials; T3's server and database are not touched. Free OpenCode models cost nothing.
+Codex is the default and enforces an output schema. `--provider opencode` runs the `opencode` on PATH, which must be OpenCode 2, through T2's text generation without schema enforcement, so it shows whether the prompt alone yields the JSON reply the server decodes. It starts its own server in a temporary workspace and uses the CLI's configured credentials; T2's server and database are not touched. Free OpenCode models cost nothing.
 
 Use `--case <id> --samples 1` for a smoke run. By default the five cases run three times each (15 short model calls). The decoded count includes only samples that returned a reply the server could decode. Decode errors and provider failures, such as timeouts, both count as failed samples. Check the recorded errors and rerun samples with provider failures before comparing response formats.
 

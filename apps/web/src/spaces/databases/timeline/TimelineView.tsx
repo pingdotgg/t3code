@@ -1,3 +1,4 @@
+import { useMessages, T, useGT } from "gt-react";
 import { addDays, canonicalJson, groupLabel, isoDay } from "@t2code/client-runtime/spaces";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
@@ -41,6 +42,8 @@ const ZOOM_LABELS: Record<Zoom, string> = {
 };
 
 export default function TimelineView({ search }: DatabaseViewProps) {
+  const gt = useGT();
+
   const { known, dataSource, model } = useDatabase();
   const actions = useDatabaseActions();
   const layout = known?.type === "timeline" ? known.layout : null;
@@ -52,12 +55,12 @@ export default function TimelineView({ search }: DatabaseViewProps) {
         className="flex flex-col items-start gap-2 rounded-lg border border-dashed px-3 py-6 text-sm"
       >
         <span className="text-muted-foreground">
-          Choose the date property that places items on the timeline.
+          <T>Choose the date property that places items on the timeline.</T>
         </span>
         <PropertyPicker
           properties={dateProperties(dataSource)}
           value={null}
-          label="Start date property"
+          label={gt`Start date property`}
           disabled={!model.permissions.views || known === null}
           onChange={(startPropertyId) =>
             actions.editView({ layout: { ...known?.layout, startPropertyId } })
@@ -71,6 +74,9 @@ export default function TimelineView({ search }: DatabaseViewProps) {
 type TimelineActions = TimelineHandlers;
 
 function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: TimelineLayout }) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const { model, view, columns, dataSource, optionHint } = useDatabase();
   const actions = useDatabaseActions();
   const { permissions, limits } = model;
@@ -171,9 +177,9 @@ function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: Tim
   if (query.status === "error" && lines.length === 0)
     return (
       <div role="alert" className="flex items-center gap-2 rounded-lg border px-3 py-4 text-sm">
-        <span className="min-w-0 flex-1">{query.error ?? "Couldn't load the timeline."}</span>
+        <span className="min-w-0 flex-1">{query.error ?? gt`Couldn't load the timeline.`}</span>
         <Button size="xs" variant="outline" onClick={query.retry}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );
@@ -186,6 +192,7 @@ function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: Tim
       groupColumn?.known ?? null,
       groupColumn?.property.name ?? "value",
       optionHint,
+      resolveSpaceCopy,
     );
 
   return (
@@ -194,7 +201,7 @@ function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: Tim
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label="Earlier"
+          aria-label={gt`Earlier`}
           onClick={() => setAnchor((a) => ({ day: addDays(a.day, -half), nonce: a.nonce + 1 }))}
         >
           <ChevronLeftIcon />
@@ -204,19 +211,19 @@ function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: Tim
           variant="outline"
           onClick={() => setAnchor((a) => ({ day: today, nonce: a.nonce + 1 }))}
         >
-          Today
+          <T>Today</T>
         </Button>
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label="Later"
+          aria-label={gt`Later`}
           onClick={() => setAnchor((a) => ({ day: addDays(a.day, half), nonce: a.nonce + 1 }))}
         >
           <ChevronRightIcon />
         </Button>
         <div className="ms-auto">
           <OptionSelect<Zoom>
-            label="Zoom"
+            label={gt`Zoom`}
             value={zoom}
             disabled={!permissions.views}
             choices={ZOOMS.map((value) => ({ value, label: ZOOM_LABELS[value] }))}
@@ -225,13 +232,13 @@ function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: Tim
         </div>
       </div>
       {!ready ? (
-        <Skeleton role="status" aria-label="Loading timeline" className="h-72 w-full" />
+        <Skeleton role="status" aria-label={gt`Loading timeline`} className="h-72 w-full" />
       ) : lines.length === 0 ? (
         <p
           role="status"
           className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground"
         >
-          No items
+          <T>No items</T>
         </p>
       ) : (
         <TimelineCanvas
@@ -258,9 +265,11 @@ function Timeline({ search, layout }: DatabaseViewProps & { readonly layout: Tim
       )}
       {query.loadError !== null ? (
         <div role="alert" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-          <span className="min-w-0 flex-1">Couldn't load more.</span>
+          <span className="min-w-0 flex-1">
+            <T>Couldn't load more.</T>
+          </span>
           <Button size="xs" variant="outline" onClick={query.retryLoad}>
-            Retry
+            <T>Retry</T>
           </Button>
         </div>
       ) : null}

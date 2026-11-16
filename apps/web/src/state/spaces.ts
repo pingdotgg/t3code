@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -26,6 +27,7 @@ export const spacesEnvironment = createSpacesEnvironmentAtoms(connectionAtomRunt
   ),
 });
 export const spacePageNavigation = createSpacePageNavigationFactory({
+  resolve: m,
   registry: appAtomRegistry,
   pages: spacesEnvironment.pages,
 });

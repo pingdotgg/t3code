@@ -101,7 +101,7 @@ export function classifyReachability(
   const restart = "Restart T2 Code. If it stays, run `t2 connect` again.";
 
   if (!facts.managedTunnelConfigured) {
-    // A running server reads the link `t3 connect` stores only at startup.
+    // A running server reads the link `t2 connect` stores only at startup.
     return fail(
       "not_linked",
       "The server has not set up a T2 Connect tunnel.",
@@ -183,8 +183,8 @@ export function classifyReachability(
   if (status === 530 && cloudflareError === "1016") {
     return fail(
       "dns_failed",
-      "The T3 Connect address no longer points to this machine's tunnel (Cloudflare error 1016). T3 Connect may have removed this environment.",
-      "Link this environment again. Turn T3 Connect off and on in Settings > Sharing & access, or run `t3 connect link` and then restart T3 Code.",
+      "The T2 Connect address no longer points to this machine's tunnel (Cloudflare error 1016). T2 Connect may have removed this environment.",
+      "Link this environment again. Turn T2 Connect off and on in Settings > Sharing & access, or run `t2 connect link` and then restart T2 Code.",
     );
   }
   if (status !== null) {

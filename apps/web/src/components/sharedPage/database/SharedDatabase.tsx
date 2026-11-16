@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import {
   SPACE_PAGE_SHARE_ASSET_PARAM,
   SPACE_PAGE_SHARE_ASSET_ROUTE,
@@ -49,6 +50,8 @@ export function assetUrlFor(
 export const viewerZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export default function SharedDatabase(props: SharedDatabaseProps) {
+  const gt = useGT();
+
   const { blockId, pageId, credential, layout } = props;
   const described = useSharedDatabase(credential, pageId, blockId);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -56,7 +59,7 @@ export default function SharedDatabase(props: SharedDatabaseProps) {
 
   if (described === null)
     return (
-      <div role="status" aria-label="Loading database" className="flex flex-col gap-2 py-2">
+      <div role="status" aria-label={gt`Loading database`} className="flex flex-col gap-2 py-2">
         <Skeleton className="h-6 w-1/3" />
         <Skeleton className="h-7 w-full" />
         <Skeleton className="h-7 w-full" />
@@ -80,7 +83,7 @@ export default function SharedDatabase(props: SharedDatabaseProps) {
   return (
     <section
       data-shared-database=""
-      aria-label={database.title || "Database"}
+      aria-label={database.title || gt`Database`}
       className="flex flex-col gap-2"
     >
       {layout === "inline" && props.hideTitle !== true ? (
@@ -88,17 +91,21 @@ export default function SharedDatabase(props: SharedDatabaseProps) {
           {database.icon ? (
             <SpacePageGlyph icon={database.icon} className="size-5 text-center" />
           ) : null}
-          {database.title || "Untitled"}
+          {database.title || gt`Untitled`}
         </h2>
       ) : null}
       {active === undefined || source === undefined ? (
         <p className="py-4 text-muted-foreground text-sm">
-          Nothing in this database is available on this link.
+          <T>Nothing in this database is available on this link.</T>
         </p>
       ) : (
         <>
           {views.length > 1 ? (
-            <div role="tablist" aria-label="Views" className="flex flex-wrap gap-1 border-b pb-1">
+            <div
+              role="tablist"
+              aria-label={gt`Views`}
+              className="flex flex-wrap gap-1 border-b pb-1"
+            >
               {views.map((view) => (
                 <Button
                   key={view.id}

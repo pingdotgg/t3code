@@ -1,3 +1,4 @@
+import { useMessages, useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import {
   commentRunsFromText,
@@ -62,6 +63,9 @@ export function SpacesCommentSendSheet(props: {
   readonly actions: CommentActions;
   readonly onClose: () => void;
 }) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const { environmentId, actions } = props;
   const insets = useSafeAreaInsets();
   const shells = useVisibleThreadShells();
@@ -75,7 +79,10 @@ export function SpacesCommentSendSheet(props: {
   // A reply that was written but not sent is retried by id, not written twice.
   const [written, setWritten] = useState<typeof props.comment.id | null>(null);
   const [now] = useState(() => Date.now());
-  const choices = spaceCommentThreadChoices({ shells, environmentId, query, now });
+  const choices = spaceCommentThreadChoices(
+    { shells, environmentId, query, now },
+    resolveSpaceCopy,
+  );
   const environmentProjects = projects.filter(
     (project) => project.environmentId === environmentId && !project.archivedAt,
   );
@@ -103,7 +110,7 @@ export function SpacesCommentSendSheet(props: {
       ? candidate.kind === "thread" && candidate.threadId === target.threadId
       : candidate.kind === "new" && candidate.projectId === target.projectId);
   return (
-    <Sheet title="Send to session" onClose={props.onClose} dismissDisabled={busy}>
+    <Sheet title={gt`Send to session`} onClose={props.onClose} dismissDisabled={busy}>
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentContainerClassName="gap-4 p-5"
@@ -113,32 +120,32 @@ export function SpacesCommentSendSheet(props: {
         <View className="flex-row gap-2">
           <ControlPill
             variant={mode === "edit" ? "primary" : "pill"}
-            label="Ask to edit"
+            label={gt`Ask to edit`}
             onPress={() => setMode("edit")}
           />
           <ControlPill
             variant={mode === "message" ? "primary" : "pill"}
-            label="Just message"
+            label={gt`Just message`}
             onPress={() => setMode("message")}
           />
         </View>
         <TextInput
-          accessibilityLabel="Add a note"
-          placeholder={written === null ? "Add a note (optional)" : "Note saved as a reply"}
+          accessibilityLabel={gt`Add a note`}
+          placeholder={written === null ? gt`Add a note (optional)` : gt`Note saved as a reply`}
           value={note}
           onChangeText={setNote}
           editable={written === null && !busy}
           multiline
         />
         <TextInput
-          accessibilityLabel="Search sessions"
-          placeholder="Search sessions"
+          accessibilityLabel={gt`Search sessions`}
+          placeholder={gt`Search sessions`}
           value={query}
           onChangeText={setQuery}
           autoCapitalize="none"
           autoCorrect={false}
         />
-        <ListSection title="Existing session">
+        <ListSection title={gt`Existing session`}>
           {choices.map((choice, index) => (
             <ListChoiceRow
               key={choice.id}
@@ -149,7 +156,7 @@ export function SpacesCommentSendSheet(props: {
             />
           ))}
         </ListSection>
-        <ListSection title="New session in">
+        <ListSection title={gt`New session in`}>
           {environmentProjects.map((project, index) => (
             <ListChoiceRow
               key={project.id}
@@ -168,7 +175,7 @@ export function SpacesCommentSendSheet(props: {
         <View className="flex-row">
           <ControlPill
             variant="primary"
-            label={busy ? "Sending" : "Send"}
+            label={busy ? gt`Sending` : gt`Send`}
             disabled={busy || target === null}
             onPress={() => void send()}
           />

@@ -1,3 +1,4 @@
+import { useMessages, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import {
@@ -21,7 +22,7 @@ export function OptionSelect<Value extends string>({
   onChange,
   label,
   disabled = false,
-  placeholder = "Choose",
+  placeholder: defaultPlaceholder,
 }: {
   readonly value: Value | null;
   readonly choices: ReadonlyArray<SelectChoice<Value>>;
@@ -30,6 +31,10 @@ export function OptionSelect<Value extends string>({
   readonly disabled?: boolean;
   readonly placeholder?: string;
 }) {
+  const gt = useGT();
+  const placeholder = defaultPlaceholder ?? gt`Choose`;
+
+  const resolve = useMessages();
   const selected = choices.find((choice) => choice.value === value);
   return (
     <Select
@@ -42,7 +47,9 @@ export function OptionSelect<Value extends string>({
       <SelectTrigger size="compact" aria-label={label}>
         <SelectValue>
           {selected ? (
-            <span className="truncate">{selected.label}</span>
+            <span className="truncate">
+              {typeof selected.label === "string" ? resolve(selected.label) : selected.label}
+            </span>
           ) : (
             <span className="text-muted-foreground">{placeholder}</span>
           )}
@@ -51,7 +58,7 @@ export function OptionSelect<Value extends string>({
       <SelectPopup alignItemWithTrigger={false}>
         {choices.map((choice) => (
           <SelectItem key={choice.value} value={choice.value} disabled={choice.disabled}>
-            {choice.label}
+            {typeof choice.label === "string" ? resolve(choice.label) : choice.label}
           </SelectItem>
         ))}
       </SelectPopup>

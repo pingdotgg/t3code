@@ -189,12 +189,8 @@ export function useServerUpdate() {
         title: m(msg`${{ serverLabel }} updated`),
         description:
           selfUpdate === "desktop-managed"
-            ? m(
-                msg("Desktop app relaunched on {version}.", {
-                  version: result.value.targetVersion,
-                }),
-              )
-            : m(msg("Reconnected on @t2code/cli@{version}.", { version: result.value.targetVersion })),
+            ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
+            : m(msg`Reconnected on @t2code/cli@${{ version: result.value.targetVersion }}.`),
       });
     }
     return { status: "updated" };
@@ -344,14 +340,8 @@ export function ServerUpdateAction({
         type: "success",
         title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
         description: updatesInstall
-          ? gt("Run `{command}` on {serverLabel}, then restart t2code with your usual options.", {
-              command,
-              serverLabel,
-            })
-          : gt(
-              "Stop t2code on {serverLabel}, then relaunch with `{command}` using the same subcommand and options. This does not update an installed t2code command.",
-              { command, serverLabel },
-            ),
+          ? gt`Run \`${{ command: command }}\` on ${{ serverLabel: serverLabel }}, then restart t2code with your usual options.`
+          : gt`Stop t2code on ${{ serverLabel: serverLabel }}, then relaunch with \`${{ command: command }}\` using the same subcommand and options. This does not update an installed t2code command.`,
       });
     },
     onError: (error) => {

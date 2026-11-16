@@ -95,8 +95,8 @@ it("advertises target.options and modelSelection.options as an object map, not a
   expect(delegate).not.toHaveProperty("anyOf");
 
   for (const tool of [
-    ProjectToolkit.tools.t3_thread_launch,
-    ThreadToolkit.tools.t3_thread_configure,
+    ProjectToolkit.tools.t2_thread_launch,
+    ThreadToolkit.tools.t2_thread_configure,
   ]) {
     const options = advertisedOptions(tool, ["modelSelection", "options"]);
     expect(options, tool.name).toMatchObject({ type: "object" });

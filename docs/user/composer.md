@@ -229,7 +229,6 @@ or reduce attachments before retrying. Navigation inside the app keeps the edit;
 a browser warning before reload or close is best effort. Closing the tab or a
 browser crash before recovery succeeds can still lose unsaved local bytes.
 
-## Voice input on web and desktop
 ## Voice input
 
 Dictate into the composer with the microphone button or `mod+shift+d` (web and desktop). Audio stays on-device or goes only to an environment/provider you explicitly choose in **Settings → Voice**. See [Voice input](./voice-input.md) for setup, mobile dictation, and microphone priority.

@@ -233,8 +233,8 @@ export function useManagedTunnelUsage() {
   return {
     used,
     limit: MANAGED_TUNNEL_CAP,
-    upgrade: null as ManagedTunnelUpgrade | null,
-    loading: environments.accountId !== null && environments.data === null && environments.isPending,
+    loading:
+      environments.accountId !== null && environments.data === null && environments.isPending,
     refresh: refreshManagedTunnelUsage,
   };
 }

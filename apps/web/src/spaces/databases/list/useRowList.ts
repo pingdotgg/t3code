@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import {
   type ViewColumn,
   canonicalJson,
@@ -56,6 +57,7 @@ export function useRowList(
   queryColumns: ReadonlyArray<ViewColumn>,
   options: { readonly cover?: boolean; readonly nested?: boolean } = {},
 ) {
+  const resolveSpaceCopy = useMessages();
   const { model, view, columns, dataSource, optionHint } = useDatabase();
   const actions = useDatabaseActions();
   const { permissions, limits } = model;
@@ -181,7 +183,13 @@ export function useRowList(
     noRows,
     manualOrder: view.sorts.length === 0,
     labelOf: (bucket: Parameters<typeof groupLabel>[0]) =>
-      groupLabel(bucket, groupKnown, groupColumn?.property.name ?? "value", optionHint),
+      groupLabel(
+        bucket,
+        groupKnown,
+        groupColumn?.property.name ?? "value",
+        optionHint,
+        resolveSpaceCopy,
+      ),
   };
 }
 

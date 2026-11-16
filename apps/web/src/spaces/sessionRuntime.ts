@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import {
   SpaceRootReorder,
   mediaAssetId,
@@ -5,7 +6,11 @@ import {
   createSpaceServiceSessionAdapter,
 } from "@t2code/client-runtime/spaces";
 import { canBrowseSpaces, spacesAvailability } from "@t2code/client-runtime/state/spaces";
-import { executeAtomQuery, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  runAtomCommand,
+  executeAtomQuery,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts";
 import type {
   SpaceLibraryReceipt,
@@ -96,7 +101,10 @@ export function spaceDocuments(registry: AtomRegistry.AtomRegistry): SpaceDocume
       applyBlockBatch: async (input) => {
         access(true);
         const result = unwrap(
-          await spacesEnvironment.apply.run(registry, { environmentId: key.environmentId, input }),
+          await runAtomCommand(registry, spacesEnvironment.apply, {
+            environmentId: key.environmentId,
+            input,
+          }),
         );
         invalidate();
         return result;
@@ -216,6 +224,7 @@ export function spaceRootReorder(
     return result;
   }
   const reorder = new SpaceRootReorder(environmentId, {
+    resolve: m,
     store: createSpaceStructureStore(),
     newId: randomUUID,
     assertAccess: (write) => access(write),
@@ -229,7 +238,7 @@ export function spaceRootReorder(
             return {
               operation: request.operation,
               result: unwrap(
-                await spacesEnvironment.createSpace.run(registry, {
+                await runAtomCommand(registry, spacesEnvironment.createSpace, {
                   environmentId,
                   input: request.input,
                 }),
@@ -239,7 +248,7 @@ export function spaceRootReorder(
             return {
               operation: request.operation,
               result: unwrap(
-                await spacesEnvironment.renameSpace.run(registry, {
+                await runAtomCommand(registry, spacesEnvironment.renameSpace, {
                   environmentId,
                   input: request.input,
                 }),
@@ -249,7 +258,7 @@ export function spaceRootReorder(
             return {
               operation: request.operation,
               result: unwrap(
-                await spacesEnvironment.setDefaultSpace.run(registry, {
+                await runAtomCommand(registry, spacesEnvironment.setDefaultSpace, {
                   environmentId,
                   input: request.input,
                 }),
@@ -259,7 +268,7 @@ export function spaceRootReorder(
             return {
               operation: request.operation,
               result: unwrap(
-                await spacesEnvironment.createPage.run(registry, {
+                await runAtomCommand(registry, spacesEnvironment.createPage, {
                   environmentId,
                   input: request.input,
                 }),
@@ -269,7 +278,7 @@ export function spaceRootReorder(
             return {
               operation: request.operation,
               result: unwrap(
-                await spacesEnvironment.updatePage.run(registry, {
+                await runAtomCommand(registry, spacesEnvironment.updatePage, {
                   environmentId,
                   input: request.input,
                 }),
@@ -314,7 +323,7 @@ export function spaceRootReorder(
       access(true);
       const previous = connection();
       const result = unwrap(
-        await spacesEnvironment.createChild.run(registry, { environmentId, input }),
+        await runAtomCommand(registry, spacesEnvironment.createChild, { environmentId, input }),
       );
       if (connection() !== previous)
         throw new Error("Spaces connection changed; recover the exact child-creation receipt");
@@ -324,7 +333,10 @@ export function spaceRootReorder(
       access(true);
       const previous = connection();
       const result = unwrap(
-        await spacesEnvironment.permanentlyDeletePage.run(registry, { environmentId, input }),
+        await runAtomCommand(registry, spacesEnvironment.permanentlyDeletePage, {
+          environmentId,
+          input,
+        }),
       );
       if (connection() !== previous)
         throw new Error("Spaces connection changed; recover the exact permanent-deletion receipt");
@@ -335,7 +347,7 @@ export function spaceRootReorder(
       const previous = connection();
       const command =
         operation === "trashPage" ? spacesEnvironment.trashPage : spacesEnvironment.restorePage;
-      const result = unwrap(await command.run(registry, { environmentId, input }));
+      const result = unwrap(await runAtomCommand(registry, command, { environmentId, input }));
       if (connection() !== previous)
         throw new Error("Spaces connection changed; recover the exact recovery receipt");
       return result;
@@ -344,7 +356,7 @@ export function spaceRootReorder(
       access(true);
       const previous = connection();
       const result = unwrap(
-        await spacesEnvironment.moveBlocks.run(registry, { environmentId, input }),
+        await runAtomCommand(registry, spacesEnvironment.moveBlocks, { environmentId, input }),
       );
       if (connection() !== previous)
         throw new Error("Spaces connection changed; recover the exact block-move receipt");
@@ -354,7 +366,7 @@ export function spaceRootReorder(
       access(true);
       const previous = connection();
       const result = unwrap(
-        await spacesEnvironment.movePage.run(registry, { environmentId, input }),
+        await runAtomCommand(registry, spacesEnvironment.movePage, { environmentId, input }),
       );
       if (connection() !== previous)
         throw new Error("Spaces connection changed; recover the exact placement receipt");

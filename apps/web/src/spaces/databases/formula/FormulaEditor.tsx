@@ -1,3 +1,5 @@
+import { m } from "~/i18n/messages";
+import { T, useGT } from "gt-react";
 import { knownProperty } from "@t2code/client-runtime/spaces";
 import type { SpacePropertyId } from "@t2code/contracts/spaces";
 import { compile, completions, typeLabel, type FormulaCompletion } from "@t2code/shared/formula";
@@ -46,6 +48,8 @@ function FormulaEditor({
   readonly propertyId: SpacePropertyId;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+
   const { dataSource, model } = useDatabase();
   const actions = useDatabaseActions();
   const property = dataSource.properties[propertyId];
@@ -151,7 +155,7 @@ function FormulaEditor({
         onFailure: (failure) =>
           setRefusal({
             source: submitted,
-            message: databaseErrorDetail(failure) ?? databaseErrorMessage(failure),
+            message: databaseErrorDetail(failure) ?? databaseErrorMessage(failure, m),
           }),
       },
     );
@@ -215,7 +219,8 @@ function FormulaEditor({
         <DialogPopup className="max-w-3xl">
           <DialogHeader>
             <DialogTitle>
-              Edit formula{property === undefined ? "" : `: ${property.name}`}
+              <T>Edit formula</T>
+              {property === undefined ? "" : `: ${property.name}`}
             </DialogTitle>
           </DialogHeader>
           <DialogPanel>
@@ -246,10 +251,10 @@ function FormulaEditor({
                   {message === undefined ? (
                     <p className="text-muted-foreground">
                       {loading
-                        ? "Loading related databases…"
+                        ? gt`Loading related databases…`
                         : result.compiled === null
                           ? ""
-                          : `Result: ${typeLabel(result.compiled.type)}`}
+                          : gt`Result: ${{ value1: String(typeLabel(result.compiled.type)) }}`}
                     </p>
                   ) : (
                     <p role="alert" className="text-destructive-foreground">
@@ -259,9 +264,10 @@ function FormulaEditor({
                   )}
                   {preview === null || message !== undefined ? null : (
                     <p className="truncate text-muted-foreground">
-                      Preview on {sample?.row.title || "Untitled"}:{" "}
+                      <T>Preview on </T>
+                      {sample?.row.title || gt`Untitled`}:{" "}
                       <span data-testid="formula-preview" className="text-foreground">
-                        {preview === "" ? "(empty)" : preview}
+                        {preview === "" ? gt`(empty)` : preview}
                       </span>
                     </p>
                   )}
@@ -272,10 +278,10 @@ function FormulaEditor({
           </DialogPanel>
           <DialogFooter>
             <Button variant="ghost" onClick={requestClose}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button disabled={!canSave} onClick={() => void save()}>
-              Save
+              <T>Save</T>
             </Button>
           </DialogFooter>
         </DialogPopup>
@@ -283,15 +289,19 @@ function FormulaEditor({
       <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard changes?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>Discard changes?</T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Your edits to this formula won't be saved.
+              <T>Your edits to this formula won't be saved.</T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Keep editing</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Keep editing</T>
+            </AlertDialogClose>
             <AlertDialogClose render={<Button variant="destructive" />} onClick={onClose}>
-              Discard
+              <T>Discard</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>

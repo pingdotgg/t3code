@@ -1,3 +1,5 @@
+import { m } from "../../i18n/messages";
+import { msg } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
 import { parseThreadLinkPrompt } from "@t2code/shared/promptLinks";
@@ -30,7 +32,7 @@ export function useThreadPromptLink(
     navigation.setParams(clearedPromptLinkParams(THREAD_LINK_KEYS));
     const parsed = parseThreadLinkPrompt(search);
     if (!parsed.ok) {
-      Dialog.alert("Could not open link", parsed.error);
+      Dialog.alert(m(msg("Could not open link")), parsed.error);
       return;
     }
     if (parsed.value === null) return;

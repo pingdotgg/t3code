@@ -1,26 +1,9 @@
-import {
-  CommandId,
-  MessageId,
-  TurnItemId,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  isMovedThreadId,
-  linkOriginIsFenced,
-  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ThreadHandoff,
-  type ThreadGroup,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  OrchestratorMcpFailure,
-  type OrchestratorMcpImportedMessage,
-} from "@t3tools/contracts/orchestratorMcp";
-import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
+import { CommandId, MessageId, TurnItemId, type EnvironmentId, type ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { isMovedThreadId, linkOriginIsFenced, ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES, type OrchestrationV2AppThread, type OrchestrationV2ThreadHandoff, type ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpFailure, type OrchestratorMcpImportedMessage } from "@t2code/contracts/orchestratorMcp";
+import { ThreadHandoffError } from "@t2code/contracts/peerLink";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t2code/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -129,7 +112,7 @@ export class ThreadHandoff extends Context.Service<
     /** Settles one thread's move now: what the follower does when its turn ends. */
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
   }
->()("t3/peer/handoff/ThreadHandoff") {}
+>()("@t2code/cli/peer/handoff/ThreadHandoff") {}
 
 const stillFenced = (threadId: ThreadId) =>
   isMovedThreadId(threadId)
@@ -156,7 +139,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
 // An older peer can omit the group, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
-  /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
+  /^Invalid parameters for tool 't2_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
     .exec(failure.message)?.[1]
     ?.split(", ")
     .includes(`"${name}"`) === true;
@@ -185,9 +168,9 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
     message: refusesArgument(cause, "scratch")
-      ? "Update T3 Code on the other machine before moving a No project thread."
+      ? "Update T2 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
-        ? "Update T3 Code on the other machine before moving a thread with subagent branches."
+        ? "Update T2 Code on the other machine before moving a thread with subagent branches."
         : cause.message,
     cause,
   });
@@ -383,7 +366,7 @@ const make = Effect.gen(function* () {
         >;
         readonly nextCursor: number | null;
       } = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+        .call(scope, ProjectToolkit.tools.t2_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
         if (repositoryIdentity?.canonicalKey === key) {
@@ -512,7 +495,7 @@ const make = Effect.gen(function* () {
         ? [
             names.length <= 4_000
               ? `Branches carried by this move: ${names}.`
-              : `This move carried ${branches.length} branches. List them with git branch --list 't3code/moved/*'.`,
+              : `This move carried ${branches.length} branches. List them with git branch --list 't2code/moved/*'.`,
           ]
         : []),
       ...(missing.length
@@ -594,7 +577,7 @@ const make = Effect.gen(function* () {
     const mimeType =
       packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
     const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
+      .call(scope, AttachmentToolkit.tools.t2_attachment_prepare_upload, environmentId, {
         upload: {
           type: "file",
           name:
@@ -721,7 +704,7 @@ const make = Effect.gen(function* () {
                   Effect.provideService(Path.Path, path),
                 )
               : [];
-      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-handoff-" }).pipe(
         Effect.mapError(
           (cause) =>
             new ThreadHandoffError({
@@ -870,7 +853,7 @@ const make = Effect.gen(function* () {
         Effect.suspend(() =>
           forwarding.call(
             scope,
-            ProjectToolkit.tools.t3_thread_import,
+            ProjectToolkit.tools.t2_thread_import,
             handoff.environmentId,
             scratch === undefined ? args : { ...args, scratch },
           ),
@@ -1227,7 +1210,7 @@ const make = Effect.gen(function* () {
       if (scope.thread === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
-          message: "Only an agent running in a T3 thread can ask to move it.",
+          message: "Only an agent running in a T2 thread can ask to move it.",
         });
       }
       const threadId = scope.thread.threadId;

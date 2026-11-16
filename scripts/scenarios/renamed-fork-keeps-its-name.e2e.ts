@@ -1,14 +1,14 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A fork renamed before its first message keeps that name",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Earlier work", messages: ["first"] });
-    await t3.open(thread);
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo");
+    const thread = await t2.thread({ project, title: "Earlier work", messages: ["first"] });
+    await t2.open(thread);
 
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
     await screen.getByRole("button", "Fork from this response").first().tap();

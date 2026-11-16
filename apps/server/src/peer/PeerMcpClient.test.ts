@@ -1,5 +1,11 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  OrchestrationV2LinkedSender,
+  OrchestratorMcpFailure,
+  ThreadId,
+} from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -18,7 +24,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -49,40 +54,6 @@ const layerHere = Layer.succeed(
   }),
 );
 
-const layerFixedPeerLink = (
-  box: ReturnType<typeof descriptorOf>,
-  overrides: Partial<PeerLinks.PeerLinks["Service"]> = {},
-) =>
-  Layer.succeed(
-    PeerLinks.PeerLinks,
-    PeerLinks.PeerLinks.of({
-      link: () => Effect.die("unused"),
-      linkUnlessLinked: () => Effect.die("unused"),
-      list: Effect.succeed([]),
-      names: Effect.succeed([]),
-      get: () => Effect.succeedNone,
-      unlink: () => Effect.die("unused"),
-      resolve: () =>
-        Effect.succeed({
-          link: {
-            environmentId: box.environmentId,
-            label: box.label,
-            urls: ["https://peer.example"],
-            access: "auto",
-            linkedAt: DateTime.makeUnsafe(0),
-            expiresAt: DateTime.makeUnsafe(1),
-            lastReachedAt: null,
-            lastError: null,
-          },
-          url: "https://peer.example",
-          token: "fixture",
-          capabilities: box.capabilities,
-        }),
-      recordOutcome: () => Effect.void,
-      recordExpiry: () => Effect.void,
-      ...overrides,
-    }),
-  );
 
 /** One `probe` call to a linked peer at a remote address, answered by `http`. */
 const probeThrough = Effect.fn(function* (
@@ -95,8 +66,26 @@ const probeThrough = Effect.fn(function* (
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, http),
-          layerHere,
-          layerFixedPeerLink(box, links),
+          Layer.mock(PeerLinks.PeerLinks)({
+            resolve: () =>
+              Effect.succeed({
+                link: {
+                  environmentId: box.environmentId,
+                  label: box.label,
+                  urls: ["https://peer.example"],
+                  access: "auto",
+                  linkedAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(1),
+                  lastReachedAt: null,
+                  lastError: null,
+                },
+                url: "https://peer.example",
+                token: "fixture",
+                capabilities: box.capabilities,
+              }),
+            recordOutcome: () => Effect.void,
+            ...links,
+          }),
         ),
       ),
     ),
@@ -166,6 +155,40 @@ it.effect("reuses an initialized session before its first call finishes", () =>
       expect((yield* Ref.get(b.bearers)).length - before).toBe(1);
       yield* Deferred.succeed(release, undefined);
       expect(yield* Fiber.join(held)).toEqual({ modes: "auto/default" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("keeps a link healthy when the peer refuses a call", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const handlers = McpToolAccess.toLayer(toolkit, {
+        probe: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
+        hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
+        refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
+      });
+      const box = descriptorOf("environment-box", "Box");
+      const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+      const context = yield* Layer.build(
+        layerLinkingEnvironment(descriptorOf("environment-a", "A")),
+      );
+      const links = Context.get(context, PeerLinks.PeerLinks);
+      const client = Context.get(context, PeerMcpClient.PeerMcpClient);
+      yield* linkTo(links, b);
+      yield* links.recordOutcome(box.environmentId, { error: "earlier outage" });
+      const refused = yield* client
+        .call({
+          environmentId: box.environmentId,
+          tool: "refuse",
+          arguments: {},
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: Result,
+        })
+        .pipe(Effect.flip);
+      // The agent hears the peer's own refusal; the link answered, so it is not failing.
+      expect(refused).toMatchObject({ code: refusal.code, message: refusal.message });
+      const link = yield* links.get(box.environmentId);
+      expect(link._tag === "Some" ? link.value.lastError : "missing").toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -360,6 +383,11 @@ it.effect.each([
   {
     name: "a gateway error before the session starts",
     answers: [502],
+    says: [/answered HTTP 502 instead of T2 Code/, /The call did not run there/, /Retry once/],
+  },
+  {
+    name: "a gateway error on the session's second request",
+    answers: [200, 502],
     says: [/answered HTTP 502 instead of T2 Code/, /The call did not run there/, /Retry once/],
   },
   {

@@ -104,7 +104,7 @@ export default function NotebookPreview(props: {
       offset: top - (cells[cell]?.getBoundingClientRect().top ?? top),
     });
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
   useLayoutEffect(() => {
     const root = scroll.current;
     const cell = saved && root ? cellsOf(root)[saved.cell] : undefined;

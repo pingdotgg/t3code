@@ -1,22 +1,22 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { environmentId, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "A pasted thread link with nested brackets becomes a clean chip",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const source = await t3.thread({
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const source = await t2.thread({
       project,
       title: "Release checklist",
       messages: ["Checklist"],
     });
-    const target = await t3.thread({ project, title: "Release notes", messages: ["Notes"] });
+    const target = await t2.thread({ project, title: "Release notes", messages: ["Notes"] });
     const environment = await runPromise(environmentId(app.baseUrl ?? ""));
-    const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(source.threadId)}`;
-    await t3.open(target);
+    const href = `https://app.t2.codes/threads/${environment}/${encodeURIComponent(source.threadId)}`;
+    await t2.open(target);
     await screen.getByRole("textbox").tap();
 
     await browser.evaluate((text) => {

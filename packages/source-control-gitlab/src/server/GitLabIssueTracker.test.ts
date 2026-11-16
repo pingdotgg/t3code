@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabIssueTracker from "./GitLabIssueTracker.ts";
@@ -47,7 +47,7 @@ function answer(path: string): string {
       },
       {
         id: 8,
-        body: "unassigned @theo",
+        body: "closed",
         author: { username: "theo" },
         created_at: "2026-07-03T00:00:00Z",
         system: true,
@@ -77,14 +77,6 @@ function answer(path: string): string {
         user: { username: "theo" },
         label: { name: "bug" },
       },
-    ]);
-  }
-  if (path.startsWith("projects/acme%2Fweb/issues/42/resource_state_events")) {
-    const event = { user: { username: "theo" }, resource_type: "Issue" };
-    return encode([
-      { ...event, id: 4, state: "closed", created_at: "2026-07-01T02:00:00Z" },
-      { ...event, id: 5, state: "reopened", created_at: "2026-07-01T03:00:00Z" },
-      { ...event, id: 6, state: "closed", created_at: "2026-07-03T00:00:00Z" },
     ]);
   }
   if (path.startsWith("projects/acme%2Fweb/issues/42/closed_by")) {
@@ -152,17 +144,13 @@ function tracker(
   onExecute: (
     args: ReadonlyArray<string>,
     input: { readonly host?: string | undefined; readonly stdin?: string },
-  ) => string | ReturnType<typeof TestSourceControlHost.processOutput>,
+  ) => string,
 ) {
   return GitLabIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(GitLabCli.GitLabCli)({
-        execute: (input) => {
-          const output = onExecute(input.args, input);
-          return Effect.succeed(
-            typeof output === "string" ? TestSourceControlHost.processOutput(output) : output,
-          );
-        },
+        execute: (input) =>
+          Effect.succeed(TestSourceControlHost.processOutput(onExecute(input.args, input))),
       }),
     ),
   );
@@ -221,12 +209,9 @@ describe("GitLabIssueTracker", () => {
           reactions: [{ content: "thumbs-up", count: 2, actors: ["theo"], viewerHasReacted: true }],
         },
       ]);
-      // System notes become events; labels and state changes come from their own events.
+      // System notes become events; label notes are dropped in favour of the label events.
       expect(issue.events.map((event) => [event.kind, event.detail])).toEqual([
         ["labeled", "bug"],
-        ["closed", null],
-        ["reopened", null],
-        ["unassigned", "theo"],
         ["closed", null],
         ["referenced", "merge request api!51"],
       ]);
@@ -278,60 +263,84 @@ describe("GitLabIssueTracker", () => {
 
   it.effect("keeps issue state transitions from later resource event pages", () =>
     Effect.gen(function* () {
-      const visited: Array<string> = [];
+      const firstPage = Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1000,
+        body: "Discussion",
+        author: { username: "julius" },
+        created_at: "2026-07-02T00:00:00Z",
+      }));
       const api = yield* tracker((args) => {
         const path = args[1]!;
-        if (!path.includes("/resource_state_events?")) return answer(path);
-        visited.push(path);
-        const next = path.endsWith("&page=1") ? "2" : "";
-        const event = next
-          ? { id: 4, state: "closed", created_at: "2026-07-01T02:00:00Z" }
-          : { id: 5, state: "reopened", created_at: "2026-07-01T03:00:00Z" };
-        const body = encode([event]);
-        return args.includes("--include")
-          ? `HTTP/2 200\r\nX-Next-Page: ${next}\r\n\r\n${body}`
-          : body;
+        if (path.includes("/notes?")) {
+          const page = new URLSearchParams(path.split("?")[1]).get("page");
+          if (page === "1") return encode(firstPage);
+          if (page === "2") {
+            return encode([
+              {
+                id: 1100,
+                body: "closed",
+                system: true,
+                author: { username: "theo" },
+                created_at: "2026-07-03T00:00:00Z",
+              },
+            ]);
+          }
+          return encode([]);
+        }
+        return answer(path);
       });
-      const issue = yield* api.getIssue({
-        cwd: "/w",
-        host: "gitlab.example.com",
-        scope: "acme/web",
-        key: "42",
-      });
-      expect(
-        issue.events.filter((event) => event.id.startsWith("state-")).map((event) => event.kind),
-      ).toEqual(["closed", "reopened"]);
-      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
+      const issue = yield* api.getIssue(target);
+      let cursor = issue.commentsCursor;
+      while (cursor !== null) {
+        cursor = (yield* api.getComments({ ...target, cursor })).nextCursor;
+      }
+      expect(issue.events).toContainEqual(
+        expect.objectContaining({ id: "note-1100", kind: "closed" }),
+      );
     }),
   );
 
-  it.effect("counts raw state events when pagination headers are missing", () =>
+  it.effect("follows GitLab's next page past a short page of notes", () =>
     Effect.gen(function* () {
-      const visited: Array<string> = [];
+      const notes = (next: string, rows: ReadonlyArray<unknown>) =>
+        `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-Next-Page: ${next}\r\nX-Page: 1\r\n\r\n${encode(rows)}`;
       const api = yield* tracker((args) => {
         const path = args[1]!;
-        if (!path.includes("/resource_state_events?")) return answer(path);
-        visited.push(path);
-        return path.endsWith("&page=1")
-          ? encode(
-              Array.from({ length: 100 }, (_, id) => ({
-                id,
-                state: "unknown",
-                created_at: "2026-07-01T00:00:00Z",
-              })),
-            )
-          : encode([{ id: 101, state: "reopened", created_at: "2026-07-02T00:00:00Z" }]);
+        if (path.includes("/notes?")) {
+          const params = new URLSearchParams(path.split("?")[1]);
+          if (params.get("activity_filter") === "only_activity") {
+            return params.get("page") === "1"
+              ? notes("2", [])
+              : notes("", [
+                  {
+                    id: 300,
+                    body: "closed",
+                    system: true,
+                    author: { username: "theo" },
+                    created_at: "2026-07-03T00:00:00Z",
+                  },
+                ]);
+          }
+          return notes("2", [
+            {
+              id: 1,
+              body: "Hi",
+              author: { username: "julius" },
+              created_at: "2026-07-02T00:00:00Z",
+            },
+          ]);
+        }
+        return answer(path);
       });
       const issue = yield* api.getIssue({
         cwd: "/w",
-        host: "gitlab.example.com",
+        host: "gitlab.com",
         scope: "acme/web",
         key: "42",
       });
-      expect(
-        issue.events.filter((event) => event.id.startsWith("state-")).map((event) => event.id),
-      ).toEqual(["state-101"]);
-      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+      expect(issue.commentsCursor).toBe("2");
+      expect(issue.events.map((event) => event.id)).toEqual(["label-3", "note-300"]);
     }),
   );
 
@@ -437,60 +446,32 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
-  it.effect.each([
-    { reason: "only the batch is too large", limit: 512, expected: ["8474", "8475", "8476"] },
-    { reason: "one issue is too large on its own", limit: 256, expected: ["8475", "8476"] },
-  ])("recovers linked issue summaries when $reason", ({ limit, expected }) =>
+  it.effect("removes the viewer's own award by id, paging until it is found", () =>
     Effect.gen(function* () {
-      // Captured from gitlab-org/cli. Only the middle issue exceeds 256 bytes on its own.
-      const rows = [
-        {
-          iid: 8476,
-          title: "Avoid write contention when writing to keyring",
-          web_url: "https://gitlab.com/gitlab-org/cli/-/work_items/8476",
-          state: "closed",
-          created_at: "2026-07-28T19:14:39.974Z",
-          updated_at: "2026-11-11T00:08:10.978Z",
-        },
-        {
-          iid: 8474,
-          title:
-            "glab api silently drops gh-style key[subkey] bracket keys instead of nesting or erroring",
-          web_url: "https://gitlab.com/gitlab-org/cli/-/work_items/8474",
-          state: "closed",
-          created_at: "2026-07-27T02:10:09.951Z",
-          updated_at: "2026-09-15T12:29:41.046Z",
-        },
-        {
-          iid: 8475,
-          title: "Bulk Git repositories update/pull",
-          web_url: "https://gitlab.com/gitlab-org/cli/-/work_items/8475",
-          state: "opened",
-          created_at: "2026-07-28T15:14:47.516Z",
-          updated_at: "2026-10-29T13:53:51.211Z",
-        },
-      ];
-      const seen = new Set<string>();
+      const calls: string[] = [];
       const api = yield* tracker((args) => {
-        const keys = new URLSearchParams(args[1]!.split("?")[1]).getAll("iids[]");
-        if (seen.size === 0) expect(keys).toHaveLength(rows.length);
-        // Fail immediately if a truncated singleton is retried.
-        const batch = keys.join(",");
-        expect(seen.has(batch)).toBe(false);
-        seen.add(batch);
-        const bytes = Buffer.from(encode(rows.filter((row) => keys.includes(String(row.iid)))));
-        return {
-          ...TestSourceControlHost.processOutput(bytes.subarray(0, limit).toString()),
-          stdoutTruncated: bytes.length > limit,
-        };
+        const path = args[1]!;
+        calls.push(args.includes("DELETE") ? `DELETE ${path}` : path);
+        if (path === "user") return encode({ username: "julius" });
+        if (path.endsWith("page=1")) {
+          return encode([{ id: 1, name: "thumbsup", user: { username: "theo" } }]);
+        }
+        if (path.endsWith("page=2") && path.includes("/notes/7/")) {
+          return encode([{ id: 9, name: "thumbsup", user: { username: "julius" } }]);
+        }
+        return "[]";
       });
-      const summaries = yield* api.getIssueSummaries!({
-        cwd: "/w",
-        host: "gitlab.com",
-        scope: "gitlab-org/cli",
-        keys: rows.map((row) => String(row.iid)),
-      });
-      expect(summaries.map((issue) => issue.key).sort()).toEqual(expected);
+      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
+      yield* api.setReaction!({ ...target, subjectId: "7", content: "thumbs-up", reacted: false });
+      expect(calls.at(-1)).toBe("DELETE projects/acme%2Fweb/issues/42/notes/7/award_emoji/9");
+      // Nothing to delete is success, with no DELETE sent.
+      calls.length = 0;
+      yield* api.setReaction!({ ...target, content: "thumbs-up", reacted: false });
+      expect(calls).toEqual([
+        "user",
+        "projects/acme%2Fweb/issues/42/award_emoji?per_page=100&page=1",
+        "projects/acme%2Fweb/issues/42/award_emoji?per_page=100&page=2",
+      ]);
     }),
   );
 
@@ -533,6 +514,21 @@ describe("GitLabIssueTracker", () => {
         ["projects/acme%2Fweb/issues/42", { state_event: "close" }],
         ["projects/acme%2Fweb/issues/42", { state_event: "reopen" }],
       ]);
+    }),
+  );
+
+  it.effect("refuses a key that names no GitLab issue without a request", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const api = yield* tracker(() => {
+        requests += 1;
+        return "{}";
+      });
+      const error = yield* Effect.flip(
+        api.getIssue({ cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "ENG-42" }),
+      );
+      expect(error.reason).toBe("not-found");
+      expect(requests).toBe(0);
     }),
   );
 });

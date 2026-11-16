@@ -1,3 +1,4 @@
+import { T, useGT, Var } from "gt-react";
 import { formulaTypeOfProperty, knownProperty } from "@t2code/client-runtime/spaces";
 import type { SpaceKnownDatabaseProperty, SpacePropertyId } from "@t2code/contracts/spaces";
 import {
@@ -43,6 +44,8 @@ const rollupFunctionLabel = (fn: string) => FUNCTION_LABELS[fn] ?? fn;
 
 /** Relation, target property and calculation of a rollup; only functions valid for the target type. */
 function RollupConfig({ known, disabled }: { readonly known: Rollup; readonly disabled: boolean }) {
+  const gt = useGT();
+
   const { dataSource } = useDatabase();
   const actions = useDatabaseActions();
   const { loading, sourceOf } = useFormulaSchema(dataSource);
@@ -101,9 +104,11 @@ function RollupConfig({ known, disabled }: { readonly known: Rollup; readonly di
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Relation</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Relation</T>
+        </span>
         <OptionSelect
-          label="Rollup relation"
+          label={gt`Rollup relation`}
           value={known.config.relationPropertyId}
           choices={relations.map((property) => ({ value: property.id, label: property.name }))}
           disabled={disabled}
@@ -118,23 +123,27 @@ function RollupConfig({ known, disabled }: { readonly known: Rollup; readonly di
         />
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Property</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Property</T>
+        </span>
         <OptionSelect
-          label="Rollup property"
+          label={gt`Rollup property`}
           value={known.config.targetPropertyId}
           choices={(targets ?? []).map((property) => ({
             value: property.id,
             label: property.name,
           }))}
-          placeholder={loading ? "Loading…" : "Choose a property"}
+          placeholder={loading ? gt`Loading…` : gt`Choose a property`}
           disabled={disabled || targets === undefined}
           onChange={pickTarget}
         />
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Calculate</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Calculate</T>
+        </span>
         <OptionSelect
-          label="Rollup calculation"
+          label={gt`Rollup calculation`}
           value={known.config.function}
           choices={functions.map((fn) => ({ value: fn, label: rollupFunctionLabel(fn) }))}
           disabled={disabled || target === undefined}
@@ -149,7 +158,11 @@ function RollupConfig({ known, disabled }: { readonly known: Rollup; readonly di
           onConfig={commitFormat}
         />
       ) : result === null ? null : (
-        <p className="text-xs text-muted-foreground">Shows {typeLabel(result)}</p>
+        <p className="text-xs text-muted-foreground">
+          <T>
+            Shows <Var>{typeLabel(result)}</Var>
+          </T>
+        </p>
       )}
     </div>
   );

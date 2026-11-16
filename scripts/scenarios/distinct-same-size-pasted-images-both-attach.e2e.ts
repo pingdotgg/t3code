@@ -1,7 +1,7 @@
 import { expect } from "e2e";
 import type { Browser } from "@e2e-dev/web";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 // Two 1x1 PNGs, one red and one blue, that encode to the same number of bytes.
 const RED_PIXEL =
@@ -25,10 +25,10 @@ const pastePng = (browser: Browser, base64: string) =>
 test(
   "Two different pasted images with the same name, type and size both attach",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Screenshots", messages: ["first"] });
-    await t3.open(thread);
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const thread = await t2.thread({ project, title: "Screenshots", messages: ["first"] });
+    await t2.open(thread);
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
 
     const composer = screen.getByRole("textbox");

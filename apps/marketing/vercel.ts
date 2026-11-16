@@ -34,13 +34,7 @@ export const config: VercelConfig = {
       destination: "https://app.t2.codes",
       permanent: true,
     },
-    // One QR code in the desktop app serves both stores. iPadOS reports a Mac, so it gets /download.
-    {
-      source: "/mobile",
-      has: [{ type: "header", key: "user-agent", value: ".*(iPhone|iPad|iPod).*" }],
-      destination: "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
-      permanent: false,
-    },
+    // The mobile QR code falls back to the download page for devices without a store link.
     {
       source: "/mobile",
       has: [{ type: "header", key: "user-agent", value: ".*Android.*" }],

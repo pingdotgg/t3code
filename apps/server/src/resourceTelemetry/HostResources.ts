@@ -240,7 +240,7 @@ const cpuPsiLevel = (previous: HostPressureLevel, cpuSome: number) =>
 
 /**
  * Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
- * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside T3 held at
+ * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside T2 held at
  * its own cpu.max.
  */
 function whileCpusBusy(
@@ -263,7 +263,7 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
- * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
+ * thresholds. Host PSI also rises for a cgroup outside T2 stalled at its own limit, so it counts
  * only while memory is short. An unreadable kind keeps its level.
  */
 export function nextPressureLevels(
@@ -1135,7 +1135,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? probes.loadavg()[0]! / Math.max(1, probes.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
-    // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
+    // Host PSI also counts tasks a cgroup outside T2 holds back at its own cpu.max, so a level it
     // would raise is checked against the CPUs and the quotas the server itself has.
     const cgroup =
       cpuSome !== null && cpuPsiLevel(previous.cpu, cpuSome) !== "none"

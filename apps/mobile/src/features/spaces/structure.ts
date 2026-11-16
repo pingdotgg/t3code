@@ -1,3 +1,4 @@
+import { m } from "../../i18n/messages";
 import type { EnvironmentId } from "@t2code/contracts";
 import {
   SpaceRootReorder,
@@ -48,6 +49,7 @@ export function createMobileSpaceStructure(
   },
 ) {
   return new SpaceRootReorder(environmentId, {
+    resolve: m,
     ...ports,
     reserve: (pages, restoring) => {
       const releaseMedia = ports.media?.reserve(environmentId, pages);

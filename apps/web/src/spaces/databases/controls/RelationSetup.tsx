@@ -1,3 +1,4 @@
+import { msg, T, Var, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentQuery } from "../../../state/query";
@@ -17,8 +18,8 @@ export interface RelationChoice {
 }
 
 const LIMITS = [
-  { value: "many", label: "No limit" },
-  { value: "one", label: "1 page" },
+  { value: "many", label: msg("No limit") },
+  { value: "one", label: msg("1 page") },
 ] as const;
 
 const fold = (name: string) =>
@@ -44,6 +45,8 @@ function useTargetNames(target: PickedDatabase | null) {
 
 /** Two steps: choose the target data source, then limit and the optional related property. */
 export function RelationSetup({ onAdd }: { readonly onAdd: (choice: RelationChoice) => void }) {
+  const gt = useGT();
+
   const { dataSource, model } = useDatabase();
   const [target, setTarget] = useState<PickedDatabase | null>(null);
   const [limit, setLimit] = useState<"one" | "many">("many");
@@ -64,16 +67,31 @@ export function RelationSetup({ onAdd }: { readonly onAdd: (choice: RelationChoi
   const taken = twoWay && twinName !== null && targetNames?.has(fold(twinName.trim())) === true;
   return (
     <div className="space-y-2">
-      <p className="truncate text-xs text-muted-foreground">Related to {target.databaseTitle}</p>
+      <p className="truncate text-xs text-muted-foreground">
+        <T>
+          Related to <Var>{target.databaseTitle}</Var>
+        </T>
+      </p>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>Limit</span>
-        <OptionSelect label="Relation limit" value={limit} choices={LIMITS} onChange={setLimit} />
+        <span>
+          <T>Limit</T>
+        </span>
+        <OptionSelect
+          label={gt`Relation limit`}
+          value={limit}
+          choices={LIMITS}
+          onChange={setLimit}
+        />
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="min-w-0 truncate">Show on {target.dataSourceName}</span>
+        <span className="min-w-0 truncate">
+          <T>
+            Show on <Var>{target.dataSourceName}</Var>
+          </T>
+        </span>
         <Switch
           size="sm"
-          aria-label={`Show on ${target.dataSourceName}`}
+          aria-label={gt`Show on ${{ dataSourceName: String(target.dataSourceName) }}`}
           checked={twoWay}
           onCheckedChange={setTwoWay}
         />
@@ -81,7 +99,7 @@ export function RelationSetup({ onAdd }: { readonly onAdd: (choice: RelationChoi
       {twoWay ? (
         <Input
           size="compact"
-          aria-label="Related property name"
+          aria-label={gt`Related property name`}
           aria-invalid={taken}
           value={shownTwin}
           onChange={(event) => setTwinName(event.target.value)}
@@ -89,19 +107,21 @@ export function RelationSetup({ onAdd }: { readonly onAdd: (choice: RelationChoi
       ) : null}
       {taken ? (
         <p role="alert" className="text-xs text-destructive-foreground">
-          {target.dataSourceName} already has a property with this name.
+          <T>
+            <Var>{target.dataSourceName}</Var> already has a property with this name.
+          </T>
         </p>
       ) : null}
       <div className="flex gap-1.5">
         <Button variant="ghost" size="xs" onClick={() => setTarget(null)}>
-          Back
+          <T>Back</T>
         </Button>
         <Button
           size="xs"
           disabled={twoWay && (shownTwin.trim() === "" || taken)}
           onClick={() => onAdd({ target, limit, twinName: twoWay ? shownTwin.trim() : null })}
         >
-          Add relation
+          <T>Add relation</T>
         </Button>
       </div>
     </div>

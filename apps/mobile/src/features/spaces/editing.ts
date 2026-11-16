@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import type { SpaceBlock, SpaceBlockId, SpaceBlockWindow } from "@t2code/contracts/spaces";
 import {
   isKnownSpaceBlock,
@@ -120,7 +122,7 @@ export class MobileSpaceEditing {
       this.#coreReady(current);
       return null;
     } catch (cause) {
-      return cause instanceof Error ? cause.message : "Core block actions are unavailable";
+      return cause instanceof Error ? cause.message : m(msg("Core block actions are unavailable"));
     }
   }
 
@@ -233,7 +235,7 @@ export class MobileSpaceEditing {
       await this.ports.session.persistDraft();
     } catch (cause) {
       this.#update({
-        error: cause instanceof Error ? cause.message : "Could not retain the draft",
+        error: cause instanceof Error ? cause.message : m(msg("Could not retain the draft")),
       });
       throw cause;
     } finally {
@@ -294,7 +296,7 @@ export class MobileSpaceEditing {
   #savedReason(direction: SpaceCompensation): string | null {
     const access = this.#mutable();
     if (this.#snapshot.focus)
-      return "Finish the active native input before saved content Undo/Redo";
+      return m(msg("Finish the active native input before saved content Undo/Redo"));
     const session = this.ports.session;
     const reason = session.compensationAvailability(direction);
     if (reason) return reason;
@@ -310,7 +312,9 @@ export class MobileSpaceEditing {
         !current ||
         !canRestoreMobileSpaceBlock(current, mutation.block)
       )
-        return "This saved change includes content or attributes that are read-only on mobile";
+        return m(
+          msg("This saved change includes content or attributes that are read-only on mobile"),
+        );
       this.#replacementBudget(mutation.block, access);
     }
     spaceJsonBytes({ mutations: plan.mutations }, access.capability!.limits.maxMutationBytes);
@@ -318,11 +322,13 @@ export class MobileSpaceEditing {
   }
 
   compensationAvailability(direction: SpaceCompensation): string | null {
-    if (this.#snapshot.busy) return "Wait for the current page operation";
+    if (this.#snapshot.busy) return m(msg("Wait for the current page operation"));
     try {
       return this.#savedReason(direction);
     } catch (cause) {
-      return cause instanceof Error ? cause.message : "Saved content Undo/Redo is unavailable";
+      return cause instanceof Error
+        ? cause.message
+        : m(msg("Saved content Undo/Redo is unavailable"));
     }
   }
 
@@ -384,7 +390,9 @@ export class MobileSpaceEditing {
     try {
       await action();
     } catch (cause) {
-      this.#update({ error: cause instanceof Error ? cause.message : "Could not update the page" });
+      this.#update({
+        error: cause instanceof Error ? cause.message : m(msg("Could not update the page")),
+      });
     } finally {
       this.#update({ busy: null });
     }

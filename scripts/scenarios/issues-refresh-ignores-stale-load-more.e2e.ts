@@ -1,15 +1,15 @@
 /// <reference lib="dom" />
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueListInput, IssueListResult, IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { IssueListInput, IssueListResult, IssueTrackerKind } from "@t2code/contracts/issue";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A late Load more response does not restore rows removed by Refresh",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ t2, app, browser, screen }) => {
+    await t2.project("demo");
     await browser.addInitScript(() => {
       const cursorKey = "github.com example/demo";
       let refreshed = false;
@@ -94,7 +94,7 @@ test(
       };
     });
 
-    await t3.open("/issues");
+    await t2.open("/issues");
     const loadMore = screen.getByRole("button", "Load more", { exact: true });
     await loadMore.tap();
     await screen.getByText("Older issue", { exact: true }).waitFor();

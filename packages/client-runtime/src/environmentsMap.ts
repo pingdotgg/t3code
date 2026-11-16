@@ -1,11 +1,11 @@
 import type { ConnectionRouteKind, EnvironmentConnectionPhase } from "./connection/index.ts";
 import { linkBackOffer } from "./linkBatch.ts";
 import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
-import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
-import { normalizeSearchText } from "@t3tools/shared/searchRanking";
+import { AuthMcpClientAccess } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
+import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
+import { normalizeSearchText } from "@t2code/shared/searchRanking";
 import type * as DateTime from "effect/DateTime";
 
 export const FLEET_CLIENT_NODE_ID = "client";
@@ -48,7 +48,7 @@ export interface FleetEnvironmentInput {
   readonly hasLinkAddress: boolean;
 }
 
-/** A machine on the user's T3 Connect account that this client has not saved. */
+/** A machine on the user's T2 Connect account that this client has not saved. */
 export interface FleetConnectMachineInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -69,7 +69,7 @@ export type FleetRouteState =
   /** Not dialled: the environment is switched off, or needs an update first. */
   | "idle"
   | "refused"
-  /** A T3 Connect machine this client could add; no route is saved yet. */
+  /** A T2 Connect machine this client could add; no route is saved yet. */
   | "offered";
 
 /** Why an environment can or cannot be the source of a new link. */
@@ -171,7 +171,7 @@ function linking(environment: FleetEnvironmentInput): FleetLinking {
 
 /**
  * One node per machine however often it is named: an environment listed twice, a link repeated
- * in a list, a T3 Connect machine the client also saved, and a link to a machine the client
+ * in a list, a T2 Connect machine the client also saved, and a link to a machine the client
  * knows all land on the same node. Each saved route is its own edge from the client.
  */
 export function buildFleetGraph(input: {

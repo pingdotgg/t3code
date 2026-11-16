@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -20,6 +21,8 @@ import { SpaceEditorAdapterContext } from "./spaceNodeViews";
 import { spaceCodeLanguage } from "./spaceCodeHighlight";
 
 export function SpaceCodeBlockView({ node, editor, getPos }: NodeViewProps) {
+  const gt = useGT();
+
   const adapter = useContext(SpaceEditorAdapterContext);
   const theme = useRenderedAppearance();
   const block = node.attrs.block as SpaceBlock;
@@ -62,7 +65,7 @@ export function SpaceCodeBlockView({ node, editor, getPos }: NodeViewProps) {
           <span
             className="flex items-center gap-0.5"
             role="toolbar"
-            aria-label="Code block actions"
+            aria-label={gt`Code block actions`}
           >
             <Tooltip>
               <TooltipTrigger

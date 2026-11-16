@@ -1,3 +1,4 @@
+import { useMessages, msg, useGT, T, Var } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceSearchWindow } from "@t2code/client-runtime/spaces";
 import { useEffect, useState } from "react";
@@ -12,7 +13,7 @@ const messages = {
   unsupported: "Compatible Spaces search is unavailable.",
   unavailable: "Results changed or became unavailable. Retry explicitly.",
   building: "The search index is building. Retry when ready.",
-  error: "Search failed. Retry explicitly.",
+  error: msg("Search failed. Retry explicitly."),
 };
 
 export function ComposerSpacePicker({
@@ -32,6 +33,9 @@ export function ComposerSpacePicker({
   ) => boolean;
   onCancel: () => void;
 }) {
+  const gt = useGT();
+
+  const resolve = useMessages();
   const [attempt, setAttempt] = useState(0);
   const owner = useSpacesReferenceController(environmentId, attempt);
   const [includeChildPages, setIncludeChildPages] = useState(false);
@@ -68,25 +72,34 @@ export function ComposerSpacePicker({
   return (
     <View className="gap-2 px-3 py-2">
       <Text className="font-t2-medium text-foreground">
-        {kind === "page" ? "Pages" : "Blocks"} · captured when sent
+        {kind === "page" ? gt`Pages` : gt`Blocks`}
+        <T> · captured when sent</T>
       </Text>
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-xs text-foreground-muted">Include child pages</Text>
+        <Text className="text-xs text-foreground-muted">
+          <T>Include child pages</T>
+        </Text>
         <Switch
-          accessibilityLabel="Include child pages in selection"
+          accessibilityLabel={gt`Include child pages in selection`}
           value={includeChildPages}
           onValueChange={setIncludeChildPages}
         />
       </View>
       {!permitted ? (
         <Text className="text-xs text-foreground-muted">
-          Page/Block selection requires a live compatible connection, read permission, inline
-          context, search and context-capture support.
+          <T>
+            Page/Block selection requires a live compatible connection, read permission, inline
+            context, search and context-capture support.
+          </T>
         </Text>
       ) : busy ? (
-        <Text className="text-xs text-foreground-muted">Searching…</Text>
+        <Text className="text-xs text-foreground-muted">
+          <T>Searching…</T>
+        </Text>
       ) : window?.status !== "ready" ? (
-        <Text className="text-xs text-foreground-muted">{messages[window?.status ?? "idle"]}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {resolve(messages[window?.status ?? "idle"])}
+        </Text>
       ) : null}
       {ready && !busy ? (
         <ScrollView style={{ maxHeight: 180 }} keyboardShouldPersistTaps="always">
@@ -103,12 +116,12 @@ export function ComposerSpacePicker({
                       query,
                       window: ready,
                       busy: false,
-                      error: "Selection changed or this draft is no longer current. Search again.",
+                      error: gt`Selection changed or this draft is no longer current. Search again.`,
                     });
                 }}
               >
                 <Text className="text-foreground">
-                  {hit.page.title || "Untitled page"} · {kind}
+                  {hit.page.title || gt`Untitled page`} · {kind}
                 </Text>
                 <Text numberOfLines={2} className="text-xs text-foreground-muted">
                   {hit.snippet}
@@ -118,8 +131,10 @@ export function ComposerSpacePicker({
           )}
           {!ready.result.items.some((hit) => (hit.blockId ? "block" : "page") === kind) ? (
             <Text className="text-xs text-foreground-muted">
-              No {kind} results in this window.
-              {ready.result.nextCursor ? " Next results continues." : " Search has ended."}
+              <T>
+                No <Var>{kind}</Var> results in this window.
+              </T>
+              {ready.result.nextCursor ? gt` Next results continues.` : gt` Search has ended.`}
             </Text>
           ) : null}
         </ScrollView>
@@ -132,16 +147,16 @@ export function ComposerSpacePicker({
       <View className="flex-row flex-wrap gap-2">
         <ControlPill
           variant="pill"
-          label="Next results"
+          label={gt`Next results`}
           disabled={busy || !ready?.result.nextCursor || !permitted}
           onPress={() => void next()}
         />
         <ControlPill
           variant="pill"
-          label="Retry search"
+          label={gt`Retry search`}
           onPress={() => setAttempt((value) => value + 1)}
         />
-        <ControlPill variant="pill" label="Back to @ choices" onPress={onCancel} />
+        <ControlPill variant="pill" label={gt`Back to @ choices`} onPress={onCancel} />
       </View>
     </View>
   );

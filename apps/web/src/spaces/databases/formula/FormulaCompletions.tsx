@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { FormulaCompletion } from "@t2code/shared/formula";
 
 import { cn } from "~/lib/utils";
@@ -14,12 +15,14 @@ export function FormulaCompletions({
   readonly active: number;
   readonly onPick: (item: FormulaCompletion) => void;
 }) {
+  const gt = useGT();
+
   if (items.length === 0) return null;
   return (
     <ul
       id={id}
       role="listbox"
-      aria-label="Suggestions"
+      aria-label={gt`Suggestions`}
       className="max-h-48 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-md"
     >
       {items.map((item, index) => (

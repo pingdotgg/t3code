@@ -61,7 +61,7 @@ The issue is on the client device's network:
 - **Link not yet applied**: Restart T2 Code on the host (`t2code service restart` or restart desktop app).
 - **Expired session**: Sign out of T2 Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `t2code auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t2-chat), then restart the host.
+- **Machine limit reached**: Deregister an unused host, then restart the host you want to connect.
 
 ## The clock is off
 
@@ -75,17 +75,17 @@ Update T2 Code on the host machine ([Updating T2 Code](./updating.md)).
 
 | Error                                            | Fix                                                                                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
-| `auth_invalid` / `invalid_bearer`                | Run `t2code connect login` (or `t2code connect logout && t2code connect`), then restart the server.                                       |
+| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host, then restart the host.                                                                             |
+| `auth_invalid` / `invalid_bearer`                | Run `t2code connect login` (or `t2code connect logout && t2code connect`), then restart the server.                           |
 | Expired or invalid link proof                    | Sync system clock, update T2 Code, and restart.                                                                               |
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
 | HTTP 408, 429, or 5xx                            | Temporary—wait a few minutes for automatic retry.                                                                             |
 
-After fixing a permanent error, restart the host (`t2code service restart` or restart `t3 serve`). If T2 Code stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
+After fixing a permanent error, restart the host (`t2code service restart` or restart `t2 serve`). If T2 Code stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
 
 ## Report a problem
 
-Open an issue on [GitHub](https://github.com/pingdotgg/t2code/issues) with:
+Open an issue on [GitHub](https://github.com/ashutoshpw/t2code/issues) with:
 
 - **Copy diagnostics** from the environment's **Details**
 - Output of `t2code connect status` on the host

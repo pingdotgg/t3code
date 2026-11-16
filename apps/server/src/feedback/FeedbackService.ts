@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -15,25 +15,19 @@ import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { providerDimensions } from "../telemetry/ProviderDimensions.ts";
-import {
-  FEEDBACK_AWAITING_APPROVAL_NOTE,
-  type FeedbackAwaitingApproval,
-  type FeedbackInput,
-  type FeedbackLimitError,
-  type FeedbackNotRequestedError,
-  type FeedbackOffError,
-  type FeedbackReport,
-  type FeedbackSource,
-  FeedbackStorageError,
-  resolveFeedbackSubject,
-} from "./FeedbackReport.ts";
+import { FEEDBACK_AWAITING_APPROVAL_NOTE, FEEDBACK_SUBJECT_MESSAGE, type FeedbackAwaitingApproval, type FeedbackInput, type FeedbackLimitError, type FeedbackNotRequestedError, type FeedbackOffError, type FeedbackReport, type FeedbackSource, FeedbackStorageError, resolveFeedbackSubject } from "./FeedbackReport.ts";
 import * as Store from "./FeedbackStore.ts";
-import {
-  buildFeedbackTrace,
-  FEEDBACK_TRACE_ITEM_TYPES,
-  feedbackTraceWindow,
-} from "./FeedbackTrace.ts";
-import { scrubFeedback } from "@t3tools/shared/telemetryScrub";
+import { buildFeedbackTrace, FEEDBACK_TRACE_ITEM_TYPES, feedbackTraceWindow } from "./FeedbackTrace.ts";
+import { scrubFeedback } from "@t2code/shared/telemetryScrub";
+
+export class FeedbackSubjectError extends Schema.TaggedError<FeedbackSubjectError>()(
+  "FeedbackSubjectError",
+  {},
+) {
+  override get message() {
+    return FEEDBACK_SUBJECT_MESSAGE;
+  }
+}
 
 /** A requested report needs a thread with an active turn to show the user its card. */
 export class FeedbackApprovalError extends Schema.TaggedError<FeedbackApprovalError>()(
@@ -64,12 +58,13 @@ export class FeedbackService extends Context.Service<
       FeedbackReport | FeedbackAwaitingApproval,
       | FeedbackOffError
       | FeedbackNotRequestedError
+      | FeedbackSubjectError
       | FeedbackApprovalError
       | FeedbackLimitError
       | FeedbackStorageError
     >;
   }
->()("t3/feedback/FeedbackService") {}
+>()("@t2code/cli/feedback/FeedbackService") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
 
@@ -93,6 +88,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
     // Early, so a refused report shows no card; storing applies the rule again under the lock.
     yield* Store.allowedBy(agentFeedback.mode, input.userRequested, caller.source);
     const subject = resolveFeedbackSubject(input.subject, mcpToolNames());
+    if (subject === undefined) return yield* new FeedbackSubjectError({});
     if (input.userRequested && caller.threadId === undefined) {
       return yield* new FeedbackApprovalError({});
     }
@@ -190,7 +186,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
           turns: input.turns,
           withText,
           sensitive,
-          t3Tools: mcpToolNames(),
+          t2Tools: mcpToolNames(),
           driverOf: (candidate) =>
             providerList.find((provider) => provider.instanceId === candidate.providerInstanceId)
               ?.driver,

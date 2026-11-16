@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import type { SpaceGroupBucket, SpaceGroupKey } from "@t2code/contracts/spaces";
 import { type GroupLabel, canonicalJson } from "@t2code/client-runtime/spaces";
@@ -79,7 +80,7 @@ export function AddRow({
             onClick={() => grid.addRow(group)}
           >
             <PlusIcon className="size-3.5" />
-            New
+            <T>New</T>
           </button>
         )}
       </div>
@@ -111,7 +112,7 @@ export function MoreRow({
             className="h-6 rounded-sm px-1.5 text-sm text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => grid.loadBucket(group)}
           >
-            Load more
+            <T>Load more</T>
           </button>
         )}
       </div>
@@ -154,7 +155,7 @@ export function AddChildRow({
           onClick={() => grid.addSubItem(parentId)}
         >
           <PlusIcon className="size-3.5" />
-          New sub-item
+          <T>New sub-item</T>
         </button>
       </div>
     </div>
@@ -187,7 +188,7 @@ export function MoreChildrenRow({
             className="h-6 rounded-sm px-1.5 text-sm text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => grid.loadChildren(parentId)}
           >
-            Load more
+            <T>Load more</T>
           </button>
         )}
       </div>

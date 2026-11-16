@@ -1,20 +1,20 @@
-# CLI reference (`t3`)
+# CLI reference (`t2`)
 
-The `t3` command runs and manages T3 Code servers, background services, remote access, threads, workflows, and diagnostics. Run `t3 --help` or `t3 <command> --help` for full flags.
+The `t2` command runs and manages T2 Code servers, background services, remote access, threads, workflows, and diagnostics. Run `t2 --help` or `t2 <command> --help` for full flags.
 
-See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL https://t3.codes/install.sh | sh`, `irm https://t3.codes/install.ps1 | iex`, or `npx t3@latest`).
+See [Install T2 Code](./install.md#command-line) for installation (`curl -fsSL https://t2.codes/install.sh | sh`, `irm https://t2.codes/install.ps1 | iex`, or `npx @t2code/cli@latest`).
 
 ## Running and connecting
 
 | Command                  | Description                                                                                                                      |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 [path]` / `t3 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
-| `t3 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
-| `t3 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
-| `t3 up`                  | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `t3 connect`             | Manage T3 Connect (`t3 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
-| `t3 status`              | Show how other devices can reach this host (`--json`).                                                                           |
-| `t3 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+| `t2 [path]` / `t2 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
+| `t2 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
+| `t2 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
+| `t2 up`                  | Interactive setup for remote access (T2 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
+| `t2 connect`             | Manage T2 Connect (`t2 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
+| `t2 status`              | Show how other devices can reach this host (`--json`).                                                                           |
+| `t2 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
 
 ## Background service and updates
 
@@ -37,10 +37,10 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 
 | Command          | Description                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 environment` | Name this environment on every device (`t3 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
-| `t3 auth`        | Manage pairing codes, sessions, and T3 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
-| `t3 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
-| `t3 policy`      | Validate, inspect, sign, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`, `sign`).                               |
+| `t2 environment` | Name this environment on every device (`t2 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
+| `t2 auth`        | Manage pairing codes, sessions, and T2 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
+| `t2 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
+| `t2 policy`      | Validate, inspect, sign, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`, `sign`).                               |
 
 ## Diagnostics and maintenance
 

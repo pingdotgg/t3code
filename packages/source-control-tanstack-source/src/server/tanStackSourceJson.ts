@@ -1,18 +1,6 @@
-import type {
-  PullRequestActor,
-  PullRequestCheck,
-  PullRequestChecksState,
-  PullRequestComment,
-  PullRequestReviewCommentDraft,
-  PullRequestReviewThread,
-  PullRequestState,
-} from "@t3tools/contracts/pullRequest";
-import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type {
-  ProviderChangeRequest,
-  ProviderChangeRequestActivity,
-  ProviderChangeRequestStack,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+import type { PullRequestActor, PullRequestCheck, PullRequestChecksState, PullRequestComment, PullRequestReviewCommentDraft, PullRequestReviewThread, PullRequestState } from "@t2code/contracts/pullRequest";
+import { sortChecks } from "@t2code/source-control-core/server/pullRequestChecks";
+import type { ProviderChangeRequest, ProviderChangeRequestActivity, ProviderChangeRequestStack } from "@t2code/source-control-core/server/PullRequestProvider";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

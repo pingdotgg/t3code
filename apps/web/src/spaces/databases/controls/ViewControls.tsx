@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { filterShape, viewTraits } from "@t2code/client-runtime/spaces";
 import { ArrowDownUpIcon, ListFilterIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
@@ -36,7 +37,9 @@ function ControlButton({
             <Icon className="size-4" />
           </Button>
         </TooltipTrigger>
-        <TooltipPopup side="bottom">You have read-only access</TooltipPopup>
+        <TooltipPopup side="bottom">
+          <T>You have read-only access</T>
+        </TooltipPopup>
       </Tooltip>
     );
   return (
@@ -74,6 +77,8 @@ function ControlButton({
 
 /** Filter and Sort of the active view: icon buttons whose popovers edit it through `actions.editView`. */
 export function ViewControls(): ReactNode {
+  const gt = useGT();
+
   const { known, model, view } = useViewControls();
   const traits = viewTraits(view.type);
   const disabled = !model.permissions.views || known === null;
@@ -82,7 +87,7 @@ export function ViewControls(): ReactNode {
       {traits.filter ? (
         <ControlButton
           control="filter"
-          label="Filter"
+          label={gt`Filter`}
           icon={ListFilterIcon}
           disabled={disabled}
           count={filterShape(known?.filter).conditions}
@@ -93,7 +98,7 @@ export function ViewControls(): ReactNode {
       {traits.sort ? (
         <ControlButton
           control="sort"
-          label="Sort"
+          label={gt`Sort`}
           icon={ArrowDownUpIcon}
           disabled={disabled}
           count={known?.sorts.length ?? 0}

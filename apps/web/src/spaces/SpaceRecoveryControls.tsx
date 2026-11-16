@@ -1,3 +1,5 @@
+import { m } from "~/i18n/messages";
+import { msg, useGT, T } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useImperativeHandle, useState, useSyncExternalStore, type Ref } from "react";
 import { useRouter } from "@tanstack/react-router";
@@ -44,6 +46,8 @@ export default function SpaceRecoveryControls(props: Props) {
   return <RecoveryOwner key={props.environmentId} {...props} />;
 }
 function RecoveryOwner(props: Props) {
+  const gt = useGT();
+
   const { environmentId } = props;
   const registry = useContext(RegistryContext);
   const [result] = useState(() => {
@@ -56,13 +60,13 @@ function RecoveryOwner(props: Props) {
   if (!result.owner)
     return (
       <p role="alert">
-        {result.error instanceof Error ? result.error.message : "Trash is unavailable right now."}
+        {result.error instanceof Error ? result.error.message : gt`Trash is unavailable right now.`}
       </p>
     );
   return <Recovery {...props} owner={result.owner} />;
 }
 const failed = (title: string) =>
-  toastManager.add({ type: "error", title, description: "Try again in a moment." });
+  toastManager.add({ type: "error", title, description: m(msg("Try again in a moment.")) });
 
 function Recovery({
   ref,
@@ -73,6 +77,8 @@ function Recovery({
   parentPageId,
   current,
 }: Props & { owner: SpaceRootReorder }) {
+  const gt = useGT();
+
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -131,9 +137,9 @@ function Recovery({
     if (viewing(id)) show({ spaceId: inSpace, pageId: parent });
     const toastId = toastManager.add({
       type: "success",
-      title: "Moved to trash",
+      title: gt`Moved to trash`,
       actionProps: {
-        children: "Undo",
+        children: gt`Undo`,
         onClick: () => {
           toastManager.close(toastId);
           void commit(id, "restore").then((done) => {
@@ -148,9 +154,9 @@ function Recovery({
     if (!(await commit(entry.pageId, "restore"))) return failed("Couldn't restore the page");
     const toastId = toastManager.add({
       type: "success",
-      title: "Page restored",
+      title: gt`Page restored`,
       actionProps: {
-        children: "Open",
+        children: gt`Open`,
         onClick: () => {
           toastManager.close(toastId);
           setOpen(false);
@@ -167,7 +173,7 @@ function Recovery({
     if (!confirmed) return;
     if (!(await commit(entry.pageId, "permanentlyDelete")))
       return failed("Couldn't delete the page");
-    toastManager.add({ type: "success", title: "Page deleted permanently" });
+    toastManager.add({ type: "success", title: gt`Page deleted permanently` });
     run(owner.browseTrash());
   };
 
@@ -187,23 +193,31 @@ function Recovery({
       {pageId ? null : (
         <Button variant="ghost" size="sm" onClick={openTrash}>
           <Trash2Icon />
-          Trash
+          <T>Trash</T>
         </Button>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>Trash</DialogTitle>
+            <DialogTitle>
+              <T>Trash</T>
+            </DialogTitle>
             <DialogDescription>
-              Pages you move to trash stay here until you delete them permanently.
+              <T>Pages you move to trash stay here until you delete them permanently.</T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="space-y-3">
-              {!supported ? <p role="status">Trash isn't available on this server.</p> : null}
+              {!supported ? (
+                <p role="status">
+                  <T>Trash isn't available on this server.</T>
+                </p>
+              ) : null}
               {pending ? (
                 <div className="space-y-2">
-                  <p role="status">The last change didn't finish.</p>
+                  <p role="status">
+                    <T>The last change didn't finish.</T>
+                  </p>
                   <Button
                     variant="outline"
                     disabled={
@@ -211,18 +225,23 @@ function Recovery({
                     }
                     onClick={() => run(pending.conflict ? owner.reinspect() : owner.recover())}
                   >
-                    {pending.conflict ? "Dismiss" : "Finish now"}
+                    {pending.conflict ? gt`Dismiss` : gt`Finish now`}
                   </Button>
                 </div>
               ) : null}
-              {trash && trash.items.length === 0 ? <p>Trash is empty.</p> : null}
+              {trash && trash.items.length === 0 ? (
+                <p>
+                  <T>Trash is empty.</T>
+                </p>
+              ) : null}
               <ul className="space-y-2">
                 {trash?.items.map((entry) => (
                   <li key={entry.pageId} className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate">{entry.title || "Untitled page"}</p>
+                      <p className="truncate">{entry.title || gt`Untitled page`}</p>
                       <p className="text-sm text-muted-foreground">
-                        Deleted <RelativeTime timestamp={entry.trash.trashedAt} />
+                        <T>Deleted </T>
+                        <RelativeTime timestamp={entry.trash.trashedAt} />
                       </p>
                     </div>
                     <div className="flex shrink-0 gap-2">
@@ -232,7 +251,7 @@ function Recovery({
                         disabled={blocked || !writable || !restorePermission}
                         onClick={() => void restore(entry)}
                       >
-                        Restore
+                        <T>Restore</T>
                       </Button>
                       <Button
                         variant="destructive-outline"
@@ -240,7 +259,7 @@ function Recovery({
                         disabled={blocked || !writable || !purgePermission}
                         onClick={() => void remove(entry)}
                       >
-                        Delete permanently
+                        <T>Delete permanently</T>
                       </Button>
                     </div>
                   </li>
@@ -253,15 +272,19 @@ function Recovery({
                   disabled={blocked}
                   onClick={() => run(owner.browseTrash(true))}
                 >
-                  Show more
+                  <T>Show more</T>
                 </Button>
               ) : null}
               {!hydrated && snapshot.error ? (
                 <Button variant="outline" disabled={busy} onClick={() => run(owner.hydrate())}>
-                  Try again
+                  <T>Try again</T>
                 </Button>
               ) : null}
-              {snapshot.error ? <p role="alert">Something went wrong. Try again.</p> : null}
+              {snapshot.error ? (
+                <p role="alert">
+                  <T>Something went wrong. Try again.</T>
+                </p>
+              ) : null}
             </div>
           </DialogPanel>
         </DialogPopup>

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { SpaceDataSourceId } from "@t2code/contracts/spaces";
 
 import { useDataSourceHomes } from "../data/useDataSourceHomes";
@@ -12,6 +13,8 @@ export function useRelationTarget(
   spaceId: Parameters<typeof databasePorts.listAtom>[1] | undefined,
   dataSourceId: SpaceDataSourceId,
 ): { readonly title: string | null; readonly deleted: boolean } {
+  const gt = useGT();
+
   const surface = useOptionalDatabase();
   const own = surface?.model.dataSources.find((source) => source.id === dataSourceId);
   const { homes, complete } = useDataSourceHomes(
@@ -20,7 +23,7 @@ export function useRelationTarget(
     own === undefined ? [dataSourceId] : NO_IDS,
   );
   if (own !== undefined)
-    return { title: surface?.model.database.title.trim() || "Untitled", deleted: false };
+    return { title: surface?.model.database.title.trim() || gt`Untitled`, deleted: false };
   const home = homes.get(dataSourceId);
   return {
     title: home?.title ?? null,

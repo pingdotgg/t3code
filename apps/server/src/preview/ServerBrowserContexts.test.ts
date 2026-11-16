@@ -372,7 +372,7 @@ describe("ServerBrowserContexts", () => {
       await probe.close();
       const pool = new ServerBrowserContexts({
         ...options(),
-        env: { ...process.env, T3CODE_SERVER_BROWSER_SANDBOX: "0" },
+        env: { ...process.env, T2CODE_SERVER_BROWSER_SANDBOX: "0" },
         chrome: { version, platform: host.platform },
       });
       try {

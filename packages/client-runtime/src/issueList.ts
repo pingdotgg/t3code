@@ -1,16 +1,8 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  IssueListCursors,
-  IssueListEntry,
-  IssueListProjectError,
-  IssueListResult,
-  IssueListSort,
-  IssueScopeRef,
-  IssueTrackerSummary,
-} from "@t3tools/contracts/issue";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { IssueListCursors, IssueListEntry, IssueListProjectError, IssueListResult, IssueListSort, IssueScopeRef, IssueTrackerSummary } from "@t2code/contracts/issue";
+import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";

@@ -1,11 +1,7 @@
 /// <reference lib="dom" />
-import { ProjectSnapshot } from "@t3tools/contracts/project";
-import type {
-  PullRequestDetail,
-  PullRequestActivity,
-  PullRequestPreview,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ProjectSnapshot } from "@t2code/contracts/project";
+import type { PullRequestDetail, PullRequestActivity, PullRequestPreview } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -13,7 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { environmentId, makeState, runPromise, test, WEB } from "./t2.ts";
 
@@ -31,7 +27,7 @@ test(
     const environment = await runPromise(environmentId(origin));
     const project = await runPromise(
       Effect.gen(function* () {
-        const issued = yield* makeState(T3_HOME).cli(["auth", "session", "issue", "--token-only"]);
+        const issued = yield* makeState(T2_HOME).cli(["auth", "session", "issue", "--token-only"]);
         const { projects } = yield* HttpClient.execute(
           HttpClientRequest.get(`${origin}/api/projects`).pipe(
             HttpClientRequest.bearerToken(issued.stdout.trim()),

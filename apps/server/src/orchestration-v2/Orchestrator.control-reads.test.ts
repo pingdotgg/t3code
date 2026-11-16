@@ -3744,7 +3744,7 @@ it.effect(
           type: "thread.metadata.update",
           commandId,
           threadId,
-          worktreePath: "/repo-worktrees/t3-bind-active",
+          worktreePath: "/repo-worktrees/t2-bind-active",
         })
         .pipe(Effect.result);
 
@@ -3805,13 +3805,13 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
       type: "thread.metadata.update",
       commandId: CommandId.make("send-before-bind:workspace"),
       threadId,
-      worktreePath: "/repo-worktrees/t3-send-before-bind",
+      worktreePath: "/repo-worktrees/t2-send-before-bind",
     });
     yield* release;
     yield* Fiber.join(sent);
 
     const projection = yield* projections.getThreadProjection(threadId);
-    assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
+    assert.equal(projection.thread.worktreePath, "/repo-worktrees/t2-send-before-bind");
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );

@@ -1,7 +1,7 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { resolveT3McpToolDefinition, type T3McpToolPresentation } from "./t3McpToolPresentation.ts";
+import { resolveT2McpToolDefinition, type T2McpToolPresentation } from "./t2McpToolPresentation.ts";
 
 // Same English as each tool's displayName; a name missing here shows as authored.
 const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
@@ -41,15 +41,15 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update a scheduled task", msg("Update a scheduled task")],
   ["Delete a scheduled task", msg("Delete a scheduled task")],
   ["Ask for a secret", msg("Ask for a secret")],
-  ["Create T3 threads", msg("Create T3 threads")],
-  ["Start a T3 thread", msg("Start a T3 thread")],
-  ["List T3 threads", msg("List T3 threads")],
-  ["Read a T3 thread", msg("Read a T3 thread")],
-  ["Send to a T3 thread", msg("Send to a T3 thread")],
-  ["Wait for a T3 thread", msg("Wait for a T3 thread")],
+  ["Create T2 threads", msg("Create T2 threads")],
+  ["Start a T2 thread", msg("Start a T2 thread")],
+  ["List T2 threads", msg("List T2 threads")],
+  ["Read a T2 thread", msg("Read a T2 thread")],
+  ["Send to a T2 thread", msg("Send to a T2 thread")],
+  ["Wait for a T2 thread", msg("Wait for a T2 thread")],
   ["Stop a workflow", msg("Stop a workflow")],
   ["Update background waits", msg("Update background waits")],
-  ["Interrupt a T3 thread", msg("Interrupt a T3 thread")],
+  ["Interrupt a T2 thread", msg("Interrupt a T2 thread")],
   ["Hand off thread to a git worktree", msg("Hand off thread to a git worktree")],
   ["Get thread worktree status", msg("Get thread worktree status")],
   ["Get preview browser status", msg("Get preview browser status")],
@@ -96,7 +96,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Search thread content", msg("Search thread content")],
   ["Read thread transfers", msg("Read thread transfers")],
   ["Organize a thread", msg("Organize a thread")],
-  ["Update T3 thread metadata", msg("Update T3 thread metadata")],
+  ["Update T2 thread metadata", msg("Update T2 thread metadata")],
   ["List workspace branches", msg("List workspace branches")],
   ["List preview tabs", msg("List preview tabs")],
   ["Close a preview tab", msg("Close a preview tab")],
@@ -107,9 +107,6 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update environment preferences", msg("Update environment preferences")],
   ["Read themes", msg("Read themes")],
   ["Set the theme", msg("Set the theme")],
-  ["List MCP servers", msg("List MCP servers")],
-  ["Set up an MCP server", msg("Set up an MCP server")],
-  ["Remove an MCP server", msg("Remove an MCP server")],
   ["Launch a project thread", msg("Launch a project thread")],
   ["List projects", msg("List projects")],
   ["Read a project", msg("Read a project")],
@@ -126,16 +123,16 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** @public */
-export function resolveT3McpToolPresentation(
+export function resolveT2McpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-  resolve: M = mSource,
-): T3McpToolPresentation | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
+  resolve: M = mFallback,
+): T2McpToolPresentation | null {
+  const definition = resolveT2McpToolDefinition(toolName, input);
   if (definition === null) return null;
   const displayName = DISPLAY_NAMES.get(definition.displayName);
   return {
     displayName: displayName === undefined ? definition.displayName : resolve(displayName),
-    logo: "t3-code",
+    logo: "t2-code",
   };
 }

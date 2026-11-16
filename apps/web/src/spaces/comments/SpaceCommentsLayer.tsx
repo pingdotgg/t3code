@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { Popover, PopoverPopup } from "~/components/ui/popover";
@@ -12,6 +13,8 @@ export function SpaceCommentsLayer({
 }: {
   readonly controller: SpaceCommentsController;
 }) {
+  const gt = useGT();
+
   const { threads, popover } = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
@@ -28,7 +31,7 @@ export function SpaceCommentsLayer({
         align="end"
         side="bottom"
         width="lg"
-        aria-label="Comments"
+        aria-label={gt`Comments`}
       >
         {popover.kind === "compose" && popover.anchor ? (
           <div className="flex flex-col gap-2">
@@ -39,7 +42,7 @@ export function SpaceCommentsLayer({
             ) : null}
             <SpaceCommentComposer
               environmentId={environmentId}
-              placeholder="Add a comment"
+              placeholder={gt`Add a comment`}
               write={(body) =>
                 actions.create(popover.blockId, popover.anchor ?? { kind: "block" }, body)
               }
@@ -61,7 +64,7 @@ export function SpaceCommentsLayer({
             {actions.writable ? (
               <SpaceCommentComposer
                 environmentId={environmentId}
-                placeholder="Add a comment"
+                placeholder={gt`Add a comment`}
                 write={(body) => actions.create(popover.blockId, { kind: "block" }, body)}
                 dispatch={actions.dispatch}
               />

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import {
   DndContext,
   PointerSensor,
@@ -48,6 +49,8 @@ function HeaderCell({
   readonly resizable: boolean;
   readonly onResize: (id: SpacePropertyId, width: number | null) => void;
 }) {
+  const gt = useGT();
+
   const isTitle = column.id === "title";
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id: column.id,
@@ -120,7 +123,7 @@ function HeaderCell({
             {column.known !== null && computedInfoOf(column.known)?.error !== undefined ? (
               <TriangleAlertIcon
                 role="img"
-                aria-label="Formula error"
+                aria-label={gt`Formula error`}
                 className="size-3 shrink-0 text-warning-foreground"
               />
             ) : null}
@@ -131,7 +134,7 @@ function HeaderCell({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label={`Resize ${column.name}`}
+          aria-label={gt`Resize ${{ name: String(column.name) }}`}
           tabIndex={0}
           aria-valuenow={keyed ?? column.width}
           aria-valuemin={MIN_COLUMN_WIDTH}
@@ -185,6 +188,8 @@ export function HeaderRow({
   readonly canViews: boolean;
   readonly totalWidth: number;
 }) {
+  const gt = useGT();
+
   const { columns: all } = useDatabase();
   const actions = useDatabaseActions();
   const sensors = useSensors(useSensor(PointerSensor, POINTER_OPTIONS));
@@ -242,7 +247,7 @@ export function HeaderRow({
             render={
               <button
                 type="button"
-                aria-label="Add a property"
+                aria-label={gt`Add a property`}
                 className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <PlusIcon className="size-4" />

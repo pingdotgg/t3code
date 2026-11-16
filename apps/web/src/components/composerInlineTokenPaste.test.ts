@@ -7,7 +7,7 @@ import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextFragment } from "
 import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { importPastedComposerText, readPastedComposerClipboard, readPastedComposerContext } from "./composerInlineTokenPaste";
+import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
 
 const thread = {
   environmentId: EnvironmentId.make("env-1"),
@@ -60,7 +60,7 @@ describe("importPastedComposerText", () => {
     );
     expect(text).toBe(chip("Login"));
     const withBrackets = clipboard({
-      "text/plain": String.raw`[Fix \[login\]](https://app.t3.codes/threads/env-1/thread-1)`,
+      "text/plain": String.raw`[Fix \[login\]](https://app.t2.codes/threads/env-1/thread-1)`,
     });
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });
@@ -73,9 +73,9 @@ describe("importPastedComposerText", () => {
   });
 
   it("drops a leading BOM so a fenced link example stays literal and the link after it a chip", () => {
-    const fenced = "~~~\n<t3-thread://v2/env-1/thread-1>\n~~~";
+    const fenced = "~~~\n<t2-thread://v2/env-1/thread-1>\n~~~";
     const text = importPastedComposerText(
-      clipboard({ "text/plain": `\uFEFF${fenced}\n<t3-thread://v2/env-1/thread-1>` }),
+      clipboard({ "text/plain": `\uFEFF${fenced}\n<t2-thread://v2/env-1/thread-1>` }),
       importAll([]),
     );
     expect(text).toBe(`${fenced}\n${chip("Thread")}`);
@@ -114,11 +114,11 @@ it("imports selector-only clipboard context and rewrites collisions without impo
           ? fragment
           : "",
   };
-  expect(readPastedComposerContext(data)?.selectors?.map((record) => record.contextId)).toEqual([
-    "p",
-  ]);
+  expect(
+    readPastedComposerClipboard(data).context?.selectors?.map((record) => record.contextId),
+  ).toEqual(["p"]);
   const pasted = importPastedComposerText(
-    data,
+    readPastedComposerClipboard(data),
     (parsed) => new Map((parsed.selectors ?? []).map((record) => [record.contextId, "new-p"])),
   );
   expect(pasted).toBe("[Page](t2-context://v1/page/new-p)");

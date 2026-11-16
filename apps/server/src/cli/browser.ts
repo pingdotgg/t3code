@@ -5,7 +5,7 @@ import type { BrowserLinkTarget } from "@t3tools/contracts/settings";
 import { AuthPreviewOperateScope, type BrowserLinkTarget, EnvironmentPreviewOpenUrl, ThreadId } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Console from "effect/Console";
-import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import { directoryCandidateNames } from "@t2code/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -57,7 +57,7 @@ const runStep = Effect.fn("browserSetup.runStep")(function* (
   }
 });
 
-/** Under sudo, an unspecified home uses the invoking user's ~/.t3. */
+/** Under sudo, an unspecified home uses the invoking user's ~/.t2. */
 const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Option.Option<string>) {
   const env = yield* HostProcess.Environment;
   const raw = Option.getOrUndefined(explicit) ?? env.T2CODE_HOME;
@@ -303,7 +303,7 @@ const isPreviewOpenUrl = Schema.is(EnvironmentPreviewOpenUrl);
 const OPEN_IN_THREAD_TIMEOUT = "30 seconds";
 
 /**
- * Opens `url` in the browser of the thread whose terminal runs this command. A page T3's browser
+ * Opens `url` in the browser of the thread whose terminal runs this command. A page T2's browser
  * can't take, a server that answers `"system"`, or a failure to reach it goes to this host's
  * browser. No path can confirm a page is shown, so it always prints the URL and succeeds.
  */
@@ -321,7 +321,7 @@ export const openBrowserUrl = Effect.fn("cli.browser.open")(function* <E1, R1, E
     const opened = yield* Effect.exit(input.openInThread(ThreadId.make(threadId), input.url));
     if (Exit.isSuccess(opened) && opened.value === "app") {
       return yield* Console.error(
-        `Opened in T3 Code's browser. If the page does not load, use this URL: ${input.url}`,
+        `Opened in T2 Code's browser. If the page does not load, use this URL: ${input.url}`,
       );
     }
   }

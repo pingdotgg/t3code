@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { formQuestionModels } from "@t2code/client-runtime/spaces";
 
 import { useViewControls } from "../controls/useViewControls";
@@ -14,6 +15,10 @@ export default function FormView(_props: DatabaseViewProps) {
   const questions = formQuestionModels(known, dataSource);
   if (canEditView) return <FormBuilder questions={questions} />;
   if (questions.length === 0)
-    return <p className="text-muted-foreground text-sm">This form has no questions.</p>;
+    return (
+      <p className="text-muted-foreground text-sm">
+        <T>This form has no questions.</T>
+      </p>
+    );
   return <FormFill questions={questions} />;
 }

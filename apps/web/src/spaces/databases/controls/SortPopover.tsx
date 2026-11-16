@@ -1,3 +1,4 @@
+import { msg, T, useGT } from "gt-react";
 import {
   SPACE_SORTABLE_TYPES,
   type SpaceDatabaseProperty,
@@ -13,8 +14,8 @@ import { SortableList, SortableRow } from "./Sortable";
 import { useViewControls } from "./useViewControls";
 
 const DIRECTIONS = [
-  { value: "ascending", label: "Ascending" },
-  { value: "descending", label: "Descending" },
+  { value: "ascending", label: msg("Ascending") },
+  { value: "descending", label: msg("Descending") },
 ] as const;
 const sortable = (property: SpaceDatabaseProperty) =>
   (SPACE_SORTABLE_TYPES as ReadonlyArray<string>).includes(propertyQueryType(property) ?? "");
@@ -22,6 +23,8 @@ const listed = (property: SpaceDatabaseProperty) =>
   sortable(property) || unqueryableReason(property) !== undefined;
 
 export function SortPopover() {
+  const gt = useGT();
+
   const { known, columns, limits, canEditView, actions } = useViewControls();
   const sorts = known?.sorts ?? [];
   const properties = columns.map((column) => column.property).filter(listed);
@@ -35,7 +38,9 @@ export function SortPopover() {
   return (
     <div className="w-[22rem] max-w-[calc(100vw-2rem)] space-y-2">
       {sorts.length === 0 ? (
-        <p className="text-xs text-muted-foreground">No sorts applied to this view</p>
+        <p className="text-xs text-muted-foreground">
+          <T>No sorts applied to this view</T>
+        </p>
       ) : null}
       <SortableList
         ids={sorts.map((sort) => sort.property)}
@@ -53,7 +58,7 @@ export function SortPopover() {
             >
               <div className="min-w-0 flex-1">
                 <PropertyPicker
-                  label="Sort property"
+                  label={gt`Sort property`}
                   properties={properties}
                   value={sort.property}
                   disabled={!canEditView}
@@ -63,7 +68,7 @@ export function SortPopover() {
                 />
               </div>
               <OptionSelect
-                label={`Direction of ${nameOf(sort.property)}`}
+                label={gt`Direction of ${{ value1: String(nameOf(sort.property)) }}`}
                 value={sort.direction}
                 choices={DIRECTIONS}
                 disabled={!canEditView}
@@ -73,7 +78,7 @@ export function SortPopover() {
                 variant="ghost-muted"
                 size="icon-xs"
                 disabled={!canEditView}
-                aria-label={`Remove sort on ${nameOf(sort.property)}`}
+                aria-label={gt`Remove sort on ${{ value1: String(nameOf(sort.property)) }}`}
                 onClick={() => commit(sorts.filter((_, at) => at !== index))}
               >
                 <XIcon />
@@ -93,7 +98,7 @@ export function SortPopover() {
           }
         >
           <PlusIcon />
-          Add sort
+          <T>Add sort</T>
         </Button>
         {sorts.length > 0 ? (
           <Button
@@ -103,7 +108,7 @@ export function SortPopover() {
             onClick={() => commit([])}
           >
             <Trash2Icon />
-            Delete sort
+            <T>Delete sort</T>
           </Button>
         ) : null}
       </div>

@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -74,7 +75,7 @@ export function useDatabaseModel(environmentId: EnvironmentId, databaseId: Space
   return {
     model,
     isPending: query.isPending && model === null,
-    error: query.error === null ? null : databaseErrorMessage(query.failure ?? query.error),
+    error: query.error === null ? null : databaseErrorMessage(query.failure ?? query.error, m),
     refresh: query.refresh,
   };
 }

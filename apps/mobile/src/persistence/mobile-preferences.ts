@@ -1,9 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
-import { type SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { IssueInvolvement, IssueListSort, IssueListState } from "@t2code/contracts/issue";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
+import { ReadAloudSettings } from "@t2code/contracts/readAloud";
+import { type SidebarProjectGroupingMode, ToolCallVisibility } from "@t2code/contracts/settings";
 import { ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
 import { ReadAloudSettings } from "@t2code/contracts";
 import * as Context from "effect/Context";
@@ -13,11 +13,11 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
-import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
+import { SavedViewIdentity } from "@t2code/client-runtime/saved-views";
+import { ReviewPromptHistory } from "@t2code/client-runtime/app-store";
 import { readSearchQueryHistory } from "@t2code/client-runtime/search-query-history";
 import { PullRequestListControls, PullRequestSavedView } from "@t2code/client-runtime/pull-request-list";
-import { HostPressureDismissal, type HostPressureDismissals } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { HostPressureDismissal, type HostPressureDismissals } from "@t2code/client-runtime/host-pressure-dismissals";
 import { EnvironmentId, IssueInvolvement, IssueListSort, IssueListState, ProjectId, type ProviderInstanceId, PullRequestMergeMethod, type SidebarProjectGroupingMode } from "@t2code/contracts";
 import { ToolCallVisibility } from "@t2code/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -160,7 +160,7 @@ export interface Preferences {
   readonly connectionTracesEnabled?: boolean;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
-  /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
+  /** Per host, when the newest T2 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** The store release whose update notice was swiped away. */

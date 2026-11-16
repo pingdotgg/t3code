@@ -1,6 +1,6 @@
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
-import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
+import type { WorkflowRunSubject } from "@t2code/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -16,14 +16,7 @@ import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
-import {
-  prefixUpperBound,
-  type ReferenceInput,
-  type RunParent,
-  type SignalAddress,
-  type WorkflowRunStatus,
-  type WorkflowStore,
-} from "./WorkflowStore.ts";
+import { prefixUpperBound, type ReferenceInput, type RunParent, type SignalAddress, type WorkflowRunStatus, type WorkflowStore } from "./WorkflowStore.ts";
 
 /** The shared store as rows of JSON text. `store` puts schemas on top. */
 export class KeyValues extends Context.Service<
@@ -37,7 +30,7 @@ export class KeyValues extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<{ readonly key: string; readonly valueJson: string }>>;
     readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
->()("t3/workflows/stepServices/KeyValues") {}
+>()("@t2code/cli/workflows/stepServices/KeyValues") {}
 
 export type SendSignal = (
   address: SignalAddress,
@@ -72,7 +65,7 @@ export interface RunFilter {
   readonly keyPrefix?: string | undefined;
   readonly kind?: string | undefined;
   readonly tag?: string | undefined;
-  /** A subject's kind and key, or a web address matched as `t3 workflow list --subject` does. */
+  /** A subject's kind and key, or a web address matched as `t2 workflow list --subject` does. */
   readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
   /** Only runs listed after the run with this id. */
   readonly before?: string | undefined;
@@ -90,7 +83,7 @@ export class Signals extends Context.Service<
       options?: { readonly id?: string; readonly ttl?: Duration.Input },
     ) => Effect.Effect<"delivered" | "buffered", WorkflowInputError>;
   }
->()("t3/workflows/stepServices/Signals") {}
+>()("@t2code/cli/workflows/stepServices/Signals") {}
 
 export type StartRun = (
   workflow: string,
@@ -125,7 +118,7 @@ export class Runs extends Context.Service<
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
     readonly list: ListRuns;
   }
->()("t3/workflows/stepServices/Runs") {}
+>()("@t2code/cli/workflows/stepServices/Runs") {}
 
 export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
 
@@ -164,7 +157,7 @@ export class EngineLink extends Context.Service<
     /** The steps of each run that are running in this process right now. */
     readonly inFlight: InFlight;
   }
->()("t3/workflows/stepServices/EngineLink") {}
+>()("@t2code/cli/workflows/stepServices/EngineLink") {}
 export interface InFlight {
   readonly track: <A, E, R>(
     runId: string,

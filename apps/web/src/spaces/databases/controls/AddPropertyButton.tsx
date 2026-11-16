@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import type { SpacePropertyId, SpacePropertyType } from "@t2code/contracts/spaces";
 import { lazy, Suspense, useState, type ReactElement, type ReactNode } from "react";
 
@@ -36,6 +37,9 @@ export function AddPropertyButton({
   readonly render: ReactElement;
   readonly beforePropertyId?: SpacePropertyId | null;
 }): ReactNode {
+  const resolve = useMessages();
+  const gt = useGT();
+
   const { dataSource, columns, canEditSchema, actions } = useViewControls();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState<string | null>(null);
@@ -104,14 +108,14 @@ export function AddPropertyButton({
           <div className="w-60 space-y-2">
             <Input
               size="compact"
-              aria-label="New property name"
+              aria-label={gt`New property name`}
               value={shownName}
               onChange={(event) => setName(event.target.value)}
             />
             {relation ? (
               <RelationSetup onAdd={(choice) => void addRelation(choice)} />
             ) : (
-              <div role="menu" aria-label="Property type" className="space-y-0.5">
+              <div role="menu" aria-label={gt`Property type`} className="space-y-0.5">
                 {TYPES.map((type) => (
                   <button
                     key={type}
@@ -122,10 +126,10 @@ export function AddPropertyButton({
                     onClick={() => (type === "relation" ? setRelation(true) : void add(type))}
                   >
                     <PropertyTypeIcon type={type} />
-                    {propertyTypeMeta(type).label}
+                    {resolve(propertyTypeMeta(type).label)}
                     {type === "rollup" && noRelation ? (
                       <span className="ms-auto text-xs text-muted-foreground">
-                        Needs a relation
+                        <T>Needs a relation</T>
                       </span>
                     ) : null}
                   </button>

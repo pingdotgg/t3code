@@ -1,21 +1,15 @@
-// `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService,
-// the real TaskFolders, real ProjectService, and real ThreadManagement over real Git.
+// `t2_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
+// real TaskFolders over real Git; only the orchestrator, the project record and the setup-script
+// runner are stand-ins.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { WorktreeMcpHandoffResult } from "@t3tools/contracts/worktreeMcp";
-import * as DateTime from "effect/DateTime";
+import { EnvironmentId, EventId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { WorktreeMcpHandoffResult } from "@t2code/contracts/worktreeMcp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -62,6 +56,7 @@ const belowFullAccess: ReadonlyArray<Modes> = [
 type HandoffServices =
   | McpInvocationContext.McpInvocationContext
   | ThreadManagementService.ThreadManagementService
+  | ProjectService.ProjectService
   | WorktreeMcpService.WorktreeMcpService
   | TaskFolders.TaskFolders
   | FileSystem.FileSystem;
@@ -99,47 +94,9 @@ const handoffFrom = <A, E>(
     issuedAt: 0,
   };
   const setupScriptRuns: Array<string> = [];
-  const approvedRef = Ref.makeUnsafe(false);
-  const policyDocument =
-    managedPolicy === undefined
-      ? undefined
-      : {
-          schemaVersion: 1 as const,
-          organization: managedPolicy.organization,
-          ...(managedPolicy.limits === undefined ? {} : { limits: managedPolicy.limits }),
-        };
-
-  const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-    prefix: "t3-handoff-",
-    name: "worktree-handoff",
-    environmentDescriptor: {
-      environmentId,
-      label: "Test",
-      platform: { os: "linux", arch: "x64" },
-      serverVersion: "0.0.0",
-      capabilities: { repositoryIdentity: false },
-    },
-    ...(policyDocument === undefined ? {} : { managedPolicy: policyDocument }),
-  });
-  const layerApprovals = Layer.effect(
-    LayoutCommandApprovals.LayoutCommandApprovals,
-    Effect.map(LayoutCommandApprovals.LayoutCommandApprovals, (real) =>
-      LayoutCommandApprovals.LayoutCommandApprovals.of({
-        isApproved: (input) =>
-          Ref.get(approvedRef).pipe(
-            Effect.flatMap((isSet) => (isSet ? Effect.succeed(true) : real.isApproved(input))),
-          ),
-      }),
-    ),
-  ).pipe(Layer.provide(layerSupport));
-  const layerTaskFolders = Layer.merge(
-    layerSupport,
-    Layer.fresh(TaskFolders.layer).pipe(
-      Layer.provide(layerApprovals),
-      Layer.provide(ManagedPolicy.layerTest(policyDocument)),
-      Layer.provide(layerSupport),
-      Layer.provide(NodeServices.layer),
-    ),
+  const git = GitVcsDriver.layer.pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t2-handoff-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerWithSetupRecorder = Layer.mergeAll(
     layerTaskFolders,
@@ -180,7 +137,7 @@ const handoffFrom = <A, E>(
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const tmp = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-handoff-" }),
     );
     const run = (cwd: string, ...args: ReadonlyArray<string>) =>
       driver.execute({ operation: "handoff-test", cwd, args });
@@ -268,7 +225,7 @@ const handoffFrom = <A, E>(
     );
     return yield* test({
       handoff: toolkit
-        .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
+        .handle("t2_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
           Stream.unwrap,
           Stream.runCollect,
@@ -280,10 +237,10 @@ const handoffFrom = <A, E>(
         ),
       writeLayout: fileSystem
         .writeFileString(
-          path.join(project, "t3.json"),
+          path.join(project, "t2.json"),
           JSON.stringify({
             worktreeLayout: {
-              create: `touch "${marker}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
+              create: `touch "${marker}" && git worktree add -q -b "$T2_WORKTREE_BRANCH" "$T2_WORKTREE_PROJECT_PATH"`,
             },
           }),
         )
@@ -296,7 +253,7 @@ const handoffFrom = <A, E>(
 };
 
 it.live.each(belowFullAccess)(
-  "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
+  "t2_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, writeLayout, approveLayout, layoutRan, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -314,7 +271,7 @@ it.live.each(belowFullAccess)(
 );
 
 it.live.each(belowFullAccess)(
-  "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
+  "t2_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -328,7 +285,7 @@ it.live.each(belowFullAccess)(
     ),
 );
 
-it.live("t3_worktree_handoff from a Full access thread runs an approved layout command", () =>
+it.live("t2_worktree_handoff from a Full access thread runs an approved layout command", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, approveLayout, layoutRan, setupScriptRuns }) =>
@@ -352,7 +309,7 @@ const limitedToAuto: ManagedPolicySummary = {
 };
 
 it.live(
-  "t3_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
+  "t2_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
   () =>
     handoffFrom(
       fullAccess,
@@ -373,7 +330,24 @@ it.live(
     ),
 );
 
-it.live("t3_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
+it.live(
+  "t2_worktree_handoff from a Full access thread above the administrator's limit leaves the setup script unrun",
+  () =>
+    handoffFrom(
+      fullAccess,
+      ({ handoff, setupScriptRuns }) =>
+        Effect.gen(function* () {
+          const result = yield* handoff;
+
+          assert.isString(result.worktreePath);
+          assert.deepEqual(result.setupScript, { status: "skipped" });
+          assert.deepEqual(setupScriptRuns, []);
+        }),
+      limitedToAuto,
+    ),
+);
+
+it.live("t2_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan }) =>

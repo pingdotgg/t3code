@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useImperativeHandle, useState, useSyncExternalStore, type Ref } from "react";
 import {
@@ -44,6 +45,8 @@ function run(action: Promise<unknown>) {
   void action.catch(() => {});
 }
 export default function SpaceStructureControls(props: Props) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const [result] = useState(() => {
     try {
@@ -57,7 +60,7 @@ export default function SpaceStructureControls(props: Props) {
       <p role="alert">
         {result.error instanceof Error
           ? result.error.message
-          : "Moving pages is unavailable right now."}
+          : gt`Moving pages is unavailable right now.`}
       </p>
     );
   return <StructureControls {...props} owner={result.owner} />;
@@ -76,6 +79,8 @@ function StructureControls({
   blocks,
   onClose,
 }: Props & { owner: SpaceRootReorder }) {
+  const gt = useGT();
+
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const [open, setOpen] = useState(!!blocks);
   const [creating, setCreating] = useState(false);
@@ -145,7 +150,7 @@ function StructureControls({
       loadPicker().catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: "Couldn't load pages",
+          title: gt`Couldn't load pages`,
           description: plain(error, "Try again in a moment."),
         });
       }),
@@ -163,15 +168,15 @@ function StructureControls({
       (blocks || retained.pageId === target.pageId);
     const id = toastManager.add({
       type: "success",
-      title: blocks ? "Blocks moved" : "Page moved",
+      title: blocks ? gt`Blocks moved` : gt`Page moved`,
       ...(undoable
         ? {
             actionProps: {
-              children: "Undo",
+              children: gt`Undo`,
               onClick: () => {
                 toastManager.close(id);
                 void settled(() => owner.compensate("undo")).then((done) => {
-                  if (!done) toastManager.add({ type: "error", title: "Couldn't undo the move" });
+                  if (!done) toastManager.add({ type: "error", title: gt`Couldn't undo the move` });
                 });
               },
             },
@@ -182,7 +187,7 @@ function StructureControls({
   const moveFailed = (error?: unknown) =>
     toastManager.add({
       type: "error",
-      title: blocks ? "Couldn't move the blocks" : "Couldn't move the page",
+      title: blocks ? gt`Couldn't move the blocks` : gt`Couldn't move the page`,
       description: plain(error, "Try again in a moment."),
     });
   const moveInside = async (pageId: SpacePageId) => {
@@ -247,7 +252,7 @@ function StructureControls({
     } else
       toastManager.add({
         type: "error",
-        title: "Couldn't create the page",
+        title: gt`Couldn't create the page`,
         description: plain(failure, "Try again in a moment."),
       });
   };
@@ -272,8 +277,8 @@ function StructureControls({
             <>
               <span role="status">
                 {notice.conflict
-                  ? "Your last page change couldn't be completed."
-                  : "Your last page change didn't finish."}
+                  ? gt`Your last page change couldn't be completed.`
+                  : gt`Your last page change didn't finish.`}
               </span>
               <Button
                 variant="outline"
@@ -281,12 +286,12 @@ function StructureControls({
                 disabled={busy || !hydrated || (notice.conflict && !writable)}
                 onClick={() => run(notice.conflict ? owner.reinspect() : owner.recover())}
               >
-                {notice.conflict ? "Dismiss" : "Finish it"}
+                {notice.conflict ? gt`Dismiss` : gt`Finish it`}
               </Button>
             </>
           ) : (
             <Button variant="outline" size="xs" onClick={() => run(owner.hydrate())}>
-              Try again
+              <T>Try again</T>
             </Button>
           )}
         </div>
@@ -301,14 +306,14 @@ function StructureControls({
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>
-              {creating ? "Add sub-page" : blocks ? "Move blocks to…" : "Move to…"}
+              {creating ? gt`Add sub-page` : blocks ? gt`Move blocks to…` : gt`Move to…`}
             </DialogTitle>
             <DialogDescription>
               {creating
-                ? "The new page is added inside this page."
+                ? gt`The new page is added inside this page.`
                 : blocks
-                  ? "Choose a page to move the selected blocks to. They are added at the end of it."
-                  : "Choose a page or space to move this page into."}
+                  ? gt`Choose a page to move the selected blocks to. They are added at the end of it.`
+                  : gt`Choose a page or space to move this page into.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -322,15 +327,17 @@ function StructureControls({
                   }}
                 >
                   <label className="block space-y-1">
-                    <span className="text-sm">Title</span>
+                    <span className="text-sm">
+                      <T>Title</T>
+                    </span>
                     <Input
                       value={title}
-                      placeholder="Untitled page"
+                      placeholder={gt`Untitled page`}
                       onChange={(event) => setTitle(event.target.value)}
                     />
                   </label>
                   <Button type="submit" disabled={!writable || blocked}>
-                    Add page
+                    <T>Add page</T>
                   </Button>
                 </form>
               ) : (
@@ -345,7 +352,7 @@ function StructureControls({
                           if (blocks.indent) placementDirect(blocks.indent);
                         }}
                       >
-                        Indent
+                        <T>Indent</T>
                       </Button>
                       <Button
                         variant="outline"
@@ -355,21 +362,23 @@ function StructureControls({
                           if (blocks.outdent) placementDirect(blocks.outdent);
                         }}
                       >
-                        Outdent
+                        <T>Outdent</T>
                       </Button>
                     </div>
                   ) : null}
                   {!selectionReady && blocks ? (
-                    <p role="status">The selection changed. Close this and select again.</p>
+                    <p role="status">
+                      <T>The selection changed. Close this and select again.</T>
+                    </p>
                   ) : null}
                   <Input
                     type="search"
-                    aria-label="Search pages"
-                    placeholder="Search pages…"
+                    aria-label={gt`Search pages`}
+                    placeholder={gt`Search pages…`}
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                   />
-                  {!window ? <SpaceListSkeleton label="Loading pages" /> : null}
+                  {!window ? <SpaceListSkeleton label={gt`Loading pages`} /> : null}
                   {window ? (
                     <ul className="max-h-72 space-y-1 overflow-y-auto">
                       {parentPageId ? (
@@ -381,7 +390,8 @@ function StructureControls({
                             disabled={blocked}
                             onClick={() => enterSpace(window.space.id)}
                           >
-                            Back to {window.space.title || "Untitled space"}
+                            <T>Back to </T>
+                            {window.space.title || gt`Untitled space`}
                           </Button>
                         </li>
                       ) : null}
@@ -396,7 +406,8 @@ function StructureControls({
                             }
                             onClick={() => run(moveToTop(window.space.id))}
                           >
-                            {window.space.title || "Untitled space"} (top level)
+                            {window.space.title || gt`Untitled space`}
+                            <T> (top level)</T>
                           </Button>
                         </li>
                       ) : null}
@@ -416,13 +427,13 @@ function StructureControls({
                           >
                             <span className="truncate">
                               {page.icon ? `${page.icon} ` : ""}
-                              {page.title || "Untitled page"}
+                              {page.title || gt`Untitled page`}
                             </span>
                           </Button>
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            aria-label={`Show pages inside ${page.title || "Untitled page"}`}
+                            aria-label={gt`Show pages inside ${{ value1: String(page.title || "Untitled page") }}`}
                             disabled={blocked || (!blocks && page.id === target.pageId)}
                             onClick={() => enterPage(page.id)}
                           >
@@ -440,13 +451,15 @@ function StructureControls({
                                 disabled={blocked}
                                 onClick={() => enterSpace(space.id)}
                               >
-                                {space.title || "Untitled space"}
+                                {space.title || gt`Untitled space`}
                               </Button>
                             </li>
                           ))
                         : null}
                       {visiblePages.length === 0 && otherSpaces.length === 0 ? (
-                        <li className="px-2 text-sm text-muted-foreground">No pages found.</li>
+                        <li className="px-2 text-sm text-muted-foreground">
+                          <T>No pages found.</T>
+                        </li>
                       ) : null}
                     </ul>
                   ) : null}
@@ -459,7 +472,7 @@ function StructureControls({
                         run(owner.browse(window.space.id, target.pageId, true, parentPageId))
                       }
                     >
-                      Show more
+                      <T>Show more</T>
                     </Button>
                   ) : null}
                 </>

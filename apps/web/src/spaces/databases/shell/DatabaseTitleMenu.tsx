@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import {
   EyeOffIcon,
   LayoutIcon,
@@ -35,6 +36,8 @@ export function DatabaseTitleMenu({
   readonly onEditTitle: () => void;
   readonly onEditIcon: () => void;
 }) {
+  const gt = useGT();
+
   const navigation = useDatabasePageNavigation();
   const openControl = useContext(OpenControlContext);
   const hideable =
@@ -59,7 +62,7 @@ export function DatabaseTitleMenu({
         }}
       >
         <MenuTrigger
-          render={<Button variant="ghost-muted" size="icon-xs" aria-label="Database options" />}
+          render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt`Database options`} />}
         >
           <MoreHorizontalIcon />
         </MenuTrigger>
@@ -75,7 +78,7 @@ export function DatabaseTitleMenu({
               }
             >
               <Maximize2Icon />
-              View database
+              <T>View database</T>
             </MenuItem>
           )}
           {!page && more ? <MenuSeparator /> : null}
@@ -83,24 +86,24 @@ export function DatabaseTitleMenu({
             <>
               <MenuItem onClick={() => setAfter(() => onEditTitle)}>
                 <PencilIcon />
-                Edit title
+                <T>Edit title</T>
               </MenuItem>
               <MenuItem onClick={() => setAfter(() => onEditIcon)}>
                 <SmileIcon />
-                Edit icon
+                <T>Edit icon</T>
               </MenuItem>
             </>
           ) : null}
           {layout ? (
             <MenuItem onClick={() => openControl?.[1]("layout")}>
               <LayoutIcon />
-              Edit layout
+              <T>Edit layout</T>
             </MenuItem>
           ) : null}
           {hide ? (
             <MenuItem onClick={() => blockActions.setTitleHidden(true)}>
               <EyeOffIcon />
-              Hide title
+              <T>Hide title</T>
             </MenuItem>
           ) : null}
         </MenuPopup>

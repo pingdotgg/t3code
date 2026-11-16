@@ -1,8 +1,8 @@
 import { Platform } from "react-native";
 import { useState } from "react";
 import { useGT } from "gt-react-native";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import { parseAssistantCitationHref } from "@t2code/shared/assistantCitations";
 import { AssistantCitationSheet } from "../components/AssistantCitationSheet";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
@@ -11,21 +11,12 @@ import { MobileEnrichedMarkdownText } from "./EnrichedMarkdownText";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 
-export type {
-  MarkdownFileContextMenu,
-  MarkdownFileContextMenuAction,
-  MarkdownImageRenderer,
-  MarkdownImageRequest,
-  MarkdownImageSourceResolver,
-  MarkdownLinkCustomization,
-  NativeMarkdownTextStyle,
-  SelectableMarkdownSkill,
-} from "./SelectableMarkdownText.types";
+export type { MarkdownFileContextMenu, MarkdownFileContextMenuAction, MarkdownImageRenderer, MarkdownImageRequest, MarkdownImageSourceResolver, MarkdownLinkCustomization, NativeMarkdownTextStyle, SelectableMarkdownSkill } from "./SelectableMarkdownText.types";
 
 export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
   const [citation, setCitation] = useState<AssistantCitation | null>(null);
   const gt = useGT();
-  const hasCitations = props.markdown.includes("t3-citation:");
+  const hasCitations = props.markdown.includes("t2-citation:");
   const theme = useUniwindTheme();
   const selectionColor = themeColorWithAlpha(theme["--color-focus"], 0.32);
   const selectionHandleColor = theme["--color-focus"];

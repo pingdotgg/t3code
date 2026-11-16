@@ -37,6 +37,33 @@ export const normalizeLegacyForkRecord = (row: {
   return legacy[2] === null ? undefined : { id: legacy[2], name: row.name };
 };
 
+/** The old fork's own entry identifies ledgers requiring reconciliation. */
+export const hasLegacyForkMigrations = Effect.fn("hasLegacyForkMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (ledger.length === 0) return false;
+  const rows = yield* sql`
+    SELECT migration_id FROM effect_sql_migrations
+    WHERE migration_id IN (63, 74) AND name = 'LegacyMcpIdentityRewrite'
+  `;
+  return rows.length > 0;
+});
+
+export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
+  `;
+  if (ledger.length === 0) return true;
+  const rows = yield* sql<{ readonly latestId: number | null }>`
+    SELECT MAX(migration_id) AS latestId FROM ${sql(FORK_MIGRATIONS_TABLE)}
+  `;
+  const latestId = rows[0]?.latestId ?? 0;
+  return forkMigrationEntries.some(([id]) => id > latestId);
+});
+
 // Rewrites a fork-numbered ledger to upstream numbering by (id, name). Rows matching nothing are
 // left for the later guard. Runs before the migrator; idempotent.
 export const reconcileForkMigrations = Effect.fn("reconcileForkMigrations")(function* () {

@@ -881,7 +881,9 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("requires fresh confirmation when cache recovery downloads another release", () => {
+  it.effect("downloads again when the downloaded update file was deleted before install", () => {
+    const downloadedFile = "/cache/pending/T2-Code-1.2.4-arm64.zip";
+    let installedFileExists: boolean | undefined;
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.5" })),
       downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.5" })),

@@ -1,13 +1,6 @@
-import {
-  createIssueEnvironmentAtoms,
-  createMergedIssueCandidatesAtoms,
-  createMergedIssueListAtoms,
-  type IssueCandidatesTarget,
-  type IssueListTarget,
-} from "@t3tools/client-runtime/state/issues";
+import { createIssueEnvironmentAtoms, createMergedIssueCandidatesAtoms, createMergedIssueListAtoms, type IssueCandidatesTarget, type IssueListTarget } from "@t2code/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
-import { useMessages } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";

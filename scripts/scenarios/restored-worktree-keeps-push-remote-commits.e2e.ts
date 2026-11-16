@@ -1,11 +1,11 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t2.ts";
 
@@ -27,10 +27,10 @@ test(
     }
     await git(project, "push", "-u", "origin", "main");
     await git(project, "config", "remote.pushDefault", "publish");
-    const { cli } = makeState(T3_HOME);
+    const { cli } = makeState(T2_HOME);
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(T2_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -68,7 +68,7 @@ test(
     const thread = decodeThread(started.stdout);
     const { branch, worktreePath } = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(T2_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
         if (!projection.worktreePath || !projection.branch) {
           throw new Error("The thread has no linked worktree");
@@ -95,7 +95,7 @@ test(
     const publishedTip = await git(worktreePath, "rev-parse", "HEAD");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(T2_HOME, app.baseUrl);
         yield* client["git.runStackedAction"]({
           actionId: "publish-thread",
           action: "push",

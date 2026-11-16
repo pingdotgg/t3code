@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
@@ -38,6 +39,8 @@ function OwnerGate({
   environmentId: EnvironmentId;
   children: (owner: SpaceRootReorder) => ReactNode;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const [result] = useState(() => {
     try {
@@ -49,7 +52,7 @@ function OwnerGate({
   if (!result.owner)
     return (
       <p role="alert" className="text-sm">
-        {result.error instanceof Error ? result.error.message : "Library storage unavailable."}
+        {result.error instanceof Error ? result.error.message : gt`Library storage unavailable.`}
       </p>
     );
   return children(result.owner);
@@ -197,6 +200,8 @@ function SpaceButton({
   onNavigate: (() => void) | undefined;
   owner: SpaceRootReorder;
 }) {
+  const gt = useGT();
+
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -220,7 +225,7 @@ function SpaceButton({
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="New space"
+          aria-label={gt`New space`}
           disabled={!!reason}
           onClick={() => {
             setTitle("");
@@ -233,8 +238,12 @@ function SpaceButton({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>New space</DialogTitle>
-            <DialogDescription>Spaces group pages. You can rename it later.</DialogDescription>
+            <DialogTitle>
+              <T>New space</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>Spaces group pages. You can rename it later.</T>
+            </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <form
@@ -246,12 +255,12 @@ function SpaceButton({
             >
               <Input
                 autoFocus
-                aria-label="Space title"
+                aria-label={gt`Space title`}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
               />
               <Button type="submit" disabled={!!reason || !title.trim()}>
-                Create space
+                <T>Create space</T>
               </Button>
             </form>
           </DialogPanel>
@@ -276,6 +285,8 @@ function Status({
   environmentId: EnvironmentId;
   owner: SpaceRootReorder;
 }) {
+  const gt = useGT();
+
   const { snapshot, availability } = useLibraryGate(environmentId, owner);
   // While an operation is in flight its own journal entry is pending; only a leftover one needs the banner.
   const pending = snapshot.busy ? null : snapshot.journal.pending;
@@ -286,8 +297,8 @@ function Status({
         <>
           <p role="status">
             {pending.conflict || pending.rejection
-              ? "A library change was not applied."
-              : "A library change is waiting for confirmation."}
+              ? gt`A library change was not applied.`
+              : gt`A library change is waiting for confirmation.`}
           </p>
           <Button
             variant="outline"
@@ -300,11 +311,13 @@ function Status({
             }
             onClick={() => run(pending.conflict ? owner.reinspect() : owner.recover())}
           >
-            {pending.conflict ? "Dismiss" : "Finish it"}
+            {pending.conflict ? gt`Dismiss` : gt`Finish it`}
           </Button>
         </>
       ) : snapshot.error ? (
-        <p role="alert">Couldn't finish that change. Reload the page and try again.</p>
+        <p role="alert">
+          <T>Couldn't finish that change. Reload the page and try again.</T>
+        </p>
       ) : null}
     </div>
   );
@@ -319,12 +332,14 @@ export function SidebarCreateControls({
   spaceId: SpaceId | undefined;
   onNavigate: () => void;
 }) {
+  const gt = useGT();
+
   return (
     <>
       <CreatePageButton
         environmentId={environmentId}
         spaceId={spaceId}
-        label="Create"
+        label={gt`Create`}
         variant="outline"
         onNavigate={onNavigate}
       />

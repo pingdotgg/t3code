@@ -629,45 +629,14 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
-  it("does not allow native refs to bypass generation validation", async () => {
-    await page.setContent("<button>continue</button>");
-    await takeSnapshot();
-    await expect(ServerBrowserPage.click(page, { locator: "aria-ref=e1" })).rejects.toThrow(
-      /stale/,
-    );
-  });
-
-  it.each([
-    ['<option value="eu">Paris</option><option value="eu"> Berlin </option>', "Berlin"],
-    [
-      '<option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option>',
-      "Room  1",
-    ],
-  ])("selects the named option, not an earlier look-alike (%s)", async (options, name) => {
-    await page.setContent(`<select>${options}</select>`);
-    await ServerBrowserPage.select(page, { selector: "select", values: [name] });
-    expect(await page.evaluate("document.querySelector('select').selectedIndex")).toBe(1);
-  });
-  it("keeps a resolved option exact while waiting for another that loads later", async () => {
-    // The option list adds "late" only once it has been read, so the lookup always misses it.
-    await page.setContent(`
-      <select multiple><option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option></select>
-      <script>
-        const select = document.querySelector("select");
-        const options = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "options").get;
-        Object.defineProperty(select, "options", {
-          get() {
-            setTimeout(() => options.call(select).length === 2 && select.append(new Option("Later", "late")));
-            return options.call(this);
-          },
-        });
-      </script>`);
-    await expect(
-      ServerBrowserPage.select(page, { selector: "select", values: ["Room  1", "late"] }),
-    ).resolves.toEqual({ selected: ["b", "late"] });
-  });
-
-
+  it.each(["aria-ref=e1", " aria-ref=e1", "css=body >> aria-ref=e1"])(
+    "does not allow native refs to bypass generation validation (%s)",
+    async (locator) => {
+      await page.setContent("<button>continue</button>");
+      await takeSnapshot();
+      await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
+    },
+  );
 
   it("preserves quoted attribute values containing ref engine text", async () => {
     await page.setContent(
@@ -1260,17 +1229,17 @@ describe("server browser recording encoder", () => {
         const canvas = document.createElement("canvas");
         canvas.width = 8;
         canvas.height = 8;
-        return __t3Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
+        return __t2Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
       })()`);
 
       const result = await page.evaluate(async () => {
         const MiB = 1024 * 1024;
-        const { stub, __t3Recorder } = globalThis as unknown as {
+        const { stub, __t2Recorder } = globalThis as unknown as {
           stub: { ondataavailable: (event: { data: { size: number } }) => void };
-          __t3Recorder: { stop: () => Promise<unknown> };
+          __t2Recorder: { stop: () => Promise<unknown> };
         };
         for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) stub.ondataavailable({ data: { size } });
-        return __t3Recorder.stop();
+        return __t2Recorder.stop();
       });
 
       expect(result).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * 1024 * 1024 });

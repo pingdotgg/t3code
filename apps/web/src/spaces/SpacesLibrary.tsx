@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { lazy, Suspense } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceId } from "@t2code/contracts/spaces";
@@ -22,13 +23,15 @@ export function SpacesLibrary({
   environmentId: EnvironmentId;
   spaceId: SpaceId;
 }) {
+  const gt = useGT();
+
   const title = useEnvironmentQuery(
     spacesEnvironment.pages({ environmentId, input: { environmentId, spaceId, limit: 1 } }),
   ).data?.space.title;
   return (
     <section
       className="scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-y-auto"
-      aria-label="Space library"
+      aria-label={gt`Space library`}
     >
       <div className="mx-auto w-full max-w-5xl space-y-6 px-6 py-8">
         <header className="flex flex-wrap items-center justify-between gap-3">
@@ -38,14 +41,18 @@ export function SpacesLibrary({
               <SpaceRecoveryControls key={environmentId} environmentId={environmentId} />
             </Suspense>
             <Suspense fallback={null}>
-              <CreatePageButton environmentId={environmentId} spaceId={spaceId} label="New page" />
+              <CreatePageButton
+                environmentId={environmentId}
+                spaceId={spaceId}
+                label={gt`New page`}
+              />
             </Suspense>
           </div>
         </header>
         <Suspense fallback={null}>
           <CreateStatus environmentId={environmentId} />
         </Suspense>
-        <Suspense fallback={<SpaceListSkeleton label="Loading search" />}>
+        <Suspense fallback={<SpaceListSkeleton label={gt`Loading search`} />}>
           <SpaceSearch
             key={JSON.stringify([environmentId, spaceId])}
             environmentId={environmentId}

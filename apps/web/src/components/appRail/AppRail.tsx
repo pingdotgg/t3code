@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import {
   BookOpenIcon,
   CalendarClockIcon,
@@ -58,6 +59,8 @@ function AppRailButton({
  * `--app-rail-width`, and a collapsed sidebar slides behind the rail.
  */
 export const AppRail = memo(function AppRail() {
+  const gt = useGT();
+
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -73,32 +76,32 @@ export const AppRail = memo(function AppRail() {
   }> = [
     {
       item: "threads",
-      label: "Threads",
+      label: gt`Threads`,
       icon: <MessagesSquareIcon />,
       onClick: () => void navigateToMainApp(),
     },
     {
       item: "pull-requests",
-      label: "Pull Requests",
+      label: gt`Pull Requests`,
       icon: <PullRequestGlyph.pullRequest />,
       onClick: () =>
         void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() }),
     },
     {
       item: "spaces",
-      label: "Spaces",
+      label: gt`Spaces`,
       icon: <BookOpenIcon />,
       onClick: () => void navigate({ to: "/spaces" }),
     },
     {
       item: "usage",
-      label: "Usage",
+      label: gt`Usage`,
       icon: <ChartNoAxesColumnIcon />,
       onClick: () => void navigate({ to: "/usage" }),
     },
     {
       item: "scheduled-tasks",
-      label: "Scheduled tasks",
+      label: gt`Scheduled tasks`,
       icon: <CalendarClockIcon />,
       onClick: () => void navigate({ to: "/scheduled-tasks" }),
     },
@@ -106,7 +109,7 @@ export const AppRail = memo(function AppRail() {
 
   return (
     <nav
-      aria-label="App navigation"
+      aria-label={gt`App navigation`}
       className="z-20 hidden w-12 shrink-0 flex-col items-center border-r bg-sidebar surface-grain text-sidebar-foreground md:flex"
       data-slot="app-rail"
     >
@@ -134,7 +137,7 @@ export const AppRail = memo(function AppRail() {
         <AppRailButton
           active={isAppRailPath(pathname, "settings")}
           icon={<SettingsIcon />}
-          label="Settings"
+          label={gt`Settings`}
           onClick={() => void navigate({ to: "/settings" })}
         />
       </div>

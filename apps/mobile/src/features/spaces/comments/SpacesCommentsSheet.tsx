@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import { groupSpaceCommentThreads } from "@t2code/client-runtime/spaces";
 import type {
@@ -28,6 +29,8 @@ export function SpacesCommentsSheet(props: {
   readonly onClose: () => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
+  const gt = useGT();
+
   const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<Status>("open");
   const [cursors, setCursors] = useState<ReadonlyArray<SpaceCursor | undefined>>([undefined]);
@@ -48,7 +51,7 @@ export function SpacesCommentsSheet(props: {
     setCursors([undefined]);
   };
   return (
-    <Sheet title="Comments" onClose={props.onClose}>
+    <Sheet title={gt`Comments`} onClose={props.onClose}>
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
@@ -59,12 +62,12 @@ export function SpacesCommentsSheet(props: {
         <View className="flex-row gap-2">
           <ControlPill
             variant={status === "open" ? "primary" : "pill"}
-            label="Open"
+            label={gt`Open`}
             onPress={() => switchStatus("open")}
           />
           <ControlPill
             variant={status === "resolved" ? "primary" : "pill"}
-            label="Resolved"
+            label={gt`Resolved`}
             onPress={() => switchStatus("resolved")}
           />
         </View>
@@ -105,6 +108,8 @@ function CommentsWindow(props: {
   readonly onSend: (thread: SpaceCommentThread, comment: SpaceComment) => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
+  const gt = useGT();
+
   const { environmentId, pageId, status } = props;
   const query = useEnvironmentQuery(
     spacesEnvironment.comments.list({
@@ -121,7 +126,7 @@ function CommentsWindow(props: {
   if (data === null)
     return (
       <Text className="text-foreground-muted">
-        {query.error ?? (query.isPending ? "Loading comments…" : "Comments are unavailable.")}
+        {query.error ?? (query.isPending ? gt`Loading comments…` : gt`Comments are unavailable.`)}
       </Text>
     );
   const grouped = status === "open" ? groupSpaceCommentThreads(data.threads) : null;
@@ -142,14 +147,14 @@ function CommentsWindow(props: {
     <>
       {data.threads.length === 0 && props.cursor === undefined ? (
         <Text className="text-foreground-muted">
-          {status === "open" ? "No open comments." : "No resolved comments."}
+          {status === "open" ? gt`No open comments.` : gt`No resolved comments.`}
         </Text>
       ) : null}
       {attached.map(card)}
       {grouped && grouped.detached.length > 0 ? (
         <>
           <Text className="text-sm font-t2-medium text-foreground-muted">
-            Detached: the block was removed
+            <T>Detached: the block was removed</T>
           </Text>
           {grouped.detached.map(card)}
         </>
@@ -158,7 +163,7 @@ function CommentsWindow(props: {
         <View className="flex-row">
           <ControlPill
             variant="pill"
-            label="Load more"
+            label={gt`Load more`}
             onPress={() => data.nextCursor !== null && props.onMore(data.nextCursor)}
           />
         </View>

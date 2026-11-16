@@ -17,7 +17,6 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -25,11 +24,13 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t2code/shared/hostClassification";
 import * as HostProcess from "@t2code/shared/HostProcess";
+
+import { certificateErrorCode, probeFailure } from "./PeerLinkProbeError.ts";
+export { certificateErrorCode } from "./PeerLinkProbeError.ts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -80,7 +81,7 @@ export interface ResolvedPeerLink {
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
-export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
+export const LINK_CLIENT_NAME_PREFIX = "T2 Code · ";
 
 /**
  * Links from this environment to others. Linking signs this environment in to
@@ -196,38 +197,6 @@ const peerOrigin = (url: string) => {
     );
   }
   return Effect.succeed(parsed.origin);
-};
-
-/** The system error under a failed connection, such as ECONNREFUSED or ENOTFOUND. */
-const connectionCode = (cause: unknown) =>
-  [cause, Predicate.hasProperty(cause, "cause") ? cause.cause : undefined]
-    .map((error) => (Predicate.hasProperty(error, "code") ? error.code : undefined))
-    .find(Predicate.isString);
-
-/** Why `origin` did not answer as T2 Code, short enough for a toast. Never echoes a body. */
-const probeFailure = (
-  origin: string,
-  error: HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
-  timeout: Duration.Duration,
-) => {
-  const unreachable = (message: string) => new PeerLinkError({ reason: "unreachable", message });
-  const certificate = certificateErrorCode(error);
-  if (certificate !== undefined) {
-    return unreachable(`${origin} presented a certificate this machine rejected (${certificate}).`);
-  }
-  if (Cause.isTimeoutError(error)) {
-    return unreachable(`${origin} did not answer within ${Duration.toSeconds(timeout)} seconds.`);
-  }
-  if (HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError") {
-    const code = connectionCode(error.reason.cause);
-    return unreachable(
-      code === undefined ? `${origin} did not answer.` : `${origin} did not answer (${code}).`,
-    );
-  }
-  return new PeerLinkError({
-    reason: "not_a_t3_environment",
-    message: `${origin} answered, but not as a T2 Code environment this version understands.`,
-  });
 };
 
 /** Whether a host is this machine's own loopback. Tests serve their peers there, so they narrow it. */

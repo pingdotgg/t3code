@@ -8,7 +8,12 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { AtomRegistry } from "effect/reactivity";
 
-import { executeAtomQuery, type AtomCommandResult } from "./runtime.ts";
+import {
+  executeAtomQuery,
+  runAtomCommand,
+  type AtomCommand,
+  type AtomCommandResult,
+} from "./runtime.ts";
 import type { SpacesDatabaseAtoms } from "./spacesDatabases.ts";
 
 type Registry = AtomRegistry.AtomRegistry;
@@ -63,12 +68,11 @@ export function createDatabaseMutations(db: SpacesDatabaseAtoms, options: Databa
   }
 
   function mutation<Input extends { readonly environmentId: EnvironmentId }, Result, Failure>(
-    command: {
-      readonly run: (
-        registry: Registry,
-        input: { readonly environmentId: EnvironmentId; readonly input: Input },
-      ) => Promise<AtomCommandResult<Result, Failure>>;
-    },
+    command: AtomCommand<
+      { readonly environmentId: EnvironmentId; readonly input: Input },
+      Result,
+      Failure
+    >,
     compose: (input: Omit<Input, MutationFields>, fields: Fields) => Input,
   ) {
     return async (
@@ -79,7 +83,7 @@ export function createDatabaseMutations(db: SpacesDatabaseAtoms, options: Databa
       const attempt = async () => {
         const { epoch } = await admission(registry, environmentId);
         return unwrap(
-          await command.run(registry, {
+          await runAtomCommand(registry, command, {
             environmentId,
             input: compose(input, {
               environmentId,

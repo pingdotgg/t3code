@@ -170,8 +170,8 @@ function OpenContentSearchDialog(props: {
             label={gt`Match case`}
             onClick={() => setCaseSensitive((current) => !current)}
           >
-            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- match-case glyph; the label carries the meaning */}
-            {"Aa"}
+            {/* oxlint-disable-next-line t2code/no-untranslated-copy -- match-case glyph; the label carries the meaning */}
+            Aa
           </SearchOptionButton>
           <SearchOptionButton
             active={wholeWord}

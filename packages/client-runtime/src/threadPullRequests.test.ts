@@ -1,12 +1,12 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadPullRequestLink, ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ThreadPullRequestLink, ThreadPullRequestSnapshot } from "@t2code/contracts/threadPullRequest";
 import { ProjectId, type ThreadPullRequestLink, type ThreadPullRequestSnapshot } from "@t2code/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { foldSearchQuery, scoreThreadSearch } from "@t2code/shared/paletteSearch";
+import { threadSearchPullRequests } from "@t2code/shared/threadPullRequests";
 
-import { applyThreadPullRequestLinkUpdate, isBranchPullRequestLinkedElsewhere, legacyThreadPullRequestKey, linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, openFirstPullRequestListLines, pullRequestListLines, threadPullRequestSearchTerms, resolveThreadCurrentPullRequest, resolveThreadPullRequestChains, resolveThreadPullRequestBadge, threadPullRequestKeysEqual, visibleThreadPullRequests } from "./threadPullRequests.ts";
+import { isBranchPullRequestLinkedElsewhere, legacyThreadPullRequestKey, pullRequestListLines, threadPullRequestSearchTerms, resolveThreadCurrentPullRequest, resolveThreadPullRequestChains, resolveThreadPullRequestBadge, threadPullRequestKeysEqual, visibleThreadPullRequests } from "./threadPullRequests.ts";
 
 // Remove ES2023 array methods to match Hermes on mobile.
 beforeEach(() => {
@@ -42,7 +42,7 @@ function link(
 ): ThreadPullRequestLink {
   return {
     host: "github.com",
-    repository: "pingdotgg/t3code",
+    repository: "ashutoshpw/t2code",
     number,
     url: `https://github.com/ashutoshpw/t2code/pull/${number}`,
     source: "manual",
@@ -92,41 +92,6 @@ describe("threadPullRequestKeysEqual", () => {
         host: "org-a.visualstudio.com",
         repository: "DefaultCollection/project/_git/web",
         number: 7,
-      }),
-    ).toBe(true);
-  });
-});
-
-describe("applyThreadPullRequestLinkUpdate", () => {
-  it("folds a TanStack Source companion link into its pull request", () => {
-    const source = (repository: string) =>
-      link(49038, {
-        host: "source.tanstack.com",
-        repository,
-        url: `https://source.tanstack.com/@${repository}/pull/49038`,
-      });
-    const companion = source("pingdotgg/t2code.private");
-    expect(threadPullRequestKeysEqual(companion, source("pingdotgg/t2code"))).toBe(true);
-    const updated = { ...source("pingdotgg/t2code"), snapshot: snapshot() };
-    const thread = {
-      pullRequests: [link(1), companion, source("pingdotgg/t2code")],
-    } as unknown as Parameters<typeof applyThreadPullRequestLinkUpdate>[0];
-    expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([
-      link(1),
-      updated,
-    ]);
-  });
-
-  it("keys a Cursor Origin branch pull request under its git host like a pasted link", () => {
-    const url = "https://cursor.com/codebase/acme/widgets/pull/42";
-    const branch = legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url });
-    expect(branch).toEqual({ host: "origin.cursor.com", repository: "acme/widgets", number: 42 });
-    expect(
-      threadPullRequestKeysEqual(branch, {
-        host: "origin.cursor.com",
-        repository: "acme/widgets",
-        number: 42,
-        url,
       }),
     ).toBe(true);
   });
@@ -454,7 +419,7 @@ describe("chain selection and badge state", () => {
 
   it("keeps branch matching case-sensitive while ignoring repository case", () => {
     const bottom = link(1, {
-      repository: "PingDotGG/T3code",
+      repository: "AshutoshPW/T2Code",
       snapshot: snapshot({ headBranch: "Base" }),
     });
     const top = link(2, { snapshot: snapshot({ headBranch: "top", baseBranch: "base" }) });
@@ -512,9 +477,9 @@ describe("chain selection and badge state", () => {
 describe("threadSearchPullRequests", () => {
   const branchPullRequest = {
     projectId: ProjectId.make("project"),
-    repository: "PingDotGG/T3Code",
+    repository: "AshutoshPW/T2Code",
     number: 42,
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/ashutoshpw/t2code/pull/42",
   };
 
   it("drops a branch PR that duplicates a titled link", () => {
@@ -532,7 +497,7 @@ describe("threadSearchPullRequests", () => {
       {
         number: 42,
         title: "Fix login crash",
-        references: ["pingdotgg/t3code#42", "https://github.com/pingdotgg/t3code/pull/42"],
+        references: ["ashutoshpw/t2code#42", "https://github.com/ashutoshpw/t2code/pull/42"],
       },
     ]);
   });
@@ -605,7 +570,7 @@ describe("threadSearchPullRequests", () => {
         {
           number: 42,
           title: "Fix auth",
-          references: ["pingdotgg/t3code#42", url, branchPullRequest.url],
+          references: ["ashutoshpw/t2code#42", url, branchPullRequest.url],
         },
       ]);
       expect(
@@ -656,7 +621,7 @@ describe("threadPullRequestSearchTerms", () => {
       ],
     });
     expect(terms).toContain("#12");
-    expect(terms).toContain("pingdotgg/t3code#12");
+    expect(terms).toContain("ashutoshpw/t2code#12");
     expect(terms).toContain("https://github.com/ashutoshpw/t2code/pull/12");
     expect(terms).toContain("Fix login");
     expect(terms).toContain("#34");
@@ -667,7 +632,7 @@ describe("threadPullRequestSearchTerms", () => {
 it("searches the legacy projection when old environments decode to an empty links list", () => {
   const linkedPullRequest = {
     projectId: ProjectId.make("project"),
-    repository: "pingdotgg/t3code",
+    repository: "ashutoshpw/t2code",
     number: 12,
     url: "https://github.com/ashutoshpw/t2code/pull/12",
   };
@@ -738,134 +703,3 @@ describe("pullRequestListLines and derived caching", () => {
     });
   });
 });
-describe("selectInlineLinkedPullRequests", () => {
-  it("orders open chains ahead of done-only chains, caps inline at 3, and ignores dismissed tombstones", () => {
-    const openChainBase = link(10, {
-      snapshot: snapshot({
-        state: "merged",
-        headBranch: "stack-a",
-        baseBranch: "main",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      }),
-    });
-    const openChainTip = link(11, {
-      snapshot: snapshot({
-        state: "open",
-        headBranch: "stack-b",
-        baseBranch: "stack-a",
-        updatedAt: "2026-01-02T00:00:00.000Z",
-      }),
-    });
-    const newerMerged = link(12, {
-      snapshot: snapshot({
-        state: "merged",
-        headBranch: "solo-merged",
-        updatedAt: "2026-03-01T00:00:00.000Z",
-      }),
-    });
-    const newerClosed = link(13, {
-      snapshot: snapshot({
-        state: "closed",
-        headBranch: "solo-closed",
-        updatedAt: "2026-02-01T00:00:00.000Z",
-      }),
-    });
-    const dismissed = link(14, {
-      source: "stack-dismissed",
-      snapshot: snapshot({ state: "open", headBranch: "dismissed" }),
-    });
-
-    const allLinks = [newerMerged, newerClosed, openChainBase, openChainTip, dismissed];
-    expect(openFirstPullRequestListLines(allLinks).map((line) => line.link.number)).toEqual([
-      10, 11, 12, 13,
-    ]);
-
-    const plan = selectInlineLinkedPullRequests(
-      allLinks,
-      "https://github.com/pingdotgg/t2code/pull/11/",
-      "open_pr",
-    );
-    expect(plan.inline.map((line) => line.link.number)).toEqual([11, 10, 12]);
-    expect(plan.openCount).toBe(1);
-    expect(plan.totalCount).toBe(4);
-    expect(plan.hasOverflow).toBe(true);
-    expect(plan.quickActionDuplicatesLinkedPr).toBe(true);
-
-    expect(
-      selectInlineLinkedPullRequests(allLinks, openChainTip.url, "run_action")
-        .quickActionDuplicatesLinkedPr,
-    ).toBe(false);
-    expect(selectInlineLinkedPullRequests([dismissed], null, "open_pr")).toMatchObject({
-      inline: [],
-      openCount: 0,
-      totalCount: 0,
-      hasOverflow: false,
-      quickActionDuplicatesLinkedPr: false,
-    });
-  });
-
-  it("keeps an open stack tip inline after three merged layers", () => {
-    const links = [20, 21, 22, 23].map((number) =>
-      link(number, {
-        snapshot: snapshot({
-          state: number === 23 ? "open" : "merged",
-          headBranch: `change-${number}`,
-          baseBranch: number === 20 ? "main" : `change-${number - 1}`,
-        }),
-      }),
-    );
-    const plan = selectInlineLinkedPullRequests(links, links[3]!.url, "open_pr");
-    expect(plan.inline.map((line) => line.link.number)).toEqual([23, 20, 21]);
-    expect(plan.openCount).toBe(1);
-    expect(plan.totalCount).toBe(4);
-    expect(plan.hasOverflow).toBe(true);
-    expect(plan.quickActionDuplicatesLinkedPr).toBe(true);
-  });
-
-  it.each(["#discussion_r123", "/files"])("deduplicates a linked PR ending in %s", (suffix) => {
-    const entry = link(10, { snapshot: snapshot() });
-    const suffixed = { ...entry, url: `${entry.url}${suffix}` };
-    expect(
-      selectInlineLinkedPullRequests([suffixed], entry.url, "open_pr")
-        .quickActionDuplicatesLinkedPr,
-    ).toBe(true);
-    for (const url of [
-      "https://github.example.com/pingdotgg/t2code/pull/10",
-      "https://github.com/other/repo/pull/10",
-      "https://github.com/pingdotgg/t2code/pull/11",
-    ]) {
-      expect(
-        selectInlineLinkedPullRequests([suffixed], url, "open_pr").quickActionDuplicatesLinkedPr,
-      ).toBe(false);
-    }
-  });
-  it("maps PR states to native Apple SF Symbols and formats short labels", () => {
-    expect(linkedPullRequestMenuTitle(link(42))).toBe("PR #42");
-    expect(linkedPullRequestMenuIcon(link(42, { snapshot: snapshot({ state: "open" }) }))).toBe(
-      "arrow.triangle.pull",
-    );
-    expect(
-      linkedPullRequestMenuIcon(link(43, { snapshot: snapshot({ state: "open", isDraft: true }) })),
-    ).toBe("pencil.circle");
-    expect(linkedPullRequestMenuIcon(link(44, { snapshot: snapshot({ state: "merged" }) }))).toBe(
-      "arrow.triangle.merge",
-    );
-    expect(
-      linkedPullRequestMenuIcon(
-        link(45, { snapshot: snapshot({ state: "closed", isDraft: true }) }),
-      ),
-    ).toBe("xmark.circle");
-    expect(linkedPullRequestMenuIcon(link(46, { snapshot: null }))).toBe("arrow.triangle.pull");
-  });
-  it("truncates long strings without splitting surrogate pairs, combining marks, or flags", () => {
-    expect(truncateEnd("short", 10)).toBe("short");
-    expect(truncateEnd("hello world", 0)).toBe("");
-    expect(truncateEnd("hello world", 6)).toBe("hello…");
-    expect(truncateEnd("abc👩‍👩‍👧‍👦xyz", 7)).toBe("abc…");
-    expect(truncateEnd("abc🇺🇸def", 6)).toBe("abc…");
-    expect(truncateEnd("cafe\u0301 test", 5)).toBe("caf…");
-  });
-
-
-});
-

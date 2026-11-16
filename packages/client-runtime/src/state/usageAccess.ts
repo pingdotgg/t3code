@@ -85,8 +85,8 @@ export const mayAskForUsageAccess = (
       config.settings.providerInstances[instanceId]?.usageAccess === undefined,
   ) ?? false;
 
-/** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
-export function usageAccessReadsLabel(driver: string, resolve: M = mSource): string {
+/** What usage access lets T2 Code read for an agent, as the short note beside its switch. */
+export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): string {
   switch (driver) {
     case "claudeAgent":
     case "grok":

@@ -1,5 +1,5 @@
-import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import { issueDisplayKey } from "@t3tools/client-runtime/issue-presentation";
+import type { EnvironmentIssueEntry } from "@t2code/client-runtime/issue-list";
+import { issueDisplayKey } from "@t2code/client-runtime/issue-presentation";
 import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
@@ -10,11 +10,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
-import {
-  selectedThreadRowColors,
-  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
-  THREAD_LIST_SIDEBAR_ROW_STYLE,
-} from "../threads/thread-list-row-appearance";
+import { selectedThreadRowColors, THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE, THREAD_LIST_SIDEBAR_ROW_STYLE } from "../threads/thread-list-row-appearance";
 import { issueStatus } from "./issuePresentation";
 
 export const IssueListRow = memo(function IssueListRow(props: {
@@ -88,7 +84,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
             </Text>
           </View>
           <Text
-            className={cn("text-base leading-5 font-t3-medium", foreground)}
+            className={cn("text-base leading-5 font-t2-medium", foreground)}
             numberOfLines={2}
             ellipsizeMode="tail"
           >

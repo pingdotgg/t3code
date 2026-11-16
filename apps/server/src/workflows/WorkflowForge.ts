@@ -1,25 +1,11 @@
 // Issues and pull requests for workflows: the same trackers and hosts the app's own Issues and
 // Pull requests pages read, through the project's credentials. A step names a project the way
 // an agent step does, by id or by folder.
-import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import {
-  IssueDetail,
-  IssueListEntry,
-  IssueRef,
-  type IssueCreateResult,
-  type IssueListState,
-} from "@t3tools/contracts/issue";
-import {
-  type PullRequestAction,
-  type PullRequestDetail,
-  type PullRequestListCursors,
-  type PullRequestListState,
-  type PullRequestMergeMethod,
-  type PullRequestRef,
-  PullRequestListEntry,
-} from "@t3tools/contracts/pullRequest";
-import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
-import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { IssueDetail, IssueListEntry, IssueRef, type IssueCreateResult, type IssueListState } from "@t2code/contracts/issue";
+import { type PullRequestAction, type PullRequestDetail, type PullRequestListCursors, type PullRequestListState, type PullRequestMergeMethod, type PullRequestRef, PullRequestListEntry } from "@t2code/contracts/pullRequest";
+import { WorkflowReferenceKind } from "@t2code/contracts/workflow";
+import { matchesPullRequestQuery } from "@t2code/shared/pullRequestComposerTrigger";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,10 +17,7 @@ import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import {
-  normalizeThreadPullRequestKey,
-  threadPullRequestsOf,
-} from "../sourceControl/threadPullRequests.ts";
+import { normalizeThreadPullRequestKey, threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import { issueReference, noteReference, pullRequestReference } from "./runReferences.ts";
 import { isProjectPath } from "./WorkflowAgents.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
@@ -350,7 +333,7 @@ export class WorkflowForge extends Context.Service<
       ) => Effect.Effect<void, WorkflowForgeError>;
     };
   }
->()("t3/workflows/WorkflowForge") {}
+>()("@t2code/cli/workflows/WorkflowForge") {}
 
 const missing = (what: string) => () =>
   Effect.fail(

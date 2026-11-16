@@ -26,14 +26,7 @@ import { resolveBaseDir } from "./os-jank.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import {
-  acceptsPrivateNetworkConnection,
-  closeNonPrivateNetworkConnections,
-  headlessServeOutput,
-  loopbackUrlHostForAddress,
-  resolveHeadlessConnectionString,
-  resolveLocalOrigin,
-} from "./startupAccess.ts";
+import { acceptsPrivateNetworkConnection, closeNonPrivateNetworkConnections, headlessServeOutput, loopbackUrlHostForAddress, resolveHeadlessConnectionString, resolveLocalOrigin } from "./startupAccess.ts";
 
 const ipv4 = (address: string, internal = false): NodeOS.NetworkInterfaceInfo => ({
   address,
@@ -155,7 +148,7 @@ it("prefers a LAN address over a tailnet one for a private-network pairing URL",
 
 it("skips Windows VirtualBox and VMware host-only adapters for a private-network listener", () => {
   expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+    resolveHeadlessConnectionString("0.0.0.0", 3772, {
       interfaces: {
         "VirtualBox Host-Only Network": [{ ...ipv4("192.168.56.1"), mac: "0a:00:27:00:00:0a" }],
         "VMware Network Adapter VMnet8": [{ ...ipv4("192.168.159.1"), mac: "00:50:56:c0:00:08" }],
@@ -164,7 +157,7 @@ it("skips Windows VirtualBox and VMware host-only adapters for a private-network
       privateNetworkOnly: true,
       platform: "win32",
     }),
-  ).toBe("http://192.168.1.20:3773");
+  ).toBe("http://192.168.1.20:3772");
 });
 
 it("skips NixOS container and systemd-nspawn veths for a private-network pairing URL", () => {
@@ -269,6 +262,7 @@ describe("headlessServeOutput", () => {
     readonly configOverrides?: Partial<ServerConfig.ServerConfig["Service"]>;
     readonly resolveEndpoints?: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly onCredentialIssued?: (credential: string) => void;
+    readonly httpServer?: Layer.Layer<HttpServer.HttpServer>;
   }) => {
     const resolveEndpoints = options?.resolveEndpoints ?? (() => Effect.succeed([]));
     const layerConfig = Layer.effect(
@@ -355,6 +349,7 @@ describe("headlessServeOutput", () => {
         layerHeadlessServe({
           configOverrides,
           onCredentialIssued: (credential) => void issuedCredentials.push(credential),
+          ...options,
         }),
       ),
     );
@@ -450,9 +445,9 @@ describe("headlessServeOutput", () => {
       expect(text).not.toContain("oken");
       expect(text).toBe(
         [
-          "T3 Code server is ready.",
-          "Connection string: http://127.0.0.1:3773",
-          "Run `t3 pair` on this machine to connect a device.",
+          "T2 Code server is ready.",
+          "Connection string: http://127.0.0.1:3772",
+          "Run `t2 pair` on this machine to connect a device.",
           "",
         ].join("\n"),
       );

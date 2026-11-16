@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { CopyIcon, RefreshCcwIcon, UnlinkIcon } from "lucide-react";
@@ -18,6 +19,8 @@ import { SyncedHostContext, type SyncedHost } from "./SyncedContext";
 
 /** Where the copies of this original are; reads only once the popover opens. */
 function SyncedPages({ host, blockId }: { host: SyncedHost; blockId: SpaceBlock["id"] }) {
+  const gt = useGT();
+
   const { environmentId } = host;
   const query = useEnvironmentQuery(
     spacesEnvironment.readSubtree({ environmentId, input: { environmentId, blockId } }),
@@ -26,11 +29,15 @@ function SyncedPages({ host, blockId }: { host: SyncedHost; blockId: SpaceBlock[
   if (!found)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        {query.error ?? "Loading…"}
+        {query.error ?? gt`Loading…`}
       </p>
     );
   if (found.refCount === 0)
-    return <p className="text-sm text-muted-foreground">Not copied to another page yet.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        <T>Not copied to another page yet.</T>
+      </p>
+    );
   return (
     <ul className="flex flex-col gap-0.5">
       {found.refs.map((ref) => (
@@ -49,7 +56,7 @@ function SyncedPages({ host, blockId }: { host: SyncedHost; blockId: SpaceBlock[
             }
           >
             <SpacePageGlyph icon={ref.icon} />
-            <span className="truncate">{ref.title || "Untitled page"}</span>
+            <span className="truncate">{ref.title || gt`Untitled page`}</span>
           </Button>
         </li>
       ))}
@@ -63,6 +70,8 @@ function SyncedPages({ host, blockId }: { host: SyncedHost; blockId: SpaceBlock[
 }
 
 function OriginalActions({ host, blockId }: { host: SyncedHost; blockId: SpaceBlock["id"] }) {
+  const gt = useGT();
+
   const writable = useAtomValue(spacesEnvironment.unsync.permissionAtom(host.environmentId));
   const [open, setOpen] = useState(false);
   const copyAndSync = async () => {
@@ -73,7 +82,7 @@ function OriginalActions({ host, blockId }: { host: SyncedHost; blockId: SpaceBl
     <>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
-          Synced to pages
+          <T>Synced to pages</T>
         </PopoverTrigger>
         <PopoverPopup width="sm" align="start">
           {open ? <SyncedPages host={host} blockId={blockId} /> : null}
@@ -86,19 +95,19 @@ function OriginalActions({ host, blockId }: { host: SyncedHost; blockId: SpaceBl
           void copyAndSync().catch((error: unknown) =>
             toastManager.add({
               type: "error",
-              title: "Couldn't copy the synced block",
+              title: gt`Couldn't copy the synced block`,
               description: error instanceof Error ? error.message : undefined,
             }),
           )
         }
       >
         <CopyIcon />
-        Copy and sync
+        <T>Copy and sync</T>
       </Button>
       {writable ? (
         <Button variant="ghost" size="xs" onClick={() => host.confirmUnsyncAll(blockId)}>
           <UnlinkIcon />
-          Unsync all
+          <T>Unsync all</T>
         </Button>
       ) : null}
     </>
@@ -117,7 +126,9 @@ export function SyncedBlockView({ node, editor }: NodeViewProps) {
         className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
       >
         <RefreshCcwIcon aria-hidden className="size-3" />
-        <span>Synced block</span>
+        <span>
+          <T>Synced block</T>
+        </span>
         {host ? <OriginalActions host={host} blockId={block.id} /> : null}
       </div>
       <NodeViewContent />
@@ -128,7 +139,7 @@ export function SyncedBlockView({ node, editor }: NodeViewProps) {
           contentEditable={false}
           onClick={() => runCommand(editor, true, fillSynced(adapter, block.id))}
         >
-          Click to write
+          <T>Click to write</T>
         </Button>
       ) : null}
     </NodeViewWrapper>

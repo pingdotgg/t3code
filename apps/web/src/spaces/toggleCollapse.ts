@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -28,7 +30,10 @@ function build(doc: ProseMirrorNode, collapsed: ReadonlySet<string>) {
           button.contentEditable = "false";
           button.setAttribute("data-space-toggle-button", id);
           button.setAttribute("aria-expanded", String(!closed));
-          button.setAttribute("aria-label", closed ? "Expand toggle" : "Collapse toggle");
+          button.setAttribute(
+            "aria-label",
+            closed ? m(msg("Expand toggle")) : m(msg("Collapse toggle")),
+          );
           return button;
         },
         { side: -1, key: `${id}:${closed}`, ignoreSelection: true },

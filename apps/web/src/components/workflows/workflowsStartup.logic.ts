@@ -1,4 +1,4 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
 
 /**
  * Whether an environment is still coming up for the first time since the app started, so nothing

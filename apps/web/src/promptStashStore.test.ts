@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
+import {
+  collectAssistantCitations,
+  serializeAssistantCitation,
+} from "@t2code/shared/assistantCitations";
 
 import { removeLocalStorageItem } from "./hooks/useLocalStorage";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
+  MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,
   MAX_STASH_ENTRY_ATTACHMENT_CHARS,
   partitionStashAttachments,
@@ -98,6 +104,47 @@ describe("promptStashStore", () => {
     resetPromptStashStore();
   });
 
+  it("restores citations and bound comments from a persisted stash", () => {
+    const citation = {
+      version: 1 as const,
+      environmentId: EnvironmentId.make("remote-source"),
+      threadId: ThreadId.make("source-thread"),
+      messageId: MessageId.make("source-message"),
+      text: "A quote to revisit later.",
+      comment: "Revisit this tomorrow.\nCheck whether the example still applies.",
+      start: 0,
+      end: 24,
+      prefix: "",
+      suffix: " Next.",
+    };
+    const prompt = `Revisit ${serializeAssistantCitation(citation)}`;
+    writePromptStashStorageForTest(
+      JSON.stringify({
+        version: 2,
+        state: { entries: [makeEntry({ id: "citation-stash", prompt })] },
+      }),
+    );
+    const restored = usePromptStashStore.getState().takeEntry("citation-stash").entry;
+    expect(restored?.prompt).toBe(prompt);
+    expect(
+      collectAssistantCitations(restored?.prompt ?? "").map((entry) => entry.citation),
+    ).toEqual([citation]);
+    expect(usePromptStashStore.getState().takeEntry("citation-stash").entry).toBeNull();
+  });
+
+  it("refuses a new entry when full instead of discarding the oldest", () => {
+    const store = usePromptStashStore.getState();
+    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
+      expect(store.stashEntry(makeEntry({ id: `entry-${index}` })).written).toBe(true);
+    }
+    const result = store.stashEntry(makeEntry({ id: "overflow" }));
+    expect(result).toEqual({ full: true, written: false, durable: false });
+    const entries = usePromptStashStore.getState().entries;
+    expect(entries).toHaveLength(MAX_STASH_ENTRIES);
+    expect(entries.map((entry) => entry.id)).not.toContain("overflow");
+    expect(entries.map((entry) => entry.id)).toContain("entry-0");
+  });
+
   // regression: #4787 stashed prompts were lost when switching providers
   it("distinguishes a memory-only write (written, not durable) from a failed one", () => {
     const store = usePromptStashStore.getState();
@@ -111,9 +158,9 @@ describe("promptStashStore", () => {
 
   it("takeEntry returns images and drop metadata finalized after a menu snapshot", () => {
     const store = usePromptStashStore.getState();
-    const kept = "![shot.png](t3-context://v1/image/image_img-finalized)";
-    const dropped = "![shot.png](t3-context://v1/image/image_img-dropped)";
-    const unreadable = "![unreadable.png](t3-context://v1/image/image_img-unreadable)";
+    const kept = "![shot.png](t2-context://v1/image/image_img-finalized)";
+    const dropped = "![shot.png](t2-context://v1/image/image_img-dropped)";
+    const unreadable = "![unreadable.png](t2-context://v1/image/image_img-unreadable)";
     store.stashEntry({
       ...makeEntry({
         id: "pending-restore",
@@ -158,6 +205,71 @@ describe("promptStashStore", () => {
       unreadableImageNames: ["unreadable.png"],
       pendingImageCount: 0,
     });
+  });
+
+  it("preserves uploaded file references without storing file contents", () => {
+    const store = usePromptStashStore.getState();
+    const file = {
+      id: "file-1",
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 42,
+      attachmentId: "pending-report-pdf",
+      environmentId: EnvironmentId.make("environment-1"),
+    };
+
+    writePromptStashStorageForTest(
+      JSON.stringify({
+        version: 2,
+        state: { entries: [{ ...makeEntry({ id: "with-file" }), files: [file] }] },
+      }),
+    );
+    store.finalizeEntryImages("with-file", {
+      attachments: [],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    });
+
+    expect(usePromptStashStore.getState().entries[0]?.files).toEqual([file]);
+  });
+
+  it("finalizeEntryImages reports false when the entry was already taken", () => {
+    const store = usePromptStashStore.getState();
+    store.stashEntry({ ...makeEntry({ id: "racing" }), pendingImageCount: 1 });
+    store.takeEntry("racing");
+
+    const { attached } = store.finalizeEntryImages("racing", {
+      attachments: [],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    });
+
+    expect(attached).toBe(false);
+  });
+
+  it("settles a pending count left behind by a crashed or closed session", () => {
+    writePromptStashStorageForTest(
+      JSON.stringify({
+        version: 2,
+        state: {
+          entries: [{ ...makeEntry({ id: "orphan" }), pendingImageCount: 2 }],
+        },
+      }),
+    );
+
+    const entry = usePromptStashStore.getState().entries[0];
+    expect(entry?.pendingImageCount).toBe(0);
+    expect(entry?.unreadableImageNames).toHaveLength(2);
+  });
+
+  it("ignores an unreadable v1 payload seeded under the current key", () => {
+    writePromptStashStorageForTest(
+      JSON.stringify({
+        version: 1,
+        state: { queuesByScopeKey: { "provider:claudeAgent": [] } },
+      }),
+    );
+    expect(usePromptStashStore.getState().entries).toEqual([]);
   });
 
   // regression: #35010 stashing in one tab erased what another tab stashed after it loaded
@@ -317,7 +429,7 @@ describe("promptStashStore", () => {
         let asked = nextAskAbout("encoding-image");
         stashPendingInA(
           "encoding-image",
-          "Check this screenshot ![shot.png](t3-context://v1/image/image_encoding-image-img)",
+          "Check this screenshot ![shot.png](t2-context://v1/image/image_encoding-image-img)",
         );
         await asked;
         asked = nextAskAbout("encoding-image");
@@ -413,7 +525,7 @@ describe("promptStashStore", () => {
         ...makeEntry({
           id: "pending-image",
           prompt:
-            "Compare ![shot.png](t3-context://v1/image/image_img-1) with [Terminal 1](t3-context://v1/terminal/ctx-1) here",
+            "Compare ![shot.png](t2-context://v1/image/image_img-1) with [Terminal 1](t2-context://v1/terminal/ctx-1) here",
         }),
         pendingImageCount: 1,
       });
@@ -424,7 +536,7 @@ describe("promptStashStore", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
-      expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
+      expect(entry?.prompt).toBe("Compare with [Terminal 1](t2-context://v1/terminal/ctx-1) here");
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
@@ -523,7 +635,7 @@ it("rehydrates exact recovery context and never evicts it or removes a different
         .getState()
         .reserveSendRecovery({ ...entry, prompt: "Duplicate identity" }).written,
     ).toBe(false);
-    for (let index = 0; index < 18; index += 1) {
+    for (let index = 0; index < MAX_STASH_ENTRIES - 2; index += 1) {
       first.usePromptStashStore.getState().stashEntry(makeEntry({ id: `manual-${index}` }));
     }
     expect(
@@ -545,9 +657,11 @@ it("rehydrates exact recovery context and never evicts it or removes a different
     expect(reloaded.usePromptStashStore.getState().entries).toContainEqual(entry);
     rejectWrites = false;
     reloaded.usePromptStashStore.getState().settleSendRecovery(entry.id, true);
-    expect(reloaded.usePromptStashStore.getState().entries).toHaveLength(19);
+    expect(reloaded.usePromptStashStore.getState().entries).toHaveLength(MAX_STASH_ENTRIES - 1);
     expect(reloaded.usePromptStashStore.getState().entries).toContainEqual(other);
-    expect(JSON.parse(storage.getItem(PROMPT_STASH_STORAGE_KEY)!).state.entries).toHaveLength(19);
+    expect(JSON.parse(storage.getItem(PROMPT_STASH_STORAGE_KEY)!).state.entries).toHaveLength(
+      MAX_STASH_ENTRIES - 1,
+    );
   } finally {
     vi.unstubAllGlobals();
     vi.resetModules();

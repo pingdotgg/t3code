@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import {
   SPACE_PAGE_SHARE_BLOCK_PARAM,
   SPACE_PAGE_SHARE_CURSOR_PARAM,
@@ -84,6 +85,8 @@ export function SharedRowPage({
   readonly hrefFor: (pageId: string) => string;
   readonly onOpen: (event: MouseEvent<HTMLAnchorElement>, pageId: string) => void;
 }) {
+  const gt = useGT();
+
   const key = `${target.credential}\n${target.pageId}\n${target.blockId}\n${target.viewId}\n${target.rowId}`;
   const [loaded, setLoaded] = useState<{ key: string; result: Fetched<Loaded> } | null>(null);
   const [zone] = useState(viewerZone);
@@ -102,14 +105,14 @@ export function SharedRowPage({
     <article className="mx-auto w-full max-w-3xl px-6 pt-10 pb-24 sm:px-10">
       {current === null ? (
         <p role="status" className="py-24 text-center text-muted-foreground text-sm">
-          Loading page…
+          <T>Loading page…</T>
         </p>
       ) : !current.ok ? (
         <ProblemNote
           problem={current.problem}
           text={
             current.problem === "unavailable"
-              ? "This page isn't available on this link."
+              ? gt`This page isn't available on this link.`
               : undefined
           }
         />
@@ -140,6 +143,8 @@ function RowDocument({
   readonly hrefFor: (pageId: string) => string;
   readonly onOpen: (event: MouseEvent<HTMLAnchorElement>, pageId: string) => void;
 }) {
+  const gt = useGT();
+
   const { row: page, database } = loaded;
   const { row, breadcrumb } = page;
   const view = database.views.find((entry) => entry.id === target.viewId);
@@ -189,7 +194,7 @@ function RowDocument({
           className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent"
         >
           <FileTextIcon className="size-4" />
-          Open PDF
+          <T>Open PDF</T>
         </a>
       );
     return null;
@@ -201,14 +206,14 @@ function RowDocument({
     <>
       <title>{`${row.icon ? `${row.icon} ` : ""}${row.title || "Untitled"}`}</title>
       {breadcrumb.length > 1 ? (
-        <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-1 text-sm">
+        <nav aria-label={gt`Breadcrumb`} className="mb-6 flex flex-wrap items-center gap-1 text-sm">
           {breadcrumb.map((crumb, index) => {
             const last = index === breadcrumb.length - 1;
             return (
               <span key={crumb.id} className="flex items-center gap-1">
                 {index > 0 ? <ChevronRightIcon className="size-3.5 text-muted-foreground" /> : null}
                 {last ? (
-                  <span aria-current="page">{crumb.title || "Untitled"}</span>
+                  <span aria-current="page">{crumb.title || gt`Untitled`}</span>
                 ) : (
                   <a
                     href={hrefFor(crumb.id)}
@@ -216,7 +221,7 @@ function RowDocument({
                     className="text-muted-foreground hover:text-foreground hover:underline"
                   >
                     {crumb.icon ? `${crumb.icon} ` : ""}
-                    {crumb.title || "Untitled page"}
+                    {crumb.title || gt`Untitled page`}
                   </a>
                 )}
               </span>
@@ -225,7 +230,7 @@ function RowDocument({
         </nav>
       ) : null}
       {row.icon ? <SpacePageGlyph icon={row.icon} className="mb-2 text-6xl leading-tight" /> : null}
-      <h1 className="mb-4 font-bold text-4xl leading-tight">{row.title || "Untitled"}</h1>
+      <h1 className="mb-4 font-bold text-4xl leading-tight">{row.title || gt`Untitled`}</h1>
       {ordered.length + extras.length > 0 ? (
         <dl className="mb-6 grid grid-cols-[minmax(6rem,10rem)_1fr] items-start gap-x-4 gap-y-1.5 text-sm">
           {[...ordered, ...extras].map((property) => (

@@ -1,17 +1,12 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
+import { graphemePrefix } from "@t2code/shared/graphemes";
+import { boundedZip } from "@t2code/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t2code/client-runtime/zip/directory";
 import { SaxesParser } from "saxes";
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";
 
-import {
-  OFFICE_PREVIEW_MAX_BYTES,
-  OFFICE_PREVIEW_MAX_COLUMNS,
-  OFFICE_PREVIEW_MAX_ROWS,
-  type OfficeWorkerRequest,
-} from "./officePreviewProtocol";
+import { OFFICE_PREVIEW_MAX_BYTES, OFFICE_PREVIEW_MAX_COLUMNS, OFFICE_PREVIEW_MAX_ROWS, type OfficeWorkerRequest } from "./officePreviewProtocol";
 import { PreviewError } from "./previewFailure";
 
 // Word limits, measured against the @betteroffice/docx engine, which lays out in its own worker.

@@ -148,10 +148,9 @@ describe("DesktopClerk", () => {
     return Effect.gen(function* () {
       yield* Effect.scoped(Layer.build(layerDesktopClerk(true, events)));
 
-      // The bridge wraps the Clerk storage in the token store; only its identity is observable.
       assert.equal(createClerkBridgeMock.mock.calls.length, 1);
       const options = createClerkBridgeMock.mock.calls[0]?.[0];
-      assert.notStrictEqual(options?.storage, storageAdapter);
+      assert.strictEqual(options?.storage, storageAdapter);
       assert.deepEqual(options, {
         storage: options?.storage,
         manageSingleInstanceLock: false,

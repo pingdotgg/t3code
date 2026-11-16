@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
 import { resolveBlockViews } from "@t2code/client-runtime/spaces";
@@ -52,6 +53,8 @@ export function SpacesDatabaseBlock(props: {
 }
 
 function LoadedBlock(props: Parameters<typeof SpacesDatabaseBlock>[0]) {
+  const gt = useGT();
+
   const { block, environmentId } = props;
   const { model, isPending, error, refresh } = useDatabaseModel(
     environmentId,
@@ -61,9 +64,9 @@ function LoadedBlock(props: Parameters<typeof SpacesDatabaseBlock>[0]) {
     return (
       <View className="gap-2 px-4 py-3">
         <Text className="text-base text-foreground-muted">
-          {isPending ? "Loading database…" : (error ?? "This database could not be loaded.")}
+          {isPending ? gt`Loading database…` : (error ?? gt`This database could not be loaded.`)}
         </Text>
-        {isPending ? null : <ControlPill variant="pill" label="Retry" onPress={refresh} />}
+        {isPending ? null : <ControlPill variant="pill" label={gt`Retry`} onPress={refresh} />}
       </View>
     );
   if (!model.database.live)
@@ -74,6 +77,8 @@ function LoadedBlock(props: Parameters<typeof SpacesDatabaseBlock>[0]) {
 }
 
 function BlockViews(props: Parameters<typeof SpacesDatabaseBlock>[0] & { model: DatabaseModel }) {
+  const gt = useGT();
+
   const { block, model } = props;
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const views = resolveBlockViews(block.content.viewIds, model.views);
@@ -94,7 +99,7 @@ function BlockViews(props: Parameters<typeof SpacesDatabaseBlock>[0] & { model: 
       {props.fullPage || block.content.hideTitle === true ? null : (
         <Text accessibilityRole="header" className="px-4 text-lg font-bold text-foreground">
           {model.database.icon ? `${model.database.icon} ` : ""}
-          {model.database.title || "Untitled database"}
+          {model.database.title || gt`Untitled database`}
         </Text>
       )}
       <View className="px-4">
@@ -103,7 +108,7 @@ function BlockViews(props: Parameters<typeof SpacesDatabaseBlock>[0] & { model: 
       <ViewSwitcher views={views} activeId={active?.id} onSelect={(view) => setActiveId(view.id)} />
       {active === undefined ? (
         <Text className="px-4 py-2 text-base text-foreground-muted">
-          This database has no views.
+          <T>This database has no views.</T>
         </Text>
       ) : (
         <BlockPreview
@@ -124,6 +129,8 @@ function BlockPreview(
     onOpenDatabase: () => void;
   },
 ) {
+  const gt = useGT();
+
   const { model, view } = props;
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const openPage = (pageId: SpacePageId) =>
@@ -136,7 +143,9 @@ function BlockPreview(
   const [month, setMonth] = useState(() => monthOfNow(Date.now(), viewerZone()));
   if (dataSource === undefined)
     return (
-      <Text className="px-4 py-2 text-base text-foreground-muted">This view is not available.</Text>
+      <Text className="px-4 py-2 text-base text-foreground-muted">
+        <T>This view is not available.</T>
+      </Text>
     );
   if (isSpecialView(view))
     return (
@@ -149,7 +158,7 @@ function BlockPreview(
           onOpenRow={(row) => openPage(row.page.id)}
         />
         <View className="flex-row gap-2 px-4 pt-2">
-          <ControlPill variant="pill" label="Open database" onPress={props.onOpenDatabase} />
+          <ControlPill variant="pill" label={gt`Open database`} onPress={props.onOpenDatabase} />
         </View>
       </View>
     );
@@ -174,6 +183,8 @@ function PreviewBody(
     onOpenPage: (pageId: SpacePageId) => void;
   },
 ) {
+  const gt = useGT();
+
   const { form, rows, items, context } = useViewContent({
     environmentId: props.environmentId,
     model: props.model,
@@ -205,12 +216,16 @@ function PreviewBody(
       ) : rows.error !== null ? (
         <View className="items-start gap-2 px-4 py-2">
           <Text className="text-base text-foreground-muted">{rows.error}</Text>
-          <ControlPill variant="pill" label="Retry" onPress={rows.retry} />
+          <ControlPill variant="pill" label={gt`Retry`} onPress={rows.retry} />
         </View>
       ) : rows.status === "loading" && rows.rows.length === 0 && rows.groups === null ? (
-        <Text className="px-4 py-2 text-base text-foreground-muted">Loading rows…</Text>
+        <Text className="px-4 py-2 text-base text-foreground-muted">
+          <T>Loading rows…</T>
+        </Text>
       ) : preview.length === 0 ? (
-        <Text className="px-4 py-2 text-base text-foreground-muted">No rows.</Text>
+        <Text className="px-4 py-2 text-base text-foreground-muted">
+          <T>No rows.</T>
+        </Text>
       ) : (
         <DatabaseViewList
           items={preview}
@@ -220,7 +235,7 @@ function PreviewBody(
         />
       )}
       <View className="flex-row gap-2 px-4 pt-2">
-        <ControlPill variant="pill" label="Open database" onPress={props.onOpenDatabase} />
+        <ControlPill variant="pill" label={gt`Open database`} onPress={props.onOpenDatabase} />
         <NewRowPill
           environmentId={props.environmentId}
           model={props.model}

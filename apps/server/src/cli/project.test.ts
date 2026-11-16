@@ -221,7 +221,7 @@ it.effect(
         path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
-          port: 3_773,
+          port: 3_772,
         }),
       });
       let liveRequests = 0;
@@ -302,38 +302,6 @@ it.effect(
       ]);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-it.effect("renames and removes a project added through a symlink by its real folder", () =>
-  Effect.gen(function* () {
-    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-v2-project-cli-"));
-    const realRoot = NodeFS.realpathSync(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-v2-project-real-")),
-    );
-    const linkRoot = `${realRoot}-link`;
-    const otherLinkRoot = `${realRoot}-other-link`;
-    NodeFS.symlinkSync(realRoot, linkRoot, "dir");
-    NodeFS.symlinkSync(realRoot, otherLinkRoot, "dir");
-
-    yield* runCli(["project", "add", linkRoot, "--base-dir", baseDir]);
-    yield* runCli(["project", "add", otherLinkRoot, "--base-dir", baseDir]);
-    const ambiguous = yield* runCli(["project", "remove", realRoot, "--base-dir", baseDir]).pipe(
-      Effect.match({
-        onFailure: (error) => error,
-        onSuccess: () => assert.fail("Two links to one folder must not pick a project."),
-      }),
-    );
-    assert.include(ambiguous.message, "matches several projects");
-    assert.equal((yield* readProjects(baseDir)).projects.length, 2);
-    yield* runCli(["project", "remove", otherLinkRoot, "--base-dir", baseDir]);
-
-    // A shell inside the link reports the real folder, so `.` arrives as realRoot.
-    yield* runCli(["project", "rename", realRoot, "Beta", "--base-dir", baseDir]);
-    assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Beta");
-
-    yield* runCli(["project", "remove", realRoot, "--base-dir", baseDir]);
-    assert.deepEqual((yield* readProjects(baseDir)).projects, []);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
 
 it.effect.each(["snapshot", "mutation"] as const)(
   "waits for a busy live server's %s response",

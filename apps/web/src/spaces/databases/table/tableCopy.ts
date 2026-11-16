@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import { type CellTextContext, cellPlainText } from "@t2code/client-runtime/spaces";
 import type { SpaceCellValue, SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 
@@ -14,5 +15,5 @@ export function cellCopyText(
     return typeof date.end === "string" ? `${date.start} → ${date.end}` : date.start;
   }
   if (known.type === "number" && typeof value === "number") return String(value);
-  return cellPlainText(value, known, context);
+  return cellPlainText(value, known, { ...context, resolve: m });
 }

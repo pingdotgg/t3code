@@ -1,9 +1,5 @@
-import {
-  isClearComposerCommand,
-  isForkComposerCommand,
-  parseSideChatCommand,
-} from "@t3tools/shared/composerTrigger";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { isClearComposerCommand, isForkComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
+import { isUsageLimitsCommand } from "@t2code/shared/usageLimits";
 import { msg } from "gt-i18n";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";

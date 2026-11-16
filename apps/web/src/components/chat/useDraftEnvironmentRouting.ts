@@ -1,16 +1,16 @@
-import { useMessages, msg, useGT } from "gt-react";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
+import { msg, useGT } from "gt-react";
+import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type { ScopedProjectRef } from "@t2code/contracts/environment";
+import { type ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t2code/contracts/settings";
 import { type EnvironmentId, type ProviderDriverKind, ProviderInstanceId, resolveReportedProviderEnabled, type ScopedProjectRef, type ThreadContextRecord } from "@t2code/contracts";
 import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -181,7 +181,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     loadBalancingSettings.loadBalancingWeights,
   );
   const mountedRoutingScope = useRef<object | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
   useLayoutEffect(() => {
     mountedRoutingScope.current = { draftId, activeProjectKey };
     return () => {

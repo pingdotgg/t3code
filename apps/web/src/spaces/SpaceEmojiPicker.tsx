@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useState } from "react";
 import { SPACE_PAGE_ICONS, normalizeSpacePageIcon } from "@t2code/client-runtime/spaces";
 
@@ -11,17 +12,19 @@ export function SpaceEmojiPicker({
   onChoose: (icon: string) => void;
   onRemove?: () => void;
 }) {
+  const gt = useGT();
+
   const [text, setText] = useState("");
   const typed = normalizeSpacePageIcon(text);
   return (
     <>
-      <div className="grid grid-cols-8 gap-1" role="group" aria-label="Icons">
+      <div className="grid grid-cols-8 gap-1" role="group" aria-label={gt`Icons`}>
         {SPACE_PAGE_ICONS.map((icon) => (
           <Button
             key={icon}
             variant="ghost"
             size="icon-sm"
-            aria-label={`Use ${icon}`}
+            aria-label={gt`Use ${{ icon: String(icon) }}`}
             onClick={() => onChoose(icon)}
           >
             {icon}
@@ -36,18 +39,18 @@ export function SpaceEmojiPicker({
         }}
       >
         <Input
-          aria-label="Type an emoji"
-          placeholder="Type an emoji"
+          aria-label={gt`Type an emoji`}
+          placeholder={gt`Type an emoji`}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
         <Button type="submit" variant="outline" disabled={!typed}>
-          Use
+          <T>Use</T>
         </Button>
       </form>
       {onRemove ? (
         <Button className="mt-2" variant="ghost" size="sm" onClick={onRemove}>
-          Remove
+          <T>Remove</T>
         </Button>
       ) : null}
     </>

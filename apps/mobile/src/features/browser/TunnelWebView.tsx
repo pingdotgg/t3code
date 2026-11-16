@@ -1,13 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { requireNativeModule, requireNativeView } from "expo";
 import { useRef, type Ref } from "react";
-import {
-  Platform,
-  StyleSheet,
-  View,
-  type NativeSyntheticEvent,
-  type ViewProps,
-} from "react-native";
+import { Platform, StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
 
 import { readPreviewTunnelUrl } from "../../state/previewTunnel";
 
@@ -33,7 +27,7 @@ export interface TunnelWebViewRef {
 
 const PreviewTunnel = requireNativeModule<{
   resolveAccess(requestId: string, url: string | null): void;
-}>("T3PreviewTunnel");
+}>("T2PreviewTunnel");
 
 const NativeTunnelWebView = requireNativeView<
   ViewProps & {
@@ -54,7 +48,7 @@ const NativeTunnelWebView = requireNativeView<
     ) => void;
     readonly onPageScroll: (event: NativeSyntheticEvent<{ y: number }>) => void;
   }
->("T3PreviewTunnel");
+>("T2PreviewTunnel");
 
 /** A native webview whose localhost is the environment's loopback, reached through its tunnel. */
 export function TunnelWebView({
@@ -84,7 +78,7 @@ export function TunnelWebView({
     readonly debug?: string;
     /**
      * Whether the environment itself was out of reach (`environment`), answered that nothing
-     * listens on the port (`port`), or runs a T3 Code server without the tunnel (`outdated`).
+     * listens on the port (`port`), or runs a T2 Code server without the tunnel (`outdated`).
      */
     readonly cause?: TunnelFailureCause;
   }) => void;

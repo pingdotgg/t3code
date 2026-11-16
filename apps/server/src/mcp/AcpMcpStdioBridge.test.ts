@@ -98,8 +98,8 @@ describe("AcpMcpStdioBridge", () => {
     };
     process.env = {
       ...originalEnvironment,
-      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
-      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+      T2_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T2_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
     };
     const calls: Array<unknown> = [];
     using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
@@ -664,11 +664,11 @@ describe("AcpMcpStdioBridge", () => {
 
   it.effect("keeps the server's JSON-RPC error on a failed tool call", () =>
     Effect.gen(function* () {
-      const rpcError = { code: -32602, message: "Tool 't3_feedback' not found" };
+      const rpcError = { code: -32602, message: "Tool 't2_feedback' not found" };
       const error = yield* mcpToolSession({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
-        clientName: "t3-thread-cli",
+        clientName: "t2-thread-cli",
         fetchImplementation: async (_url, init) => {
           if (init?.method === "DELETE") return new Response(null, { status: 204 });
           const message = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
@@ -679,7 +679,7 @@ describe("AcpMcpStdioBridge", () => {
           return Response.json({ jsonrpc: "2.0", id: message.id, error: rpcError });
         },
       }).pipe(
-        Effect.flatMap((session) => session.call("t3_feedback", {})),
+        Effect.flatMap((session) => session.call("t2_feedback", {})),
         Effect.scoped,
         Effect.asVoid,
         Effect.flip,
@@ -708,7 +708,7 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it.effect("forwards t3-tool-exposure when toolExposure is configured on the stdio bridge", () =>
+  it.effect("forwards t2-tool-exposure when toolExposure is configured on the stdio bridge", () =>
     Effect.gen(function* () {
       const seenHeaders: Array<string | null> = [];
       const input = new NodeStream.PassThrough();
@@ -725,7 +725,7 @@ describe("AcpMcpStdioBridge", () => {
         },
         fetchImplementation: async (_url, init) => {
           seenHeaders.push(
-            new Request("http://127.0.0.1:1/mcp", init).headers.get("t3-tool-exposure"),
+            new Request("http://127.0.0.1:1/mcp", init).headers.get("t2-tool-exposure"),
           );
           return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
         },

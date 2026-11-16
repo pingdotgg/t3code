@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import type { SpaceBlock } from "@t2code/contracts/spaces";
 import {
   applySpacesNativeSnapshot,
@@ -127,7 +129,8 @@ export class SpacesNativePublication {
     } catch (cause) {
       this.#update({
         blocked: true,
-        error: cause instanceof Error ? cause.message : "Native editor rejected this change",
+        error:
+          cause instanceof Error ? cause.message : m(msg("Native editor rejected this change")),
       });
     }
   }

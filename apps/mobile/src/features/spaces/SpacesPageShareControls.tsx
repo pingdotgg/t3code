@@ -1,5 +1,7 @@
+import { useGT, T } from "gt-react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  runAtomCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
@@ -20,7 +22,7 @@ import { pageShareErrorMessage } from "./pageShareCopy";
 const pageShareRead = Atom.family(
   (target: { readonly environmentId: EnvironmentId; readonly pageId: SpacePageId }) =>
     Atom.make((get) => {
-      void spacesEnvironment.getPageShare.run(get.registry, {
+      void runAtomCommand(get.registry, spacesEnvironment.getPageShare, {
         environmentId: target.environmentId,
         input: { pageId: target.pageId },
       });
@@ -34,6 +36,8 @@ export function SpacesPageShareControls(props: {
   readonly pageId: SpacePageId;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   const { environmentId, pageId } = props;
   const registry = useContext(RegistryContext);
   const enabled = useServerConfigs().get(environmentId)?.settings.spacesPageSharingEnabled === true;
@@ -63,14 +67,14 @@ export function SpacesPageShareControls(props: {
     }
     if (isAtomCommandInterrupted(result)) return;
     Dialog.alert(
-      action === "create" ? "Could not create link" : "Could not stop sharing",
+      action === "create" ? gt`Could not create link` : gt`Could not stop sharing`,
       pageShareErrorMessage(squashAtomCommandFailure(result)),
     );
   };
   const create = () => {
     if (!enabled) {
       Dialog.alert(
-        "Page links are off",
+        gt`Page links are off`,
         pageShareErrorMessage(new SpacePageShareError({ reason: "disabled" })),
       );
       return;
@@ -84,42 +88,42 @@ export function SpacesPageShareControls(props: {
   return active ? (
     <>
       <Text className="w-full text-sm text-foreground-muted">
-        Shared. Anyone with the link can read this page and its sub-pages.
+        <T>Shared. Anyone with the link can read this page and its sub-pages.</T>
       </Text>
       <ControlPill
         variant="pill"
-        label="Copy link"
+        label={gt`Copy link`}
         disabled={busy}
         onPress={() => copyTextWithHaptic(link.url, { target: "page link" })}
       />
       <ControlPill
         variant="pill"
-        label="Share link"
+        label={gt`Share link`}
         disabled={busy}
         onPress={() => shareUrl(link.url)}
       />
       <ControlPill
         variant="pill"
-        label="Create new link"
+        label={gt`Create new link`}
         disabled={unavailable || !canCreate}
         onPress={() =>
           Dialog.confirm({
-            title: "Create a new link?",
-            message: "The current link stops working.",
-            confirmText: "Create new link",
+            title: gt`Create a new link?`,
+            message: gt`The current link stops working.`,
+            confirmText: gt`Create new link`,
             onConfirm: create,
           })
         }
       />
       <ControlPill
         variant="pill"
-        label="Stop sharing"
+        label={gt`Stop sharing`}
         disabled={unavailable || !canStop}
         onPress={() =>
           Dialog.confirm({
-            title: "Stop sharing?",
-            message: "The link stops working for everyone.",
-            confirmText: "Stop sharing",
+            title: gt`Stop sharing?`,
+            message: gt`The link stops working for everyone.`,
+            confirmText: gt`Stop sharing`,
             destructive: true,
             onConfirm: () => void request("stop"),
           })
@@ -129,7 +133,7 @@ export function SpacesPageShareControls(props: {
   ) : (
     <ControlPill
       variant="pill"
-      label="Share"
+      label={gt`Share`}
       disabled={unavailable || !canCreate}
       onPress={create}
     />

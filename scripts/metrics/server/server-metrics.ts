@@ -6,9 +6,9 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
+import { fromJsonStringPretty } from "@t2code/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -30,14 +30,10 @@ import * as Stream from "effect/Stream";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_PROTOCOL_HEADER,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-} from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts/orchestrationV2";
-import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import { CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "@t2code/contracts/environment";
+import type { OrchestrationV2ThreadStreamItem } from "@t2code/contracts/orchestrationV2";
+import { WsRpcGroup } from "@t2code/contracts/rpc";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServer from "effect/http/HttpServer";
@@ -53,48 +49,8 @@ import * as Socket from "effect/socket/Socket";
 import { run } from "../../scenarios/shell.ts";
 import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
 import { describeFailure, loadWarnings, round } from "../core/report.ts";
-import {
-  descendantsOf,
-  freePort,
-  httpServerOn,
-  machineLoad,
-  MetricsError,
-  nowMs,
-  output,
-  powershell,
-  runAbRounds,
-  watchMachine,
-} from "../core/run.ts";
-import {
-  compareMetrics,
-  CpuProfile,
-  HeapProfile,
-  HeapSnapshot,
-  heapByConstructor,
-  heapGrowth,
-  heapRetainers,
-  retainerGrowth,
-  type RetainerGrowth,
-  noiseReport,
-  noiseRulesFor,
-  noisePairProblem,
-  profileMismatch,
-  ServerMetrics,
-  slope,
-  spread,
-  activityRenewalMissed,
-  nextActivityReport,
-  parsePsCpuTime,
-  pathRewrites,
-  pathSpellings,
-  parseRunSelection,
-  summarizeProfiles,
-  type FirstWord,
-  type Measured,
-  type WorkingPoint,
-  type ProfileSummary,
-  type Window,
-} from "./report.ts";
+import { descendantsOf, freePort, httpServerOn, machineLoad, MetricsError, nowMs, output, powershell, runAbRounds, watchMachine } from "../core/run.ts";
+import { compareMetrics, CpuProfile, HeapProfile, HeapSnapshot, heapByConstructor, heapGrowth, heapRetainers, retainerGrowth, type RetainerGrowth, noiseReport, noiseRulesFor, noisePairProblem, profileMismatch, ServerMetrics, slope, spread, activityRenewalMissed, nextActivityReport, parsePsCpuTime, pathRewrites, pathSpellings, parseRunSelection, summarizeProfiles, type FirstWord, type Measured, type WorkingPoint, type ProfileSummary, type Window } from "./report.ts";
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const MODEL = "claude-haiku-4-5";
@@ -663,7 +619,7 @@ const seedBaseDir = Effect.fn("serverMetrics.seedBaseDir")(function* (
       pathRewrites(prefix, path.join(gone, `root-${index}`)).map(([from, to], spelling) => ({
         from,
         to,
-        marker: `«t3-bench-gone-${index}-${spelling}»`,
+        marker: `«t2-bench-gone-${index}-${spelling}»`,
       })),
     );
     for (const { table, column } of columns) {
@@ -741,7 +697,7 @@ const prepareSeed = Effect.fn("serverMetrics.prepareSeed")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const node = yield* HostProcess.ExecutablePath;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-server-metrics-seed-" });
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-server-metrics-seed-" });
   yield* Console.error(`seeding ${checkout} from the real database (read-only)...`);
   // Its output names the kept projects, so it stays out of ours.
   const seeded = yield* run(
@@ -787,7 +743,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     // Loose refs on purpose: the soak writes them as files, which a reftable store would ignore.
     ["-c", "init.defaultRefFormat=files", "init", "-q", "-b", "main"],
     ["add", "."],
-    ["-c", "user.email=bench@t3.codes", "-c", "user.name=bench", "commit", "-qm", "init"],
+    ["-c", "user.email=bench@t2.codes", "-c", "user.name=bench", "commit", "-qm", "init"],
   ]) {
     yield* run("git", args, { cwd: project });
   }
@@ -807,7 +763,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   );
   const dropped = new Set([
     "ANTHROPIC_AUTH_TOKEN",
-    "T3CODE_HOME",
+    "T2CODE_HOME",
     "CLAUDE_CONFIG_DIR",
     ...(environment.noAgentScope ? ["XDG_RUNTIME_DIR"] : []),
   ]);
@@ -823,7 +779,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     ANTHROPIC_API_KEY: "sk-bench",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     OTEL_SDK_DISABLED: "true",
-    T3CODE_DEV_SEED: "0",
+    T2CODE_DEV_SEED: "0",
     ...options.forge?.env,
   };
   const port = yield* freePort;
@@ -1629,7 +1585,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   const platform = yield* HostProcess.Platform;
   const path = yield* Path.Path;
   const machine = yield* watchMachine;
-  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-server-metrics-" });
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-server-metrics-" });
   const api = yield* serveFakeAnthropic();
   const environment: Environment = {
     home,

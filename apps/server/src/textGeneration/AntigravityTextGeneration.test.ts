@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ProviderSetupError } from "@t2code/contracts";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -402,6 +404,74 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   );
 
   it.effect.each([
+    {
+      code: -32000,
+      detail: "Sign in to Antigravity in Settings before you continue.",
+    },
+    { code: -32603, detail: "Antigravity text generation failed." },
+  ])("maps ACP error $code from the prompt request to a fixed detail", ({ code, detail }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({
+        prompt: () =>
+          Effect.fail(new AcpRequestError({ code, errorMessage: "Raw provider failure text." })),
+      });
+      const error = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.flip);
+      expect(error.detail).toBe(detail);
+      expect(error.detail).not.toContain("Raw provider failure text.");
+      yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect.each([
+    { relativePath: "unexpected.txt", kind: "file" },
+    { relativePath: ".agents/skills/unexpected.txt", kind: "file" },
+    { relativePath: ".gemini/unexpected", kind: "directory" },
+    { relativePath: ".agents/skills", kind: "file" },
+    ...(symlinksSupported ? [{ relativePath: ".gemini/skills", kind: "symlink" }] : []),
+  ])(
+    "rejects an unexpected $kind at $relativePath in its temporary workspace",
+    ({ relativePath, kind }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const target =
+          kind === "symlink"
+            ? yield* fs.makeTempDirectoryScoped({ prefix: "t2-antigravity-link-test-" })
+            : undefined;
+        const fixture = yield* makeFixture({
+          startupSkills: true,
+          prompt: ({ cwd, emit }) =>
+            Effect.gen(function* () {
+              const entry = path.join(cwd, relativePath);
+              if (yield* fs.exists(entry).pipe(Effect.orDie)) {
+                yield* fs.remove(entry, { recursive: true }).pipe(Effect.orDie);
+              }
+              yield* (
+                target !== undefined
+                  ? fs.symlink(target, entry)
+                  : kind === "directory"
+                    ? fs.makeDirectory(entry)
+                    : fs.writeFileString(entry, "unexpected")
+              ).pipe(Effect.orDie);
+              yield* emit({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: '{"title":"Ignored output"}' },
+              });
+              return { stopReason: "end_turn" };
+            }),
+        });
+        const error = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.flip);
+        expect(error.detail).toContain("wrote files");
+        if (target !== undefined) expect(yield* fs.exists(target)).toBe(true);
+        yield* fixture.assertCleaned;
+      }),
+  );
+
+  it.effect.each([
     { name: "native default", selected: undefined, expected: "high", updates: [] },
     {
       name: "after switching models",
@@ -457,7 +527,12 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
       available: false,
     },
+    { name: "hooks.json", value: "invalid JSON", available: false },
+    { name: "mcp_config.json", value: "x".repeat(64_001), available: false },
     { name: "hooks.json", value: "{}", available: true },
+    { name: "hooks.json", value: '{"hooks":{}}', available: true },
+    { name: "mcp_config.json", value: '{"mcpServers":{}}', available: true },
+    { name: "mcp_config.json", value: "", available: true },
   ])("checks $name before starting a helper, available=$available", ({ name, value, available }) =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
@@ -476,8 +551,8 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
 
   it.effect("closes all helper resources when stopped by caller", () =>
     Effect.gen(function* () {
-      const fixture = yield* makeFixture({ prompt: () => Effect.never });
-      const child = yield* fixture.textGeneration
+      const fixture = yield* makeFixture({ rejectAdmission: true });
+      const error = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.forkChild);
       yield* Deferred.await(fixture.enteredPrompt);
@@ -485,6 +560,27 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       expect(fixture.state.cancellations).toBe(1);
       yield* fixture.assertCleaned;
     }),
+  );
+
+  it.effect.each(["caller", "sign-out"] as const)(
+    "closes all helper resources when stopped by %s",
+    (source) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ prompt: () => Effect.never });
+        const child = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(fixture.enteredPrompt);
+        if (source === "caller") {
+          yield* Fiber.interrupt(child);
+        } else {
+          if (!fixture.state.stop) return yield* Effect.die("No tracked helper to stop.");
+          yield* fixture.state.stop;
+          yield* Fiber.await(child);
+        }
+        expect(fixture.state.cancellations).toBe(1);
+        yield* fixture.assertCleaned;
+      }),
   );
 
   it.effect("refuses unsafe native session IDs without deleting other files", () =>
@@ -518,3 +614,15 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     }),
   );
 });
+
+it.effect("retains filesystem services supplied only during construction", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture({ startupSkills: true }).pipe(
+      Effect.provide(NodeServices.layer),
+    );
+    expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
+      title: "Repair login",
+    });
+    yield* fixture.assertCleaned;
+  }),
+);

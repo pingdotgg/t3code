@@ -1273,9 +1273,11 @@ const isRemainingWsRpc = (rpc: ServerWsRpc): rpc is RemainingWsRpc =>
   !EXTRACTED_WS_RPC_TAGS.has(rpc._tag);
 const isSplitWsRpc = (rpc: RemainingWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: RemainingWsRpc): rpc is Exclude<RemainingWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isOtherWsRpc = (
+  rpc: RemainingWsRpc,
+): rpc is Exclude<RemainingWsRpc, SplitWsRpc | SpacesWsRpc> => !isSplitWsRpc(rpc) && !isSpacesWsRpc(rpc);
 const remainingWsRpcs = serverWsRpcs.filter(isRemainingWsRpc);
+const SpacesWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isSpacesWsRpc));
 const SplitWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isOtherWsRpc));
 const RemainingWsRpcGroup = RpcGroup.make(...remainingWsRpcs);
@@ -5076,13 +5078,16 @@ export const layerWsRpc = (
               }),
             ),
         });
+        const registeredSpacesHandlers: Pick<typeof handlers, SpacesWsRpc["_tag"]> = handlers;
         const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-        const otherHandlers: Pick<typeof handlers, Exclude<RemainingWsRpc, SplitWsRpc>["_tag"]> =
-          handlers;
-        return Context.merge(
-          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
-        );
+        const otherHandlers: Pick<
+          typeof handlers,
+          Exclude<RemainingWsRpc, SplitWsRpc | SpacesWsRpc>["_tag"]
+        > = handlers;
+        const spaces = yield* SpacesWsRpcGroup.toHandlers(registeredSpacesHandlers);
+        const split = yield* SplitWsRpcGroup.toHandlers(splitHandlers);
+        const other = yield* OtherWsRpcGroup.toHandlers(otherHandlers);
+        return Context.merge(Context.merge(spaces, split), other);
       }),
     ),
   );

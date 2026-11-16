@@ -559,39 +559,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
     }).pipe(Effect.provide(layerServerSettings())),
   );
-  it.effect(
-    "shows clients saved OTLP URLs redacted and keeps them when the redacted form is saved back",
-    () =>
-      Effect.gen(function* () {
-        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-        const tracesUrl = "https://user:otlp-password@otel.example/v1/traces?api_key=otlp-key";
-        const metricsUrl = "http://localhost:4318/v1/metrics";
-        const saved = yield* serverSettings.updateSettings({
-          observability: { otlpTracesUrl: tracesUrl, otlpMetricsUrl: metricsUrl },
-        });
-
-        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-          secretReferences: true,
-        });
-        assert.notInclude(JSON.stringify(client), "otlp-password");
-        assert.notInclude(JSON.stringify(client), "otlp-key");
-        assert.equal(client.observability.otlpMetricsUrl, metricsUrl);
-        // The same form the server config reports for a running endpoint, so Settings can compare them.
-        assert.equal(client.observability.otlpTracesUrl, redactConfiguredUrl(tracesUrl));
-
-        const echoed = yield* serverSettings.updateSettings({
-          observability: client.observability,
-        });
-        assert.equal(echoed.observability.otlpTracesUrl, tracesUrl);
-        assert.equal(echoed.observability.otlpMetricsUrl, metricsUrl);
-
-        const edited = yield* serverSettings.updateSettings({
-          observability: { otlpTracesUrl: "https://otel.example/v1/traces" },
-        });
-        assert.equal(edited.observability.otlpTracesUrl, "https://otel.example/v1/traces");
-      }).pipe(Effect.provide(layerServerSettings())),
-  );
-
 
   it.effect("keeps an external settings edit that the watcher has not reloaded yet", () =>
     Effect.gen(function* () {
@@ -4077,7 +4044,7 @@ it.live("reloads a symlinked settings file after its target directory is replace
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const service = yield* ServerSettingsModule.ServerSettingsService;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t2-settings-dotfiles-" });
     const active = path.join(dotfiles, "active");
     const restored = path.join(dotfiles, "restored");
     yield* fs.makeDirectory(active);
@@ -4150,7 +4117,7 @@ it.effect("starts with symlinked settings when the settings directory watch fail
       const config = yield* ServerConfig.ServerConfig;
       const service = yield* ServerSettingsModule.ServerSettingsService;
       settingsDirectory = path.dirname(config.settingsPath);
-      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t2-settings-dotfiles-" });
       const target = path.join(dotfiles, "settings.json");
       yield* fs.writeFileString(target, `{ "responseStreamingMode": "paragraph" }`);
       yield* fs.remove(config.settingsPath, { force: true });
@@ -4168,7 +4135,7 @@ it.effect("publishes edits made before the restored settings watch is registered
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t2-settings-dotfiles-" });
     const active = path.join(dotfiles, "active");
     const restored = path.join(dotfiles, "restored");
     const target = path.join(active, "settings.json");

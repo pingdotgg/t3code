@@ -1,16 +1,16 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 const CONTENT = String.raw`"Theme preview: \"ready\""`;
 
 test(
   "A theme renders custom text containing quotation marks",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    await t3.project("demo");
-    await t3.open("/settings/appearance");
+  async ({ t2, app, screen, browser }) => {
+    await t2.project("demo");
+    await t2.open("/settings/appearance");
     await screen.getByRole("button", "Add theme", { exact: true }).tap();
     const dialog = screen.getByRole("dialog", "Add a theme");
     await dialog.getByRole("textbox", "Theme JSON").fill(

@@ -1,10 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  pinThreadRepository,
-  unpinThreadRepository,
-  type PinnedThreadRepository,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { pinThreadRepository, unpinThreadRepository, type PinnedThreadRepository } from "@t2code/client-runtime/state/thread-repositories";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";

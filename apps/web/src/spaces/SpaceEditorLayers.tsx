@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import { useEditorState } from "@tiptap/react";
 import {
   useContext,
@@ -94,6 +95,9 @@ export function BubbleLayer({
   readonly comments?: SpaceCommentsController | undefined;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
+
   const wrapper = useContext(SpaceEditorWrapperContext);
   const [linkOpen, setLinkOpen] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
@@ -180,8 +184,8 @@ export function BubbleLayer({
                   </ToolbarIconButton>
                 ))}
                 <ToolbarIconButton
-                  label="Link"
-                  hint="Select text to add a link, or place the caret inside an existing link to edit or remove it."
+                  label={gt`Link`}
+                  hint={gt`Select text to add a link, or place the caret inside an existing link to edit or remove it.`}
                   aria-disabled={!link}
                   onClick={() => link && setLinkOpen(linkKey)}
                 >
@@ -189,7 +193,7 @@ export function BubbleLayer({
                 </ToolbarIconButton>
                 <Menu open={colorOpen} onOpenChange={setColorOpen}>
                   <MenuTrigger
-                    render={<Button variant="ghost" size="icon-sm" aria-label="Text color" />}
+                    render={<Button variant="ghost" size="icon-sm" aria-label={gt`Text color`} />}
                   >
                     <PaletteIcon />
                   </MenuTrigger>
@@ -220,7 +224,7 @@ export function BubbleLayer({
                             >
                               A
                             </span>
-                            <span className="capitalize">{value ?? "Default"}</span>
+                            <span className="capitalize">{value ?? gt`Default`}</span>
                           </MenuItem>
                         ))}
                       </MenuGroup>
@@ -230,7 +234,7 @@ export function BubbleLayer({
                 <Separator orientation="vertical" className="mx-1 h-5" />
                 <Menu open={turnIntoOpen} onOpenChange={setTurnIntoOpen}>
                   <MenuTrigger render={<Button variant="ghost" size="sm" />}>
-                    Turn into
+                    <T>Turn into</T>
                     <ChevronDownIcon />
                   </MenuTrigger>
                   <MenuPopup align="start">
@@ -247,7 +251,7 @@ export function BubbleLayer({
                         }
                       >
                         <entry.icon />
-                        {entry.label}
+                        {resolve(entry.label)}
                       </MenuItem>
                     ))}
                   </MenuPopup>
@@ -270,7 +274,7 @@ export function BubbleLayer({
                   }}
                 >
                   <MessageSquarePlusIcon />
-                  Comment
+                  <T>Comment</T>
                 </Button>
               </>
             ) : null}
@@ -308,6 +312,8 @@ export function SlashLayer({
   readonly blockFeatures?: SpaceBlockFeatures | undefined;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+
   const wrapper = useContext(SpaceEditorWrapperContext);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [slashSel, setSlashSel] = useState({ query: "", index: 0 });
@@ -337,48 +343,53 @@ export function SlashLayer({
   };
   const allSlashItems: readonly SlashItem[] = [
     {
-      label: "Text",
+      label: gt`Text`,
       icon: PilcrowIcon,
       keywords: "paragraph plain",
       apply: convertTo("paragraph"),
     },
-    { label: "Heading 1", icon: Heading1Icon, keywords: "h1 title", apply: headingTo(1) },
-    { label: "Heading 2", icon: Heading2Icon, keywords: "h2 subtitle", apply: headingTo(2) },
-    { label: "Heading 3", icon: Heading3Icon, keywords: "h3", apply: headingTo(3) },
+    { label: gt`Heading 1`, icon: Heading1Icon, keywords: "h1 title", apply: headingTo(1) },
+    { label: gt`Heading 2`, icon: Heading2Icon, keywords: "h2 subtitle", apply: headingTo(2) },
+    { label: gt`Heading 3`, icon: Heading3Icon, keywords: "h3", apply: headingTo(3) },
     {
-      label: "Bulleted list",
+      label: gt`Bulleted list`,
       icon: ListIcon,
       keywords: "bullet ul",
       apply: convertTo("bulleted_item"),
     },
     {
-      label: "Numbered list",
+      label: gt`Numbered list`,
       icon: ListOrderedIcon,
       keywords: "ordered ol",
       apply: convertTo("numbered_item"),
     },
     {
-      label: "To-do",
+      label: gt`To-do`,
       icon: ListTodoIcon,
       keywords: "task checkbox todo",
       apply: convertTo("todo_item"),
     },
     {
-      label: "Toggle list",
+      label: gt`Toggle list`,
       icon: ListCollapseIcon,
       keywords: "toggle collapse expand disclosure",
       apply: convertTo("toggle"),
     },
-    { label: "Quote", icon: QuoteIcon, keywords: "blockquote", apply: convertTo("quote") },
-    { label: "Callout", icon: MessageSquareIcon, keywords: "note", apply: convertTo("callout") },
+    { label: gt`Quote`, icon: QuoteIcon, keywords: "blockquote", apply: convertTo("quote") },
     {
-      label: "Code",
+      label: gt`Callout`,
+      icon: MessageSquareIcon,
+      keywords: "note",
+      apply: convertTo("callout"),
+    },
+    {
+      label: gt`Code`,
       icon: SquareCodeIcon,
       keywords: "snippet",
       apply: () => run(adapter.placeBlock("code")),
     },
     {
-      label: "Divider",
+      label: gt`Divider`,
       icon: MinusIcon,
       keywords: "separator hr line",
       apply: () => run(adapter.placeBlock("divider")),
@@ -386,7 +397,7 @@ export function SlashLayer({
     ...(blockFeatures?.tabs
       ? [
           {
-            label: "Tabs",
+            label: gt`Tabs`,
             icon: PanelTopIcon,
             keywords: "tabs tab sections",
             apply: (id: SpaceBlockId | null) => run(insertTabs(adapter, id)),
@@ -396,7 +407,7 @@ export function SlashLayer({
     ...(blockFeatures?.synced
       ? [
           {
-            label: "Synced block",
+            label: gt`Synced block`,
             icon: RefreshCcwIcon,
             keywords: "synced sync mirror",
             apply: (id: SpaceBlockId | null) => run(insertSynced(adapter, id)),
@@ -406,7 +417,7 @@ export function SlashLayer({
     ...(onCreatePage
       ? [
           {
-            label: "Page",
+            label: gt`Page`,
             icon: FileTextIcon,
             keywords: "subpage new child",
             apply: onCreatePage,
@@ -416,7 +427,7 @@ export function SlashLayer({
     ...(onCreateDatabase
       ? [
           {
-            label: "Database",
+            label: gt`Database`,
             icon: TableIcon,
             keywords: "table board grid kanban",
             apply: (id: SpaceBlockId | null) =>
@@ -428,7 +439,7 @@ export function SlashLayer({
               ),
           },
           {
-            label: "Linked view of database",
+            label: gt`Linked view of database`,
             icon: LinkIcon,
             keywords: "database link view existing table board",
             apply: (id: SpaceBlockId | null) =>
@@ -486,7 +497,7 @@ export function SlashLayer({
       {slashMenu ? (
         <div
           role="listbox"
-          aria-label="Commands"
+          aria-label={gt`Commands`}
           className="absolute z-20 max-h-72 w-60 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg"
           style={slashMenu}
           onMouseDown={(event) => event.preventDefault()}
@@ -548,6 +559,8 @@ function LinkValue({
   can: (command: Command) => boolean;
   run: (command: Command) => void;
 }) {
+  const gt = useGT();
+
   const [value, setValue] = useState(href);
   return (
     <form
@@ -558,13 +571,13 @@ function LinkValue({
       }}
     >
       <label className="flex items-center gap-2">
-        Link URL
+        <T>Link URL</T>
         <Input
           autoFocus={focus}
           size="sm"
           value={value}
           disabled={!writable}
-          aria-description="HTTP, HTTPS or mailto links. Applies to the selected text, or the whole existing link at the caret."
+          aria-description={gt`HTTP, HTTPS or mailto links. Applies to the selected text, or the whole existing link at the caret.`}
           onChange={(event) => setValue(event.target.value)}
         />
       </label>
@@ -575,7 +588,7 @@ function LinkValue({
         disabled={!can(adapter.setLink(value))}
         onMouseDown={(event) => event.preventDefault()}
       >
-        {hasLink ? "Apply link" : "Add link"}
+        {hasLink ? gt`Apply link` : gt`Add link`}
       </Button>
       <Button
         type="button"
@@ -585,7 +598,7 @@ function LinkValue({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => run(adapter.removeLink())}
       >
-        Remove link
+        <T>Remove link</T>
       </Button>
     </form>
   );

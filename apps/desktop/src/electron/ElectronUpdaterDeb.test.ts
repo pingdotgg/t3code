@@ -5,7 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { autoUpdater, DebUpdater } from "electron-updater";
 import * as NodeFS from "node:fs";
 import { vi } from "vite-plus/test";
@@ -23,7 +23,7 @@ const electronApp = vi.hoisted(() => {
     "electron",
   );
   const resourcesPath = NodeHoistedFS.mkdtempSync(
-    NodePath.join(NodeOs.tmpdir(), "t3-deb-resources-"),
+    NodePath.join(NodeOs.tmpdir(), "t2-deb-resources-"),
   );
   NodeHoistedFS.writeFileSync(NodePath.join(resourcesPath, "package-type"), "deb");
   Object.assign(process, { resourcesPath });
@@ -34,7 +34,7 @@ const electronApp = vi.hoisted(() => {
   electronModule.exports = {
     app: {
       getVersion: () => "1.0.0",
-      getName: () => "T3 Code",
+      getName: () => "T2 Code",
       isPackaged: true,
       relaunch: () => {
         state.relaunches += 1;
@@ -59,7 +59,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-deb-install-" });
         const bin = path.join(dir, "bin");
         const startedPath = path.join(dir, "started");
         const releasedPath = path.join(dir, "released");
@@ -85,7 +85,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         autoUpdater.logger = null;
         Object.assign(autoUpdater, {
           downloadedUpdateHelper: {
-            file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
+            file: path.join(dir, "t2-code_1.0.1_amd64.deb"),
             downloadedFileInfo: { isAdminRightsRequired: false },
           },
         });
@@ -118,7 +118,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
         assert.strictEqual(
           (yield* fileSystem.readFileString(installedPath)).trim(),
-          `-i ${path.join(dir, "t3-code_1.0.1_amd64.deb")}`,
+          `-i ${path.join(dir, "t2-code_1.0.1_amd64.deb")}`,
         );
         assert.strictEqual(electronApp.relaunches, 1);
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),

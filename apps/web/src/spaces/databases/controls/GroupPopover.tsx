@@ -1,3 +1,4 @@
+import { msg, T, useGT } from "gt-react";
 import { canonicalJson, propertyQueryType, unqueryableReason } from "@t2code/client-runtime/spaces";
 import {
   SPACE_GROUPABLE_TYPES,
@@ -17,15 +18,17 @@ import { OptionSelect } from "./OptionSelect";
 import { useViewControls } from "./useViewControls";
 
 const ORDERS = [
-  { value: "ascending", label: "Ascending" },
-  { value: "descending", label: "Descending" },
-  { value: "manual", label: "Manual" },
+  { value: "ascending", label: msg("Ascending") },
+  { value: "descending", label: msg("Descending") },
+  { value: "manual", label: msg("Manual") },
 ] as const;
 
 const finite = (text: string) =>
   text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : null;
 
 export function GroupPopover() {
+  const gt = useGT();
+
   const { known, columns, canEditView, actions } = useViewControls();
   const group = known?.group ?? null;
   const groupProperty = group === null ? null : group.property;
@@ -64,10 +67,12 @@ export function GroupPopover() {
   return (
     <div className="w-72 max-w-[calc(100vw-2rem)] space-y-2">
       <div className="space-y-1">
-        <span className="text-xs text-muted-foreground">Group by</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Group by</T>
+        </span>
         <PropertyPicker
-          label="Group property"
-          placeholder="None"
+          label={gt`Group property`}
+          placeholder={gt`None`}
           properties={groupable}
           disabledReason={unqueryableReason}
           value={groupProperty}
@@ -83,9 +88,11 @@ export function GroupPopover() {
         <>
           {choices.length > 0 ? (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">Group by variant</span>
+              <span className="text-xs text-muted-foreground">
+                <T>Group by variant</T>
+              </span>
               <OptionSelect
-                label="Grouping"
+                label={gt`Grouping`}
                 disabled={!canEditView}
                 value={choices.find((choice) => choice.by === group.by)?.id ?? null}
                 choices={choices.map((choice) => ({ value: choice.id, label: choice.label }))}
@@ -99,10 +106,10 @@ export function GroupPopover() {
           {range === null ? null : (
             <div className="flex items-center gap-2">
               <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                Start
+                <T>Start</T>
                 <DebouncedInput
                   type="number"
-                  label="Range start"
+                  label={gt`Range start`}
                   disabled={!canEditView}
                   value={String(range.start)}
                   onCommit={(text) => {
@@ -112,10 +119,10 @@ export function GroupPopover() {
                 />
               </label>
               <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                Size
+                <T>Size</T>
                 <DebouncedInput
                   type="number"
-                  label="Range size"
+                  label={gt`Range size`}
                   disabled={!canEditView}
                   value={String(range.size)}
                   onCommit={(text) => {
@@ -128,9 +135,11 @@ export function GroupPopover() {
             </div>
           )}
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">Order</span>
+            <span className="text-xs text-muted-foreground">
+              <T>Order</T>
+            </span>
             <OptionSelect
-              label="Group order"
+              label={gt`Group order`}
               disabled={!canEditView}
               value={group.sort ?? "ascending"}
               choices={ORDERS}
@@ -138,10 +147,10 @@ export function GroupPopover() {
             />
           </div>
           <label className="flex items-center justify-between gap-2 text-sm">
-            Hide empty groups
+            <T>Hide empty groups</T>
             <Switch
               size="sm"
-              aria-label="Hide empty groups"
+              aria-label={gt`Hide empty groups`}
               disabled={!canEditView}
               checked={group.hideEmpty === true}
               onCheckedChange={(checked) => commit({ ...group, hideEmpty: checked })}
@@ -149,7 +158,9 @@ export function GroupPopover() {
           </label>
           {buckets === null ? null : (
             <div className="space-y-1 border-t pt-2">
-              <span className="text-xs text-muted-foreground">Groups</span>
+              <span className="text-xs text-muted-foreground">
+                <T>Groups</T>
+              </span>
               {buckets.map((bucket) => (
                 <label
                   key={canonicalJson(bucket.key)}
@@ -158,7 +169,7 @@ export function GroupPopover() {
                   <span className="truncate">{bucket.label}</span>
                   <Switch
                     size="sm"
-                    aria-label={`Show ${bucket.label}`}
+                    aria-label={gt`Show ${{ label: String(bucket.label) }}`}
                     disabled={!canEditView}
                     checked={!isHidden(bucket.key)}
                     onCheckedChange={(shown) =>
@@ -178,10 +189,12 @@ export function GroupPopover() {
           )}
           {known?.type === "board" ? (
             <div className="space-y-1 border-t pt-2">
-              <span className="text-xs text-muted-foreground">Sub-group by</span>
+              <span className="text-xs text-muted-foreground">
+                <T>Sub-group by</T>
+              </span>
               <PropertyPicker
-                label="Sub-group property"
-                placeholder="None"
+                label={gt`Sub-group property`}
+                placeholder={gt`None`}
                 properties={groupable.filter((property) => property.id !== groupProperty)}
                 disabledReason={unqueryableReason}
                 value={subGroupId ?? null}
@@ -200,7 +213,7 @@ export function GroupPopover() {
                   disabled={!canEditView}
                   onClick={() => actions.editView({ subGroup: null })}
                 >
-                  Remove sub-grouping
+                  <T>Remove sub-grouping</T>
                 </Button>
               )}
             </div>
@@ -212,7 +225,7 @@ export function GroupPopover() {
             onClick={() => actions.editView({ group: null })}
           >
             <Trash2Icon />
-            Remove grouping
+            <T>Remove grouping</T>
           </Button>
         </>
       )}

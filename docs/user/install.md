@@ -8,7 +8,7 @@ You need at least one installed, authenticated coding agent (provider) before st
 
 ## Command line
 
-Install the `t2code` command to `~/.local/bin`:
+Install the standalone `t2` command:
 
 ```bash
 # macOS / Linux
@@ -20,19 +20,21 @@ curl -fsSL https://t2.codes/install.sh | sh
 irm https://t2.codes/install.ps1 | iex
 ```
 
+On macOS and Linux, the installer puts `t2` in `~/.local/bin` and shows how to add the directory to your `PATH` if needed. On Windows, the command is available in the current PowerShell session. The installer preserves an existing `t2` command owned by another installation.
+
 Set `T2CODE_CHANNEL=nightly` for nightly builds or `T2CODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx @t2code/cli@latest` (requires Node.js; always runs the latest stable release).
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `t2code` (or `t2code ./my-project`)                                             |
-| Start server without browser  | `t2code serve`                                                              |
-| Set up remote access          | `t2code up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `t2code service install` ([Background service](./background-service.md))    |
-| Update                        | `t2code update`                                                             |
-| Reclaim database space        | `t2code doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `t2code uninstall`                                                          |
+| Start server and open web app | `t2` (or `t2 ./my-project`)                                             |
+| Start server without browser  | `t2 serve`                                                              |
+| Set up remote access          | `t2 up` ([Remote access](./remote-access.md))                           |
+| Run in the background         | `t2 service install` ([Background service](./background-service.md))    |
+| Update                        | `t2 update`                                                             |
+| Reclaim database space        | `t2 doctor` ([Details](./background-service.md#reclaim-database-space)) |
+| Uninstall                     | `t2 uninstall`                                                          |
 
-If `t2code` reports a server is already running, connect with `t2code pair` or pass a separate `--base-dir`. Run `t2code --help` for all commands.
+If `t2` reports a server is already running, connect with `t2 pair` or pass a separate `--base-dir`. Run `t2 --help` for all commands.
 
 ### Run one prompt from the terminal
 
@@ -70,26 +72,20 @@ node apps/server/dist/bin.mjs
 
 ## Desktop app
 
-Choose your installer on the [download page](https://t3.codes/download) or install via a package manager:
+Download from [GitHub Releases](https://github.com/ashutoshpw/t2code/releases) or install via a package manager:
 
-| Platform                | Command                                                          |
-| ----------------------- | ---------------------------------------------------------------- |
-| macOS                   | `brew install --cask t3-code`                                    |
-| Windows                 | `winget install T3Tools.T3Code` or `scoop install extras/t3code` |
-| Debian / Ubuntu         | `sudo apt install ./T3-Code-*.deb`                               |
-| Arch Linux              | `yay -S t3code-bin` (or `yay -S t3code-nightly-bin`)             |
-| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`     |
+| Platform        | Command                                                          |
+| --------------- | ---------------------------------------------------------------- |
+| macOS           | `brew install --cask t2-code`                                    |
+| Windows         | `winget install T2Tools.T2Code` or `scoop install extras/t2code` |
+| Debian / Ubuntu | `sudo apt install ./T2-Code-*.deb`                               |
+| Arch Linux      | `yay -S t2code-bin` (or `yay -S t2code-nightly-bin`)             |
 
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-- **Ubuntu and Debian**: Install the `.deb` package. T2 Code asks for your password when it installs an update.
-- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T2-Code-*.AppImage && ./T2-Code-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
-- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `t2code` is included). Update via Nix rather than the in-app updater.
+- **Linux AppImage**: `chmod +x ./T2-Code-*.AppImage && ./T2-Code-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
 
 ### The `t2code` command
 
-The desktop app bundles `t2code` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal.
+The desktop app bundles `t2code` and sets it up on first launch (manage anytime under **Settings → About → t2 command**). Use **Add to PATH** if needed, then open a new terminal.
 
 - **Open a folder in the running desktop app**: Run `t2code app` (or `t2code app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 

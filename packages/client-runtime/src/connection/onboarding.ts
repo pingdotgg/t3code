@@ -330,7 +330,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       profile: new BearerConnectionProfile({
         ...paired.profile,
         ...(learned.network === undefined ? {} : { network: learned.network }),
-        pairedOver: "t3-connect",
+        pairedOver: "t2-connect",
       }),
     });
     const directPairing = { generation, routeId: input.routeId };

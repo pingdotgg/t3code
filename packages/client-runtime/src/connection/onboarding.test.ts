@@ -1061,7 +1061,7 @@ describe("pairing directly over T3 Connect", () => {
         httpBaseUrl: "http://192.168.1.10:3773/",
         wsBaseUrl: "ws://192.168.1.10:3773/",
         learned: true,
-        authorization: "t3-connect",
+        authorization: "t2-connect",
       }),
     ),
   };
@@ -1236,7 +1236,7 @@ describe("pairing directly over T3 Connect", () => {
       expect(registered).toHaveLength(1);
       expect(registered[0]).toMatchObject({
         credential: { _tag: "DpopConnectionCredential", accessToken: "direct-token" },
-        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "t3-connect" },
+        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "t2-connect" },
       });
       const saved = registered[0];
       assert(saved?._tag === "BearerConnectionRegistration");

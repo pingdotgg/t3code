@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react-native";
 import {
   formProblems,
   formQuestionModels,
@@ -84,6 +85,8 @@ function Field(props: {
   readonly disabled: boolean;
   readonly onChange: (answer: FormAnswer) => void;
 }) {
+  const gt = useGT();
+
   const { question, answer } = props;
   switch (question.type) {
     case "checkbox":
@@ -111,7 +114,7 @@ function Field(props: {
       return (
         <TextInput
           accessibilityLabel={question.label}
-          placeholder={question.type === "date" ? "YYYY-MM-DD" : undefined}
+          placeholder={question.type === "date" ? gt`YYYY-MM-DD` : undefined}
           value={typeof answer === "string" ? answer : ""}
           onChangeText={props.onChange}
           editable={!props.disabled}
@@ -139,6 +142,8 @@ export function FormFillPanel(props: {
   readonly view: SpaceDatabaseView;
   readonly dataSource: SpaceDataSource;
 }) {
+  const gt = useGT();
+
   const known = knownView(props.view);
   const questions =
     known === null || known.type !== "form" ? [] : formQuestionModels(known, props.dataSource);
@@ -151,24 +156,24 @@ export function FormFillPanel(props: {
   if (!props.model.canAddRows)
     return (
       <Text className="px-4 py-2 text-base text-foreground-muted">
-        You can't add responses to this database.
+        <T>You can't add responses to this database.</T>
       </Text>
     );
   if (questions.length === 0)
     return (
       <Text className="px-4 py-2 text-base text-foreground-muted">
-        This form has no questions yet. Add them on desktop.
+        <T>This form has no questions yet. Add them on desktop.</T>
       </Text>
     );
   if (sent)
     return (
       <View className="items-start gap-2 px-4 py-3">
         <Text accessibilityLiveRegion="polite" className="text-base font-semibold text-foreground">
-          Response recorded
+          <T>Response recorded</T>
         </Text>
         <ControlPill
           variant="pill"
-          label="Submit another"
+          label={gt`Submit another`}
           onPress={() => {
             setAnswers({});
             setChecked(false);
@@ -235,7 +240,7 @@ export function FormFillPanel(props: {
       <View className="flex-row">
         <ControlPill
           variant="primary"
-          label={busy ? "Submitting…" : "Submit"}
+          label={busy ? gt`Submitting…` : gt`Submit`}
           disabled={busy}
           onPress={() => void submit()}
         />

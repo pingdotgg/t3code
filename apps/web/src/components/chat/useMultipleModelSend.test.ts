@@ -91,7 +91,11 @@ import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { composerDraftSendGuard } from "../../lib/prepareComposerSendContext";
 import { prepareTurnAttachments } from "./chatViewSend";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { PROMPT_STASH_STORAGE_KEY, usePromptStashStore } from "../../promptStashStore";
+import {
+  MAX_STASH_ENTRIES,
+  PROMPT_STASH_STORAGE_KEY,
+  usePromptStashStore,
+} from "../../promptStashStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { snapshotComposerSend } from "../ChatView.logic";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chatViewSend";
@@ -207,6 +211,7 @@ function setup(count = 3) {
     promptRef,
     runtimeMode: "full-access",
     startFromOrigin: false,
+    worktreeRepositories: [],
     resetLocalDispatch,
     setThreadError,
     beginLocalDispatch: vi.fn(),
@@ -317,7 +322,7 @@ it.each(["full", "quota"] as const)(
   async (reason) => {
     const f = setup();
     if (reason === "full")
-      for (let index = 0; index < 20; index += 1)
+      for (let index = 0; index < MAX_STASH_ENTRIES; index += 1)
         usePromptStashStore.getState().stashEntry({
           id: `saved-${index}`,
           createdAt: "2026-10-27T00:00:00Z",
@@ -330,7 +335,9 @@ it.each(["full", "quota"] as const)(
     await f.invoke();
     expect(state.dispatch).not.toHaveBeenCalled();
     expect(f.store.getComposerDraft(f.draftId)).toEqual(f.contents);
-    expect(usePromptStashStore.getState().entries).toHaveLength(reason === "full" ? 20 : 0);
+    expect(usePromptStashStore.getState().entries).toHaveLength(
+      reason === "full" ? MAX_STASH_ENTRIES : 0,
+    );
     state.storage.reject = false;
   },
 );
@@ -717,6 +724,7 @@ it.each(["uncertain", "accepted"] as const)(
         promptRef: { current: current.prompt },
         runtimeMode: "full-access",
         startFromOrigin: false,
+        worktreeRepositories: [],
         beginLocalDispatch: vi.fn(),
         resetLocalDispatch: vi.fn(),
         setThreadError,
@@ -869,6 +877,7 @@ it.each([
           environmentId: f.environmentId,
           attachments: original.images,
           usesAttachmentUploads: false,
+          draftTarget: f.draftId,
         }),
       });
       await reading.promise;

@@ -20,7 +20,6 @@ import { stackedThreadToast } from "../ui/toastHelpers";
 import { ClerkUserProfilePage, ClerkUserProfileRefreshButton, ClerkUserProfileRow } from "./ClerkUserProfilePage";
 import { type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { useT3ChatLink } from "./useT3ChatLink";
 
 function linkedAtLabel(
   value: string,
@@ -123,57 +122,7 @@ function T2ConnectEnvironmentRow(props: {
   );
 }
 
-function T2ConnectTunnelUsage() {
-  const usage = useManagedTunnelUsage();
-  const t2Chat = useT3ChatLink();
-  const gt = useGT();
-  const m = useMessages();
-  if (usage.used === null || usage.limit === null) return null;
-  return (
-    <div className="border-t py-4">
-      <TunnelUsageMeter used={usage.used} limit={usage.limit} />
-      {usage.upgrade ? (
-        <p className="mt-2 text-xs leading-4.5 text-muted-foreground">
-          {usage.upgrade === "link" && t2Chat.linkUrl ? (
-            <T>
-              Confirm on{" "}
-              <a
-                className="underline"
-                href={t2Chat.linkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                t3.chat
-              </a>
-              , then select Refresh.
-            </T>
-          ) : (
-            <>
-              {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
-              {usage.upgrade === "link" ? (
-                <InlineButton disabled={t2Chat.pending !== null} onClick={() => void t2Chat.link()}>
-                  {t2Chat.pending === "link" ? gt("Opening…") : gt("Link T2 Chat")}
-                </InlineButton>
-              ) : (
-                <a
-                  className="underline"
-                  href={T3CHAT_SUBSCRIPTION_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <T>Upgrade on T2 Chat</T>
-                </a>
-              )}
-            </>
-          )}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-export function T3ConnectUserProfilePage() {
-  const m = useMessages();
+export function T2ConnectUserProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {

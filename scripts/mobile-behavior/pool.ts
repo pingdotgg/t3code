@@ -25,7 +25,7 @@ export async function openPool(repoRoot: string, workspace: string): Promise<Poo
     throw new Error(
       "Set SIMLOCK_AGENT_DEVICE_URL (<gateway>/v1/agent-device) and AGENT_DEVICE_DAEMON_AUTH_TOKEN (a Simlock agent token) to run on the device pool.",
     );
-  const rootDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-mobile-pool-"));
+  const rootDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-mobile-pool-"));
   const config = NodePath.join(rootDir, "agent-device.json");
   const stateDir = NodePath.join(rootDir, "agent-device");
   await NodeFSP.writeFile(

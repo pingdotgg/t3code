@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import {
   SpaceValidationError,
   SpaceNotFoundError,
@@ -182,7 +184,7 @@ export class SpacesPageReader {
       this.#publish({
         ...this.#snapshot,
         loading: false,
-        error: error instanceof Error ? error.message : "Could not refresh this page",
+        error: error instanceof Error ? error.message : m(msg("Could not refresh this page")),
       });
       throw error;
     }
@@ -525,10 +527,10 @@ export class SpacesPageReader {
           failure !== null &&
           "_tag" in failure &&
           failure._tag === "SpaceCursorStaleError"
-            ? "The page changed. Open the first window to continue."
+            ? m(msg("The page changed. Open the first window to continue."))
             : failure instanceof Error
               ? failure.message
-              : "Could not load this page.",
+              : m(msg("Could not load this page.")),
         location: null,
         window: null,
         session: this.session.getSnapshot(),

@@ -230,7 +230,7 @@ it.effect("recognizes an installed Codex after a temporary local probe failure c
 it.effect("re-probes an npm bin symlink after a restart only when its payload changed", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-install-test-" });
     const packageDirectory = `${baseDir}/npm/lib/node_modules/@openai/codex`;
     const payload = `${packageDirectory}/bin/codex.js`;
     const install = Effect.fn("test.installPayload")(function* (version: string) {
@@ -256,40 +256,6 @@ it.effect("re-probes an npm bin symlink after a restart only when its payload ch
     yield* install("0.128.9");
     const upgraded = yield* makeHarness({ baseDir, local: { version: "0.156.1" } });
     expect((yield* upgraded.installation.state).installedVersion).toBeNull();
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("recognizes an installed Codex after a temporary local probe failure clears", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-probe-retry-" });
-    const packageDirectory = `${baseDir}/npm/lib/node_modules/@openai/codex`;
-    const payload = `${packageDirectory}/bin/codex.js`;
-    const unavailable = `${baseDir}/unavailable`;
-    yield* fs.makeDirectory(`${packageDirectory}/bin`, { recursive: true });
-    yield* fs.makeDirectory(`${baseDir}/local`);
-    yield* fs.writeFileString(
-      `${packageDirectory}/package.json`,
-      JSON.stringify({ name: "@openai/codex", version: "0.156.1" }),
-    );
-    yield* fs.writeFileString(unavailable, "");
-    yield* fs.writeFileString(
-      payload,
-      `#!/bin/sh\n[ -f '${unavailable}' ] && exit 1\ncase "$1" in --version) printf 'codex-cli 0.156.1\\n';; esac\n`,
-      { mode: 0o755 },
-    );
-    yield* fs.symlink(payload, `${baseDir}/local/codex`);
-    const h = yield* makeHarness({ baseDir, local: { version: "0.156.1" } });
-    expect((yield* h.installation.state).installedVersion).toBeNull();
-
-    yield* fs.remove(unavailable);
-    yield* TestClock.adjust("10 minutes");
-    const recovered = yield* h.installation.resolve().pipe(Effect.option);
-    expect(Option.getOrNull(recovered)).toMatchObject({
-      source: "local",
-      executablePath: h.localBinaryPath,
-      version: "0.156.1",
-    });
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -498,7 +464,7 @@ it.effect.each(["cached update", "reverify"] as const)(
   (operation) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-verify-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-verify-test-" });
       const managed = `${baseDir}/tools/codex`;
       const installedVersion = operation === "cached update" ? "0.156.0" : asset.version;
       const target = "aarch64-pc-windows-msvc";
@@ -530,7 +496,7 @@ it.effect.each(["cached update", "reverify"] as const)(
           compatibility: [
             {
               driver: "codex",
-              t3CodeRange: ">=0.0.0",
+              t2CodeRange: ">=0.0.0",
               ranges: [{ range: ">=0.156.0", status: "supported" }],
             },
           ],

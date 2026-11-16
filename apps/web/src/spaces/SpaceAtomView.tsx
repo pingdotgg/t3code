@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";
 import { NodeViewWrapper, NodeViewContent, type NodeViewProps } from "@tiptap/react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -13,6 +14,8 @@ export const SpaceAtomContext = createContext<
   ((block: SpaceBlock, captionInEditor?: boolean) => ReactNode) | undefined
 >(undefined);
 export function SpaceAtomView({ node }: NodeViewProps) {
+  const gt = useGT();
+
   const renderChild = useContext(SpaceAtomContext);
   const block = node.attrs.block as SpaceBlock;
   return (
@@ -24,7 +27,7 @@ export function SpaceAtomView({ node }: NodeViewProps) {
       ) : isKnownSpaceBlock(block) && block.type === "divider" ? (
         <hr />
       ) : (
-        `${block.type} (read only)`
+        gt`${{ type: String(block.type) }} (read only)`
       )}
     </NodeViewWrapper>
   );
@@ -41,6 +44,8 @@ export function SpaceChildPageRow({
   current: () => boolean;
   onOpen: (target: SpacePageNavigationTarget) => void;
 }) {
+  const gt = useGT();
+
   const query = useEnvironmentQuery(
     spacesEnvironment.page({ environmentId, input: { environmentId, pageId } }),
   );
@@ -57,9 +62,9 @@ export function SpaceChildPageRow({
       >
         <SpacePageGlyph icon={page?.icon} />
         {page ? (
-          <span className="truncate">{page.title || "Untitled page"}</span>
+          <span className="truncate">{page.title || gt`Untitled page`}</span>
         ) : (
-          <Skeleton className="h-4 w-32" aria-label="Loading page" role="status" />
+          <Skeleton className="h-4 w-32" aria-label={gt`Loading page`} role="status" />
         )}
       </Button>
     </div>
@@ -68,6 +73,8 @@ export function SpaceChildPageRow({
 
 export const SpaceMediaWritableContext = createContext(false);
 export function SpaceMediaView({ node }: NodeViewProps) {
+  const gt = useGT();
+
   const renderMedia = useContext(SpaceAtomContext);
   const writable = useContext(SpaceMediaWritableContext);
   const block = node.attrs.block as SpaceBlock;
@@ -76,7 +83,7 @@ export function SpaceMediaView({ node }: NodeViewProps) {
       <div contentEditable={false}>{renderMedia?.(block, true)}</div>
       <NodeViewContent<"figcaption">
         as="figcaption"
-        aria-label="Media caption"
+        aria-label={gt`Media caption`}
         contentEditable={writable}
       />
     </NodeViewWrapper>

@@ -23,10 +23,10 @@ import { uuidv4 } from "../../lib/uuid";
 import { type ComposerDraftInsertion, getComposerDraftSnapshot, composerContextImportsAtom, setComposerContextImporting, setComposerDraftContext, useComposerDraftSelection, insertComposerDraftContext } from "../../state/use-composer-drafts";
 import { foldSearchText } from "@t2code/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
-import { detectComposerTrigger, isTriggerAtPromptStart, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
+import { detectComposerTrigger, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
 import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
-import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, dedupeSlashMenuItems, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
-import { formatComposerModelMention, rankComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
+import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
@@ -37,8 +37,9 @@ import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace
 import { useComposerPathSearch, useComposerPullRequestSearch, useThreadSearch } from "../../state/queries";
 import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
-import type { MessageResolver } from "../../i18n/messages";
+
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
+import { buildComposerModelItems, buildComposerSlashCommandItems } from "./composerCommandMenuItems";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t2code/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
@@ -439,7 +440,7 @@ export function useComposerCommandMenu({
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
-          atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
+          atMessageStart: trigger.rangeStart === 0,
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
@@ -453,7 +454,6 @@ export function useComposerCommandMenu({
                 slashCommands: getProviderSlashCommandsForSlashMenu(
                   resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
                   visibleSkills,
-                  selectedProviderStatus.driver,
                 ),
               }
             : null,
@@ -475,7 +475,7 @@ export function useComposerCommandMenu({
           description: skill.shortDescription ?? skill.description ?? "",
         }));
 
-      return dedupeSlashMenuItems([...commandItems, ...skillItems]);
+      return [...commandItems, ...skillItems];
     }
 
     if (trigger.kind === "skill") {
@@ -593,15 +593,15 @@ export function useComposerCommandMenu({
           id: "spaces:page",
           type: "spaces",
           kind: "page",
-          label: "Page…",
-          description: "Search Spaces pages",
+          label: gt`Page…`,
+          description: gt`Search Spaces pages`,
         },
         {
           id: "spaces:block",
           type: "spaces",
           kind: "block",
-          label: "Block…",
-          description: "Search Spaces blocks",
+          label: gt`Block…`,
+          description: gt`Search Spaces blocks`,
         },
         ...threadItems,
         ...environmentItems,

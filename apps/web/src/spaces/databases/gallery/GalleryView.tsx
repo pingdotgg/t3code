@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { canonicalJson } from "@t2code/client-runtime/spaces";
 
 import { GroupHeader } from "../list/GroupHeader";
@@ -20,6 +21,8 @@ import {
 } from "./galleryLayout";
 
 export default function GalleryView({ search }: DatabaseViewProps) {
+  const gt = useGT();
+
   const { model, view, known, columns, layout: pageLayout, optionHint } = useDatabase();
   const config = known?.type === "gallery" ? known.layout : {};
   const size: CardSize = config.cardSize ?? "medium";
@@ -40,7 +43,7 @@ export default function GalleryView({ search }: DatabaseViewProps) {
 
   if (query.status === "error" && !hasData)
     return <RowsError query={query} fallback="Couldn't load the cards." />;
-  if (!hasData) return <RowsLoading label="Loading cards" height={48} />;
+  if (!hasData) return <RowsLoading label={gt`Loading cards`} height={48} />;
 
   const canMove = manualOrder && permissions.rows;
   const movable = new Map<string, { up: boolean; down: boolean }>();
@@ -142,7 +145,7 @@ export default function GalleryView({ search }: DatabaseViewProps) {
         })
       }
       render={renderItem}
-      label="Cards"
+      label={gt`Cards`}
       busy={query.stale}
       pageLayout={pageLayout}
       onNearEnd={() => {

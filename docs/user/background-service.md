@@ -6,8 +6,8 @@ Run T2 Code as a background user service on Linux, macOS, or Windows so your hos
 
 Install the `t2code` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-| Task                                    | Command                                                   |
-| --------------------------------------- | --------------------------------------------------------- |
+| Task                                    | Command                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
 | Set up access from other devices        | `t2code up`                                                   |
 | Check how other devices reach it        | `t2code status`                                               |
 | Install and start (or repair)           | `t2code service install`                                      |
@@ -15,7 +15,7 @@ Install the `t2code` CLI first ([Command line](./install.md#command-line)), then
 | Update to a newer release               | `t2code update`                                               |
 | Restart                                 | `t2code service restart`                                      |
 | Stop and remove from startup            | `t2code service uninstall`                                    |
-| Remove service, launcher, and downloads | `t2code uninstall` (keeps `~/.t3/userdata` and `service.env`) |
+| Remove service, launcher, and downloads | `t2code uninstall` (keeps `~/.t2/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `t2code pair` or `t2code up` on the host to connect a device.
 - `t2code update` asks before restarting (pass `--yes` in scripts). Pin a version with `t2code update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
@@ -31,7 +31,7 @@ To pair devices over your LAN or tailnet without T2 Connect, run `t2 up --lan` (
 Add `KEY=VALUE` entries to `service.env` in your T2 home directory (`~/.t2/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
-T2CODE_PORT=3773
+T2CODE_PORT=3772
 T2CODE_HOST=127.0.0.1
 ```
 
@@ -41,10 +41,10 @@ T2CODE_HOST=127.0.0.1
 ## Platform support
 
 - **Linux**: Requires systemd user services with lingering enabled so T2 Code starts at boot and survives logout.
-- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `t2code` path in `~/Library/LaunchAgents/com.t3tools.t3code.service.plist`. That path stays the same across updates, so the grant carries over; a service installed by an older version moves to it on its next update and needs the grant once more.
-- **Windows**: Runs windowless via Task Scheduler (`t3code-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
+- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `t2code` path in `~/Library/LaunchAgents/codes.t2.desktop.service.plist`.
+- **Windows**: Runs windowless via Task Scheduler (`t2code-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
-> Note: Signing out of T3 Connect does not stop or uninstall the background service.
+> Note: Signing out of T2 Connect does not stop or uninstall the background service.
 
 ## Keep the server responsive under memory pressure (Linux)
 
@@ -71,7 +71,7 @@ You can hide the notice until the problem clears, for an hour, or until tomorrow
 lasts only on that device, and a different problem always shows. A notice hidden
 until the problem clears also shows again if the problem comes back later, or if
 no device was connected to that machine for a while. The thread warning icons
-stay. A machine running an older T3
+stay. A machine running an older T2 Code
 Code can't tell when a problem clears, so there only the timed choices are
 offered and a swipe hides the pill for an hour.
 
@@ -84,8 +84,8 @@ Run `t2code service status` on the host to see the log path and health checks:
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run T2 Code as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t2code.service`, then run `t2code service install`.                                                      |
-| `restart-pending`                      | Run `t2code service restart` to switch to the newly installed version.                                                                              |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t2code.service`, then run `t2code service install`.                                                  |
+| `restart-pending`                      | Run `t2code service restart` to switch to the newly installed version.                                                                          |
 
 For T2 Connect issues, see [T2 Connect troubleshooting](./t2-connect-troubleshooting.md).
 

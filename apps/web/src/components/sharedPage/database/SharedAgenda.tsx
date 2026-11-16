@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
 import { Button } from "../../ui/button";
@@ -16,6 +17,8 @@ export function SharedAgenda({
   readonly range: { readonly from: string; readonly to: string };
   readonly onStep: (delta: -1 | 0 | 1) => void;
 }) {
+  const gt = useGT();
+
   const { env, view, model, data, source, busy, moreProblem } = props;
   const startId = model.startId;
   const startProperty = startId === undefined ? undefined : source.properties[startId];
@@ -32,20 +35,27 @@ export function SharedAgenda({
         <Button
           variant="outline"
           size="icon-sm"
-          aria-label="Previous month"
+          aria-label={gt`Previous month`}
           onClick={() => onStep(-1)}
         >
           <ChevronLeftIcon />
         </Button>
         <Button variant="outline" size="sm" onClick={() => onStep(0)}>
-          Today
+          <T>Today</T>
         </Button>
-        <Button variant="outline" size="icon-sm" aria-label="Next month" onClick={() => onStep(1)}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label={gt`Next month`}
+          onClick={() => onStep(1)}
+        >
           <ChevronRightIcon />
         </Button>
       </div>
       {sections.length === 0 ? (
-        <p className="py-6 text-center text-muted-foreground text-sm">Nothing this month.</p>
+        <p className="py-6 text-center text-muted-foreground text-sm">
+          <T>Nothing this month.</T>
+        </p>
       ) : (
         sections.map((section) => (
           <section key={section.day} className="flex flex-col">

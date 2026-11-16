@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 declare global {
   interface Window {
@@ -12,8 +12,8 @@ declare global {
 test(
   "Importing a second project action while the first saves keeps both actions",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo", {
       "t3.json": JSON.stringify({
         scripts: [
           { name: "Shared build", command: "echo build" },
@@ -21,7 +21,7 @@ test(
         ],
       }),
     });
-    const thread = await t3.thread({ project, title: "Action imports", messages: ["Start"] });
+    const thread = await t2.thread({ project, title: "Action imports", messages: ["Start"] });
     await browser.setViewport({ width: 1920, height: 1000 });
     await browser.addInitScript(() => {
       const first = Promise.withResolvers<() => void>();
@@ -44,7 +44,7 @@ test(
       };
     });
 
-    await t3.open(thread);
+    await t2.open(thread);
     const imports = screen.getByRole("button", "Choose project action", { exact: true });
     await imports.tap();
     await screen.getByRole("menuitem", /Shared build/).tap();

@@ -1,3 +1,6 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
 import { isListedThreadLineage, type EnvironmentId } from "@t2code/contracts";
 import type {
   SpaceBlockId,
@@ -62,12 +65,15 @@ export const spaceCommentDispatchLabel = (status: SpaceCommentDispatchStatus) =>
   DISPATCH_LABELS[status];
 
 /** Sessions a comment can be sent to; never another environment's. */
-export function spaceCommentThreadChoices(input: {
-  readonly shells: ReadonlyArray<ComposerThreadCandidate>;
-  readonly environmentId: EnvironmentId;
-  readonly query: string;
-  readonly now: number;
-}): ComposerThreadItem[] {
+export function spaceCommentThreadChoices(
+  input: {
+    readonly shells: ReadonlyArray<ComposerThreadCandidate>;
+    readonly environmentId: EnvironmentId;
+    readonly query: string;
+    readonly now: number;
+  },
+  resolve: M = mFallback,
+): ComposerThreadItem[] {
   if (input.query.trim().length > 0)
     return matchComposerThreadItems({
       shells: input.shells,
@@ -91,7 +97,7 @@ export function spaceCommentThreadChoices(input: {
       type: "thread",
       thread: { environmentId: shell.environmentId, threadId: shell.id },
       label: shell.title,
-      description: "Thread",
+      description: resolve(msg("Thread")),
     }));
 }
 

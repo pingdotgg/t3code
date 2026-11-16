@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -10,7 +11,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironment } from "~/state/environments";
@@ -57,6 +58,8 @@ function SpacePageShareDialog({
   readonly target: SpacePageShareTarget;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+
   const { environmentId, pageId } = target;
   const router = useRouter();
   const environment = useEnvironment(environmentId);
@@ -88,7 +91,7 @@ function SpacePageShareDialog({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: action === "create" ? "Link created" : "Sharing stopped",
+        title: action === "create" ? gt`Link created` : gt`Sharing stopped`,
       });
       return;
     }
@@ -100,7 +103,7 @@ function SpacePageShareDialog({
       else toastManager.add({ type: "error", title: error.message });
       return;
     }
-    toastManager.add({ type: "error", title: "Could not update the page share." });
+    toastManager.add({ type: "error", title: gt`Could not update the page share.` });
   };
 
   const toggleResponses = async (acceptResponses: boolean) => {
@@ -111,7 +114,7 @@ function SpacePageShareDialog({
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
-      title: isShareError(error) ? error.message : "Could not update the page share.",
+      title: isShareError(error) ? error.message : gt`Could not update the page share.`,
     });
   };
 
@@ -119,17 +122,23 @@ function SpacePageShareDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Share page</DialogTitle>
+          <DialogTitle>
+            <T>Share page</T>
+          </DialogTitle>
           <DialogDescription>
-            Anyone with the link can read this page and its sub-pages in a browser, without signing
-            in. They see it as it was when they opened it and cannot edit.
-            {formsEnabled ? " Turn on Accept responses to let them fill in this page's forms." : ""}
+            <T>
+              Anyone with the link can read this page and its sub-pages in a browser, without
+              signing in. They see it as it was when they opened it and cannot edit.
+            </T>
+            {formsEnabled
+              ? gt` Turn on Accept responses to let them fill in this page's forms.`
+              : ""}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {!enabled || problem === "disabled" ? (
             <Notice
-              text="Page links are off. Turn on Page links in Settings > Labs to share pages."
+              text={gt`Page links are off. Turn on Page links in Settings > Labs to share pages.`}
               action={
                 <Button
                   size="sm"
@@ -139,31 +148,33 @@ function SpacePageShareDialog({
                     void router.navigate({ to: "/settings/labs" });
                   }}
                 >
-                  Open Labs settings
+                  <T>Open Labs settings</T>
                 </Button>
               }
             />
           ) : connectMissing ? (
             <Notice
-              text="Page links need T2 Connect. Sign in and link this machine, as described in the Remote access guide."
+              text={gt`Page links need T2 Connect. Sign in and link this machine, as described in the Remote access guide.`}
               action={
                 <Button
                   size="sm"
                   variant="outline"
                   render={<Link to="/settings/access" onClick={onClose} />}
                 >
-                  Open Sharing &amp; access
+                  <T>Open Sharing &amp; access</T>
                 </Button>
               }
             />
           ) : link === undefined ? (
             <p role="status" className="text-muted-foreground text-sm">
-              Checking for a link…
+              <T>Checking for a link…</T>
             </p>
           ) : link === null ? (
             <p className="text-muted-foreground text-sm">
-              This page is not shared. A link works for{" "}
-              {Math.round(SPACE_PAGE_SHARE_TTL_MS / 86_400_000)} days.
+              <T>
+                This page is not shared. A link works for<Var> </Var>
+                <Var>{Math.round(SPACE_PAGE_SHARE_TTL_MS / 86_400_000)}</Var> days.
+              </T>
             </p>
           ) : (
             <LinkDetails
@@ -181,7 +192,7 @@ function SpacePageShareDialog({
           )}
           {!canCreate && enabled ? (
             <p className="mt-3 text-muted-foreground text-xs">
-              You have read-only access to this environment, so you cannot change sharing.
+              <T>You have read-only access to this environment, so you cannot change sharing.</T>
             </p>
           ) : null}
         </DialogPanel>
@@ -195,7 +206,7 @@ function SpacePageShareDialog({
                   disabled={busy || !canStop}
                   onClick={() => void run("stop")}
                 >
-                  Stop sharing
+                  <T>Stop sharing</T>
                 </Button>
               ) : null}
               <Button
@@ -203,12 +214,12 @@ function SpacePageShareDialog({
                 disabled={busy || !canCreate || link === undefined}
                 onClick={() => void run("create")}
               >
-                {link ? "Create new link" : "Create link"}
+                {link ? gt`Create new link` : gt`Create link`}
               </Button>
             </>
           ) : (
             <Button size="sm" variant="outline" onClick={onClose}>
-              Close
+              <T>Close</T>
             </Button>
           )}
         </DialogFooter>
@@ -235,7 +246,11 @@ function LinkDetails({
   target: SpacePageShareTarget;
   responses: { readonly disabled: boolean; readonly onChange: (on: boolean) => void } | null;
 }) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "page link" });
+  const gt = useGT();
+
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("page link"),
+  });
   const nowMinute = useNowMinute();
   const expired = link.share.expiresAt.slice(0, 16) <= nowMinute;
   const expires = formatExpiresInLabel(link.share.expiresAt);
@@ -244,33 +259,33 @@ function LinkDetails({
       <div className="flex items-center gap-2">
         <Input
           readOnly
-          aria-label="Page link"
+          aria-label={gt`Page link`}
           value={link.url}
           onFocus={(event) => event.currentTarget.select()}
         />
         <Button size="sm" variant="outline" onClick={() => copyToClipboard(link.url)}>
           {isCopied ? <CheckIcon /> : <CopyIcon />}
-          {isCopied ? "Copied" : "Copy"}
+          {isCopied ? gt`Copied` : gt`Copy`}
         </Button>
       </div>
       <p className="text-muted-foreground text-xs">
         {expired
-          ? "This link has expired. Create a new link to share the page again."
-          : `${expires}. Creating a new link ends this one.`}
+          ? gt`This link has expired. Create a new link to share the page again.`
+          : gt`${{ expires: String(expires) }}. Creating a new link ends this one.`}
       </p>
       {responses ? (
         <>
           <label className="mt-2 flex items-center justify-between gap-3 text-sm">
-            Accept responses
+            <T>Accept responses</T>
             <Switch
-              aria-label="Accept responses"
+              aria-label={gt`Accept responses`}
               checked={link.share.acceptResponses === true}
               disabled={responses.disabled}
               onCheckedChange={responses.onChange}
             />
           </label>
           <p className="text-muted-foreground text-xs">
-            Anyone with the link can submit the forms on this page. Each response adds a row.
+            <T>Anyone with the link can submit the forms on this page. Each response adds a row.</T>
           </p>
           {target.form !== undefined && link.share.acceptResponses === true ? (
             <FormLink url={formLinkUrl(link.url, target.pageId, target.form)} />
@@ -282,18 +297,22 @@ function LinkDetails({
 }
 
 function FormLink({ url }: { url: string }) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "form link" });
+  const gt = useGT();
+
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("form link"),
+  });
   return (
     <div className="flex items-center gap-2">
       <Input
         readOnly
-        aria-label="Form link"
+        aria-label={gt`Form link`}
         value={url}
         onFocus={(event) => event.currentTarget.select()}
       />
       <Button size="sm" variant="outline" onClick={() => copyToClipboard(url)}>
         {isCopied ? <CheckIcon /> : <CopyIcon />}
-        {isCopied ? "Copied" : "Copy"}
+        {isCopied ? gt`Copied` : gt`Copy`}
       </Button>
     </div>
   );

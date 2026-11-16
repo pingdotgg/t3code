@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { createContext, useContext, useRef, useState, useSyncExternalStore } from "react";
 import { MarkViewContent, type MarkViewProps } from "@tiptap/react";
 import type { SpacePageNavigationTarget, SpaceSearchWindow } from "@t2code/client-runtime/spaces";
@@ -14,6 +15,8 @@ export const SpaceMentionContext = createContext<{
   onOpen: (target: SpacePageNavigationTarget) => void;
 } | null>(null);
 export function SpaceMentionView({ mark }: MarkViewProps) {
+  const gt = useGT();
+
   const context = useContext(SpaceMentionContext),
     owner = context?.owner ?? null;
   useSyncExternalStore(owner?.subscribe ?? noSubscribe, owner?.getSnapshot ?? noVersion);
@@ -52,10 +55,12 @@ export function SpaceMentionView({ mark }: MarkViewProps) {
           {" "}
           · {presentation.icon ? `${presentation.icon} ` : ""}
           {presentation.title}
-          {value.type === "block_mention" ? " (block)" : ""}
+          {value.type === "block_mention" ? gt` (block)` : ""}
         </span>
       ) : presentation?.status === "unavailable" ? (
-        <span> (current source unavailable)</span>
+        <span>
+          <T> (current source unavailable)</T>
+        </span>
       ) : null}
     </span>
   );
@@ -78,6 +83,8 @@ export function SpaceMentionControls({
   available: boolean;
   onInserted: () => void;
 }) {
+  const gt = useGT();
+
   const [selection, setSelection] = useState<SpaceMentionSelection | null>(null);
   const [query, setQuery] = useState("");
   const [state, setState] = useState<{
@@ -95,7 +102,7 @@ export function SpaceMentionControls({
       setSelection(capture());
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Mention selection unavailable");
+      setError(e instanceof Error ? e.message : gt`Mention selection unavailable`);
     }
   };
   const search = async (next = false) => {
@@ -117,11 +124,11 @@ export function SpaceMentionControls({
           onInserted();
         } else
           setError(
-            "Source or editor selection changed, or the label exceeds its limit. Explicitly reselect the editor position and search again.",
+            gt`Source or editor selection changed, or the label exceeds its limit. Explicitly reselect the editor position and search again.`,
           );
       })
       .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : "Mention was not inserted");
+        setError(e instanceof Error ? e.message : gt`Mention was not inserted`);
       })
       .finally(() => {
         setState({ owner, busy: false, window: ready });
@@ -137,7 +144,7 @@ export function SpaceMentionControls({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Insert page or block mention…"
+                aria-label={gt`Insert page or block mention…`}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={select}
               />
@@ -145,7 +152,9 @@ export function SpaceMentionControls({
           >
             <AtSignIcon />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">Insert page or block mention…</TooltipPopup>
+          <TooltipPopup side="bottom">
+            <T>Insert page or block mention…</T>
+          </TooltipPopup>
         </Tooltip>
       ) : null}
       {selection ? (
@@ -159,10 +168,14 @@ export function SpaceMentionControls({
           }}
         >
           <DialogPopup>
-            <DialogTitle>Choose a current page or block</DialogTitle>
+            <DialogTitle>
+              <T>Choose a current page or block</T>
+            </DialogTitle>
             <p>
-              The stored label stays unchanged when its source is renamed. Activate a mention to
-              resolve its current title and location.
+              <T>
+                The stored label stays unchanged when its source is renamed. Activate a mention to
+                resolve its current title and location.
+              </T>
             </p>
             <form
               className="space-y-2"
@@ -172,7 +185,7 @@ export function SpaceMentionControls({
               }}
             >
               <label>
-                Search this environment
+                <T>Search this environment</T>
                 <Input
                   value={query}
                   maxLength={254}
@@ -189,7 +202,7 @@ export function SpaceMentionControls({
                   variant="outline"
                   disabled={saved?.busy || !selection.current() || !owner?.supported()}
                 >
-                  Search / First results
+                  <T>Search / First results</T>
                 </Button>
                 <Button
                   type="button"
@@ -197,23 +210,31 @@ export function SpaceMentionControls({
                   disabled={saved?.busy || !selection.current() || !ready?.result.nextCursor}
                   onClick={() => void search(true)}
                 >
-                  Next results
+                  <T>Next results</T>
                 </Button>
               </div>
             </form>
             {!selection.current() ? (
               <p role="status">
-                The editor position changed. Close this chooser, select the intended position and
-                open it again.
+                <T>
+                  The editor position changed. Close this chooser, select the intended position and
+                  open it again.
+                </T>
               </p>
             ) : null}
             {!owner?.supported() ? (
               <p role="status">
-                Mentions require a current readable connection with search and reference resolution
-                support.
+                <T>
+                  Mentions require a current readable connection with search and reference
+                  resolution support.
+                </T>
               </p>
             ) : null}
-            {saved?.busy ? <p role="status">Resolving…</p> : null}
+            {saved?.busy ? (
+              <p role="status">
+                <T>Resolving…</T>
+              </p>
+            ) : null}
             {window && window.status !== "ready" ? (
               <p role={window.status === "error" ? "alert" : "status"}>
                 {
@@ -223,25 +244,25 @@ export function SpaceMentionControls({
                     unsupported: "Search/reference resolution is unavailable.",
                     unavailable: "Results became unavailable. Retry First results explicitly.",
                     building: "Search is still getting ready. Try again in a moment.",
-                    error: "Search failed. Retry explicitly.",
+                    error: gt`Search failed. Retry explicitly.`,
                   }[window.status]
                 }
               </p>
             ) : null}
             {ready ? (
-              <ul className="space-y-2" aria-label="Mention results">
+              <ul className="space-y-2" aria-label={gt`Mention results`}>
                 {!ready.result.items.length ? (
                   <li>
                     {ready.result.nextCursor
-                      ? "No matches yet. Choose Next results to keep searching."
-                      : "No results."}
+                      ? gt`No matches yet. Choose Next results to keep searching.`
+                      : gt`No results.`}
                   </li>
                 ) : null}
                 {ready.result.items.map((hit, index) => (
                   <li key={JSON.stringify([hit.page.id, hit.blockId, index])}>
                     <p>
                       {hit.page.icon ? `${hit.page.icon} ` : ""}
-                      {hit.page.title || "Untitled page"} · {hit.blockId ? "Block" : "Page"}
+                      {hit.page.title || gt`Untitled page`} · {hit.blockId ? gt`Block` : gt`Page`}
                     </p>
                     <p>{hit.snippet}</p>
                     <Button
@@ -249,7 +270,8 @@ export function SpaceMentionControls({
                       disabled={saved?.busy || !selection.current() || !owner?.supported()}
                       onClick={() => void choose(index)}
                     >
-                      Insert {hit.blockId ? "block" : "page"} mention
+                      <T>Insert </T>
+                      {hit.blockId ? "block" : "page"} mention
                     </Button>
                   </li>
                 ))}

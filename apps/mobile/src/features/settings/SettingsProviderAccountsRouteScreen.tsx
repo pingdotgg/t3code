@@ -1,6 +1,6 @@
-import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
-import { useMessages, T, useGT } from "gt-react-native";
-import { type ProviderAccountRow, providerCellKey, providerRowNote, providersReadOnlyNote } from "@t3tools/client-runtime/providers-matrix";
+import { newProviderEnvironments, newProviderOptions } from "@t2code/client-runtime/new-provider";
+import { T, useGT } from "gt-react-native";
+import { type ProviderAccountRow, providerCellKey, providerRowNote, providersReadOnlyNote } from "@t2code/client-runtime/providers-matrix";
 import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";

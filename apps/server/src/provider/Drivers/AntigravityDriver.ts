@@ -40,7 +40,7 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import { ANTIGRAVITY_HELPER_RESOURCE_MESSAGE, AntigravityHelperResourceError, antigravityAuthConfigIssue, antigravityAuthLabel, antigravityAuthUsesBrowser, buildAntigravityAcpSpawnInput, isAntigravitySignInRequiredError, prepareAntigravityProfile, resolveAntigravityInstanceDirectories, type AntigravityAuthConfig } from "../antigravityAuthSupport.ts";
-import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
+import { antigravityModelOptions, antigravityServesT2Code, antigravitySessionMode, legacyAntigravityFamily, makeAntigravityAcpRuntime, OPEN_MODEL_ACCESS_RELEASE, readAntigravityProfileMcpNames, type AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
 import { removeAntigravitySessionFiles, retireAntigravityRuntimeTempDirs } from "../acp/AntigravitySessionFiles.ts";
@@ -822,14 +822,14 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its
+    // The agy CLI ignores T2's browser helper during ACP `authenticate`, so Google sign-in runs its
     // remote-friendly `--login`, which stores the sign-in where the ACP process reads it.
     const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(function* (input: {
       readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
     }) {
       if (auth.authMethod !== "oauth-personal") return undefined;
       const cwd = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t3-antigravity-login-" })
+        .makeTempDirectoryScoped({ prefix: "t2-antigravity-login-" })
         .pipe(
           Effect.mapError(
             (cause) =>

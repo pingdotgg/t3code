@@ -531,7 +531,7 @@ export function signsInThroughConnect(route: ConnectionRoute | undefined): boole
 
 export function isPairedOverConnect(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
-  return profile?._tag === "BearerConnectionProfile" && profile.pairedOver === "t3-connect";
+  return profile?._tag === "BearerConnectionProfile" && profile.pairedOver === "t2-connect";
 }
 
 /**

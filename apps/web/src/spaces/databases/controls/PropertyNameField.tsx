@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { SpacePropertyId } from "@t2code/contracts/spaces";
 import { useState } from "react";
 
@@ -20,6 +21,8 @@ export function PropertyNameField({
   /** Inside a menu, where typed characters would otherwise start item typeahead. */
   readonly stopKeys?: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useDatabaseActions();
   const [edit, setEdit] = useState<string | null>(null);
   const [held, setHeld] = useState<{ typed: string; base: string } | null>(null);
@@ -36,7 +39,7 @@ export function PropertyNameField({
   return (
     <Input
       size="compact"
-      aria-label="Property name"
+      aria-label={gt`Property name`}
       disabled={disabled}
       value={edit ?? (held !== null && held.base === name ? held.typed : name)}
       onChange={(event) => setEdit(event.target.value)}

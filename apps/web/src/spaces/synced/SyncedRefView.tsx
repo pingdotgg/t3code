@@ -1,3 +1,4 @@
+import { useMessages, msg, useGT, T } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { ExternalLinkIcon, PencilIcon, RefreshCcwIcon, Trash2Icon, UnlinkIcon } from "lucide-react";
@@ -38,7 +39,7 @@ const STATUS_LABEL: Record<SyncedStatus, string> = {
   saving: "Saving…",
   unsaved: "Unsaved changes",
   conflict: "Conflict: the original changed elsewhere",
-  error: "Couldn't save",
+  error: msg("Couldn't save"),
 };
 
 function Frame({
@@ -50,6 +51,8 @@ function Frame({
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+
   return (
     <div data-space-synced-frame="">
       <div
@@ -57,7 +60,11 @@ function Frame({
         className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
       >
         <RefreshCcwIcon aria-hidden className="size-3" />
-        <span>{title === null ? "Synced block" : `Synced from ${title || "Untitled page"}`}</span>
+        <span>
+          {title === null
+            ? gt`Synced block`
+            : gt`Synced from ${{ value1: String(title || "Untitled page") }}`}
+        </span>
         {actions}
       </div>
       {children}
@@ -72,7 +79,7 @@ function Notice({ text, onRemove }: { readonly text: string; readonly onRemove: 
         <span role="status">{text}</span>
         <Button variant="outline" size="xs" onClick={onRemove}>
           <Trash2Icon />
-          Remove
+          <T>Remove</T>
         </Button>
       </div>
     </Frame>
@@ -92,6 +99,9 @@ function HostedRef({
   readonly node: NodeViewProps;
   readonly select: () => void;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
+
   const registry = useContext(RegistryContext);
   const adapter = useContext(SpaceEditorAdapterContext);
   const renderChild = useContext(SpaceAtomContext);
@@ -134,14 +144,16 @@ function HostedRef({
   };
   if (state === "loading")
     return query.error ? (
-      <Notice text="Couldn't load the original." onRemove={remove} />
+      <Notice text={gt`Couldn't load the original.`} onRemove={remove} />
     ) : (
-      <Skeleton className="h-16 w-full" aria-label="Loading synced block" role="status" />
+      <Skeleton className="h-16 w-full" aria-label={gt`Loading synced block`} role="status" />
     );
   if (state === "deleted")
-    return <Notice text="The original synced block was deleted." onRemove={remove} />;
+    return <Notice text={gt`The original synced block was deleted.`} onRemove={remove} />;
   if (state === "unavailable" || !found || sourceBlockId === null)
-    return <Notice text="The original is unavailable (it may be in Trash)." onRemove={remove} />;
+    return (
+      <Notice text={gt`The original is unavailable (it may be in Trash).`} onRemove={remove} />
+    );
   if (state === "readonly")
     return (
       <Frame
@@ -150,12 +162,12 @@ function HostedRef({
           samePage ? (
             <Button variant="ghost" size="xs" onClick={editOriginal}>
               <PencilIcon />
-              Edit original
+              <T>Edit original</T>
             </Button>
           ) : (
             <Button variant="ghost" size="xs" onClick={() => openOriginal(found)}>
               <ExternalLinkIcon />
-              Open original
+              <T>Open original</T>
             </Button>
           )
         }
@@ -182,26 +194,27 @@ function HostedRef({
           >
             <RefreshCcwIcon aria-hidden className="size-3" />
             <button type="button" className="hover:underline" onClick={select}>
-              Synced from {found.page.title || "Untitled page"}
+              <T>Synced from </T>
+              {found.page.title || gt`Untitled page`}
             </button>
-            <span role="status">{STATUS_LABEL[editor.status]}</span>
+            <span role="status">{resolve(STATUS_LABEL[editor.status])}</span>
             {editor.status === "conflict" ? (
               <Button variant="outline" size="xs" onClick={editor.discard}>
-                Discard my changes
+                <T>Discard my changes</T>
               </Button>
             ) : null}
             <Button variant="ghost" size="xs" onClick={() => openOriginal(found)}>
               <ExternalLinkIcon />
-              Open original
+              <T>Open original</T>
             </Button>
             <Button
               variant="ghost"
               size="xs"
               disabled={editor.status !== "saved"}
-              onClick={() => void unsync().catch(reportFailure("Couldn't unsync this copy"))}
+              onClick={() => void unsync().catch(reportFailure(gt`Couldn't unsync this copy`))}
             >
               <UnlinkIcon />
-              Unsync
+              <T>Unsync</T>
             </Button>
           </div>
         )}
@@ -217,7 +230,7 @@ function StaticRef({ block }: { readonly block: SpaceBlock }) {
   if (!entry || entry.blocks.length === 0)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Synced content unavailable.
+        <T>Synced content unavailable.</T>
       </p>
     );
   return (
@@ -228,6 +241,8 @@ function StaticRef({ block }: { readonly block: SpaceBlock }) {
 }
 
 export function SyncedRefView(props: NodeViewProps) {
+  const gt = useGT();
+
   const block = props.node.attrs.block as SpaceBlock;
   const host = useContext(SyncedHostContext);
   const [element, setElement] = useState<HTMLElement | null>(null);
@@ -253,7 +268,7 @@ export function SyncedRefView(props: NodeViewProps) {
     >
       <div ref={setElement}>
         {!visible ? (
-          <Skeleton className="h-16 w-full" aria-label="Loading synced block" role="status" />
+          <Skeleton className="h-16 w-full" aria-label={gt`Loading synced block`} role="status" />
         ) : host ? (
           <HostedRef host={host} block={block} node={props} select={select} />
         ) : (

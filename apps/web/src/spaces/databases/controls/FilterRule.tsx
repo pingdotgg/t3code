@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import {
   conditionForOperator,
   conditionForProperty,
@@ -37,6 +38,8 @@ export function FilterRule({
   readonly onWrap: () => void;
   readonly onRemove: () => void;
 }) {
+  const gt = useGT();
+
   const property = properties[condition.property];
   const known = property === undefined ? null : knownProperty(property);
   const queryType = property === undefined ? undefined : propertyQueryType(property);
@@ -50,14 +53,16 @@ export function FilterRule({
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
       {known === null || queryType === undefined ? (
-        <span className="text-xs text-muted-foreground">This property can't be filtered</span>
+        <span className="text-xs text-muted-foreground">
+          <T>This property can't be filtered</T>
+        </span>
       ) : (
         <>
           <PropertyPicker
             properties={filterable}
             value={condition.property}
             disabled={disabled}
-            label="Filter property"
+            label={gt`Filter property`}
             disabledReason={unqueryableReason}
             onChange={(id: SpacePropertyId) => {
               const next = properties[id];
@@ -68,7 +73,7 @@ export function FilterRule({
             }}
           />
           <OptionSelect
-            label="Filter operator"
+            label={gt`Filter operator`}
             disabled={disabled}
             value={condition.operator}
             choices={filterOperatorsFor(queryType).map((operator) => ({
@@ -105,7 +110,7 @@ export function FilterRule({
               variant="ghost-muted"
               size="icon-xs"
               disabled={disabled}
-              aria-label="Rule options"
+              aria-label={gt`Rule options`}
             />
           }
         >
@@ -114,15 +119,15 @@ export function FilterRule({
         <MenuPopup align="end">
           <MenuItem onClick={onDuplicate}>
             <CopyIcon />
-            Duplicate
+            <T>Duplicate</T>
           </MenuItem>
           <MenuItem disabled={!canGroup} onClick={onWrap}>
             <GroupIcon />
-            Turn into group
+            <T>Turn into group</T>
           </MenuItem>
           <MenuItem variant="destructive" onClick={onRemove}>
             <Trash2Icon />
-            Remove
+            <T>Remove</T>
           </MenuItem>
         </MenuPopup>
       </Menu>

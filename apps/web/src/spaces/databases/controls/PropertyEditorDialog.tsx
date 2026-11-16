@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { SpacePropertyId } from "@t2code/contracts/spaces";
 
 import {
@@ -23,7 +24,9 @@ export function PropertyEditorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>Edit property</DialogTitle>
+          <DialogTitle>
+            <T>Edit property</T>
+          </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <PropertyEditor propertyId={propertyId} />

@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceDatabaseId, SpaceId } from "@t2code/contracts/spaces";
 
@@ -29,8 +30,12 @@ export function LinkedViewDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogPopup className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>Link to a database</DialogTitle>
-          <DialogDescription>Show an existing database with views of its own.</DialogDescription>
+          <DialogTitle>
+            <T>Link to a database</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>Show an existing database with views of its own.</T>
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <DatabasePicker

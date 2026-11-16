@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import type { SpacePageId, SpacePageSummary } from "@t2code/contracts/spaces";
@@ -10,13 +11,17 @@ import { DatabaseHarness, fakeController, testHost, TEST_ENVIRONMENT } from "../
 import { HOST_PAGE } from "./rowLocations";
 /** The host page holds the database; a row page holds a plain body. */
 export function DocumentStub({ target }: { readonly target: SpacePageNavigationTarget }) {
+  const gt = useGT();
+
   const [host] = useState(() => testHost(fakeController().controller));
-  if (target.pageId !== HOST_PAGE) return <textarea aria-label="Body" />;
+  if (target.pageId !== HOST_PAGE) return <textarea aria-label={gt`Body`} />;
   return <DatabaseHarness host={host} initialViewIds={[FIXTURE_IDS.tableView]} layout="page" />;
 }
 
 export function TitleStub({ page }: { readonly page: SpacePageSummary }) {
-  return <input readOnly aria-label="Title" value={page.title} />;
+  const gt = useGT();
+
+  return <input readOnly aria-label={gt`Title`} value={page.title} />;
 }
 
 /** The page menu's trash and "View trash" entries, acting on the fake as the recovery owner does. */

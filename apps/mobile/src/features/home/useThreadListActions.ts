@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";

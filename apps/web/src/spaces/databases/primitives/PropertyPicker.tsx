@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { SpaceDatabaseProperty, SpacePropertyId } from "@t2code/contracts/spaces";
 
 import {
@@ -15,8 +16,8 @@ export function PropertyPicker({
   onChange,
   filter,
   disabledReason,
-  placeholder = "Choose a property",
-  label = "Property",
+  placeholder: defaultPlaceholder,
+  label: defaultLabel,
   disabled = false,
 }: {
   readonly properties: ReadonlyArray<SpaceDatabaseProperty>;
@@ -29,6 +30,10 @@ export function PropertyPicker({
   readonly label?: string;
   readonly disabled?: boolean;
 }) {
+  const gt = useGT();
+  const label = defaultLabel ?? gt`Property`;
+  const placeholder = defaultPlaceholder ?? gt`Choose a property`;
+
   const options = filter ? properties.filter(filter) : properties;
   const selected = properties.find((property) => property.id === value);
   return (

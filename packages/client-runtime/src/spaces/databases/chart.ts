@@ -1,3 +1,6 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
 import {
   SPACE_CHART_MAX_BARS,
   type SPACE_CHART_TYPES,
@@ -67,18 +70,27 @@ const valueOf = (bucket: SpaceGroupBucket, config: ChartConfig): number | null =
   return found?.number ?? null;
 };
 
-export function chartData(input: {
-  readonly groups: ReadonlyArray<SpaceGroupBucket>;
-  readonly config: ChartConfig;
-  readonly group: SpaceKnownGroup;
-  readonly groupProperty: SpaceKnownDatabaseProperty | null;
-  readonly propertyName: string;
-  readonly optionHint: OptionHint;
-}): { readonly data: ReadonlyArray<ChartDatum>; readonly omitted: number } {
+export function chartData(
+  input: {
+    readonly groups: ReadonlyArray<SpaceGroupBucket>;
+    readonly config: ChartConfig;
+    readonly group: SpaceKnownGroup;
+    readonly groupProperty: SpaceKnownDatabaseProperty | null;
+    readonly propertyName: string;
+    readonly optionHint: OptionHint;
+  },
+  resolve: M = mFallback,
+): { readonly data: ReadonlyArray<ChartDatum>; readonly omitted: number } {
   const { config, group } = input;
   const ordered = orderBuckets(input.groups, group).shown;
   const all = ordered.map((bucket): ChartDatum => {
-    const label = groupLabel(bucket, input.groupProperty, input.propertyName, input.optionHint);
+    const label = groupLabel(
+      bucket,
+      input.groupProperty,
+      input.propertyName,
+      input.optionHint,
+      resolve,
+    );
     const colored =
       config.colorByOption &&
       (bucket.key.kind === "option" || bucket.key.kind === "status_group") &&
@@ -231,15 +243,22 @@ export function linePath(
 }
 
 const FUNCTION_NAMES = {
-  sum: "Sum",
-  average: "Average",
-  median: "Median",
-  min: "Minimum",
-  max: "Maximum",
+  sum: msg("Sum"),
+  average: msg("Average"),
+  median: msg("Median"),
+  min: msg("Minimum"),
+  max: msg("Maximum"),
 } as const;
 
-export function chartTitle(config: ChartConfig, xName: string, yName: string | null): string {
+export function chartTitle(
+  config: ChartConfig,
+  xName: string,
+  yName: string | null,
+  resolve: M = mFallback,
+): string {
   return config.y === null
-    ? `Count by ${xName}`
-    : `${FUNCTION_NAMES[config.y.function]} of ${yName ?? "value"} by ${xName}`;
+    ? resolve(msg`Count by ${{ xName }}`)
+    : resolve(
+        msg`${{ functionName: resolve(FUNCTION_NAMES[config.y.function]) }} of ${{ yName: yName ?? resolve(msg("value")) }} by ${{ xName }}`,
+      );
 }

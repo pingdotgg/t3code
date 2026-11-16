@@ -1,3 +1,5 @@
+import { useGT } from "gt-react";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useState } from "react";
 import { StarIcon } from "lucide-react";
@@ -16,6 +18,8 @@ export function SpacePinButton({
   environmentId: EnvironmentId;
   page: SpacePageSummary;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const capability = useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces;
   const canAdd = useAtomValue(spacesEnvironment.addPin.permissionAtom(environmentId));
@@ -37,15 +41,16 @@ export function SpacePinButton({
             disabled={pending || !(pinned ? canRemove : canAdd)}
             onClick={() => {
               setPending(true);
-              void command
-                .run(registry, { environmentId, input: { environmentId, pageId: page.id } })
-                .then((result) => {
-                  if (result._tag === "Success") {
-                    registry.update(spacesEnvironment.changed(environmentId), (v) => v + 1);
-                    registry.update(spacesEnvironment.libraryChanged(environmentId), (v) => v + 1);
-                  } else toastManager.add({ type: "error", title: "Couldn't update pin" });
-                  setPending(false);
-                });
+              void runAtomCommand(registry, command, {
+                environmentId,
+                input: { environmentId, pageId: page.id },
+              }).then((result) => {
+                if (result._tag === "Success") {
+                  registry.update(spacesEnvironment.changed(environmentId), (v) => v + 1);
+                  registry.update(spacesEnvironment.libraryChanged(environmentId), (v) => v + 1);
+                } else toastManager.add({ type: "error", title: gt`Couldn't update pin` });
+                setPending(false);
+              });
             }}
           />
         }

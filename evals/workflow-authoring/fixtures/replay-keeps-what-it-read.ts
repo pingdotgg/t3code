@@ -1,6 +1,6 @@
 // Written the way an agent with only the skill would write it.
 // oxlint-disable effecttsgo/global-date-in-effect
-const { workflow, step, wait, stop } = T3;
+const { workflow, step, wait, stop } = T2;
 
 export default [
   workflow(

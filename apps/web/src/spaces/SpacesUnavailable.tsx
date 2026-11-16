@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import type { SpacesAvailability } from "@t2code/client-runtime/state/spaces";
 
@@ -12,10 +13,12 @@ export function SpacesUnavailable({ availability }: { availability: SpacesAvaila
           : "Spaces is disabled or unavailable in this environment.";
   return (
     <div className="p-4">
-      <h1 className="text-lg font-semibold">Spaces unavailable</h1>
+      <h1 className="text-lg font-semibold">
+        <T>Spaces unavailable</T>
+      </h1>
       <p className="mt-2 text-sm text-muted-foreground">{message}</p>
       <Link to="/settings/labs" className="mt-3 inline-block text-sm underline">
-        Spaces settings
+        <T>Spaces settings</T>
       </Link>
     </div>
   );

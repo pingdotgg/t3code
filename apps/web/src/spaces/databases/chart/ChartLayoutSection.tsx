@@ -1,3 +1,4 @@
+import { msg, useGT } from "gt-react";
 import { groupByChoices, defaultGroupBy } from "../controls/groupOptions";
 import { propertyQueryType } from "@t2code/client-runtime/spaces";
 import {
@@ -13,27 +14,27 @@ import { PropertyPicker } from "../primitives/PropertyPicker";
 import { LayoutRow, type LayoutSectionProps } from "../shell/layoutSection";
 
 const KINDS = [
-  { value: "bar", label: "Bar" },
-  { value: "horizontal_bar", label: "Horizontal bar" },
-  { value: "line", label: "Line" },
-  { value: "donut", label: "Donut" },
+  { value: "bar", label: msg("Bar") },
+  { value: "horizontal_bar", label: msg("Horizontal bar") },
+  { value: "line", label: msg("Line") },
+  { value: "donut", label: msg("Donut") },
 ] as const satisfies ReadonlyArray<{ value: (typeof SPACE_CHART_TYPES)[number]; label: string }>;
 
 const FUNCTIONS = [
-  { value: "sum", label: "Sum" },
-  { value: "average", label: "Average" },
-  { value: "median", label: "Median" },
-  { value: "min", label: "Minimum" },
-  { value: "max", label: "Maximum" },
+  { value: "sum", label: msg("Sum") },
+  { value: "average", label: msg("Average") },
+  { value: "median", label: msg("Median") },
+  { value: "min", label: msg("Minimum") },
+  { value: "max", label: msg("Maximum") },
 ] as const satisfies ReadonlyArray<{
   value: (typeof SPACE_CHART_Y_FUNCTIONS)[number];
   label: string;
 }>;
 
 const SORTS = [
-  { value: "group", label: "Group order" },
-  { value: "ascending", label: "Value ascending" },
-  { value: "descending", label: "Value descending" },
+  { value: "group", label: msg("Group order") },
+  { value: "ascending", label: msg("Value ascending") },
+  { value: "descending", label: msg("Value descending") },
 ] as const;
 
 const COUNT = "count";
@@ -41,6 +42,8 @@ const OPTION_TYPES = ["select", "multi_select", "status"];
 
 /** Chart type, axes, sorting and colours. */
 export function ChartLayoutSection({ known, dataSource, editView, disabled }: LayoutSectionProps) {
+  const gt = useGT();
+
   if (known?.type !== "chart") return null;
   const layout = known.layout;
   const group = known.group;
@@ -63,19 +66,19 @@ export function ChartLayoutSection({ known, dataSource, editView, disabled }: La
   };
   return (
     <>
-      <LayoutRow label="Chart type">
+      <LayoutRow label={gt`Chart type`}>
         <OptionSelect
-          label="Chart type"
+          label={gt`Chart type`}
           value={layout.chartType ?? "bar"}
           disabled={disabled}
           choices={KINDS}
           onChange={(chartType) => editView({ layout: { ...layout, chartType } })}
         />
       </LayoutRow>
-      <LayoutRow label="X axis">
+      <LayoutRow label={gt`X axis`}>
         <PropertyPicker
-          label="X axis"
-          placeholder="Choose"
+          label={gt`X axis`}
+          placeholder={gt`Choose`}
           properties={groupable}
           value={group?.property ?? null}
           disabled={disabled}
@@ -93,9 +96,9 @@ export function ChartLayoutSection({ known, dataSource, editView, disabled }: La
         />
       </LayoutRow>
       {group === undefined || !dateBy.some((choice) => choice.id === "day") ? null : (
-        <LayoutRow label="Date by">
+        <LayoutRow label={gt`Date by`}>
           <OptionSelect
-            label="Date by"
+            label={gt`Date by`}
             value={typeof by === "string" ? by : null}
             disabled={disabled}
             choices={dateBy.map((choice) => ({ value: choice.id, label: choice.label }))}
@@ -113,13 +116,13 @@ export function ChartLayoutSection({ known, dataSource, editView, disabled }: La
           />
         </LayoutRow>
       )}
-      <LayoutRow label="Y axis">
+      <LayoutRow label={gt`Y axis`}>
         <OptionSelect
-          label="Y axis"
+          label={gt`Y axis`}
           value={y?.property ?? COUNT}
           disabled={disabled}
           choices={[
-            { value: COUNT, label: "Count" },
+            { value: COUNT, label: gt`Count` },
             ...numbers.map((property) => ({ value: property.id as string, label: property.name })),
           ]}
           onChange={(value) =>
@@ -136,9 +139,9 @@ export function ChartLayoutSection({ known, dataSource, editView, disabled }: La
         />
       </LayoutRow>
       {y === undefined ? null : (
-        <LayoutRow label="Calculation">
+        <LayoutRow label={gt`Calculation`}>
           <OptionSelect
-            label="Calculation"
+            label={gt`Calculation`}
             value={y.function}
             disabled={disabled}
             choices={FUNCTIONS}
@@ -146,9 +149,9 @@ export function ChartLayoutSection({ known, dataSource, editView, disabled }: La
           />
         </LayoutRow>
       )}
-      <LayoutRow label="Sort">
+      <LayoutRow label={gt`Sort`}>
         <OptionSelect
-          label="Sort"
+          label={gt`Sort`}
           value={layout.sortByValue ?? "group"}
           disabled={disabled}
           choices={SORTS}
@@ -161,30 +164,30 @@ export function ChartLayoutSection({ known, dataSource, editView, disabled }: La
         />
       </LayoutRow>
       {OPTION_TYPES.includes(xType) ? (
-        <LayoutRow label="Color by option">
+        <LayoutRow label={gt`Color by option`}>
           <Switch
             size="sm"
-            aria-label="Color by option"
+            aria-label={gt`Color by option`}
             checked={layout.colorByOption !== false}
             disabled={disabled}
             onCheckedChange={(colorByOption) => editView({ layout: { ...layout, colorByOption } })}
           />
         </LayoutRow>
       ) : null}
-      <LayoutRow label="Show values">
+      <LayoutRow label={gt`Show values`}>
         <Switch
           size="sm"
-          aria-label="Show values"
+          aria-label={gt`Show values`}
           checked={layout.showValues === true}
           disabled={disabled}
           onCheckedChange={(showValues) => editView({ layout: { ...layout, showValues } })}
         />
       </LayoutRow>
       {group === undefined ? null : (
-        <LayoutRow label="Hide empty groups">
+        <LayoutRow label={gt`Hide empty groups`}>
           <Switch
             size="sm"
-            aria-label="Hide empty groups"
+            aria-label={gt`Hide empty groups`}
             checked={group.hideEmpty === true}
             disabled={disabled}
             onCheckedChange={(hideEmpty) => editView({ group: { ...group, hideEmpty } })}

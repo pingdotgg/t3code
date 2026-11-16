@@ -96,8 +96,8 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
     Effect.gen(function* () {
       const repo = yield* setup;
       const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-signing-" });
-      // A signing program that always fails, like gpg with no key for T3 Code's identity.
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cascade-signing-" });
+      // A signing program that always fails, like gpg with no key for T2 Code's identity.
       yield* fs.writeFileString(
         `${home}/gitconfig`,
         "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n",
@@ -123,7 +123,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
       const repo = yield* setup;
       const fs = yield* FileSystem.FileSystem;
       const { process } = yield* SourceControlHost.SourceControlHost;
-      const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-squash-" });
+      const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cascade-squash-" });
       const run = (...args: string[]) =>
         process
           .run({

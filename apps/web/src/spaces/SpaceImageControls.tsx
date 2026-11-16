@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 import { useEnvironment } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
@@ -19,6 +20,8 @@ export function SpaceImageControls({
   current: () => boolean;
   replacementTarget: import("@t2code/contracts/spaces").SpaceBlockId | null;
 }) {
+  const gt = useGT();
+
   const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const [file, setFile] = useState<File | null>(null);
   const [localError, setLocalError] = useState<unknown>(null);
@@ -71,12 +74,14 @@ export function SpaceImageControls({
         }
       >
         <ImageIcon />
-        Media
+        <T>Media</T>
       </PopoverTrigger>
       <PopoverPopup align="end" width="md">
         <div className="space-y-3 text-sm">
           <label className="block space-y-1">
-            <span className="font-medium">Upload image, PDF or video</span>
+            <span className="font-medium">
+              <T>Upload image, PDF or video</T>
+            </span>
             <Input
               key={state.records.length}
               type="file"
@@ -94,7 +99,7 @@ export function SpaceImageControls({
               disabled={!file || !writable || state.busy || !state.hydrated}
               onClick={() => attach(false)}
             >
-              {state.busy ? "Uploading…" : "Upload"}
+              {state.busy ? gt`Uploading…` : gt`Upload`}
             </Button>
             {replacementTarget ? (
               <Button
@@ -105,12 +110,12 @@ export function SpaceImageControls({
                 }
                 onClick={() => attach(true)}
               >
-                Replace selected media
+                <T>Replace selected media</T>
               </Button>
             ) : null}
             {state.busy ? (
               <Button variant="ghost" size="sm" onClick={() => owner.abort()}>
-                Cancel
+                <T>Cancel</T>
               </Button>
             ) : null}
           </div>
@@ -123,12 +128,12 @@ export function SpaceImageControls({
             <div key={record.id} className="space-y-2 border-t pt-3">
               <p>
                 {record.intent.name}
-                {record.phase === "drafted" ? " was added. Save the page to finish." : null}
+                {record.phase === "drafted" ? gt` was added. Save the page to finish.` : null}
                 {record.phase === "ready" || record.phase === "preparing"
-                  ? " is uploaded but not yet added to the page."
+                  ? gt` is uploaded but not yet added to the page.`
                   : null}
                 {["original", "minting", "upload"].includes(record.phase)
-                  ? " has not finished uploading."
+                  ? gt` has not finished uploading.`
                   : null}
               </p>
               <div className="flex flex-wrap gap-2">
@@ -139,7 +144,7 @@ export function SpaceImageControls({
                     disabled={!writable || state.busy}
                     onClick={() => run(owner.upload(record.id))}
                   >
-                    Retry upload
+                    <T>Retry upload</T>
                   </Button>
                 ) : null}
                 {["ready", "preparing"].includes(record.phase) ? (
@@ -149,7 +154,7 @@ export function SpaceImageControls({
                     disabled={!writable || state.busy}
                     onClick={() => run(owner.insert(record.id, insertion))}
                   >
-                    {record.replacement ? "Replace media" : "Add to page"}
+                    {record.replacement ? gt`Replace media` : gt`Add to page`}
                   </Button>
                 ) : null}
                 {error && record.handle ? (
@@ -159,7 +164,7 @@ export function SpaceImageControls({
                     disabled={!current() || state.busy}
                     onClick={() => run(owner.recover(record.id))}
                   >
-                    Check upload
+                    <T>Check upload</T>
                   </Button>
                 ) : null}
                 {error &&
@@ -171,7 +176,7 @@ export function SpaceImageControls({
                     disabled={!writable || state.busy}
                     onClick={() => run(owner.newAttempt(record.id, insertion))}
                   >
-                    Upload again
+                    <T>Upload again</T>
                   </Button>
                 ) : null}
                 {record.phase === "preparing" ? (
@@ -181,7 +186,7 @@ export function SpaceImageControls({
                     disabled={!writable || state.busy}
                     onClick={() => run(owner.reselectPlacement(record.id, insertion))}
                   >
-                    Choose placement again
+                    <T>Choose placement again</T>
                   </Button>
                 ) : null}
                 <Button
@@ -190,7 +195,7 @@ export function SpaceImageControls({
                   disabled={state.busy || ["minting", "preparing"].includes(record.phase)}
                   onClick={() => run(owner.release(record.id, insertion))}
                 >
-                  Discard
+                  <T>Discard</T>
                 </Button>
               </div>
             </div>

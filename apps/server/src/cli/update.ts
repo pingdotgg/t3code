@@ -2,6 +2,7 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
+  CLI_RELEASES_PAGE_URL,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   newestCliReleaseVersion,
@@ -99,7 +100,7 @@ const buildAuthenticatedUpdateCommand = (input: {
   readonly allowDowngrade?: boolean;
   readonly assumeYes?: boolean;
 }): string => {
-  const parts = ["t3", "update"];
+  const parts = ["t2", "update"];
   if (input.requestedVersion !== undefined) {
     parts.push(input.requestedVersion);
   } else if (input.channel !== undefined) {
@@ -171,7 +172,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to ashutoshpw/t2code.",
+          : `No preview release was found. Make sure your GitHub token can access ${CLI_RELEASES_PAGE_URL}.`,
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -264,7 +265,10 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
         Effect.mapError(
           (cause) =>
-            new CliUpdateError({ reason: `Could not rewrite the t2 launcher at ${shimPath}.`, cause }),
+            new CliUpdateError({
+              reason: `Could not rewrite the t2 launcher at ${shimPath}.`,
+              cause,
+            }),
         ),
       );
       repointed.push(shimPath);
@@ -654,7 +658,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         Effect.fail(
           new CliUpdateError({
             reason:
-              "GitHub rejected the provided token while downloading t3. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+              "GitHub rejected the provided token while downloading t2. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
             cause: error,
           }),
         ),
@@ -676,7 +680,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t2@${targetVersion}. Make sure the release exists and your GitHub token has access to ashutoshpw/t2code.`,
+          reason: `No release archive was found for t2@${targetVersion}. Make sure the release exists and your GitHub token can access ${CLI_RELEASES_PAGE_URL}.`,
         }),
       );
     }),

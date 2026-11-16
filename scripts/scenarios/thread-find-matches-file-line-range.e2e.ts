@@ -1,18 +1,18 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "Find in thread matches the displayed line range of a file link",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo", { "src/notes.ts": "// Notes\n".repeat(64) });
-    const thread = await t3.thread({
+  async ({ t2, app, screen, browser }) => {
+    const project = await t2.project("demo", { "src/notes.ts": "// Notes\n".repeat(64) });
+    const thread = await t2.thread({
       project,
       title: "File review",
       messages: ["See [src/notes.ts](src/notes.ts#L42-L64)"],
     });
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", /^Agent See/).tap();
     await browser
       .locator("[data-user-message-body]")

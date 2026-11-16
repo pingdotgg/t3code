@@ -793,6 +793,7 @@ describe("useQueuedRunEdit", () => {
       useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)?.prompt,
     ).toBe("changed");
   });
+
   it("saves a changed edit in recovery when its run starts while the user is away", async () => {
     const { hook } = setup();
     await using screen = await render(view(THREAD_A, "queued", hook));

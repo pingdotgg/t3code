@@ -1,6 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
-import { readWorkflowQuestion, workflowRunState } from "@t3tools/client-runtime/workflows";
-import type { WorkflowRunsAboutInput } from "@t3tools/contracts/workflow";
+import { readWorkflowQuestion, workflowRunState, allWorkflowRunNodes, groupWorkflowRuns } from "@t2code/client-runtime/workflows";
+import type { WorkflowRunsAboutInput } from "@t2code/contracts/workflow";
+import type { EnvironmentId } from "@t2code/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -57,7 +57,7 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
                 </Text>
               )}
             </View>
-            <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
+            <Text className={cn("font-t2-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
               {state.word}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />

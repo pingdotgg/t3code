@@ -621,7 +621,7 @@ export class ProjectFileUploadError extends Schema.TaggedError<ProjectFileUpload
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- The upload error fills in its message before delegating to the schema constructor.
   constructor(props: {
     readonly cwd?: string;
     readonly relativePath?: string;

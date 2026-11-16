@@ -1,7 +1,7 @@
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import type { T2ProjectFile } from "@t3tools/contracts/t2ProjectFile";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import type { ScopedProjectRef } from "@t2code/contracts/environment";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import type { T2ProjectFile } from "@t2code/contracts/t2ProjectFile";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t2code/shared/projectSettings";
 
 import type { DraftSessionState } from "../composerDraftStore";
 import { readProject, readThreadShells } from "../state/entities";

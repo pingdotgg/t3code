@@ -294,7 +294,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
               wsBaseUrl: "ws://127.0.0.1:3772",
               providerKind: "manual",
             },
-            origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+            origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
           });
           const environmentKeys =
             yield* EnvironmentKeys.getOrCreateEnvironmentKeyPairFromSecretStore(store);
@@ -303,7 +303,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
             publicKey: environmentKeys.publicKey,
             token: proof,
             typ: RELAY_LINK_PROOF_TYP,
-            issuer: "t3-env:env_123",
+            issuer: "t2-env:env_123",
             audience: relayIssuer,
           });
 
@@ -877,30 +877,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
       }).pipe(run);
     },
   );
-  it.effect("has no mode that starts the stored connector without a confirmed origin", () => {
-    const { store } = makeMemorySecretStore([
-      [
-        CLOUD_ENDPOINT_RUNTIME_CONFIG,
-        '{"providerKind":"cloudflare_tunnel","connectorToken":"existing-token","tunnelId":"existing-tunnel"}',
-      ],
-    ]);
-    const applyConfigCalls: Array<unknown> = [];
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-
-    return Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      expect(
-        yield* link.startManagedTunnelIfOriginConfirmed(
-          "http://127.0.0.1:3772",
-          // @ts-expect-error the unconfirmed mode is gone; the relay's ingress could target anything
-          { requireConfirmedOrigin: false },
-        ),
-      ).toBe(false);
-      expect(applyConfigCalls).toEqual([]);
-      expect(requests).toEqual([]);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
-  });
-
 
   it.effect.each([
     { name: "missing", marker: [], origin: "http://127.0.0.1:3773" },

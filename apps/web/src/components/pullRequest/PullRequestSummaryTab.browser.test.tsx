@@ -56,6 +56,7 @@ function setup() {
 }
 
 import "~/index.css";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 

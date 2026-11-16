@@ -7,6 +7,7 @@ import { expect, it } from "@effect/vitest";
 import { CommandId, EventId, GuestMessageId, GuestShareId, MessageId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
 import type { OrchestrationV2Command, OrchestrationV2ServerCommand } from "@t2code/contracts/orchestrationV2";
+import { TurnItemId, type OrchestrationV2StoredEvent, type UserInputAttachments } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,7 +29,7 @@ const dispatchCommand = (command: OrchestrationV2Command, sender = { managesProv
   ThreadMessageIntake.dispatchCommand(command, sender);
 
 const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-question-intake-",
+  prefix: "t2-question-intake-",
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -61,6 +62,49 @@ function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
   ).pipe(Layer.provide(baseRuntime));
   return Layer.merge(baseRuntime, decoratedThreads);
 }
+
+const NOW = DateTime.makeUnsafe("2026-09-13T00:00:00.000Z");
+
+const answeredRespondEvents = (input: {
+  readonly threadId: ThreadId;
+  readonly requestId: string;
+  readonly attachmentsByQuestionId: UserInputAttachments;
+}): OrchestrationV2StoredEvent[] => [
+  {
+    sequence: 1,
+    commandId: null,
+    event: {
+      id: EventId.make("evt-recorded-answer"),
+      type: "turn-item.updated",
+      threadId: input.threadId,
+      occurredAt: NOW,
+      payload: {
+        id: TurnItemId.make("item-recorded-answer"),
+        type: "user_input_request",
+        threadId: input.threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: null,
+        completedAt: NOW,
+        updatedAt: NOW,
+        requestId: RuntimeRequestId.make(input.requestId),
+        questions: [],
+        questionAnswer: {
+          requestId: input.requestId,
+          answers: {},
+          attachmentsByQuestionId: input.attachmentsByQuestionId,
+        },
+      },
+    },
+  },
+];
 
 it.effect("claims question uploads and passes readable paths through the V2 request command", () =>
   Effect.gen(function* () {
@@ -109,6 +153,60 @@ it.effect("claims question uploads and passes readable paths through the V2 requ
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
+it.effect("leaves an async answer's text alone so its files travel as message attachments", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const id = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${id}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const threadId = ThreadId.make("thread-async-answer");
+    const requestId = RuntimeRequestId.make("request-async");
+    const captured: OrchestrationV2ServerCommand[] = [];
+    yield* dispatchCommand({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer-async"),
+      threadId,
+      requestId,
+      answers: { q: "" },
+      attachmentsByQuestionId: {
+        q: [{ type: "image", id, name: "screen.png", mimeType: "image/png", sizeBytes: 3 }],
+      },
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          dispatch: layerFailingDispatchHandler(captured),
+          getThreadRecords: () =>
+            Effect.succeed({
+              runtimeRequests: [
+                {
+                  id: requestId,
+                  nodeId: null,
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "user_input",
+                  status: "pending",
+                  responseCapability: { type: "message" },
+                  createdAt: NOW,
+                  resolvedAt: null,
+                },
+              ],
+            } as unknown as Effect.Success<
+              ReturnType<ThreadManagementService.ThreadManagementServiceShape["getThreadRecords"]>
+            >),
+        }),
+      ),
+      Effect.result,
+    );
+    expect(captured).toHaveLength(1);
+    const command = captured[0]!;
+    if (command.type !== "runtime-request.respond") throw new Error("expected a response");
+    expect(command.answers).toEqual({ q: "" });
+    expect(command.attachmentsByQuestionId?.q).toHaveLength(1);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
 it.effect("retains claimed copies when dispatch failure may have been accepted", () =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -152,6 +250,205 @@ it.effect("retains claimed copies when dispatch failure may have been accepted",
     );
     expect(threadFiles).toHaveLength(1);
     expect(NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`))).toBe(true);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("releases claimed copies when the command was already rejected", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const result = yield* dispatchCommand({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer-rejected"),
+      threadId: ThreadId.make("thread-rejected"),
+      requestId: RuntimeRequestId.make("request-rejected"),
+      answers: { q: ["one"] },
+      attachmentsByQuestionId: {
+        q: [
+          {
+            type: "image",
+            id: pendingId,
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+          },
+        ],
+      },
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: noPendingRuntimeRequests,
+          dispatch: (command) =>
+            Effect.fail(
+              new OrchestratorCommandPreviouslyRejectedError({
+                commandId: command.commandId,
+                commandType: command.type,
+                detail: "rejected earlier",
+              }),
+            ),
+        }),
+      ),
+      Effect.result,
+    );
+    expect(result._tag).toBe("Failure");
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+        entry.startsWith("thread-rejected-"),
+      ),
+    ).toEqual([]);
+    expect(NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`))).toBe(true);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("releases claimed copies when dispatch replays an earlier accepted response", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const threadId = ThreadId.make("thread-replay");
+    const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const earlierAttachment = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("thread-replay-00000000-0000-4000-8000-0000000000aa"),
+      name: "screen.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${earlierAttachment.id}.png`),
+      new Uint8Array([4, 4, 4]),
+    );
+    const storedEvents = answeredRespondEvents({
+      threadId,
+      requestId: "request-replay",
+      attachmentsByQuestionId: { q: [earlierAttachment] },
+    });
+    const result = yield* dispatchCommand({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer-replay"),
+      threadId,
+      requestId: RuntimeRequestId.make("request-replay"),
+      answers: { q: ["one"] },
+      attachmentsByQuestionId: {
+        q: [
+          {
+            type: "image",
+            id: pendingId,
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+          },
+        ],
+      },
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: noPendingRuntimeRequests,
+          dispatch: () => Effect.succeed({ sequence: 1, storedEvents }),
+        }),
+      ),
+      Effect.result,
+    );
+    expect(result._tag).toBe("Success");
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+        entry.startsWith("thread-replay-"),
+      ),
+    ).toEqual([`${earlierAttachment.id}.png`]);
+    expect(
+      NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${earlierAttachment.id}.png`)),
+    ).toEqual(Buffer.from([4, 4, 4]));
+    expect(NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`))).toBe(true);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("a retried response re-claims the preserved pending uploads", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const threadId = ThreadId.make("thread-retry");
+    const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+    const lateId = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const command: OrchestrationV2Command = {
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer-retry"),
+      threadId,
+      requestId: RuntimeRequestId.make("request-retry"),
+      answers: { q1: ["one"], q2: ["two"] },
+      attachmentsByQuestionId: {
+        q1: [
+          {
+            type: "image",
+            id: pendingId,
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+          },
+        ],
+        q2: [
+          {
+            type: "image",
+            id: lateId,
+            name: "late.png",
+            mimeType: "image/png",
+            sizeBytes: 2,
+          },
+        ],
+      },
+    };
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const first = yield* dispatchCommand(command).pipe(
+      Effect.provide(layerFailingDispatch(captured)),
+      Effect.result,
+    );
+    expect(first._tag).toBe("Failure");
+    expect(captured).toHaveLength(0);
+
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${lateId}.png`),
+      new Uint8Array([7, 7]),
+    );
+    const retry = yield* dispatchCommand(command).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: noPendingRuntimeRequests,
+          dispatch: (dispatched) => {
+            captured.push(dispatched);
+            return Effect.succeed({ sequence: 1, storedEvents: [] });
+          },
+        }),
+      ),
+      Effect.result,
+    );
+    expect(retry._tag).toBe("Success");
+    const dispatched = captured[0]!;
+    expect(dispatched.type).toBe("runtime-request.respond");
+    if (dispatched.type !== "runtime-request.respond") return;
+    for (const attachment of [
+      ...(dispatched.attachmentsByQuestionId?.q1 ?? []),
+      ...(dispatched.attachmentsByQuestionId?.q2 ?? []),
+    ]) {
+      const path = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment,
+      });
+      expect(path).not.toBeNull();
+      expect(NodeFS.existsSync(path!)).toBe(true);
+    }
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+        entry.startsWith("thread-retry-"),
+      ),
+    ).toHaveLength(2);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

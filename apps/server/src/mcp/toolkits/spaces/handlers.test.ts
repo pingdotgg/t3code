@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as WorkspacePreviewRevisions from "../../../assets/WorkspacePreviewRevisions.ts";
 import {
   ListToolsResultSchema,
   CallToolResultSchema,
@@ -164,6 +165,7 @@ const fixture = Effect.fn("SpacesMcpTest.fixture")(function* <A, E>(
     ),
     RepositoryIdentityResolver.layer,
     WorkspacePaths.layer,
+    WorkspacePreviewRevisions.layer,
     Favicon.layer.pipe(Layer.provide(WorkspacePaths.layer), Layer.provide(ProjectLoader.layer)),
     NativeIcons.layer.pipe(Layer.provide(configLayer)),
     NodeHttpPlatform.layer,

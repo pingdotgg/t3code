@@ -33,7 +33,7 @@ runs:
       env:
         CACHE_NAME: ${{ inputs.environment == 'production' && 'store' || 'preview' }}
       run: |
-        cache="$HOME/.cache/t3-android-$CACHE_NAME"
+        cache="$HOME/.cache/t2-android-$CACHE_NAME"
         {
           echo "GRADLE_USER_HOME=$cache/gradle"
           echo "CCACHE_DIR=$cache/ccache"
@@ -57,7 +57,7 @@ runs:
         key: ${{ github.repository }}-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}-build-${{ github.run_id }}
         restore-keys: |
           ${{ github.repository }}-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}-build-
-        path: ~/.cache/t3-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}
+        path: ~/.cache/t2-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}
 
     - name: Configure Gradle and ccache
       if: inputs.platform == 'android' && inputs.cache == 'true'
@@ -111,7 +111,7 @@ runs:
     # scripts: some download native assets that the build's fingerprint check hashes.
     - name: Install mobile dependencies
       shell: bash
-      run: pnpm install --frozen-lockfile --prefer-offline --filter=@t3tools/mobile...
+      run: pnpm install --frozen-lockfile --prefer-offline --filter=@t2code/mobile...
 
     - name: Setup Java
       if: inputs.platform == 'android'
@@ -154,12 +154,12 @@ runs:
         import { appendFileSync, readFileSync } from "node:fs";
         import { parseEnv } from "node:util";
         const env = parseEnv(readFileSync(".env.local", "utf8"));
-        const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
+        const googleServicesFile = env.T2CODE_ANDROID_GOOGLE_SERVICES_FILE;
         if (!googleServicesFile && process.env.PLATFORM === "android") {
-          throw new Error(`T3CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the ${process.env.ENVIRONMENT} environment`);
+          throw new Error(`T2CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the ${process.env.ENVIRONMENT} environment`);
         }
         if (googleServicesFile) {
-          appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `T2CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
         }
         NODE
 

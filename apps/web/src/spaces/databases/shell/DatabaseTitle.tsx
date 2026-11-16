@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { useContext, useRef, useState } from "react";
 
 import { Popover, PopoverPopup } from "~/components/ui/popover";
@@ -23,6 +24,8 @@ function TitleInput({
   readonly inputRef: React.RefObject<HTMLInputElement | null>;
   readonly onCommit: (title: string) => void;
 }) {
+  const gt = useGT();
+
   const cancelled = useRef(false);
   const field = useCommitOnBlur(value, (next) => {
     if (cancelled.current) cancelled.current = false;
@@ -31,8 +34,8 @@ function TitleInput({
   return (
     <input
       ref={inputRef}
-      aria-label="Database title"
-      placeholder="Untitled database"
+      aria-label={gt`Database title`}
+      placeholder={gt`Untitled database`}
       size={Math.max(12, field.value.length + 1)}
       className={cn(
         "min-w-0 max-w-full rounded-sm bg-transparent px-1 outline-none placeholder:text-muted-foreground/60 focus-visible:bg-accent/40",
@@ -72,6 +75,8 @@ export function DatabaseTitle({
   readonly host: DatabaseSurfaceHost;
   readonly canEditLayout: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useContext(DatabaseActionsContext);
   const { database, permissions } = model;
   const page = variant === "page";
@@ -105,11 +110,11 @@ export function DatabaseTitle({
         />
       ) : page ? (
         <h1 className="truncate px-1 text-3xl font-bold">
-          {database.title || "Untitled database"}
+          {database.title || gt`Untitled database`}
         </h1>
       ) : (
         <h3 className="truncate px-1 text-lg font-semibold">
-          {database.title || "Untitled database"}
+          {database.title || gt`Untitled database`}
         </h3>
       )}
       <DatabaseTitleMenu

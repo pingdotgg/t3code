@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useDraggable } from "@dnd-kit/core";
 import { type CellTextContext, rowTitle } from "@t2code/client-runtime/spaces";
 import { MoreHorizontalIcon } from "lucide-react";
@@ -57,13 +58,15 @@ export function ItemFace({
 }: Pick<CalendarItemProps, "lines" | "relatedPages" | "optionHint" | "timeZone" | "time"> & {
   readonly row: SpaceDatabaseRow;
 }) {
+  const gt = useGT();
+
   const title = rowTitle(row);
   return (
     <>
       <span className="flex min-w-0 items-baseline gap-1 text-xs font-medium">
         {time === null ? null : <span className="shrink-0 text-muted-foreground">{time}</span>}
         <span className={cn("truncate", title === "" && "text-muted-foreground")}>
-          {title === "" ? "Untitled" : title}
+          {title === "" ? gt`Untitled` : title}
         </span>
       </span>
       {lines.map((line) => (
@@ -122,6 +125,8 @@ export const CalendarItem = memo(
     editing,
     handlers,
   }: CalendarItemProps) {
+    const gt = useGT();
+
     const { row, startDay, endDay } = segment.item;
     const pageId = row.page.id;
     const data: DragData = {
@@ -174,7 +179,7 @@ export const CalendarItem = memo(
               render={
                 <button
                   type="button"
-                  aria-label={`Actions for ${rowTitle(row) || "Untitled"}`}
+                  aria-label={gt`Actions for ${{ value1: String(rowTitle(row) || "Untitled") }}`}
                   className="mt-0.5 me-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none group-hover/item:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:opacity-100"
                 />
               }
@@ -182,8 +187,12 @@ export const CalendarItem = memo(
               <MoreHorizontalIcon className="size-3" />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={() => handlers.open(pageId)}>Open</MenuItem>
-              <MenuItem onClick={() => handlers.changeDate(pageId)}>Change date…</MenuItem>
+              <MenuItem onClick={() => handlers.open(pageId)}>
+                <T>Open</T>
+              </MenuItem>
+              <MenuItem onClick={() => handlers.changeDate(pageId)}>
+                <T>Change date…</T>
+              </MenuItem>
             </MenuPopup>
           </Menu>
         ) : null}

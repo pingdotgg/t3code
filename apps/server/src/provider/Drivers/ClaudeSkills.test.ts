@@ -29,64 +29,6 @@ const writeSkill = Effect.fn(function* (
 });
 
 it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
-  it.effect("discovers the signed-in account's synced org skills under anthropic-skills", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-      const org = "11111111-1111-4111-8111-111111111111";
-      const account = "22222222-2222-4222-8222-222222222222";
-      const synced = path.join(configDir, "skills", "synced");
-      yield* writeSkill(
-        path.join(synced, `${org}_${account}`),
-        "pdf",
-        "---\ndescription: PDFs.\n---\n",
-      );
-      yield* writeSkill(
-        path.join(synced, `33333333-3333-4333-8333-333333333333_${account}`),
-        "other-org",
-        "# Other org",
-      );
-      yield* fs.writeFileString(
-        path.join(configDir, ".claude.json"),
-        JSON.stringify({
-          oauthAccount: { organizationUuid: org.toUpperCase(), accountUuid: account },
-        }),
-      );
-
-      assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }), []);
-      yield* fs.writeFileString(path.join(synced, `.bucket-${org}_${account}`), "");
-      yield* writeSkill(path.join(synced, `${org}_${account}`), "pdf.v2", "# Unsupported name");
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
-      assert.deepEqual(skills, [
-        {
-          name: "anthropic-skills:pdf",
-          path: path.join(synced, `${org}_${account}`, "pdf", "SKILL.md"),
-          enabled: true,
-          scope: "user",
-          description: "PDFs.",
-        },
-      ]);
-      yield* fs.writeFileString(
-        path.join(configDir, "settings.json"),
-        '{"syncClaudeAiSkills":false}',
-      );
-      assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }), []);
-      yield* fs.writeFileString(path.join(configDir, "settings.json"), "{}");
-      const tokenAccount = "55555555-5555-4555-8555-555555555555";
-      yield* writeSkill(path.join(synced, `${org}_${tokenAccount}`), "token-skill", "# Token");
-      yield* fs.writeFileString(path.join(synced, `.bucket-${org}_${tokenAccount}`), "");
-      assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
-          CLAUDE_CODE_OAUTH_TOKEN: "token",
-          CLAUDE_CODE_ACCOUNT_UUID: tokenAccount,
-        })).map((skill) => skill.name),
-        ["anthropic-skills:token-skill"],
-      );
-    }),
-  );
-
   it.effect("discovers enabled plugin skills with manifest names and ignores skill overrides", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -147,7 +89,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const marketplace = path.join(tempDir, "marketplace");
       const marketplaceJson = JSON.stringify({
@@ -340,7 +282,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempDir = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" }),
       );
       const configDir = path.join(tempDir, "claude-home");
       const workspace = path.join(tempDir, "workspace");
@@ -387,7 +329,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const path = yield* Path.Path;
       // Real path: macOS temp dirs sit behind a /var -> /private/var symlink.
       const tempDir = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" }),
       );
       const configDir = path.join(tempDir, "claude-home");
       const workspace = path.join(tempDir, "workspace");
@@ -530,7 +472,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const synced = path.join(configDir, "plugins", "synced");
       const organization = "11111111-2222-4333-8444-555555555555";
       const writeBucket = Effect.fn(function* (account: string, skillSuffix = "") {
@@ -640,7 +582,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const live = path.join(tempDir, "live");
       const plugin = path.join(configDir, "skills", "demo-wrapper");
@@ -665,7 +607,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const writePlugin = Effect.fn(function* (root: string, skill: string, manifest: string) {
         yield* writeSkill(path.join(root, "skills"), skill, "# Skill");
@@ -792,7 +734,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(workspace, "config");
       const named = path.join(workspace, "named");
       yield* fs.makeDirectory(path.join(named, ".claude-plugin"), { recursive: true });

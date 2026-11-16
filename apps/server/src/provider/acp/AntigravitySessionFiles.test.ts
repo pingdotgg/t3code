@@ -3,9 +3,11 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import {
   antigravitySessionBelongsToOtherWorkspace,
@@ -14,6 +16,7 @@ import {
 } from "./AntigravitySessionFiles.ts";
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+const OTHER_SESSION_ID = "9b2b7a98-28db-4422-9f46-70e106319548";
 
 const varint = (value: number): number[] => {
   const bytes: number[] = [];
@@ -62,7 +65,7 @@ const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function*
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-session-files-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-session-files-" });
   const profileDirectory = path.join(root, "profile");
   const acpDirectory = path.join(profileDirectory, "antigravity-acp");
   const conversations = path.join(acpDirectory, "conversations");
@@ -98,7 +101,7 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-antigravity-setup-" });
         const realCwd = yield* fs.realPath(cwd);
         const fixture = yield* makeNativeSessionFixture({
           workspacePaths: [realCwd, cwd],
@@ -119,11 +122,37 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       }),
   );
 
+  it.effect("matches a symlinked temporary cwd against the canonical path stored in the DB", () =>
+    Effect.gen(function* () {
+      if (!symlinksSupported) return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-symlink-" });
+      const targetCwd = path.join(parent, "real-temp");
+      const linkCwd = path.join(parent, "link-temp");
+      yield* fs.makeDirectory(targetCwd, { recursive: true });
+      yield* fs.symlink(targetCwd, linkCwd);
+      const fixture = yield* makeNativeSessionFixture({
+        workspacePaths: [yield* fs.realPath(targetCwd)],
+      });
+
+      yield* removeAntigravitySessionFiles({
+        profileDirectory: fixture.profileDirectory,
+        sessionId: fixture.sessionId,
+        cwd: linkCwd,
+      });
+
+      expect(yield* fs.exists(`${fixture.base}.db`)).toBe(false);
+      expect(yield* fs.exists(fixture.brain)).toBe(false);
+      expect(yield* fs.exists(fixture.annotationFile)).toBe(false);
+    }),
+  );
+
   it.effect("keeps a 1.5+ session DB whose metadata belongs to a different workspace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const projectCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-project-" });
-      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-helper-" });
+      const projectCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-project-" });
+      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-helper-" });
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [projectCwd],
       });
@@ -143,8 +172,8 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
   it.effect("keeps a 1.5+ session DB that also includes an additional workspace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-helper-" });
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-attachments-" });
+      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-helper-" });
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-attachments-" });
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [helperCwd, attachmentsDir],
       });
@@ -159,6 +188,37 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       expect(yield* fs.exists(fixture.brain)).toBe(true);
       expect(yield* fs.exists(fixture.annotationFile)).toBe(true);
     }),
+  );
+
+  it.effect(
+    "keeps a 1.5+ session DB when its embedded session id mismatches or metadata is corrupt",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-helper-" });
+        const wrongId = yield* makeNativeSessionFixture({
+          workspacePaths: [helperCwd],
+          metadataSessionId: OTHER_SESSION_ID,
+        });
+        const corrupt = yield* makeNativeSessionFixture({
+          workspacePaths: [helperCwd],
+          corruptBlob: true,
+        });
+
+        yield* removeAntigravitySessionFiles({
+          profileDirectory: wrongId.profileDirectory,
+          sessionId: wrongId.sessionId,
+          cwd: helperCwd,
+        });
+        yield* removeAntigravitySessionFiles({
+          profileDirectory: corrupt.profileDirectory,
+          sessionId: corrupt.sessionId,
+          cwd: helperCwd,
+        });
+
+        expect(yield* fs.exists(`${wrongId.base}.db`)).toBe(true);
+        expect(yield* fs.exists(`${corrupt.base}.db`)).toBe(true);
+      }),
   );
 });
 
@@ -210,5 +270,33 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
       yield* removeRetired;
       expect((yield* fs.readDirectory(parent)).toSorted()).toEqual(["other-instance"]);
     }),
+  );
+
+  it.effect(
+    "deletes leftovers inline when they cannot be moved aside, such as on a full disk",
+    () =>
+      Effect.gen(function* () {
+        const removed: Array<string> = [];
+        const fs = FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          makeTempDirectory: () =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "makeTempDirectory",
+                description: "ENOSPC",
+              }),
+            ),
+          remove: (path) => Effect.sync(() => void removed.push(path)),
+          readDirectory: () => Effect.succeed([]),
+        });
+
+        const removeRetired = yield* retireAntigravityRuntimeTempDirs(
+          "/state/antigravity-tmp/abc123",
+        ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+        yield* removeRetired;
+        expect(removed).toEqual(["/state/antigravity-tmp/abc123"]);
+      }),
   );
 });

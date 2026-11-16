@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { feedPreviewBlocks, feedWindowLimit } from "@t2code/client-runtime/spaces";
 import { useLayoutEffect, useState } from "react";
 import type { SpacePageId } from "@t2code/contracts/spaces";
@@ -13,6 +14,8 @@ import { FeedCard } from "./FeedCard";
 import { FEED_PROPERTY_LIMIT, feedPlan } from "./feedLayout";
 
 export default function FeedView({ search }: DatabaseViewProps) {
+  const gt = useGT();
+
   const { model, view, columns, layout: pageLayout, optionHint } = useDatabase();
   const actions = useDatabaseActions();
   const blocks = feedPreviewBlocks(view);
@@ -36,7 +39,7 @@ export default function FeedView({ search }: DatabaseViewProps) {
   const hasData = query.rows.length > 0 || query.status === "ready";
   if (query.status === "error" && !hasData)
     return <RowsError query={query} fallback="Couldn't load the rows." />;
-  if (!hasData) return <RowsLoading label="Loading rows" height={88} />;
+  if (!hasData) return <RowsLoading label={gt`Loading rows`} height={88} />;
 
   const rows = query.rows;
   const noRows = query.status === "ready" && !query.hasMore && rows.length === 0;
@@ -60,7 +63,7 @@ export default function FeedView({ search }: DatabaseViewProps) {
           />
         );
       }}
-      label="Rows"
+      label={gt`Rows`}
       busy={query.stale}
       pageLayout={pageLayout}
       onNearEnd={() => {

@@ -9,7 +9,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
-import type * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import type * as FeatureFlags from "@t2code/shared/FeatureFlags";
 
 import type { SourceControlDefinition } from "../shared/definition.ts";
 

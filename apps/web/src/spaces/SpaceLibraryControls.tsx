@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useRef, useState, useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -110,6 +111,8 @@ function EditableIcon({
   current: () => boolean;
   owner: SpaceRootReorder;
 }) {
+  const gt = useGT();
+
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const availability = useSpacesAvailability(environmentId);
   const allowed = useAtomValue(spacesEnvironment.updatePage.permissionAtom(environmentId));
@@ -122,7 +125,7 @@ function EditableIcon({
     owner.setPageIcon(page, icon).catch((error: unknown) => {
       toastManager.add({
         type: "error",
-        title: "Couldn't change the icon",
+        title: gt`Couldn't change the icon`,
         description: error instanceof Error ? error.message : undefined,
       });
     });
@@ -141,7 +144,7 @@ function EditableIcon({
             page.icon ? (
               <button
                 type="button"
-                aria-label="Change page icon"
+                aria-label={gt`Change page icon`}
                 className="block rounded-md text-6xl leading-tight hover:bg-accent"
               />
             ) : (
@@ -152,7 +155,7 @@ function EditableIcon({
           {page.icon ?? (
             <>
               <SmilePlusIcon />
-              Add icon
+              <T>Add icon</T>
             </>
           )}
         </PopoverTrigger>
@@ -186,6 +189,8 @@ function TitleInput({
   onCancel?: () => void;
   onEnter?: (focusBody: () => void) => void;
 }) {
+  const gt = useGT();
+
   return (
     <textarea
       ref={(element) => {
@@ -195,8 +200,8 @@ function TitleInput({
         element.select();
       }}
       rows={1}
-      aria-label="Page title"
-      placeholder="Untitled"
+      aria-label={gt`Page title`}
+      placeholder={gt`Untitled`}
       readOnly={readOnly || !!page.trash}
       value={value ?? page.title}
       onChange={(event) => onChange?.(event.target.value.replace(/\n/g, " "))}
@@ -246,6 +251,8 @@ export function EditableTitle({
   owner: SpaceRootReorder;
   autoFocus: boolean;
 }) {
+  const gt = useGT();
+
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const availability = useSpacesAvailability(environmentId);
   const allowed = useAtomValue(spacesEnvironment.updatePage.permissionAtom(environmentId));
@@ -282,7 +289,7 @@ export function EditableTitle({
         setEdit(null);
         toastManager.add({
           type: "error",
-          title: "Couldn't rename page",
+          title: gt`Couldn't rename page`,
           description: error instanceof Error ? error.message : undefined,
         });
       })
@@ -308,6 +315,8 @@ export function EditableTitle({
 }
 
 function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootReorder }) {
+  const gt = useGT();
+
   const [open, setOpen] = useState(false);
   const [intent, setIntent] = useState<Intent | null>(null);
   const [title, setTitle] = useState("");
@@ -355,7 +364,7 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Couldn't update space",
+        title: gt`Couldn't update space`,
         description: error instanceof Error ? error.message : undefined,
       });
     }
@@ -367,13 +376,15 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
           <TooltipTrigger
             render={
               <MenuTrigger
-                render={<Button variant="ghost" size="icon-xs" aria-label="Space actions" />}
+                render={<Button variant="ghost" size="icon-xs" aria-label={gt`Space actions`} />}
               />
             }
           >
             <EllipsisIcon />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">Space actions</TooltipPopup>
+          <TooltipPopup side="bottom">
+            <T>Space actions</T>
+          </TooltipPopup>
         </Tooltip>
         <MenuPopup align="end">
           <MenuItem
@@ -382,7 +393,7 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
               if (space) choose({ kind: "renameSpace", space }, space.title);
             }}
           >
-            Rename space…
+            <T>Rename space…</T>
           </MenuItem>
           {space &&
           !space.isDefault &&
@@ -393,7 +404,7 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
               disabled={blocked}
               onClick={() => choose({ kind: "setDefaultSpace", space, previous: defaultSpace })}
             >
-              Make default space…
+              <T>Make default space…</T>
             </MenuItem>
           ) : null}
         </MenuPopup>
@@ -408,15 +419,23 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>
-              {intent?.kind === "setDefaultSpace" ? "Make default space" : "Rename space"}
+              {intent?.kind === "setDefaultSpace" ? gt`Make default space` : gt`Rename space`}
             </DialogTitle>
             {intent?.kind === "setDefaultSpace" ? (
               <DialogDescription>
-                Make {intent.space.title || "Untitled space"} the default instead of{" "}
-                {intent.previous.title || "Untitled space"}? Both spaces and their pages stay.
+                <T>Make </T>
+                {intent.space.title || gt`Untitled space`}
+                <T>
+                  {" "}
+                  the default instead of<Var> </Var>
+                </T>
+                {intent.previous.title || gt`Untitled space`}
+                <T>? Both spaces and their pages stay.</T>
               </DialogDescription>
             ) : (
-              <DialogDescription>Choose a new name for this space.</DialogDescription>
+              <DialogDescription>
+                <T>Choose a new name for this space.</T>
+              </DialogDescription>
             )}
           </DialogHeader>
           <DialogPanel>
@@ -430,7 +449,7 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
               {intent?.kind === "renameSpace" ? (
                 <Input
                   autoFocus
-                  aria-label="Space title"
+                  aria-label={gt`Space title`}
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                 />
@@ -439,13 +458,13 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
                 type="submit"
                 disabled={blocked || !allowed || (intent?.kind === "renameSpace" && !title.trim())}
               >
-                {intent?.kind === "setDefaultSpace" ? "Make default" : "Save"}
+                {intent?.kind === "setDefaultSpace" ? gt`Make default` : gt`Save`}
               </Button>
             </form>
             {pending ? (
               <div className="mt-3 space-y-2">
                 <p role="status" className="text-sm text-muted-foreground">
-                  A previous change is still waiting to be confirmed.
+                  <T>A previous change is still waiting to be confirmed.</T>
                 </p>
                 <Button
                   variant="outline"
@@ -457,7 +476,7 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
                   }
                   onClick={() => run(pending.conflict ? owner.reinspect() : owner.recover())}
                 >
-                  {pending.conflict ? "Dismiss" : "Finish it"}
+                  {pending.conflict ? gt`Dismiss` : gt`Finish it`}
                 </Button>
               </div>
             ) : null}
@@ -468,7 +487,7 @@ function Library({ environmentId, spaceId, owner }: Props & { owner: SpaceRootRe
                 disabled={busy}
                 onClick={() => run(owner.hydrate())}
               >
-                Retry
+                <T>Retry</T>
               </Button>
             ) : null}
           </DialogPanel>

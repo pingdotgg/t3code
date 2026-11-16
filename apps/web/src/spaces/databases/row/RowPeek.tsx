@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { ArrowUpRightIcon, XIcon } from "lucide-react";
@@ -15,6 +16,8 @@ export default function RowPeek({
   readonly target: SpacePageNavigationTarget;
   readonly onClose: () => void;
 }): ReactNode {
+  const gt = useGT();
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // Popups and editors portal out of the aside and handle their own Escape first.
     if (
@@ -29,7 +32,7 @@ export default function RowPeek({
   };
   return (
     <aside
-      aria-label="Row peek"
+      aria-label={gt`Row peek`}
       className="flex min-h-0 min-w-0 flex-col border-l bg-background max-lg:absolute max-lg:inset-0 max-lg:z-20 lg:w-[34rem] lg:shrink-0"
       onKeyDown={onKeyDown}
     >
@@ -42,14 +45,14 @@ export default function RowPeek({
               to="/spaces/$environmentId/$spaceId/$pageId"
               params={target}
               search={{}}
-              aria-label="Open as full page"
+              aria-label={gt`Open as full page`}
             />
           }
         >
           <ArrowUpRightIcon />
-          Open as full page
+          <T>Open as full page</T>
         </Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Close peek" onClick={onClose}>
+        <Button variant="ghost" size="icon-xs" aria-label={gt`Close peek`} onClick={onClose}>
           <XIcon />
         </Button>
       </div>

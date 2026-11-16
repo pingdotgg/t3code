@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { FUNCTIONS, typeLabel, type FormulaSchema } from "@t2code/shared/formula";
 import { useState } from "react";
 
@@ -13,6 +14,8 @@ export function FormulaReference({
   readonly disabled: boolean;
   readonly onInsert: (text: string) => void;
 }) {
+  const gt = useGT();
+
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const properties = schema.properties.filter(
@@ -31,15 +34,17 @@ export function FormulaReference({
     <div className="flex min-h-0 flex-col gap-2">
       <Input
         size="compact"
-        aria-label="Search properties and functions"
-        placeholder="Search"
+        aria-label={gt`Search properties and functions`}
+        placeholder={gt`Search`}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pe-1">
         {properties.length === 0 ? null : (
-          <section aria-label="Properties" className="space-y-0.5">
-            <h3 className="text-xs font-medium text-muted-foreground">Properties</h3>
+          <section aria-label={gt`Properties`} className="space-y-0.5">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              <T>Properties</T>
+            </h3>
             {properties.map((property) => (
               <button
                 key={property.id}
@@ -56,8 +61,10 @@ export function FormulaReference({
             ))}
           </section>
         )}
-        <section aria-label="Functions" className="space-y-0.5">
-          <h3 className="text-xs font-medium text-muted-foreground">Functions</h3>
+        <section aria-label={gt`Functions`} className="space-y-0.5">
+          <h3 className="text-xs font-medium text-muted-foreground">
+            <T>Functions</T>
+          </h3>
           {functions.map((entry) => (
             <button
               key={entry.name}

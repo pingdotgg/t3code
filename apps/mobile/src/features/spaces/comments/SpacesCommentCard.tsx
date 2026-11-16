@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import {
   commentRunsFromText,
@@ -40,6 +41,8 @@ async function guardedRun(
 
 /** One comment thread: quoted text, its comments, a reply box and the thread's actions. */
 export function SpacesCommentCard(props: CommentCardProps) {
+  const gt = useGT();
+
   const { thread, actions } = props;
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -57,14 +60,14 @@ export function SpacesCommentCard(props: CommentCardProps) {
   const menu = (comment: SpaceComment) => {
     if (!own(comment)) return;
     const first = thread.comments[0]?.id === comment.id;
-    Dialog.alert("Comment", undefined, [
+    Dialog.alert(gt`Comment`, undefined, [
       {
-        text: "Edit",
+        text: gt`Edit`,
         onPress: () =>
           Dialog.prompt({
-            title: "Edit comment",
+            title: gt`Edit comment`,
             initialValue: commentText(comment.body),
-            confirmText: "Save",
+            confirmText: gt`Save`,
             onConfirm: (value) => {
               const body = commentRunsFromText(value);
               if (body.length > 0) void run(() => actions.edit(comment.id, body));
@@ -79,15 +82,15 @@ export function SpacesCommentCard(props: CommentCardProps) {
           if (!first) remove();
           else
             Dialog.confirm({
-              title: "Delete this comment?",
-              message: "Deleting the first comment deletes the whole thread.",
+              title: gt`Delete this comment?`,
+              message: gt`Deleting the first comment deletes the whole thread.`,
               confirmText: "Delete",
               destructive: true,
               onConfirm: remove,
             });
         },
       },
-      { text: "Cancel", style: "cancel" },
+      { text: gt`Cancel`, style: "cancel" },
     ]);
   };
   const resolved = thread.status === "resolved";
@@ -104,13 +107,13 @@ export function SpacesCommentCard(props: CommentCardProps) {
       {thread.comments.map((comment) => (
         <Pressable
           key={comment.id}
-          accessibilityHint={own(comment) ? "Long press to edit or delete" : undefined}
+          accessibilityHint={own(comment) ? gt`Long press to edit or delete` : undefined}
           onLongPress={() => menu(comment)}
           className="gap-1"
         >
           <Text className="text-xs font-t2-medium text-foreground-muted">
-            {comment.author.kind === "user" ? "You" : "Agent"}
-            {comment.editedAt === null ? "" : " · edited"}
+            {comment.author.kind === "user" ? gt`You` : gt`Agent`}
+            {comment.editedAt === null ? "" : gt` · edited`}
           </Text>
           <Text className="text-foreground">{commentText(comment.body)}</Text>
           <View className="flex-row flex-wrap gap-2">
@@ -119,13 +122,13 @@ export function SpacesCommentCard(props: CommentCardProps) {
                 size="small"
                 icon="arrow.up.right"
                 label={`${comment.dispatch.mode === "edit" ? "Edit" : "Message"} · ${spaceCommentDispatchLabel(comment.dispatch.status)}`}
-                accessibilityLabel="Open session"
+                accessibilityLabel={gt`Open session`}
                 onPress={() => comment.dispatch && props.onOpenThread(comment.dispatch.threadId)}
               />
             ) : comment.author.kind === "user" && actions.canWrite ? (
               <ControlPill
                 variant="pill"
-                label="Send to session"
+                label={gt`Send to session`}
                 onPress={() => props.onSend(thread, comment)}
               />
             ) : null}
@@ -135,8 +138,8 @@ export function SpacesCommentCard(props: CommentCardProps) {
       {actions.canWrite ? (
         <>
           <TextInput
-            accessibilityLabel="Reply"
-            placeholder="Reply"
+            accessibilityLabel={gt`Reply`}
+            placeholder={gt`Reply`}
             value={draft}
             onChangeText={setDraft}
             multiline
@@ -145,13 +148,13 @@ export function SpacesCommentCard(props: CommentCardProps) {
           <View className="flex-row flex-wrap gap-2">
             <ControlPill
               variant="primary"
-              label="Reply"
+              label={gt`Reply`}
               disabled={busy || draft.trim().length === 0}
               onPress={sendReply}
             />
             <ControlPill
               variant="pill"
-              label={resolved ? "Reopen" : "Resolve"}
+              label={resolved ? gt`Reopen` : gt`Resolve`}
               disabled={busy}
               onPress={() => void run(() => actions.setResolved(thread.id, !resolved))}
             />

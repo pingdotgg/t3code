@@ -98,7 +98,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     ? { ...props.refresh, icon: "arrow.clockwise" as const, overflowOnly: !inBottomSheet }
     : search?.refreshInToolbar && search.onRefresh
       ? {
-          accessibilityLabel: search.refreshAccessibilityLabel ?? "Refresh",
+          accessibilityLabel: search.refreshAccessibilityLabel ?? gt`Refresh`,
           icon: "arrow.clockwise" as const,
           onPress: search.onRefresh,
         }

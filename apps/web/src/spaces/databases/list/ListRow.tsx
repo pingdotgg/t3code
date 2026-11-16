@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { rowTitle } from "@t2code/client-runtime/spaces";
 import { memo } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
@@ -80,6 +81,8 @@ export const ListRow = memo(function ListRow({
   canMoveUp,
   canMoveDown,
 }: ListRowProps) {
+  const gt = useGT();
+
   const title = rowTitle(row);
   const pageId: SpacePageId = row.page.id;
   return (
@@ -98,7 +101,7 @@ export const ListRow = memo(function ListRow({
         <button
           type="button"
           aria-expanded={expanded}
-          aria-label={expanded ? "Collapse sub-items" : "Expand sub-items"}
+          aria-label={expanded ? gt`Collapse sub-items` : gt`Expand sub-items`}
           className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={() => handlers.toggleRow(pageId)}
         >
@@ -120,7 +123,7 @@ export const ListRow = memo(function ListRow({
             title === "" && "text-muted-foreground",
           )}
         >
-          {title === "" ? "Untitled" : title}
+          {title === "" ? gt`Untitled` : title}
         </span>
         <span className="ms-auto flex min-w-0 shrink items-center justify-end gap-3 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
           {lines.map((line) =>

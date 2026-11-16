@@ -587,8 +587,8 @@ export function useComposerStash(input: {
     if (usePromptStashStore.getState().activeRecoveryIds.includes(entry.id)) {
       toastManager.add({
         type: "info",
-        title: "Wait for this send to finish",
-        description: "Its recovery copy can be deleted after the send finishes.",
+        title: m(msg("Wait for this send to finish")),
+        description: m(msg("Its recovery copy can be deleted after the send finishes.")),
       });
       return;
     }
@@ -640,9 +640,12 @@ export function useComposerStash(input: {
     if (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.fanoutRetry) {
       toastManager.add({
         type: "info",
-        title: "Keep the recovered fanout in this composer",
-        description:
-          "Its original recovery is in the stash. Send this retry, or open a fresh draft to choose different models; manual stashing cannot discard its exact retry choices.",
+        title: m(msg("Keep the recovered fanout in this composer")),
+        description: m(
+          msg(
+            "Its original recovery is in the stash. Send this retry, or open a fresh draft to choose different models; manual stashing cannot discard its exact retry choices.",
+          ),
+        ),
       });
       return;
     }

@@ -157,13 +157,15 @@ export function useReviewDiffData(input: {
   const lazySource = source?.truncated && source.files ? source : null;
   const sectionDiff: ReviewParsedDiff = lazySource
     ? { kind: "empty" }
-    : getCachedReviewParsedDiff({
-        threadKey,
-        sectionId: selectedSection?.id ?? null,
-        diff: selectedSection?.diff,
-        resolve: messages,
-        locale,
-      });
+    : measureReviewWork("parse-diff", () =>
+        getCachedReviewParsedDiff({
+          threadKey,
+          sectionId: selectedSection?.id ?? null,
+          diff: selectedSection?.diff,
+          resolve: messages,
+          locale,
+        }),
+      );
   const repositoryFolder = input.repositoryFilter?.folder ?? null;
   const repositoryFolders = input.repositoryFilter?.folders ?? "";
   const previewDiff = useMemo(
@@ -323,12 +325,12 @@ export function useReviewDiffData(input: {
         ? parsedDiff.fileCount - shownDiff.fileCount
         : 0,
   };
-  const nativeReviewDiffData = getCachedNativeReviewDiffData({
-    parsedDiff: fileFilter.parsed,
-    comments: selectedSectionInlineComments,
-    locale,
-    resolve: messages,
-  });
+  const nativeReviewDiffData = measureReviewWork("build-native-diff-data", () =>
+    getCachedNativeReviewDiffData({
+      parsedDiff: fileFilter.parsed,
+      comments: selectedSectionInlineComments,
+    }),
+  );
   const pendingReviewCommentCount = inlineReviewComments.length;
 
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- records review perf marks and diagnostic logs once a parsed diff has committed

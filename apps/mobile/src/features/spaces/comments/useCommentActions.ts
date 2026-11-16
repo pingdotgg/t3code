@@ -1,3 +1,4 @@
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t2code/contracts";
 import {
@@ -66,7 +67,7 @@ export function useCommentActions(
     canWrite,
     reply: async (commentThreadId, body) => {
       const result = unwrap(
-        await comments.reply.run(appAtomRegistry, {
+        await runAtomCommand(appAtomRegistry, comments.reply, {
           environmentId,
           input: { ...fields(), commentThreadId, body },
         }),
@@ -75,7 +76,7 @@ export function useCommentActions(
     },
     edit: async (commentId, body) => {
       unwrap(
-        await comments.edit.run(appAtomRegistry, {
+        await runAtomCommand(appAtomRegistry, comments.edit, {
           environmentId,
           input: { ...fields(), commentId, body },
         }),
@@ -83,7 +84,7 @@ export function useCommentActions(
     },
     remove: async (commentId) => {
       unwrap(
-        await comments.remove.run(appAtomRegistry, {
+        await runAtomCommand(appAtomRegistry, comments.remove, {
           environmentId,
           input: { ...fields(), commentId },
         }),
@@ -92,7 +93,7 @@ export function useCommentActions(
     setResolved: async (commentThreadId, resolved) => {
       const command = resolved ? comments.resolve : comments.reopen;
       unwrap(
-        await command.run(appAtomRegistry, {
+        await runAtomCommand(appAtomRegistry, command, {
           environmentId,
           input: { ...fields(), commentThreadId },
         }),
@@ -100,7 +101,7 @@ export function useCommentActions(
     },
     dispatch: async (input) => {
       unwrap(
-        await comments.dispatch.run(appAtomRegistry, {
+        await runAtomCommand(appAtomRegistry, comments.dispatch, {
           environmentId,
           input: { ...input, environmentId, creationSource: "mobile", pageId },
         }),

@@ -3,13 +3,7 @@ import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import {
-  formatHostForUrl,
-  isBenchmarkingAddressHost,
-  isPrivateNetworkHost,
-  isSharedAddressSpaceHost,
-  isWildcardHost,
-} from "@t2code/shared/hostClassification";
+import { formatHostForUrl, isBenchmarkingAddressHost, isPrivateNetworkHost, isSharedAddressSpaceHost, isWildcardHost } from "@t2code/shared/hostClassification";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { QrCode } from "@t2code/shared/qrCode";
 import { buildPairingAppLink } from "@t2code/shared/remote";
@@ -343,7 +337,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
 });
 
 /**
- * What `t3 serve` prints once it is ready. A terminal gets pairing details. The background
+ * What `t2 serve` prints once it is ready. A terminal gets pairing details. The background
  * service's output is its log file, so it gets the address and the command that pairs a device.
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
@@ -364,7 +358,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
       ? "t3 pair"
       : `t3 pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
   return [
-    "T3 Code server is ready.",
+    "T2 Code server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
     `Run \`${pairCommand}\` on this machine to connect a device.`,
     "",

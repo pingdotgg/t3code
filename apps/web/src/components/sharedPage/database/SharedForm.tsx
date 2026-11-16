@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import {
   formProblems,
   formPublicAnswers,
@@ -62,6 +63,8 @@ export function SharedFormPage({
   readonly blockId: string;
   readonly viewId: string;
 }) {
+  const gt = useGT();
+
   const [loaded, setLoaded] = useState<FormFetched | null>(null);
 
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Fetches the form's questions from the network when the link or view changes.
@@ -79,7 +82,7 @@ export function SharedFormPage({
 
   if (loaded === null)
     return (
-      <div role="status" aria-label="Loading form" className="flex flex-col gap-2 py-2">
+      <div role="status" aria-label={gt`Loading form`} className="flex flex-col gap-2 py-2">
         <Skeleton className="h-7 w-1/2" />
         <Skeleton className="h-9 w-full" />
       </div>
@@ -167,7 +170,7 @@ function FormBody({
       <div role="status" className="flex flex-col items-start gap-3 py-6">
         <p className="flex items-center gap-2 font-medium text-sm">
           <CircleCheckIcon className="size-4" />
-          Thanks, your response was recorded.
+          <T>Thanks, your response was recorded.</T>
         </p>
         <Button
           variant="outline"
@@ -180,7 +183,7 @@ function FormBody({
             setPhase("idle");
           }}
         >
-          Submit another response
+          <T>Submit another response</T>
         </Button>
       </div>
     );
@@ -221,7 +224,7 @@ function FormBody({
         </p>
       )}
       <Button type="submit" className="self-start" disabled={phase === "sending"}>
-        Submit
+        <T>Submit</T>
       </Button>
     </form>
   );

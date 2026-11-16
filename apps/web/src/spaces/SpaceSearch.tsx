@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import { useRef, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
@@ -16,6 +17,8 @@ export default function SpaceSearch({
   environmentId: EnvironmentId;
   spaceId?: SpaceId;
 }) {
+  const gt = useGT();
+
   const [attempt, setAttempt] = useState(0);
   const owner = useSpaceReferenceController(environmentId, attempt);
   const router = useRouter();
@@ -48,7 +51,7 @@ export default function SpaceSearch({
     if (request.current === id && current()) setState({ owner, busy: false, window: result });
   };
   return (
-    <section aria-label="Search Spaces" className="space-y-3">
+    <section aria-label={gt`Search Spaces`} className="space-y-3">
       <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={(event) => {
@@ -61,8 +64,8 @@ export default function SpaceSearch({
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
-            aria-label="Search this environment"
-            placeholder="Search pages"
+            aria-label={gt`Search this environment`}
+            placeholder={gt`Search pages`}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -75,10 +78,10 @@ export default function SpaceSearch({
         <Button
           type="submit"
           variant="outline"
-          aria-label="Search"
+          aria-label={gt`Search`}
           disabled={!owner || saved?.busy}
         >
-          Search
+          <T>Search</T>
         </Button>
         {ready?.result.nextCursor ? (
           <Button
@@ -87,23 +90,23 @@ export default function SpaceSearch({
             disabled={saved?.busy}
             onClick={() => void run(true)}
           >
-            Next results
+            <T>Next results</T>
           </Button>
         ) : null}
       </form>
       {!owner?.current() ? (
         <div className="flex items-center gap-2">
           <p role="status" className="text-sm text-muted-foreground">
-            Search requires a current connection and read access.
+            <T>Search requires a current connection and read access.</T>
           </p>
           <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-            Retry source connection
+            <T>Retry source connection</T>
           </Button>
         </div>
       ) : null}
       {saved?.busy ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Searching…
+          <T>Searching…</T>
         </p>
       ) : null}
       {window && window.status !== "ready" ? (
@@ -119,24 +122,28 @@ export default function SpaceSearch({
               unavailable:
                 "Search became unavailable or exceeded client limits; refine the query or retry First results.",
               building: "Search is still getting ready. Try again in a moment.",
-              error: "Search failed. Retry First results.",
+              error: gt`Search failed. Retry First results.`,
             }[window.status]
           }
         </p>
       ) : null}
       {window?.status === "ready" && !ready ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Results are stale. Request First results again.
+          <T>Results are stale. Request First results again.</T>
         </p>
       ) : null}
       {ready ? (
         <>
-          <p className="text-sm text-muted-foreground">Results for “{ready.query}”</p>
+          <p className="text-sm text-muted-foreground">
+            <T>
+              Results for “<Var>{ready.query}</Var>”
+            </T>
+          </p>
           {!ready.result.items.length ? (
             <p className="text-sm text-muted-foreground">
               {ready.result.nextCursor
-                ? "No matches yet. Choose Next results to keep searching."
-                : "No results."}
+                ? gt`No matches yet. Choose Next results to keep searching.`
+                : gt`No results.`}
             </p>
           ) : null}
           <ul className="divide-y rounded-lg border">
@@ -150,7 +157,7 @@ export default function SpaceSearch({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">
                       {hit.page.icon ? `${hit.page.icon} ` : ""}
-                      {hit.page.title || "Untitled page"} · {hit.blockId ? "Block" : "Page"}
+                      {hit.page.title || gt`Untitled page`} · {hit.blockId ? gt`Block` : gt`Page`}
                     </p>
                     <p className="line-clamp-2 text-xs text-muted-foreground">{hit.snippet}</p>
                   </div>
@@ -159,7 +166,7 @@ export default function SpaceSearch({
                       owner={owner}
                       target={target}
                       current={() => current() && ready.current()}
-                      label="current result"
+                      label={gt`current result`}
                       onOpen={(destination) => {
                         if (!current() || !ready.current()) return;
                         void router.navigate({

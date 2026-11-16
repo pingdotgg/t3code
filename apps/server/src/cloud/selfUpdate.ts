@@ -1,7 +1,6 @@
 import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t2code/contracts/desktopBootstrap";
 import type { ServerSelfUpdateCapability } from "@t2code/contracts/environment";
 import { ServerSelfUpdateError, type ServerSelfUpdateInput, type ServerSelfUpdateProgressEvent, type ServerSelfUpdateProgressStage, type ServerSelfUpdateResult } from "@t2code/contracts/server";
-import { NPM_PACKAGE_NAME } from "@t2code/shared/cliRelease";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

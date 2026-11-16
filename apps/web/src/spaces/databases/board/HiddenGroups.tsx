@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useDroppable } from "@dnd-kit/core";
 import { type GroupLabel, canonicalJson } from "@t2code/client-runtime/spaces";
 import type { SpaceGroupBucket, SpaceGroupKey } from "@t2code/contracts/spaces";
@@ -16,6 +17,8 @@ function HiddenGroup({
   readonly canShow: boolean;
   readonly onShow: (key: SpaceGroupKey) => void;
 }) {
+  const gt = useGT();
+
   const id = canonicalJson(bucket.key);
   const { setNodeRef, isOver } = useDroppable({
     id: `drop:${id}`,
@@ -39,11 +42,11 @@ function HiddenGroup({
       {canShow ? (
         <button
           type="button"
-          aria-label={`Show ${label.text}`}
+          aria-label={gt`Show ${{ text: String(label.text) }}`}
           className="ms-auto rounded-sm px-1.5 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={() => onShow(bucket.key)}
         >
-          Show
+          <T>Show</T>
         </button>
       ) : null}
     </li>
@@ -62,9 +65,13 @@ export function HiddenGroups({
   readonly canShow: boolean;
   readonly onShow: (key: SpaceGroupKey) => void;
 }) {
+  const gt = useGT();
+
   return (
-    <aside aria-label="Hidden groups" className="w-48 shrink-0 space-y-1">
-      <h3 className="px-2 pt-2 text-xs font-medium text-muted-foreground">Hidden groups</h3>
+    <aside aria-label={gt`Hidden groups`} className="w-48 shrink-0 space-y-1">
+      <h3 className="px-2 pt-2 text-xs font-medium text-muted-foreground">
+        <T>Hidden groups</T>
+      </h3>
       <ul className="space-y-0.5">
         {buckets.map((bucket) => (
           <HiddenGroup

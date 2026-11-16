@@ -1,4 +1,5 @@
-import { backgroundCompactionDescription, managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
+import { Var } from "gt-react";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
@@ -6,13 +7,14 @@ import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT, MAX_WORKFLOW_SKIPPED_RUNS_KEPT } fr
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { updateClientSettings, useClientSettings, useClientSettingsHydrationStatus } from "~/hooks/useSettings";
+import { updateClientSettings } from "~/hooks/useSettings";
 import { useT2ConnectAuthPrompt } from "../clerk/useT2ConnectAuthPrompt";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { LegacyFeaturesSection } from "./SettingsPanels";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -111,7 +113,7 @@ function ThreadGroupsRow() {
       serverScoped
       {...searchableSetting("thread-groups")}
       settingKeys={["threadGroupsEnabled"]}
-      description={gt`In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.`}
+      description={gt`Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.`}
       control={
         <ScopedSwitch
           settingKeys={["threadGroupsEnabled"]}
@@ -201,7 +203,7 @@ function ThreadPopoutWindowsRow() {
     <SettingsRow
       {...searchableSetting("thread-popout-windows")}
       devicePreference
-      description={gt`Open a thread in its own window, from its title or right-click menu.`}
+      description={gt`Right-click a thread to open it in its own window.`}
       control={
         <Switch
           checked={settings.threadPopoutWindowsEnabled}
@@ -290,7 +292,7 @@ function WorkflowsRow() {
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
-      description={gt`Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
+      description={gt`Run multi-step workflows from files in the workflows folder of this server's T2 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}
@@ -463,12 +465,14 @@ function PageLinksRow() {
       settingKeys={["spacesPageSharingEnabled"]}
       description={
         <>
-          Share a Spaces page and its sub-pages as a read-only link. Needs T2 Connect: sign in and
-          link this machine in{" "}
+          <T>
+            Share a Spaces page and its sub-pages as a read-only link. Needs T2 Connect: sign in and
+            link this machine in<Var> </Var>
+          </T>
           <Link to="/settings/access" className="underline underline-offset-2">
-            Sharing & access
+            <T>Sharing & access</T>
           </Link>
-          . While it is off, every page link stops working.
+          <T>. While it is off, every page link stops working.</T>
         </>
       }
       control={
@@ -478,7 +482,7 @@ function PageLinksRow() {
           onCheckedChange={(checked) =>
             updateSettings({ spacesPageSharingEnabled: Boolean(checked) })
           }
-          aria-label={gt("Page links")}
+          aria-label={gt`Page links`}
         />
       }
     />
@@ -502,15 +506,15 @@ function SpacesRow() {
       settingKeys={["spacesEnabled"]}
       description={
         supported
-          ? gt("Browse pages in this environment. Turning Spaces off keeps its data.")
-          : gt("Update every selected environment to enable Spaces.")
+          ? gt`Browse pages in this environment. Turning Spaces off keeps its data.`
+          : gt`Update every selected environment to enable Spaces.`
       }
       control={
         <ScopedSwitch
           settingKeys={["spacesEnabled"]}
           checked={settings.spacesEnabled}
           disabled={!supported}
-          aria-label={gt("Spaces")}
+          aria-label={gt`Spaces`}
           onCheckedChange={(checked) => updateSettings({ spacesEnabled: Boolean(checked) })}
         />
       }

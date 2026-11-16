@@ -1,21 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  ServerProviderUsageLimits,
-  UsageLimitSourceSnapshots,
-} from "@t3tools/contracts/providerUsageLimits";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import {
-  collectLimitAccounts,
-  collectLimitPools,
-  collectProviderUsageLimits,
-  displayLimitWindows,
-  hubRoutes,
-  instanceHubs,
-  sortUsageWindows,
-  type LimitPoolWindow,
-} from "@t3tools/shared/usageLimits";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "@t2code/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { collectLimitAccounts, collectLimitPools, collectProviderUsageLimits, displayLimitWindows, hubRoutes, instanceHubs, sortUsageWindows, type LimitPoolWindow } from "@t2code/shared/usageLimits";
+import { limitsNotice } from "@t2code/shared/usageLimitsCopy";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }

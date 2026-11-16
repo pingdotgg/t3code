@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import {
   effectiveView,
@@ -60,7 +61,7 @@ function UnsupportedView() {
       role="status"
       className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground"
     >
-      This view type isn't supported in this version.
+      <T>This view type isn't supported in this version.</T>
     </p>
   );
 }
@@ -96,6 +97,8 @@ export function DatabaseSurface({
   readonly fullPage?: boolean;
   readonly initialViewId?: SpaceViewId | null;
 }) {
+  const gt = useGT();
+
   const registry = useContext(RegistryContext);
   const stores = databaseStores(registry);
   const peek = useContext(RowPeekContext);
@@ -207,7 +210,7 @@ export function DatabaseSurface({
     <DatabaseActionsContext.Provider value={actions}>
       <OpenControlContext.Provider value={[control, openControl]}>
         <section
-          aria-label={model.database.title || "Database"}
+          aria-label={model.database.title || gt`Database`}
           className="min-w-0 space-y-1.5 text-sm"
         >
           {fullPage || (!hideTitle && (linked || layout === "inline")) ? (
@@ -240,14 +243,16 @@ export function DatabaseSurface({
               <AddFirstView model={model} actions={actions} />
             ) : (
               <div className="space-y-2 rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
-                <p role="status">This database has no views here</p>
+                <p role="status">
+                  <T>This database has no views here</T>
+                </p>
                 {model.permissions.views && model.permissions.block ? (
                   <Button
                     variant="outline"
                     size="xs"
                     onClick={() => void actions.createView("table")}
                   >
-                    Add a table view
+                    <T>Add a table view</T>
                   </Button>
                 ) : null}
               </div>

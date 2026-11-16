@@ -1,9 +1,9 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@t2code/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t2.ts";
 
@@ -37,7 +37,7 @@ test(
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Add local notes");
 
     const shim = writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${T2_HOME}/bin`,
       name: "git",
       source: `
         import { spawnSync } from "node:child_process";

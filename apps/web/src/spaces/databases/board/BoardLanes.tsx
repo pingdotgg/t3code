@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { type GroupLabel, canonicalJson, laneCell } from "@t2code/client-runtime/spaces";
 import { ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -34,6 +35,8 @@ export function BoardLanes({
     cell: NonNullable<SpaceGroupBucket["subGroups"]>[number],
   ) => ReactNode;
 }) {
+  const gt = useGT();
+
   return (
     <div className="flex min-w-max flex-col gap-3">
       <div className="flex gap-3">
@@ -67,7 +70,11 @@ export function BoardLanes({
           0,
         );
         return (
-          <section key={id} aria-label={`Lane ${label.text}`} className="space-y-1.5">
+          <section
+            key={id}
+            aria-label={gt`Lane ${{ text: String(label.text) }}`}
+            className="space-y-1.5"
+          >
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

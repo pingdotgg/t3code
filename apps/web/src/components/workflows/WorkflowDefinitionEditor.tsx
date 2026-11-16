@@ -2,12 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeLineBreaks, type FileContents } from "@pierre/diffs";
 import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { WorkflowDefinitionProblem } from "@t3tools/contracts/workflow";
-import {
-  isAtomCommandInterrupted,
-  atomCommandFailureMessage,
-} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { WorkflowDefinitionProblem } from "@t2code/contracts/workflow";
+import { isAtomCommandInterrupted, atomCommandFailureMessage } from "@t2code/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
 import { getMessages, T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
@@ -27,12 +24,7 @@ import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import newWorkflow from "./newWorkflow.js.template?raw";
-import {
-  type DiskChange,
-  diskChange,
-  isSaveChord,
-  staleAfterSave,
-} from "./WorkflowDefinitionEditor.logic";
+import { type DiskChange, diskChange, isSaveChord, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;
@@ -152,7 +144,7 @@ function Surface({
   const released = useRef(false);
   // A delete answered after the user moved on (this editor is keyed by file) must not close what is open now.
   const mounted = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pending delete reply has to know whether this editor is still the one on screen
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a pending delete reply has to know whether this editor is still the one on screen
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -238,7 +230,7 @@ function Surface({
     enableBeforeUnload: () => dirty && !released.current,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
   useEffect(() => {
     editorRef.current?.setMarkers(markersOf(problems));
   }, [problems]);

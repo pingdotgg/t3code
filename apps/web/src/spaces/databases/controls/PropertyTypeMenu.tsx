@@ -1,3 +1,4 @@
+import { useMessages, useGT } from "gt-react";
 import type { SpacePropertyType } from "@t2code/contracts/spaces";
 
 import {
@@ -21,6 +22,9 @@ export function PropertyTypeMenu({
   readonly disabled: boolean;
   readonly onChange: (type: SpacePropertyType) => void;
 }) {
+  const resolve = useMessages();
+  const gt = useGT();
+
   return (
     <Select
       value={value}
@@ -29,11 +33,11 @@ export function PropertyTypeMenu({
         if (next !== null && next !== value) onChange(next as SpacePropertyType);
       }}
     >
-      <SelectTrigger size="compact" aria-label="Property type">
+      <SelectTrigger size="compact" aria-label={gt`Property type`}>
         <SelectValue>
           <span className="flex items-center gap-1.5">
             <PropertyTypeIcon type={value} />
-            {propertyTypeMeta(value).label}
+            {resolve(propertyTypeMeta(value).label)}
           </span>
         </SelectValue>
       </SelectTrigger>
@@ -42,7 +46,7 @@ export function PropertyTypeMenu({
           <SelectItem key={type} value={type}>
             <span className="flex items-center gap-1.5">
               <PropertyTypeIcon type={type} />
-              {propertyTypeMeta(type).label}
+              {resolve(propertyTypeMeta(type).label)}
             </span>
           </SelectItem>
         ))}

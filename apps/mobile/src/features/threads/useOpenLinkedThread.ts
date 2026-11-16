@@ -1,14 +1,10 @@
 import { StackActions, useNavigation, useRoute, type Route } from "@react-navigation/native";
 import { use } from "react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 
 import { linkedThreadStep } from "../../lib/android-workspace-navigation";
 import { linkedThreadRouteParams } from "./linkedThreadRoute";
-import {
-  ThreadInspectorNavigationContext,
-  type ThreadInspectorTarget,
-  useOpenThreadInspector,
-} from "./thread-inspector-navigation";
+import { ThreadInspectorNavigationContext, type ThreadInspectorTarget, useOpenThreadInspector } from "./thread-inspector-navigation";
 
 export function useOpenLinkedThread() {
   const navigation = useNavigation();

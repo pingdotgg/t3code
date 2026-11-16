@@ -1,6 +1,6 @@
-import { translatableError, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type DeviceHostSummary, type DevicePlatformAvailability, SshDeviceHostConfig } from "@t3tools/contracts/device";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type DeviceHostSummary, type DevicePlatformAvailability, SshDeviceHostConfig } from "@t2code/contracts/device";
 import { type DeviceHostSummary, type DevicePlatformAvailability, type EnvironmentId, SshDeviceHostConfig } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";

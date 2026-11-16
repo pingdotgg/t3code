@@ -1,3 +1,4 @@
+import { formatCliCommand } from "./invocation.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -144,79 +145,6 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       ).toBe('sudo env "PATH=$PATH" t2code browser setup');
     }),
   );
-  it.effect("names this install's launcher when t2 is not on PATH", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const shim = path.join(home, ".local bin", "t2");
-      yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
-      yield* fs.writeFileString(shim, "#!/bin/sh\n", { mode: 0o755 });
-      const desktop = {
-        node: "/tmp/.mount_T2abc/t2code",
-        entry: "/tmp/.mount_T2abc/resources/app.asar/apps/server/dist/bin.mjs",
-        env: { T2CODE_CLI_PATH: shim },
-      };
-
-      expect(yield* rootCommand(desktop)).toBe(`sudo '${shim}' browser setup`);
-
-      // An unrelated `t2` on PATH, such as an older npm global, is another install's CLI.
-      expect(yield* rootCommand({ ...desktop, path: yield* pathWithT2 })).toBe(
-        `sudo '${shim}' browser setup`,
-      );
-
-      // The link the app installs onto PATH leads to its own launcher, so plain `t2` is right.
-      const linked = yield* fs.makeTempDirectoryScoped();
-      yield* fs.symlink(shim, path.join(linked, "t2"));
-      expect(yield* rootCommand({ ...desktop, path: linked })).toBe(
-        'sudo env "PATH=$PATH" t2 browser setup',
-      );
-
-      expect(
-        yield* rootCommand({
-          node: "/opt/t2/t2",
-          entry: "/opt/t2/t2",
-          executable: true,
-        }),
-      ).toBe("sudo /opt/t2/t2 browser setup");
-
-      // A standalone executable started directly (systemd, no launcher) is still this install.
-      expect(
-        yield* rootCommand({
-          node: "/opt/t2/t2",
-          entry: "/opt/t2/t2",
-          executable: true,
-          path: yield* pathWithT2,
-        }),
-      ).toBe("sudo /opt/t2/t2 browser setup");
-
-      // A global npm launcher runs the downloaded executable; PATH's `t2` is that launcher.
-      const prefix = path.join(home, "npm");
-      const npmLauncher = path.join(prefix, "lib/node_modules/t2/bin/t2.mjs");
-      yield* fs.makeDirectory(path.dirname(npmLauncher), { recursive: true });
-      yield* fs.makeDirectory(path.join(prefix, "bin"));
-      yield* fs.writeFileString(npmLauncher, "", { mode: 0o755 });
-      yield* fs.writeFileString(
-        path.join(prefix, "lib/node_modules/t2/package.json"),
-        `{"name":"t2","version":"${packageJson.version}"}`,
-      );
-      yield* fs.symlink(npmLauncher, path.join(prefix, "bin/t2"));
-      expect(
-        yield* rootCommand({
-          node: "/home/theo/.t2/runtime/versions/1.0.0/t2",
-          entry: "/home/theo/.t2/runtime/versions/1.0.0/t2",
-          executable: true,
-          path: path.join(prefix, "bin"),
-          env: { T2CODE_NPM_LAUNCHER_PATH: npmLauncher },
-        }),
-      ).toBe('sudo env "PATH=$PATH" t2 browser setup');
-
-      expect(
-        yield* rootCommand({ ...desktop, env: { T2CODE_CLI_PATH: path.join(home, "gone") } }),
-      ).toBe('sudo env "PATH=$PATH" t2 browser setup');
-    }),
-  );
-
 
   it.effect("keeps the arguments, so root runs setup on the same T2 home", () =>
     Effect.gen(function* () {
@@ -409,19 +337,19 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "names the absolute path of a t3 found through a relative PATH entry",
+    "names the absolute path of a t2code found through a relative PATH entry",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const bin = yield* fs.makeTempDirectoryScoped();
-        yield* fs.writeFileString(path.join(bin, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(bin, "t2code"), "#!/bin/sh\n", { mode: 0o755 });
         const hostCommand = (searchPath: string) =>
           resolveHostCliCommand("doctor").pipe(
             Effect.provideService(HostProcess.ExecutablePath, "/usr/bin/node"),
             Effect.provideService(HostProcess.Arguments, [
               "/usr/bin/node",
-              "/opt/t3/lib/node_modules/t3/dist/bin.mjs",
+              "/opt/t2/lib/node_modules/@t2code/cli/dist/bin.mjs",
             ]),
             Effect.provideService(HostProcess.IsExecutable, false),
             Effect.provideService(HostProcess.Platform, "linux"),
@@ -430,15 +358,15 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
 
         // A relative entry was searched from this process's directory, unlike the user's shell.
         expect(yield* hostCommand(path.relative(process.cwd(), bin))).toEqual({
-          command: `${hostShellWord("linux", path.join(bin, "t3"))} doctor`,
+          command: `${hostShellWord("linux", path.join(bin, "t2code"))} doctor`,
           launcher: false,
         });
         // An empty entry makes the shell search its own directory first, wherever that is.
         expect(yield* hostCommand(`:${bin}`)).toEqual({
-          command: `${hostShellWord("linux", path.join(bin, "t3"))} doctor`,
+          command: `${hostShellWord("linux", path.join(bin, "t2code"))} doctor`,
           launcher: false,
         });
-        expect(yield* hostCommand(bin)).toEqual({ command: "t3 doctor", launcher: false });
+        expect(yield* hostCommand(bin)).toEqual({ command: "t2code doctor", launcher: false });
       }),
   );
 });

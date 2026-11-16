@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import type { SpaceGroupKey, SpacePageId } from "@t2code/contracts/spaces";
 
@@ -36,7 +37,7 @@ export function AddLine({
       ) : (
         <button type="button" data-nav="" className={BUTTON} onClick={() => handlers.add(group)}>
           <PlusIcon className="size-3.5" />
-          New
+          <T>New</T>
         </button>
       )}
     </div>
@@ -73,7 +74,7 @@ export function MoreLine({
           className={BUTTON}
           onClick={() => handlers.loadBucket(group)}
         >
-          Load more
+          <T>Load more</T>
         </button>
       )}
     </div>
@@ -123,7 +124,7 @@ export function AddChildLine({
         onClick={() => handlers.addSubItem(parentId)}
       >
         <PlusIcon className="size-3.5" />
-        New sub-item
+        <T>New sub-item</T>
       </button>
     </div>
   );
@@ -160,7 +161,7 @@ export function MoreChildrenLine({
           className={BUTTON}
           onClick={() => handlers.loadChildren(parentId)}
         >
-          Load more
+          <T>Load more</T>
         </button>
       )}
     </div>

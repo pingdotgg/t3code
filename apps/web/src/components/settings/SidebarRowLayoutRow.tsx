@@ -1,110 +1,35 @@
-import {
-  DndContext,
-  type DragMoveEvent,
-  type DragStartEvent,
-  DragOverlay,
-  useDraggable,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
+import { DndContext, type DragMoveEvent, type DragStartEvent, DragOverlay, useDraggable, useSensor, useSensors } from "@dnd-kit/core";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  BotIcon,
-  ChevronDownIcon,
-  ClockIcon,
-  FolderIcon,
-  GitBranchIcon,
-  GripVerticalIcon,
-  LaptopIcon,
-  PlusIcon,
-  ShuffleIcon,
-  CpuIcon,
-  SquareDashedIcon,
-  TerminalIcon,
-  TypeIcon,
-} from "lucide-react";
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { BotIcon, ChevronDownIcon, ClockIcon, FolderIcon, GitBranchIcon, GripVerticalIcon, LaptopIcon, PlusIcon, ShuffleIcon, CpuIcon, SquareDashedIcon, TerminalIcon, TypeIcon } from "lucide-react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
-import {
-  resolveInitialThreadSidebarWidth,
-  THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-} from "../threadSidebarWidth";
-import {
-  useEnvironmentIdentities,
-  useEnvironmentMachines,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { resolveInitialThreadSidebarWidth, THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "../threadSidebarWidth";
+import { useEnvironmentIdentities, useEnvironmentMachines, usePrimaryEnvironmentId } from "../../state/environments";
 import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
-import {
-  previewThreads,
-  seededPreviewRandom,
-} from "@t3tools/client-runtime/thread-row-preview-threads";
+import { previewThreads, seededPreviewRandom } from "@t2code/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import {
-  DEFAULT_SIDEBAR_ROW_LAYOUT,
-  SIDEBAR_ROW_ITEMS,
-  type SidebarRowItemForm,
-  type SidebarRowItemId,
-  type SidebarRowLayout,
-  type SidebarRowLine,
-  type SidebarRowToken,
-  findSidebarRowToken,
-  insertSidebarRowSpacer,
-  isDefaultSidebarRowLayout,
-  moveSidebarRowToken,
-  resolveSidebarRowLayout,
-  setSidebarRowLineKept,
-  setSidebarRowTokenForm,
-  sidebarRowItemForms,
-  storedSidebarRowLayout,
-} from "../sidebar/sidebarRowLayout";
+import { DEFAULT_SIDEBAR_ROW_LAYOUT, SIDEBAR_ROW_ITEMS, type SidebarRowItemForm, type SidebarRowItemId, type SidebarRowLayout, type SidebarRowLine, type SidebarRowToken, findSidebarRowToken, insertSidebarRowSpacer, isDefaultSidebarRowLayout, moveSidebarRowToken, resolveSidebarRowLayout, setSidebarRowLineKept, setSidebarRowTokenForm, sidebarRowItemForms, storedSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuTrigger } from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import {
-  Dialog,
-  DialogClose,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-  DialogTrigger,
-} from "../ui/dialog";
+import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -237,7 +162,7 @@ function SidebarRowLayoutEditor({
       },
     }),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
   useLayoutEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
       const sensor = sensorRef.current;
@@ -292,7 +217,7 @@ function SidebarRowLayoutEditor({
       saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
   useLayoutEffect(() => {
     const key = focusKeyRef.current;
     if (key === null) return;

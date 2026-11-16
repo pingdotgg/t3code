@@ -1,3 +1,4 @@
+import { msg, useGT } from "gt-react";
 import { knownProperty } from "@t2code/client-runtime/spaces";
 import {
   SPACE_AGGREGATES_BY_TYPE,
@@ -11,9 +12,9 @@ import { LayoutRow, type LayoutSectionProps } from "../shell/layoutSection";
 
 const PAGE_CONTENT = "page_content";
 const SIZES = [
-  { value: "small", label: "Small" },
-  { value: "medium", label: "Medium" },
-  { value: "large", label: "Large" },
+  { value: "small", label: msg("Small") },
+  { value: "medium", label: msg("Medium") },
+  { value: "large", label: msg("Large") },
 ] as const;
 
 const aggregatesFor = (type: string): ReadonlyArray<string> =>
@@ -29,6 +30,8 @@ export function BoardLayoutSection({
   editView,
   disabled,
 }: LayoutSectionProps) {
+  const gt = useGT();
+
   if (known?.type !== "board") return null;
   const layout = known.layout;
   const files = Object.values(dataSource.properties)
@@ -64,14 +67,14 @@ export function BoardLayoutSection({
 
   return (
     <>
-      <LayoutRow label="Card preview">
+      <LayoutRow label={gt`Card preview`}>
         <OptionSelect
-          label="Card preview"
+          label={gt`Card preview`}
           value={cover}
           disabled={disabled}
           choices={[
-            { value: "none", label: "None" },
-            { value: PAGE_CONTENT, label: "Page content" },
+            { value: "none", label: gt`None` },
+            { value: PAGE_CONTENT, label: gt`Page content` },
             ...files.map((property) => ({ value: property.id as string, label: property.name })),
           ]}
           onChange={(value) =>
@@ -89,49 +92,49 @@ export function BoardLayoutSection({
           }
         />
       </LayoutRow>
-      <LayoutRow label="Card size">
+      <LayoutRow label={gt`Card size`}>
         <OptionSelect
-          label="Card size"
+          label={gt`Card size`}
           value={layout.cardSize ?? "medium"}
           disabled={disabled}
           choices={SIZES}
           onChange={(cardSize) => editView({ layout: { ...layout, cardSize } })}
         />
       </LayoutRow>
-      <LayoutRow label="Fit image">
+      <LayoutRow label={gt`Fit image`}>
         <Switch
           size="sm"
-          aria-label="Fit image"
+          aria-label={gt`Fit image`}
           checked={layout.fitImage === true}
           disabled={disabled || cover === "none"}
           onCheckedChange={(fitImage) => editView({ layout: { ...layout, fitImage } })}
         />
       </LayoutRow>
-      <LayoutRow label="Wrap properties">
+      <LayoutRow label={gt`Wrap properties`}>
         <Switch
           size="sm"
-          aria-label="Wrap properties"
+          aria-label={gt`Wrap properties`}
           checked={layout.wrapProperties === true}
           disabled={disabled}
           onCheckedChange={(wrapProperties) => editView({ layout: { ...layout, wrapProperties } })}
         />
       </LayoutRow>
-      <LayoutRow label="Color columns">
+      <LayoutRow label={gt`Color columns`}>
         <Switch
           size="sm"
-          aria-label="Color columns"
+          aria-label={gt`Color columns`}
           checked={layout.colorColumns === true}
           disabled={disabled}
           onCheckedChange={(colorColumns) => editView({ layout: { ...layout, colorColumns } })}
         />
       </LayoutRow>
-      <LayoutRow label="Calculate">
+      <LayoutRow label={gt`Calculate`}>
         <OptionSelect
-          label="Calculate property"
+          label={gt`Calculate property`}
           value={calculated?.propertyId ?? "none"}
           disabled={disabled}
           choices={[
-            { value: "none", label: "None" },
+            { value: "none", label: gt`None` },
             ...calculable.map((property) => ({
               value: property.id as string,
               label: property.name,
@@ -146,9 +149,9 @@ export function BoardLayoutSection({
         />
       </LayoutRow>
       {calculated === undefined || functions.length === 0 ? null : (
-        <LayoutRow label="Calculation">
+        <LayoutRow label={gt`Calculation`}>
           <OptionSelect
-            label="Calculation"
+            label={gt`Calculation`}
             value={calculated.aggregate ?? null}
             disabled={disabled}
             choices={functions.map((fn) => ({ value: fn, label: label(fn) }))}

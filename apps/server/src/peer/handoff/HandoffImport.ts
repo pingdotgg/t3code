@@ -1,10 +1,7 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  OrchestratorMcpFailure,
-  type OrchestratorMcpThreadImportInput,
-} from "@t3tools/contracts/orchestratorMcp";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import type { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { OrchestratorMcpFailure, type OrchestratorMcpThreadImportInput } from "@t2code/contracts/orchestratorMcp";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,10 +11,7 @@ import * as Path from "effect/Path";
 
 import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
-import {
-  parseThreadSegmentFromAttachmentId,
-  resolveAttachmentPathById,
-} from "../../attachmentStore.ts";
+import { parseThreadSegmentFromAttachmentId, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
@@ -55,7 +49,7 @@ export class HandoffImport extends Context.Service<
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
->()("t3/peer/handoff/HandoffImport") {}
+>()("@t2code/cli/peer/handoff/HandoffImport") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -72,7 +66,7 @@ const make = Effect.gen(function* () {
     if (parseThreadSegmentFromAttachmentId(attachmentId) !== "pending") {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "The file must be a pending upload from t3_attachment_prepare_upload.",
+        message: "The file must be a pending upload from t2_attachment_prepare_upload.",
       });
     }
     if (!uploadOwners.owns(attachmentId, uploadOwner)) {

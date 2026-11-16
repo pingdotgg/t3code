@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t2.ts";
 
@@ -16,12 +16,12 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const folder = yield* fs.makeTempDirectory({ directory: T3_HOME, prefix: "services-" });
+        const folder = yield* fs.makeTempDirectory({ directory: T2_HOME, prefix: "services-" });
         const repository = path.join(folder, "api");
         yield* fs.makeDirectory(repository);
         yield* fs.writeFileString(path.join(folder, "t2.json"), '{"defaultThreadEnvMode":"local"}');
         yield* run("git", ["init", "--initial-branch=main"], { cwd: repository });
-        const { stdout } = yield* makeState(T3_HOME).cli(["project", "add", folder]);
+        const { stdout } = yield* makeState(T2_HOME).cli(["project", "add", folder]);
         const projectId = /Added project (\S+) /.exec(stdout)?.[1];
         if (!projectId) throw new Error("The fixture project was not added");
         t2.trackProject(projectId);

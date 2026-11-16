@@ -1,11 +1,6 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  IssueOperationError,
-  threadIssueKeysEqual,
-  type IssueDetail,
-  type IssueRef,
-} from "@t3tools/contracts/issue";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { IssueOperationError, threadIssueKeysEqual, type IssueDetail, type IssueRef } from "@t2code/contracts/issue";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,17 +11,7 @@ import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueServic
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  IssueLinkFailedError,
-  IssueProjectNotFoundError,
-  IssueProjectRequiredError,
-  IssuesToolkit,
-  IssueTargetIncompleteError,
-  type IssueTargetInput,
-  IssueThreadNotFoundError,
-  IssueThreadRequiredError,
-  type ListThreadIssuesResult,
-} from "./tools.ts";
+import { IssueLinkFailedError, IssueProjectNotFoundError, IssueProjectRequiredError, IssuesToolkit, IssueTargetIncompleteError, type IssueTargetInput, IssueThreadNotFoundError, IssueThreadRequiredError, type ListThreadIssuesResult } from "./tools.ts";
 
 /** A resolved reference, with the host the link stores and whether it may be written. */
 interface ResolvedTarget extends IssueRef {

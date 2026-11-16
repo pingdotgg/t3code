@@ -1,9 +1,9 @@
 // What a run touched, for a person reading the run: the issue that started it, the pull request a
 // step merged. Anything that touches something calls `noteReference`; a new kind of thing is a
 // new caller, and nothing else changes.
-import type { IssueRef, IssueState } from "@t3tools/contracts/issue";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
+import type { IssueRef, IssueState } from "@t2code/contracts/issue";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import { WorkflowReferenceKind } from "@t2code/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ import type { ReferenceInput, WorkflowStore } from "./WorkflowStore.ts";
 export class StepReferences extends Context.Service<
   StepReferences,
   { readonly note: (reference: ReferenceInput) => Effect.Effect<void> }
->()("t3/workflows/runReferences/StepReferences") {}
+>()("@t2code/cli/workflows/runReferences/StepReferences") {}
 
 /** Keep that `runId` touched `reference`, from `step` or, with none, from what started it. */
 export const noteFor = (

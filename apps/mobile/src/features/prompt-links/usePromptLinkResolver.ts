@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { availableScratchWorkspaceRoot } from "@t2code/client-runtime/operations/projects";
@@ -53,6 +54,8 @@ type LinkedDraftRequest = {
 };
 
 export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> | undefined) {
+  const gt = useGT();
+
   const navigation = useNavigation();
   const flow = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
@@ -152,8 +155,8 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       await waitForComposerDraftsLoaded();
     } catch {
       Dialog.alert(
-        "Could not open link",
-        "Drafts could not be loaded, so the prompt was not added.",
+        gt`Could not open link`,
+        gt`Drafts could not be loaded, so the prompt was not added.`,
       );
       return;
     }
@@ -190,7 +193,9 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       StackActions.push("Thread", {
         draft: {
           draftId: draftKey,
-          title: request.pullRequest ? `PR #${request.pullRequest.number}` : project.title,
+          title: request.pullRequest
+            ? gt`PR #${{ number: String(request.pullRequest.number) }}`
+            : project.title,
         },
       }),
     );
@@ -220,8 +225,8 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
     );
     if (environmentId === null) {
       Dialog.alert(
-        "Could not start without a project",
-        "No connected environment offers threads without a project.",
+        gt`Could not start without a project`,
+        gt`No connected environment offers threads without a project.`,
       );
       return;
     }
@@ -230,10 +235,10 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          "Could not start without a project",
+          gt`Could not start without a project`,
           error instanceof Error
             ? error.message
-            : "The folder for threads without a project could not be created.",
+            : gt`The folder for threads without a project could not be created.`,
         );
       }
       return;
@@ -245,7 +250,7 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
     const environmentId =
       flow.selectedEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null;
     if (environmentId === null) {
-      Dialog.alert("Could not clone", "Connect an environment first.");
+      Dialog.alert(gt`Could not clone`, gt`Connect an environment first.`);
       return;
     }
     const prompt =
@@ -280,7 +285,7 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
   const resolveLink = useEffectEvent((linkSearch: string) => {
     const parsed = parseNewThreadLink(linkSearch);
     if (!parsed.ok) {
-      Dialog.alert("Could not open link", parsed.error);
+      Dialog.alert(gt`Could not open link`, parsed.error);
       return;
     }
     const link = parsed.value;
@@ -325,13 +330,17 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       })();
       return;
     }
-    Dialog.alert(`You don't have ${promptLinkRepositoryName(repository)}`, undefined, [
-      { text: "Cancel", style: "cancel" },
-      ...(request.prompt
-        ? [{ text: "Use without project", onPress: () => void openScratchDraft(request) }]
-        : []),
-      { text: "Clone", onPress: () => cloneRepository(repository, request) },
-    ]);
+    Dialog.alert(
+      gt`You don't have ${{ value1: String(promptLinkRepositoryName(repository)) }}`,
+      undefined,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        ...(request.prompt
+          ? [{ text: gt`Use without project`, onPress: () => void openScratchDraft(request) }]
+          : []),
+        { text: gt`Clone`, onPress: () => cloneRepository(repository, request) },
+      ],
+    );
   });
 
   const handledSearchRef = useRef<string | null>(null);

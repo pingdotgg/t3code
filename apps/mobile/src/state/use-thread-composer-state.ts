@@ -57,7 +57,8 @@ import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
 import { environmentThreadDetails } from "./threads";
 import { endQueuedRunEdit, getQueuedRunEdit, isQueuedRunEditSaving, keptQueuedEditAttachments, queuedEditDraftKey, removeQueuedRunEditAttachment, resolveQueuedEditPayload, startQueuedRunEditSave, useQueuedRunEdit } from "./queued-run-edit";
-import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
+import { msg, useMessages, plural, part, useGT } from "gt-react-native";
+import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { useQuietThreadStructure, useQuietVisibleTurnItems, useQuietVisibleTurnItemsValue, useSelectedThreadOutline, useThreadStructureValue } from "./use-thread-detail";
@@ -216,6 +217,8 @@ export function useThreadComposerState(input: {
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
 }) {
+  const gt = useGT();
+
   const {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,
@@ -616,8 +619,8 @@ export function useThreadComposerState(input: {
       finishSave(false);
       const error = squashAtomCommandFailure(captured);
       Dialog.alert(
-        "Could not save the queued message",
-        error instanceof Error ? error.message : "Your edit is still in the composer.",
+        gt`Could not save the queued message`,
+        error instanceof Error ? error.message : gt`Your edit is still in the composer.`,
       );
       return;
     }
@@ -863,7 +866,7 @@ export function useThreadComposerState(input: {
         : null;
     if (feedbackCommand) {
       if (draft.context !== undefined || draft.contextDraft !== undefined) {
-        Dialog.alert("Feedback", "Send feedback without attachments or added context.");
+        Dialog.alert(gt`Feedback`, gt`Send feedback without attachments or added context.`);
         return null;
       }
       if (!readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope))

@@ -1503,6 +1503,22 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
   };
 }
 
+export function cloneComposerImageForRetry(
+  image: ComposerImageAttachment,
+): ComposerImageAttachment {
+  if (typeof URL === "undefined" || !image.previewUrl.startsWith("blob:")) {
+    return image;
+  }
+  try {
+    return {
+      ...image,
+      previewUrl: URL.createObjectURL(image.file),
+    };
+  } catch {
+    return image;
+  }
+}
+
 export type ComposerSendSnapshot = ReturnType<typeof snapshotComposerSend>;
 
 /** Derived from the persisted run phase, so a starting run still reads as work after a reload. */

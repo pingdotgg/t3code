@@ -165,7 +165,7 @@ export default function ProjectScriptsControl({
             <MenuShortcut>
               <DownloadIcon
                 className="size-3.5"
-                aria-label={gt({ context: "verb, import an action from t3.json" })`Import`}
+                aria-label={gt({ context: "verb, import an action from t2.json" })`Import`}
               />
             </MenuShortcut>
           </MenuItem>

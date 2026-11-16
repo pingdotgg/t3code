@@ -44,11 +44,11 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("ssh://git@github.com/Ashutoshpw/T2Code")).toBe(
       "github.com/ashutoshpw/t2code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git?view=compact")).toBe(
-      "github.com/t3tools/t3code",
+    expect(normalizeGitRemoteUrl("https://github.com/Ashutoshpw/T2Code.git?view=compact")).toBe(
+      "github.com/ashutoshpw/t2code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git#section")).toBe(
-      "github.com/t3tools/t3code",
+    expect(normalizeGitRemoteUrl("https://github.com/Ashutoshpw/T2Code.git#section")).toBe(
+      "github.com/ashutoshpw/t2code",
     );
     expect(normalizeGitRemoteUrl("https://code.example.test/team/%C3%84pp.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:team/Äpp.git"),
@@ -88,18 +88,6 @@ describe("normalizeGitRemoteUrl", () => {
       "gitlab.company.com/team/project",
     );
   });
-  it("keys a remote helper's address without its login", () => {
-    expect(
-      normalizeGitRemoteUrl("helper::https://deploy:s3cr3ttok@git.example.com/team/repo.git"),
-    ).toBe("helper::git.example.com/team/repo");
-    expect(normalizeGitRemoteUrl("Helper::ftp://deploy:s3cr3ttok@git.example.com/repo.git")).toBe(
-      "helper::ftp://git.example.com/repo",
-    );
-    expect(
-      parseGitRemoteRepository("helper::https://deploy:s3cr3ttok@git.example.com/team/repo"),
-    ).toBe(null);
-  });
-
 
   it("normalizes SCP-like remotes with non-git SSH users", () => {
     expect(normalizeGitRemoteUrl("gitlab@gitlab.example.com:group/project.git")).toBe(

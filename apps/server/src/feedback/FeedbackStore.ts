@@ -1,20 +1,8 @@
 // Stores agent feedback reports and shows the cards of requested ones. A card is answered from
 // what it recorded, so it stays answerable after its turn ends and after a restart.
-import {
-  type AgentFeedbackAnswerInput,
-  type AgentFeedbackPreview,
-  type AgentFeedbackRequestStatus,
-  type AgentFeedbackTrace,
-  AgentFeedbackRequestError,
-} from "@t3tools/contracts/agentFeedback";
-import {
-  CommandId,
-  TurnItemId,
-  type NodeId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import { type AgentFeedbackAnswerInput, type AgentFeedbackPreview, type AgentFeedbackRequestStatus, type AgentFeedbackTrace, AgentFeedbackRequestError } from "@t2code/contracts/agentFeedback";
+import { CommandId, TurnItemId, type NodeId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { AgentFeedbackMode } from "@t2code/contracts/settings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,18 +16,7 @@ import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
 import { type ProviderDimensions, providerDimensions } from "../telemetry/ProviderDimensions.ts";
-import {
-  FeedbackLimitError,
-  FeedbackNotRequestedError,
-  MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR,
-  MAX_REPORTS_PER_TURN,
-  REPEAT_REPORT_WINDOW_HOURS,
-  FeedbackOffError,
-  type FeedbackReport,
-  FeedbackStorageError,
-  FeedbackTrace,
-  type FeedbackSource,
-} from "./FeedbackReport.ts";
+import { FeedbackLimitError, FeedbackNotRequestedError, MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR, MAX_REPORTS_PER_TURN, REPEAT_REPORT_WINDOW_HOURS, FeedbackOffError, type FeedbackReport, FeedbackStorageError, FeedbackTrace, type FeedbackSource } from "./FeedbackReport.ts";
 
 const CARD_PREFIX = "turn-item:feedback-request:";
 
@@ -83,7 +60,7 @@ export class FeedbackStore extends Context.Service<
       input: AgentFeedbackAnswerInput,
     ) => Effect.Effect<void, AgentFeedbackRequestError>;
   }
->()("t3/feedback/FeedbackStore") {}
+>()("@t2code/cli/feedback/FeedbackStore") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
 const TraceJson = Schema.NullOr(Schema.fromJsonString(FeedbackTrace));

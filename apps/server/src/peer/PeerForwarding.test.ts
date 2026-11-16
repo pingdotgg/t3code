@@ -429,7 +429,7 @@ const layerNamedProjectsRoot = Layer.effect(
 const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-peer-forwarding-box-",
+      prefix: "t2-peer-forwarding-box-",
     }).pipe(Layer.provide(NodeServices.layer));
     const layerBoxSecrets = ServerSecretStore.layer.pipe(
       Layer.provideMerge(layerConfig),
@@ -549,7 +549,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(layerLaptopCore),
     Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t2-peer-forwarding-laptop-" }).pipe(
         Layer.provide(NodeServices.layer),
       ),
     ),
@@ -1095,7 +1095,7 @@ it.effect("refuses a launch there above the link's access, naming the link", () 
 const refusedRead = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const beforePositionRefusal = refusedRead(
-  `Invalid parameters for tool 't3_thread_read': Unknown argument "beforePosition". Accepted arguments: limit, view.`,
+  `Invalid parameters for tool 't2_thread_read': Unknown argument "beforePosition". Accepted arguments: limit, view.`,
 );
 
 it("recognizes only a validation refusal of beforePosition", () => {
@@ -1103,11 +1103,11 @@ it("recognizes only a validation refusal of beforePosition", () => {
     [beforePositionRefusal, true],
     [
       refusedRead(
-        `Invalid parameters for tool 't3_thread_read': Unknown arguments "runLimit", "beforePosition". Accepted arguments: limit.`,
+        `Invalid parameters for tool 't2_thread_read': Unknown arguments "runLimit", "beforePosition". Accepted arguments: limit.`,
       ),
       true,
     ],
-    [refusedRead(`Invalid parameters for tool 't3_thread_read': Unknown argument "limit".`), false],
+    [refusedRead(`Invalid parameters for tool 't2_thread_read': Unknown argument "limit".`), false],
     // A thread id can carry the same words; only the refusal's code and prefix count.
     [
       new OrchestratorMcpFailure({

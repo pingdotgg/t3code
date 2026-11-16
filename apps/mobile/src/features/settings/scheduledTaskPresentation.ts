@@ -176,10 +176,13 @@ export function formatNextScheduledTaskRun(
 }
 
 /** A one-time task stays listed after it runs, so its row reports the outcome. */
-export function formatOnceTaskOutcome(task: {
-  readonly nextRunAt: string | null;
-  readonly lastRunStatus: "never" | "running" | "succeeded" | "failed";
-}, resolve: MessageResolver = m): string | null {
+export function formatOnceTaskOutcome(
+  task: {
+    readonly nextRunAt: string | null;
+    readonly lastRunStatus: "never" | "running" | "succeeded" | "failed";
+  },
+  resolve: MessageResolver = m,
+): string | null {
   if (task.nextRunAt !== null) return null;
   if (task.lastRunStatus === "succeeded") return resolve(msg("Sent"));
   if (task.lastRunStatus === "failed") return resolve(msg("Could not send"));

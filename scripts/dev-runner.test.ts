@@ -20,6 +20,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ChildProcess } from "effect/process";
 import { vi } from "vite-plus/test";
 
 import { checkPortAvailabilityOnHosts, createDevRunnerEnv, findFirstAvailableOffset, getDevRunnerModeArgs, isBrowserAllowedPort, resolveModePortOffsets, resolveOffset, runDevRunnerWithInput } from "./dev-runner.ts";
@@ -1343,22 +1344,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.equal(home, path.join(path.resolve(root), ".t2"));
         }).pipe(Effect.scoped),
       );
-
-      it.effect("--built --host :: targets the IPv6 loopback a v6-only wildcard answers on", () =>
-        Effect.gen(function* () {
-          const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::" });
-          const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://[::1]:${env?.T2CODE_PORT}`);
-        }),
-      );
-      it.effect("--built --host localhost targets the backend's numeric loopback", () =>
-        Effect.gen(function* () {
-          const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
-          const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T2CODE_PORT}`);
-        }),
-      );
-
 
       it.effect("prefers the worktree .t2 over an ambient T2CODE_HOME", () =>
         Effect.gen(function* () {

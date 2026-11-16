@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import {
   childrenOf,
   filterShape,
@@ -18,7 +19,9 @@ export function FilterPopover() {
   return (
     <div key={view.id} className="w-[34rem] max-w-[calc(100vw-2rem)] space-y-2">
       {childrenOf(root).length === 0 ? (
-        <p className="text-xs text-muted-foreground">No filters applied to this view</p>
+        <p className="text-xs text-muted-foreground">
+          <T>No filters applied to this view</T>
+        </p>
       ) : null}
       <FilterGroup
         root={root}

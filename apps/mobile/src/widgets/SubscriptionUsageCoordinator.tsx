@@ -88,7 +88,7 @@ export function SubscriptionUsageCoordinator() {
       console.warn("Could not update agent activity widget", error);
     });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- republishes the agent activity widget's copy in the new UI language
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- republishes the agent activity widget's copy in the new UI language
   useEffect(
     () => republishActivity(),
     [

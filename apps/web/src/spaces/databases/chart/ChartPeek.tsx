@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { rowTitle, type ChartDatum, type ViewColumn } from "@t2code/client-runtime/spaces";
 import type { SpaceDatabaseView, SpacePropertyId } from "@t2code/contracts/spaces";
 
@@ -29,6 +30,8 @@ export function ChartPeek({
   readonly yProperty: SpacePropertyId | null;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+
   const { view, columns, optionHint } = useDatabase();
   const actions = useDatabaseActions();
   const shown: ReadonlyArray<ViewColumn> = columns
@@ -55,7 +58,7 @@ export function ChartPeek({
             <RowsError query={query} fallback="Couldn't load the rows." />
           ) : query.status === "loading" ? (
             <p role="status" className="text-muted-foreground text-sm">
-              Loading rows
+              <T>Loading rows</T>
             </p>
           ) : (
             <ul className="flex flex-col">
@@ -72,7 +75,7 @@ export function ChartPeek({
                       actions.openRow(row.page.id);
                     }}
                   >
-                    {rowTitle(row) || "Untitled"}
+                    {rowTitle(row) || gt`Untitled`}
                   </button>
                   {yColumn === undefined ? null : (
                     <span className="shrink-0 text-xs text-muted-foreground">
@@ -97,7 +100,7 @@ export function ChartPeek({
               disabled={query.loadingMore}
               onClick={query.loadMore}
             >
-              Load more
+              <T>Load more</T>
             </Button>
           ) : null}
         </DialogPanel>

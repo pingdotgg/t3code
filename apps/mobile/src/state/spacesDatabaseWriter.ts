@@ -1,3 +1,4 @@
+import { m } from "../i18n/messages";
 import {
   DatabaseWriter,
   databaseErrorMessage,
@@ -94,7 +95,7 @@ export function createCellWriter(args: {
       args.failures.add({
         environmentId: args.environmentId,
         dataSourceId: edits[0]?.dataSourceId,
-        message: databaseErrorMessage(error),
+        message: databaseErrorMessage(error, m),
       }),
   });
 }

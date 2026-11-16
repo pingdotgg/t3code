@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { rowTitle } from "@t2code/client-runtime/spaces";
 import type {
   SpaceCellValue,
@@ -34,6 +35,8 @@ function Rows({
   readonly onOpen: (pageId: SpacePageId) => void;
   readonly onSet: (pageId: SpacePageId, value: SpaceCellValue | null) => void;
 }) {
+  const gt = useGT();
+
   const query = useViewQuery(view, columns, {
     mode: "rows",
     search,
@@ -45,22 +48,22 @@ function Rows({
   if (query.status === "error")
     return (
       <div role="alert" className="flex w-72 items-center gap-2 text-sm">
-        <span className="min-w-0 flex-1">{query.error ?? "Couldn't load the rows."}</span>
+        <span className="min-w-0 flex-1">{query.error ?? gt`Couldn't load the rows.`}</span>
         <Button size="xs" variant="outline" onClick={query.retry}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );
   if (query.status === "loading" && query.rows.length === 0)
     return (
       <p role="status" className="w-72 text-sm text-muted-foreground">
-        Loading…
+        <T>Loading…</T>
       </p>
     );
   if (query.rows.length === 0)
     return (
       <p role="status" className="w-72 text-sm text-muted-foreground">
-        Every item has a date
+        <T>Every item has a date</T>
       </p>
     );
   return (
@@ -75,11 +78,11 @@ function Rows({
                 className="min-w-0 flex-1 truncate rounded-md px-2 py-1 text-start text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => onOpen(pageId)}
               >
-                {rowTitle(row) || "Untitled"}
+                {rowTitle(row) || gt`Untitled`}
               </button>
               {canEdit && dateKnown !== null ? (
                 <Button size="xs" variant="outline" onClick={() => setEditing(pageId)}>
-                  Set date
+                  <T>Set date</T>
                 </Button>
               ) : null}
               {editing === pageId && dateKnown !== null ? (
@@ -104,11 +107,12 @@ function Rows({
       <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
         <span>
           {query.total === undefined ? query.rows.length : query.total}{" "}
-          {query.total === 1 ? "item" : "items"} without a date
+          {query.total === 1 ? "item" : "items"}
+          <T> without a date</T>
         </span>
         {query.hasMore ? (
           <Button size="xs" variant="outline" disabled={query.loadingMore} onClick={query.loadMore}>
-            Load more
+            <T>Load more</T>
           </Button>
         ) : null}
       </div>
@@ -118,10 +122,14 @@ function Rows({
 
 /** Rows without a date. The query lives only while the popover is open. */
 export function NoDateButton(props: Parameters<typeof Rows>[0]) {
+  const gt = useGT();
+
   return (
     <Popover>
-      <PopoverTrigger render={<Button size="xs" variant="outline" />}>No date</PopoverTrigger>
-      <PopoverPopup align="end" aria-label="Items without a date">
+      <PopoverTrigger render={<Button size="xs" variant="outline" />}>
+        <T>No date</T>
+      </PopoverTrigger>
+      <PopoverPopup align="end" aria-label={gt`Items without a date`}>
         <Rows {...props} />
       </PopoverPopup>
     </Popover>

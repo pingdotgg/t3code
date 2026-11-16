@@ -1,12 +1,4 @@
 {
-  "eb8939d7f18bd058": "Не удалось запустить T3 Code",
-  "eb7a98801da6a8d7": "Этот домашний каталог T3 недоступен",
-  "a296e790f9a214aa": ["Переключиться на ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": ["При переключении ", ["runningApp"], " будет закрыто. Команды в локальных терминалах остановятся, а работающие агенты могут быть прерваны."],
-  "ca6445ddae9080f7": ["Переключиться на ", ["requestedApp"]],
-  "a1f25b9eb19f653d": ["Не удалось переключиться на ", ["requestedApp"]],
-  "e596d72661bcd5cc": "Убедитесь, что приложение по-прежнему установлено и у вас есть разрешение на его запуск.",
-  "bc6141a0927f0417": ["После этого сообщения ", ["runningApp"], " будет закрыто. Чтобы продолжить, откройте ", ["requestedApp"], " вручную."],
   "64e0499bb84f2dbc": "Введите корневой URL работающего сервера разработки T3 Code на этом устройстве, в локальной сети или в сети Tailscale.",
   "be9c862bf6362cf6": "Укажите полный путь к папке сборки с файлом index.html.",
   "2fcf62b16083c240": "Не удалось сохранить выбор интерфейса",
@@ -16,11 +8,7 @@
   "72dea87608e4858d": ["Обновить до ", ["version"]],
   "6c20f0e321c37953": ["Загрузка ", ["version"], "."],
   "c94fd55a1205c79a": ["Загрузка ", ["version"], " (", ["percent"], "%)."],
-  "542df728e6d87def": "Проверьте наличие обновлений на странице релизов.",
   "c53bda742e62e95f": "Открыть релизы",
-  "d9798df2bfdb7606": "Управляемая политика вашей организации не дала запустить T3 Code. Отправьте сведения ниже вашему ИТ-администратору.",
-  "1b72f23fba113a64": "Эта версия T3 Code не поддерживает историю миграций базы данных. Используйте сборку, которая последней записывала данные в базу, или установите совместимое обновление.",
-  "c92718b6fe31d19d": "T3 Code не удалось запустить",
   "2a1bb6d6e945a5e9": "Копировать подробности",
   "36376190a4b2e0fa": "Выйти",
   "8ac85f6f6b935f15": "Сервер ничего не вывел.",
@@ -28,32 +16,31 @@
   "4b99117c06a10209": ["Версия ", ["version"], ". Логи: ", ["logDir"]],
   "c7854618856ecd2f": ["Версия ", ["version"], ". T3 Code повторит попытку в фоне. Логи: ", ["logDir"]],
   "4f12f349194f1c68": "Бэкенд WSL по-прежнему недоступен",
-  "1f0546c43b56fda7": "T3 Code использует бэкенд Windows при этом запуске и повторит попытку с WSL при следующем запуске приложения.",
   "1d2cdba7f33a334f": "Не удалось запустить бэкенд WSL",
-  "c3833e8fb4e7d79b": "Переключение на бэкенд Windows, чтобы T3 Code мог открыться. Снова включите бэкенд WSL в Настройки > Общий доступ, когда дистрибутив WSL будет исправлен.",
-  "f2fcf18e12c0e62e": "Этот каталог данных использует другой сервер T3 Code, например фоновая служба, или для него настроена старая фоновая служба. Остановите этот сервер или попробуйте `t3 update`. Если старый лаунчер не может обновиться, выполните `t3 service uninstall` и при необходимости переустановите командой `t3 service install` из актуального CLI. Используйте `npx t3@latest`, если `t3` отсутствует или устарел, и передавайте в каждую команду `--base-dir` с домашним каталогом T3 этой службы. Затем снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером.",
   "f0c0472d40ded9c8": [
     "Этот каталог данных использует другой сервер T3 Code, например фоновая служба, или для него настроена старая фоновая служба. Остановите этот сервер или попробуйте `t3 update`. Если старый лаунчер не может обновиться, выполните `t3 service uninstall` и при необходимости переустановите командой `t3 service install` из актуального CLI. Используйте `npx t3@latest`, если `t3` отсутствует или устарел, и передавайте в каждую команду `",
     ["flag"],
     "`. Затем снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."
   ],
-  "da633553704329ef": ["Этот домашний каталог T3 использует фоновая служба T3 Code (PID ", ["pid"], ", порт ", ["port"], ", версия ", ["version"], "). Остановите её командой `", ["command"], "` и снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."],
-  "8d2a42527fff502b": ["Этот домашний каталог T3 использует фоновая служба T3 Code (PID ", ["pid"], ", порт ", ["port"], "). Остановите её командой `", ["command"], "` и снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."],
-  "57a607f86f2e172e": [
-    "Этот домашний каталог T3 использует другой сервер T3 Code (например, `t3 serve` или запущенный через SSH) (PID ",
+  "da633553704329ef": [
+    "Этот домашний каталог T3 использует фоновая служба T3 Code (PID ",
     ["pid"],
     ", порт ",
     ["port"],
     ", версия ",
     ["version"],
-    "). Если его запустило через SSH приложение T3 Code на другом компьютере, это приложение перезапустит его: удалите или отключите там это SSH-окружение либо закройте то приложение. Затем остановите сервер и снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."
+    "). Остановите её командой `",
+    ["command"],
+    "` и снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."
   ],
-  "ced465c680b76749": [
-    "Этот домашний каталог T3 использует другой сервер T3 Code (например, `t3 serve` или запущенный через SSH) (PID ",
+  "8d2a42527fff502b": [
+    "Этот домашний каталог T3 использует фоновая служба T3 Code (PID ",
     ["pid"],
     ", порт ",
     ["port"],
-    "). Если его запустило через SSH приложение T3 Code на другом компьютере, это приложение перезапустит его: удалите или отключите там это SSH-окружение либо закройте то приложение. Затем остановите сервер и снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."
+    "). Остановите её командой `",
+    ["command"],
+    "` и снова откройте T3 Code. Также можно задать отдельный T3CODE_HOME и выполнить сопряжение с запущенным сервером."
   ],
   "8d0e24a49eef1cd1": "Проверьте сервер разработки и повторите попытку.",
   "84da4a267b180590": "Соберите веб-приложение в эту папку. Окно перезагрузится, когда появится index.html.",
@@ -64,17 +51,12 @@
   "bec9cd92b8557fb9": "Настроить универсальный доступ",
   "b4083a48aa3b4572": "Настроить полный доступ к диску",
   "399c67c8d01fcfa7": "Закрыть помощник разрешений",
-  "66f4021184b218f3": "↑ Перетащите T3 Code в список выше",
-  "0ba0dfc92fae4ea6": "Перетащите T3 Code в Системные настройки или нажмите, чтобы показать в Finder",
   "8930286b4c6e67d8": "Этот сертификат выдан недоверенным центром.",
   "fafa28a9a0c86ad8": "Этот сертификат выдан не для этого адреса.",
   "534feb3050ddeb82": "Срок действия этого сертификата истёк или ещё не начался.",
   "b5c3a0e2519a5be0": [["origin"], " хочет использовать камеру и микрофон"],
   "b1ae3d5ae4066f18": [["origin"], " хочет использовать микрофон"],
   "fae6dfa023d0a4a4": [["origin"], " хочет использовать камеру"],
-  "30a8ef3bc97aaaae": "macOS запретила T3 Code использовать камеру и микрофон",
-  "124158efd50f261b": "macOS запретила T3 Code использовать микрофон",
-  "f000bce73720651f": "macOS запретила T3 Code использовать камеру",
   "c345d00924a92be1": "Открыть",
   "744985ab3a0d1e4e": "Отмена",
   "7fbe6d61df6b59b8": ["Открыть эту ссылку ", ["protocol"], "?"],
@@ -87,12 +69,13 @@
   "b6885e2f5a4dda1a": ["Отпечаток: ", ["fingerprint"]],
   "adb80c5e0028772a": "Доверяйте, только если знаете, что этот сертификат принадлежит сайту. Очистка cookie этого профиля браузера сбросит доверие.",
   "08b5d738539b7463": ["Не удалось доверять сертификату для ", ["host"]],
-  "ee00a5e4bf95c9bf": "T3 Code не удалось сохранить это разрешение, поэтому страница остаётся заблокированной. Убедитесь, что диск не заполнен, а папка данных доступна для записи, и повторите попытку.",
   "68efd8afc5acda41": "Разрешить",
   "b99b41c2bbd45a69": "Блокировать",
   "50f30c68d9047924": [["origin"], " запрашивает ваше местоположение"],
-  "d2531b5fc19c58b3": [["origin"], " хочет видеть текст и изображения, скопированные в буфер обмена"],
-  "3e5d36d1fd7f2bf4": "Разрешите доступ для T3 Code в разделе Системные настройки › Конфиденциальность и безопасность, затем перезапустите T3 Code.",
+  "d2531b5fc19c58b3": [
+    ["origin"],
+    " хочет видеть текст и изображения, скопированные в буфер обмена"
+  ],
   "3dc72d36f773ee32": "Уйти",
   "21da1557b49dac2b": "Остаться",
   "91e43e48467582a4": "Покинуть эту страницу?",
@@ -101,24 +84,14 @@
   "5fc83e63e028cfed": "Предпросмотр в браузере",
   "9a977b37cce7d9ea": "Безымянный ключ доступа",
   "8cfcc2b2943aae3e": "Выберите ключ доступа",
-  "1cf3eda3c00343a1": "Если вы распаковали AppImage, укажите в ярлыке исходный файл AppImage или установите пакет .deb в Ubuntu или Debian. Если вы установили приложение через менеджер пакетов, обновляйте его там же.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Стабильный",
   "401d077e95c45668": "У вас последняя версия!",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " — новейшая доступная версия."],
   "bc180ba81f137d59": "Доступно обновление",
-  "a26766a65f6111e3": "Доступна новая версия T3 Code.",
-  "e63b9fa18a099b0c": ["Доступна версия T3 Code ", ["version"], "."],
-  "ea99dc48faea2f7d": ["У вас T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Скачать",
   "e821adbeb7085e2f": "Позже",
   "6b1b0f96f8c91702": "Загрузка обновления",
-  "c9d7dc5db1cde9e3": "Новая версия T3 Code уже загружается.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " уже загружается."],
   "e53efea34895f488": "Обновление готово",
-  "5565c71b971fc3dd": "Новая версия T3 Code готова к установке.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " готов к установке."],
-  "20e91b9d22c2f46f": "T3 Code перезапустится для установки. Все выполняющиеся задачи будут прерваны.",
   "2a756fa33474e953": "Перезапустить",
   "ff98238d55935e08": "Ошибка проверки обновлений",
   "fd5639b545281ae6": "Не удалось проверить обновления.",
@@ -188,7 +161,151 @@
   "7b82ecc522028dbb": "Копировать изображение",
   "a99041bf11de0677": "Конфигурация десктопа",
   "4188ef53a7b02ef1": "Изображения",
-  "c38ec1ad5100c82e": "Требуется обновление вручную",
-  "50423d47fe8e463f": "Эта копия не может устанавливать обновления. Запускайте AppImage напрямую или установите пакет .deb в Ubuntu или Debian.",
-  "9836bb67559ddebc": "Открыть страницу загрузки"
+  "6aa8e3e5681b545e": "T2 Code failed to start",
+  "eb8f596e12221972": "This T2 home is unavailable",
+  "4fe3e91712ec8ec0": "Allow T2 Code in System Settings › Privacy & Security, then restart T2 Code.",
+  "5040dcfa19ed4344": [
+    "Downloading ",
+    [
+      "version"
+    ],
+    ". T2 Code restarts when the download is done."
+  ],
+  "e505ab413ec43edd": [
+    "Downloading ",
+    [
+      "version"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    "%). T2 Code restarts when the download is done."
+  ],
+  "bf2b26aeee1552f1": [
+    "Версия ",
+    [
+      "version"
+    ],
+    " корректно запускалась на этом компьютере. Скачайте и установите её, чтобы вернуться."
+  ],
+  "518893f91e445430": [
+    "Скачать ",
+    [
+      "version"
+    ]
+  ],
+  "60372d4553a730fd": "Скачайте другую версию со страницы релизов.",
+  "9208b541cdbcf2c1": "Your organization's managed policy stopped T2 Code from starting. Send the details below to your IT administrator.",
+  "cc934a938aa31e60": "T2 Code could not start",
+  "0514aaba6e84b0db": [
+    "Version ",
+    [
+      "version"
+    ],
+    ". T2 Code tries again in the background. Logs: ",
+    [
+      "logDir"
+    ]
+  ],
+  "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
+  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
+  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
+  "39267869f7b66ed5": [
+    "The T2 Code background service is using this T2 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+  ],
+  "f78a2362aa2cd976": [
+    "The T2 Code background service is using this T2 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+  ],
+  "b19c9514f1ce38f9": [
+    "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). If a T2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+  ],
+  "8db4f9aaed922e98": [
+    "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). If a T2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+  ],
+  "b08f9a1d115e0f11": "↑ Drag T2 Code into the list above",
+  "4b6ad595f2b3a7ad": "Drag T2 Code to System Settings, or click to reveal in Finder",
+  "9a064d80608892d6": "macOS blocked T2 Code from using your camera and microphone",
+  "c1a1848586f81cdf": "macOS blocked T2 Code from using your microphone",
+  "9935949855b6ca64": "macOS blocked T2 Code from using your camera",
+  "7062dce8f62589e2": "T2 Code could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
+  "a082aba601cc44fa": [
+    "T2 Code ",
+    [
+      "version"
+    ],
+    " is currently the newest version available."
+  ],
+  "3ed9bc3e4817c249": "A new version of T2 Code is available.",
+  "2a5d56e5ae648065": [
+    "T2 Code ",
+    [
+      "version"
+    ],
+    " is available."
+  ],
+  "4fcbbbbb63252b38": [
+    "You're running T2 Code ",
+    [
+      "version"
+    ],
+    "."
+  ],
+  "e67f76aa6af929dc": "A new version of T2 Code is already downloading.",
+  "cdeaf7c2f9229c3a": [
+    "T2 Code ",
+    [
+      "version"
+    ],
+    " is already downloading."
+  ],
+  "6436ecc3e5d29aa9": "A new version of T2 Code is ready to install.",
+  "ab98fc25ebffec16": [
+    "T2 Code ",
+    [
+      "version"
+    ],
+    " is ready to install."
+  ],
+  "f05f8ba7a7560886": "T2 Code will restart to install it. Any running tasks will be interrupted."
 }

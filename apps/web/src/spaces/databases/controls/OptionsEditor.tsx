@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import type {
   SpaceDatabaseColor,
   SpaceKnownDatabaseProperty,
@@ -45,6 +46,8 @@ function OptionRow({
   readonly option: Option;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useDatabaseActions();
   const [deleting, setDeleting] = useState(false);
   return (
@@ -55,7 +58,7 @@ function OptionRow({
             <button
               type="button"
               disabled={disabled}
-              aria-label={`Color of ${option.name}`}
+              aria-label={gt`Color of ${{ name: String(option.name) }}`}
               className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
@@ -76,7 +79,7 @@ function OptionRow({
       <div className="min-w-0 flex-1">
         <DraftInput
           size="compact"
-          aria-label={`Name of ${option.name}`}
+          aria-label={gt`Name of ${{ name: String(option.name) }}`}
           disabled={disabled}
           value={option.name}
           onCommit={(name) => {
@@ -106,11 +109,13 @@ function OptionRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {option.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Rows lose this option. This can't be undone.
+              <T>Rows lose this option. This can't be undone.</T>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() =>
@@ -119,7 +124,7 @@ function OptionRow({
                 ])
               }
             >
-              Delete option
+              <T>Delete option</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -137,6 +142,8 @@ function AddOption({
   readonly group?: SpaceStatusGroup;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useDatabaseActions();
   const [name, setName] = useState("");
   const add = () => {
@@ -150,8 +157,12 @@ function AddOption({
     <div className="flex items-center gap-1.5">
       <Input
         size="compact"
-        aria-label={group === undefined ? "New option" : `New ${STATUS_GROUP_LABELS[group]} option`}
-        placeholder="New option"
+        aria-label={
+          group === undefined
+            ? gt`New option`
+            : gt`New ${{ value1: String(STATUS_GROUP_LABELS[group]) }} option`
+        }
+        placeholder={gt`New option`}
         disabled={disabled}
         value={name}
         onChange={(event) => setName(event.target.value)}
@@ -166,11 +177,15 @@ function AddOption({
         variant="ghost-muted"
         size="xs"
         disabled={disabled || name.trim() === ""}
-        aria-label={group === undefined ? "Add option" : `Add ${STATUS_GROUP_LABELS[group]} option`}
+        aria-label={
+          group === undefined
+            ? gt`Add option`
+            : gt`Add ${{ value1: String(STATUS_GROUP_LABELS[group]) }} option`
+        }
         onClick={add}
       >
         <PlusIcon />
-        Add
+        <T>Add</T>
       </Button>
     </div>
   );
@@ -221,12 +236,16 @@ export function OptionsEditor({
   readonly property: OptionProperty;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+
   const actions = useDatabaseActions();
   const options = property.config.options as ReadonlyArray<Option>;
   if (property.type !== "status")
     return (
       <div className="space-y-1.5">
-        <span className="text-xs text-muted-foreground">Options</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Options</T>
+        </span>
         <OptionList property={property} options={options} disabled={disabled} />
         <AddOption property={property} disabled={disabled} />
       </div>
@@ -235,12 +254,14 @@ export function OptionsEditor({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Default</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Default</T>
+        </span>
         <OptionSelect
-          label="Default option"
+          label={gt`Default option`}
           disabled={disabled}
           value={property.config.defaultOptionId ?? null}
-          placeholder="None"
+          placeholder={gt`None`}
           choices={options.map((option) => ({ value: option.id, label: option.name }))}
           onChange={(defaultOptionId) =>
             void actions.updateSchema([

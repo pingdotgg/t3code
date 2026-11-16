@@ -1,3 +1,4 @@
+import { m } from "~/i18n/messages";
 import {
   SpaceDocumentSession,
   SpaceIntentAdmissionError,
@@ -92,6 +93,7 @@ export class SpaceDocumentController {
 
   constructor(key: SpacePageTarget, options: SpaceSessionOptions, ports: SpaceDocumentPorts) {
     this.session = new SpaceDocumentSession(key, {
+      resolve: m,
       ...options,
       assertMutable: () => {
         options.assertMutable?.();

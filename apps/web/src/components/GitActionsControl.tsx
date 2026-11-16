@@ -14,7 +14,7 @@ import { SourceControlProviderKind, type SourceControlCloneProtocol, type Source
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -2221,10 +2221,7 @@ export default function ThreadGitActionsControl({
     });
   };
   const { worktreeBranchPrefix } = useAtomValue(primaryServerSettingsAtom);
-  const temporaryBranchPrefixes = useMemo(
-    () => temporaryWorktreeBranchPrefixes(worktreeBranchPrefix),
-    [worktreeBranchPrefix],
-  );
+  const temporaryBranchPrefixes = temporaryWorktreeBranchPrefixes(worktreeBranchPrefix);
   const persistLiveThreadBranch = useEffectEvent((branch: string | null) => {
     persistThreadBranchSync(branch);
   });
@@ -2242,7 +2239,7 @@ export default function ThreadGitActionsControl({
   );
   const isProjectCloning = activeProjectClone !== null && activeProjectClone.phase !== "done";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the draft thread branch when the live git status subscription reports a different branch
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- persists the draft thread branch when the live git status subscription reports a different branch
   useEffect(() => {
     if (isGitActionRunning || isSelectingWorktreeBase || activeServerThread || isProjectCloning) {
       return;

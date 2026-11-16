@@ -1,28 +1,11 @@
-import {
-  CommandId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  IssueTrackerKind,
-  type IssueDetail,
-  type IssueTrackerProjectBinding,
-  type ThreadIssueLink,
-} from "@t3tools/contracts/issue";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { CommandId, EnvironmentId, EventId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { IssueTrackerKind, type IssueDetail, type IssueTrackerProjectBinding, type ThreadIssueLink } from "@t2code/contracts/issue";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  IssueTrackerError,
-  type StandaloneIssueTrackerApi,
-} from "@t3tools/source-control-core/server/IssueTracker";
-import * as DateTime from "effect/DateTime";
+import { IssueTrackerError, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -73,16 +56,16 @@ const project: OrchestrationProjectShell = {
   defaultModelSelection: null,
   scripts: [],
   repositoryIdentity: {
-    canonicalKey: "github.com/t3tools/t3code",
+    canonicalKey: "github.com/ashutoshpw/t2code",
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:T3Tools/T3Code.git",
+      remoteUrl: "git@github.com:ExampleOrg/t2code.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "T3Tools/T3Code",
-    owner: "T3Tools",
-    name: "T3Code",
+    displayName: "ExampleOrg/t2code",
+    owner: "ExampleOrg",
+    name: "T2 Code",
   },
   createdAt: "2026-08-01T00:00:00.000Z",
   updatedAt: "2026-08-01T00:00:00.000Z",
@@ -91,11 +74,11 @@ const project: OrchestrationProjectShell = {
 const detail: IssueDetail = {
   tracker: GITHUB,
   host: "github.com",
-  scope: "t3tools/t3code",
+  scope: "ashutoshpw/t2code",
   key: "7",
   displayKey: "#7",
   title: "Seven",
-  url: "https://github.com/T3Tools/T3Code/issues/7",
+  url: "https://github.com/ExampleOrg/example-repo/issues/7",
   author: null,
   state: { category: "open", name: "open" },
   createdAt: "2026-08-01T00:00:00.000Z",
@@ -159,105 +142,38 @@ interface HarnessOptions {
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
-  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
-    prefix: "t3-mcp-issues-",
-    name: "mcp-issues",
-    environmentDescriptor: {
-      environmentId: ENVIRONMENT_ID,
-      label: "Test",
-      platform: { os: "linux", arch: "x64" },
-      serverVersion: "0.0.0",
-      capabilities: { repositoryIdentity: false },
-    },
-  });
-  const layerSeed = Layer.effectDiscard(
-    Effect.gen(function* () {
-      const projectStore = yield* ProjectStore.ProjectStoreV2;
-      yield* projectStore.apply({
-        sequence: 1,
-        eventId: EventId.make("seed:project:issues"),
-        aggregateKind: "project",
-        aggregateId: PROJECT_ID,
-        occurredAt: project.createdAt,
-        commandId: null,
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        type: "project.created",
-        payload: {
-          projectId: PROJECT_ID,
-          title: project.title,
-          workspaceRoot: project.workspaceRoot,
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: project.createdAt,
-          updatedAt: project.updatedAt,
-        },
-      });
-      const eventSink = yield* EventSink.EventSinkV2;
-      const shell = {
-        ...liveThreadShell(THREAD_ID),
-        projectId: PROJECT_ID,
-      };
-      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-        {
-          id: EventId.make("seed:thread:issues"),
-          type: "thread.created",
-          threadId: THREAD_ID,
-          occurredAt: DateTime.makeUnsafe(0),
-          payload: idleThreadProjection(shell).thread,
-        },
-        {
-          id: EventId.make("seed:run:issues"),
-          type: "run.created",
-          threadId: THREAD_ID,
-          runId: RUN_ID,
-          occurredAt: DateTime.makeUnsafe(0),
-          payload: {
-            id: RUN_ID,
-            threadId: THREAD_ID,
-            ordinal: 1,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-            providerThreadId: null,
-            userMessageId: MessageId.make("msg:issues:1"),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: DateTime.makeUnsafe(0),
-            startedAt: null,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        },
-      ];
-      yield* eventSink.write({ events });
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      for (const [index, issue] of (options.issues ?? []).entries()) {
-        yield* orchestrator.dispatch({
-          type: "thread.issue.link",
-          commandId: CommandId.make(`seed:issue-link:${index}`),
-          threadId: THREAD_ID,
-          tracker: issue.tracker,
-          host: issue.host,
-          scope: issue.scope,
-          key: issue.key,
-          projectId: issue.projectId,
-          url: issue.url,
-          displayKey: issue.displayKey,
-          title: issue.title,
-          source: issue.source,
-        });
-      }
-      if (options.binding !== undefined) {
-        const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
-        yield* bindings.set({
-          projectId: PROJECT_ID,
-          binding: options.binding,
-          updatedAt: project.updatedAt,
-        });
-      }
+  const layerDependencies = Layer.mergeAll(
+    projectLayer,
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
+    }),
+    issueLayer ??
+      Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "ashutoshpw/t2code",
+          }),
+        resolveUrl: (url) =>
+          Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "ashutoshpw/t2code",
+            key: url.split("/").at(-1)!,
+            writable: true,
+          }),
+      }),
+    Layer.mock(ThreadIssueService.ThreadIssueService)({
+      link: (input) =>
+        Ref.update(links, (recorded) => [...recorded, input]).pipe(
+          Effect.as({ alreadyLinked: false }),
+        ),
+      unlink: () => Effect.succeed({ wasLinked: true }),
     }),
   );
 

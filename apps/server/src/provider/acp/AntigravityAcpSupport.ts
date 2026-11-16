@@ -4,7 +4,6 @@ import type { ProviderSendTurnInput } from "@t2code/contracts/provider";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { AntigravityAuthMethod } from "@t2code/contracts/settings";
 import { ANTIGRAVITY_DEFAULT_MODEL, type AntigravityAuthMethod, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, type ProviderSendTurnInput, type RuntimeMode } from "@t2code/contracts";
-import { directoryCandidateNames } from "@t2code/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,20 +26,12 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { makeAntigravityStderrHandler, makeAntigravityStdoutTransform } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 import { acpPermissionDisposition, unknownRecord, type AcpRuntimePolicy } from "@t2code/provider-acp/server/clientPolicy";
+import type { AcpSessionModeState } from "@t2code/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { T2_MCP_TOOL_NAMES } from "@t2code/shared/t2McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
-import { antigravityModelOptions, antigravityServesT2Code, antigravitySessionMode, antigravityThinkingConfig, compareAntigravityVersions, legacyAntigravityFamily, OPEN_MODEL_ACCESS_RELEASE, parseAntigravityVersion } from "./AntigravityConfig.ts";
-export {
-  antigravityModelOptions,
-  antigravityServesT2Code,
-  antigravitySessionMode,
-  antigravityThinkingConfig,
-  legacyAntigravityFamily,
-  OPEN_MODEL_ACCESS_RELEASE,
-};
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -58,27 +49,45 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 > {
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly onAuthorizationUrl?: (url: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
-  /** Serve `fs/read_text_file` from T3 instead of the agent's native reader. */
+  /** Serve `fs/read_text_file` from T2 instead of the agent's native reader. */
   readonly clientFileReads?: boolean;
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
-  /** Client MCP servers whose tools the model sees directly instead of via `call_mcp_tool`. */
-  readonly eagerMcpServers?: ReadonlyArray<string>;
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
 }
 
+function parseAntigravityVersion(version: string | null | undefined) {
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
+  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<number>) {
+  for (let index = 0; index < 3; index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+// `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
+export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
-// `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
-const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ) => {
   const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
-  return parsed !== undefined && compareAntigravityVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
+  return parsed !== undefined && compareVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
+};
+
+/** Whether a runtime that reported its version serves T2 Code, not only allowlisted editors. */
+export const antigravityServesT2Code = (version: string) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
 
 export const antigravityAppendsSystemPrompt = (
@@ -95,20 +104,10 @@ export const antigravityAppendsSystemPrompt = (
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
-  eagerMcpServers: ReadonlyArray<string> = [],
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
-  const version = parseAntigravityVersion(initializeResult.agentInfo?.version);
-  const antigravity = {
-    ...(systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
-      ? { systemPrompt: { append: systemPromptAppend } }
-      : {}),
-    ...(eagerMcpServers.length > 0 &&
-    version !== undefined &&
-    compareAntigravityVersions(version, EAGER_MCP_SERVERS_RELEASE) >= 0
-      ? { eagerMcpServers: [...eagerMcpServers] }
-      : {}),
-  };
-  return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
+  return systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+    ? { antigravity: { systemPrompt: { append: systemPromptAppend } } }
+    : undefined;
 }
 
 // agy 1.5.29 dropped `oauth-business`; its Google sign-in now offers Gemini Enterprise itself.
@@ -158,11 +157,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t2-code", title: "T2 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(
-          initializeResult,
-          input.sessionSystemPromptAppend,
-          input.eagerMcpServers,
-        ),
+        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -216,10 +211,22 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 
 /**
  * The agy CLI rejects `yolo` and `auto_edit`, and sessions without native Auto reject `auto`.
- * Those stay in `default`, where it asks before acting and T3 answers from the live runtime
+ * Those stay in `default`, where it asks before acting and T2 answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
-// Only calls that name T3's server: before agy 1.5.8 "Running <tool>" names no server, so another
+export function antigravitySessionMode(
+  modeId: string,
+  modeState: AcpSessionModeState | undefined,
+): string {
+  if (modeId === "auto") {
+    return modeState?.availableModes.some((mode) => mode.id === "auto") === true
+      ? "auto"
+      : "default";
+  }
+  return modeId === "yolo" || modeId === "auto_edit" ? "default" : modeId;
+}
+
+// Only calls that name T2's server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass.
 const ANTIGRAVITY_T2_MCP_TITLE = /^Run mcp_t2-code_(?<tool>[A-Za-z0-9_]+)\??$/;
 
@@ -264,7 +271,7 @@ export function antigravityPermissionDisposition(
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
-  // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
+  // T2 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
@@ -290,6 +297,33 @@ export function antigravityRuntimeModeForSessionMode(modeId: string): RuntimeMod
     default:
       return undefined;
   }
+}
+
+export function antigravityModelOptions(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+) {
+  const model = configOptions.find((option) => option.id === "model");
+  if (model?.type !== "select") return [];
+  return model.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+}
+
+/** Runtime 1.4 reports thinking as its own option; 1.3 encoded it in the model ID. */
+export function antigravityThinkingConfig(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+) {
+  const option = configOptions?.find((candidate) => candidate.category === "thought_level");
+  return option?.type === "select" ? option : undefined;
+}
+
+/**
+ * The listed model a runtime 1.3 ID belongs to: 1.4 lists `gemini-3.8-flash` where 1.3 listed
+ * `gemini-3.8-flash-high`. The agent still accepts a saved old ID, so pass it through; the
+ * current model may have no thinking option.
+ */
+export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: string) {
+  return listed
+    .filter((family) => model.startsWith(`${family}-`))
+    .toSorted((left, right) => right.length - left.length)[0];
 }
 
 function resolveAntigravityModel(input: {
@@ -640,10 +674,9 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
     const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs.readDirectoryEntries(pluginsDirectory).pipe(
-      Effect.map(directoryCandidateNames),
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    );
+    const plugins = yield* fs
+      .readDirectory(pluginsDirectory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     if (plugins.length === 0) return names;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))

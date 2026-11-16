@@ -1,3 +1,5 @@
+import { T } from "gt-react";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpacePageId } from "@t2code/contracts/spaces";
@@ -13,7 +15,7 @@ import { openSpacePageShareDialog } from "./spacePageShareDialogState";
 const pageShareRead = Atom.family(
   (target: { readonly environmentId: EnvironmentId; readonly pageId: SpacePageId }) =>
     Atom.make((get) => {
-      void spacesEnvironment.getPageShare.run(get.registry, {
+      void runAtomCommand(get.registry, spacesEnvironment.getPageShare, {
         environmentId: target.environmentId,
         input: { pageId: target.pageId },
       });
@@ -43,7 +45,7 @@ export function SpacePageShareStatus({
       onClick={() => openSpacePageShareDialog({ environmentId, pageId })}
     >
       <Share2Icon />
-      Shared
+      <T>Shared</T>
     </Button>
   );
 }

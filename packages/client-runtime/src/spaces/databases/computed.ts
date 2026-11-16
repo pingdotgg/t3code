@@ -1,3 +1,6 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
 import { Option, Schema } from "effect";
 import { computedInfoOf } from "./schema.ts";
 import {
@@ -19,15 +22,18 @@ export const propertyQueryType = (property: SpaceDatabaseProperty): SpacePropert
   spacePropertyQueryType(property);
 
 /** Why a formula or rollup cannot be filtered, sorted or grouped; undefined when it can (or is not computed). */
-export function unqueryableReason(property: SpaceDatabaseProperty): string | undefined {
+export function unqueryableReason(
+  property: SpaceDatabaseProperty,
+  resolve: M = mFallback,
+): string | undefined {
   if (!isComputedProperty(property)) return undefined;
   const computed = property.computed;
-  if (computed === undefined) return "Not calculated yet";
+  if (computed === undefined) return resolve(msg("Not calculated yet"));
   if (computed.error !== undefined) return computed.error.message;
   if (propertyQueryType(property) !== undefined) return undefined;
   return computed.volatile === true
-    ? "Uses now() or today(), so it can't be filtered or sorted"
-    : "This result type can't be filtered or sorted";
+    ? resolve(msg("Uses now() or today(), so it can't be filtered or sorted"))
+    : resolve(msg("This result type can't be filtered or sorted"));
 }
 
 const isComputedProperty = (property: SpaceDatabaseProperty): boolean =>

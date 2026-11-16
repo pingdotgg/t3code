@@ -1,5 +1,5 @@
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderCompatibilityAdvisory } from "@t3tools/contracts/server";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProviderCompatibilityAdvisory } from "@t2code/contracts/server";
 import * as Effect from "effect/Effect";
 
 /** Rates a detected provider version against the host's compatibility policy. */

@@ -2,13 +2,13 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Expanding visible diffs keeps a hidden test file folded",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo", {
       "notes.txt": "Old implementation notes\n",
       "notes.test.ts": "const expected = 1;\n",
     });
@@ -19,9 +19,9 @@ test(
         yield* fs.writeFileString(`${project}/notes.test.ts`, "const expected = 2;\n");
       }),
     );
-    const thread = await t3.thread({ project, title: "Diff folds", messages: ["first"] });
+    const thread = await t2.thread({ project, title: "Diff folds", messages: ["first"] });
 
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
     await screen.getByRole("button", "Toggle right panel").tap();
     await screen.getByText("Diff").tap();

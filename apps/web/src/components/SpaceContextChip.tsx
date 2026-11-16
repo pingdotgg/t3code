@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react";
 import { useEffect, useState } from "react";
 import type {
   BlockContextRecord,
@@ -21,6 +22,8 @@ export function SpaceContextChip({
   record: SpaceContextSelector | PageContextRecord | BlockContextRecord;
   copyMarkdown?: string | undefined;
 }) {
+  const gt = useGT();
+
   const controller = useSpaceReferenceController(record.environmentId);
   const router = useRouter();
   const threadRef = useMainAppThreadRef();
@@ -64,7 +67,7 @@ export function SpaceContextChip({
       <UnresolvedChip
         label={label}
         {...(copyMarkdown === undefined ? {} : { copyMarkdown })}
-        tooltip={`Current Spaces content is unavailable. ${detail}`}
+        tooltip={gt`Current Spaces content is unavailable. ${{ detail: String(detail) }}`}
       />
     );
   return (
@@ -102,7 +105,9 @@ export function SpaceContextChip({
         }
       />
       <TooltipPopup side="top">
-        Open current {record.kind}. {detail}
+        <T>
+          Open current <Var>{record.kind}</Var>. <Var>{detail}</Var>
+        </T>
       </TooltipPopup>
     </Tooltip>
   );

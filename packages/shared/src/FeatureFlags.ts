@@ -10,20 +10,19 @@ import * as HostProcess from "./HostProcess.ts";
  * One comma-separated list, such as `secret_providers,github_app_client_id=Iv23…`. A bare name
  * turns a flag on. Read once when the server starts; changing it takes a restart.
  */
-const VARIABLE = "T3CODE_FEATURE_FLAGS";
+const VARIABLE = "T2CODE_FEATURE_FLAGS";
 
 const config = Config.all({
   secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(false)),
-  /** Agent-made phone Home Screen widgets, which only the unreleased Nitro app can place yet. */
-  homeWidgets: Config.Boolean("home_widgets").pipe(Config.withDefault(false)),
-  /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */
+  tanstackSource: Config.Boolean("tanstack_source").pipe(Config.withDefault(false)),
+  /** The public client ID of the T2 Code for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),
 });
 
 export type FeatureFlagValues = Config.Success<typeof config>;
 
 export class FeatureFlags extends Context.Service<FeatureFlags, FeatureFlagValues>()(
-  "@t3tools/shared/FeatureFlags",
+  "@t2code/shared/FeatureFlags",
 ) {}
 
 /** The `name=value` pairs of a flags list, with a bare name read as `true`. */

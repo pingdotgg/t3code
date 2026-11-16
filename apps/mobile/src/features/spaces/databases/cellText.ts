@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../../i18n/messages";
 import {
   cellPlainText,
   computedInfoOf,
@@ -80,16 +82,16 @@ export function cardLine(
   const { property, known } = column;
   const base = { propertyId: property.id, name: property.name };
   const value = row.cells[property.id];
-  if (known === null) return { ...base, text: "Unsupported", unsupported: true };
+  if (known === null) return { ...base, text: m(msg("Unsupported")), unsupported: true };
   switch (known.type) {
     case "formula":
     case "rollup": {
       const info = computedInfoOf(known);
-      if (info?.error !== undefined) return { ...base, text: "Error", error: true };
+      if (info?.error !== undefined) return { ...base, text: m(msg("Error")), error: true };
       if (value === undefined || value === null) return null;
       if (knownComputedValue(value) === undefined)
-        return { ...base, text: "Unsupported", unsupported: true };
-      const text = cellPlainText(value, known, context);
+        return { ...base, text: m(msg("Unsupported")), unsupported: true };
+      const text = cellPlainText(value, known, { ...context, resolve: m });
       return text === "" ? null : { ...base, text };
     }
     case "checkbox":
@@ -105,7 +107,7 @@ export function cardLine(
     case "relation": {
       const related = ids(value).map((pageId) => ({
         pageId: SpacePageId.make(pageId),
-        title: context.relatedPages[pageId]?.title || "Untitled",
+        title: context.relatedPages[pageId]?.title || m(msg("Untitled")),
         dataSourceId: context.relatedPages[pageId]?.dataSourceId,
       }));
       return related.length === 0
@@ -113,7 +115,7 @@ export function cardLine(
         : { ...base, text: related.map((entry) => entry.title).join(", "), related };
     }
     default: {
-      const text = cellPlainText(value, known, context);
+      const text = cellPlainText(value, known, { ...context, resolve: m });
       return text === "" ? null : { ...base, text };
     }
   }

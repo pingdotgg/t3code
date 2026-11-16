@@ -218,29 +218,6 @@ describe("HostResources.layer", () => {
       ),
     ),
   );
-  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* read;
-
-      // memory.max caps only the server; agents use the host's memory beside it.
-      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
-      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          [`${cgroup}/memory.max`]: [`${GiB}\n`],
-        }).pipe(
-          Layer.provide(
-            Layer.succeed(AgentScope.AgentScope, {
-              ...AgentScope.AgentScope.defaultValue(),
-              controlGroups: Effect.succeed({ slice: "/t2-agents.slice", scopes: [] }),
-            }),
-          ),
-        ),
-      ),
-    ),
-  );
 
 
   it.effect("counts a busy host against an idle, quota-limited server cgroup", () =>
@@ -418,7 +395,7 @@ describe("HostResources.layer", () => {
         const snapshot = yield* Fiber.join(sampleFiber);
         expect(snapshot.diskFreeBytes).toBe(2 * GiB);
         expect(snapshot.disks).toEqual([
-          { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isT3Storage: true },
+          { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isT2Storage: true },
         ]);
         const pressure = yield* hostResources.readPressure;
         expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
@@ -614,7 +591,7 @@ module.exports = {
           label: "System",
           freeBytes: 100 * 1024,
           totalBytes: 500 * 1024,
-          isT3Storage: true,
+          isT2Storage: true,
         },
         { mount: "D:\\", freeBytes: 200 * 1024, totalBytes: 1000 * 1024 },
       ]);

@@ -1,3 +1,6 @@
+import { ProviderInstanceId } from "@t2code/contracts";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { createModelSelection } from "@t2code/shared/model";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -6,6 +9,7 @@ import { ComposerContextId, EnvironmentId, MessageId, RunId, ThreadId } from "@t
 import { SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
+import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 
 function deferred<A>() {
   let resolve!: (value: A) => void;
@@ -26,8 +30,7 @@ const state = vi.hoisted(() => ({
   query: vi.fn<() => Promise<AsyncResult.AsyncResult<{ relativeUrl: string }, unknown>>>(async () =>
     AsyncResult.success({ relativeUrl: "/original-image" }),
   ),
-  rpc: vi.fn(),
-  upload: vi.fn(),
+  rpc: vi.fn<(...args: unknown[]) => Promise<AtomCommandResult<unknown, never>>>(),
   notifications: [] as Array<{
     title?: string;
     description?: string;
@@ -117,13 +120,22 @@ vi.mock("../ui/toast", () => ({
     },
   },
 }));
-vi.mock("@t2code/client-runtime/state/runtime", async () => ({
-  ...(await vi.importActual<typeof import("@t2code/client-runtime/state/runtime")>(
-    "@t2code/client-runtime/state/runtime",
-  )),
-  executeAtomQuery: (...args: unknown[]) => state.query(...(args as [])),
-  runAtomCommand: (...args: unknown[]) => state.rpc(...args),
-}));
+vi.mock("@t2code/client-runtime/state/runtime", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    ...(await vi.importActual<typeof import("@t2code/client-runtime/state/runtime")>(
+      "@t2code/client-runtime/state/runtime",
+    )),
+    awaitAtomResult: () =>
+      Effect.promise(() => state.query()).pipe(
+        Effect.flatMap((result) =>
+          result._tag === "Success" ? Effect.succeed(result.value) : Effect.die(result),
+        ),
+      ),
+    executeAtomQuery: () => state.query(),
+    runAtomCommand: (...args: unknown[]) => state.rpc(...args),
+  };
+});
 vi.mock("../../state/server", async () => {
   const actual = await vi.importActual<typeof import("../../state/server")>("../../state/server");
   const { Atom } = await import("effect/reactivity");
@@ -132,9 +144,24 @@ vi.mock("../../state/server", async () => {
 vi.mock("../../state/assets", () => ({
   assetEnvironment: { createUrl: (target: unknown) => target },
 }));
-vi.mock("../../state/attachments", () => ({
-  attachmentEnvironment: { createUploadUrl: "upload", remove: "remove" },
-}));
+vi.mock("../../state/attachments", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    attachmentEnvironment: {
+      createUploadUrl: {
+        run: (registry: unknown, input: unknown) =>
+          Effect.promise(() => state.rpc(registry, "upload", input)).pipe(
+            Effect.flatMap((result) =>
+              result._tag === "Success"
+                ? Effect.succeed(result.value)
+                : Effect.failCause(result.cause),
+            ),
+          ),
+      },
+      remove: "remove",
+    },
+  };
+});
 vi.mock("../../connection/catalog", async () => {
   const actual = await vi.importActual<typeof import("../../connection/catalog")>(
     "../../connection/catalog",
@@ -143,7 +170,6 @@ vi.mock("../../connection/catalog", async () => {
   const connected = Atom.make(AsyncResult.success({ phase: "connected" })).pipe(Atom.keepAlive);
   return { environmentCatalog: { ...actual.environmentCatalog, stateAtom: () => connected } };
 });
-vi.mock("../../lib/uploadBytes", () => ({ uploadBytes: (input: unknown) => state.upload(input) }));
 vi.mock("../../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: async () => state.allowDiscard } }),
 }));
@@ -177,7 +203,6 @@ async function setup(
         : undefined,
     ),
   );
-  state.upload.mockReset();
   state.connection = { httpBaseUrl: "https://queue.test/" };
   state.operate = true;
   state.allowDiscard = false;
@@ -237,6 +262,7 @@ async function setup(
     hook.useQueuedRunEdit({
       environmentId,
       routeThreadRef,
+      currentRouteThreadKeyRef: { current: scopedThreadKey(routeThreadRef) },
       threadDraftTarget: routeThreadRef,
       activeThreadId: threadId,
       serverProjection: {
@@ -320,8 +346,9 @@ it.each(["full", "quota"] as const)(
   "retains a recoverable edit on %s admission failure and can explicitly retry later",
   async (reason) => {
     const f = await setup();
+    const { MAX_STASH_ENTRIES } = await import("../../promptStashStore");
     if (reason === "full")
-      for (let i = 0; i < 20; i++)
+      for (let i = 0; i < MAX_STASH_ENTRIES; i++)
         f.usePromptStashStore.getState().stashEntry({
           id: `old-${i}`,
           createdAt: "2026-10-27",
@@ -504,15 +531,20 @@ it.each(["success", "grant-withdrawn", "upload-failed"] as const)(
         file,
       },
     ]);
-    const uploaded = deferred<void>();
-    const started = deferred<undefined>();
-    state.upload.mockImplementation((input: { file: File }) => {
-      expect(input.file).toBe(file);
-      started.resolve(undefined);
-      return { done: uploaded.promise, abort: vi.fn() };
-    });
+    const started = deferred<TestUploadRequest>();
+    class TestUploadRequest extends EventTarget {
+      readonly upload = new EventTarget();
+      status = 0;
+      open() {}
+      setRequestHeader() {}
+      send(bytes: File) {
+        expect(bytes).toBe(file);
+        started.resolve(this);
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", TestUploadRequest);
     f.leave();
-    await Promise.race([
+    const upload = await Promise.race([
       started.promise,
       f.done.promise.then(() => {
         throw new Error(JSON.stringify(state.notifications));
@@ -523,8 +555,8 @@ it.each(["success", "grant-withdrawn", "upload-failed"] as const)(
     );
     f.store.setPrompt(f.routeThreadRef, "Typed while uploading");
     if (outcome === "grant-withdrawn") state.operate = false;
-    if (outcome === "upload-failed") uploaded.reject(new Error("Upload failed"));
-    else uploaded.resolve();
+    upload.status = outcome === "upload-failed" ? 500 : 204;
+    upload.dispatchEvent(new Event("load"));
     await f.done.promise;
     if (outcome !== "success") {
       expect(f.read().isEditing).toBe(true);
@@ -611,7 +643,13 @@ it("keeps an uncertain queued save as recovery after the run leaves, without ano
     return reply.promise;
   });
   const draft = f.store.getComposerDraft(f.editTarget)!;
-  const saving = f.read().saveEdit(draft, vi.fn());
+  const saving = f.read().saveEdit(
+    {
+      ...draft,
+      modelSelection: createModelSelection(ProviderInstanceId.make("claudeAgent"), "default"),
+    },
+    vi.fn(),
+  );
   await invoked.promise;
   f.leave();
   expect(f.read().isSaving).toBe(true);
@@ -749,15 +787,23 @@ it.each(["failed", "captured"] as const)(
       .map((byte) => byte.toString(16).padStart(2, "0"))
       .join("")}`;
     const captured = AsyncResult.success({ status: "captured" as const, record });
-    const reply = deferred<ReturnType<typeof AsyncResult.failure> | typeof captured>();
-    state.rpc.mockImplementation(async (_registry, _command, target: { input: unknown }) => {
-      if (target.input === undefined) return AsyncResult.success(() => state.connection);
+    const reply = deferred<AtomCommandResult<unknown, never>>();
+    state.rpc.mockImplementation(async (_registry, _command, target) => {
+      const input =
+        target && typeof target === "object" && "input" in target ? target.input : undefined;
+      if (input === undefined) return AsyncResult.success(() => state.connection);
       entered.resolve(undefined);
       return reply.promise;
     });
     const errors = vi.fn();
     const draft = f.store.getComposerDraft(f.editTarget)!;
-    const saving = f.read().saveEdit(draft, errors);
+    const saving = f.read().saveEdit(
+      {
+        ...draft,
+        modelSelection: createModelSelection(ProviderInstanceId.make("claudeAgent"), "default"),
+      },
+      errors,
+    );
     await entered.promise;
     f.leave();
     reply.resolve(
@@ -835,6 +881,10 @@ it("allows an explicit confirmed discard of a blocked edit without changing its 
 
 async function bindStash(f: Awaited<ReturnType<typeof setup>>, target = f.editTarget) {
   const stash = await import("./useComposerStash");
+  // The v2 shortcut reads dialog/sheet state from the DOM; this node test has none.
+  // Stub after setup() so useTheme's `typeof document === "undefined"` bail-out still applies.
+  vi.stubGlobal("document", { querySelector: () => null });
+  vi.stubGlobal("Element", function Element() {});
   const promptRef = { current: f.store.getComposerDraft(target)?.prompt ?? "" };
   const hook = stash.useComposerStash({
     environmentId: f.environmentId,

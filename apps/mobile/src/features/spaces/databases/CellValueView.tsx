@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { Pressable, View, useColorScheme } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -14,6 +15,8 @@ export function CellValueView(props: {
   readonly onOpenRelated?: (related: LineRelation) => void;
   readonly numberOfLines?: number;
 }) {
+  const gt = useGT();
+
   const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const { line } = props;
   if (line.chips !== undefined)
@@ -37,7 +40,7 @@ export function CellValueView(props: {
     );
   if (line.checked !== undefined)
     return (
-      <Text className="text-sm text-foreground">{line.checked ? "Checked" : "Unchecked"}</Text>
+      <Text className="text-sm text-foreground">{line.checked ? gt`Checked` : gt`Unchecked`}</Text>
     );
   if (line.related !== undefined)
     return (
@@ -47,7 +50,7 @@ export function CellValueView(props: {
             <Pressable
               key={related.pageId}
               accessibilityRole="button"
-              accessibilityLabel={`Open ${related.title}`}
+              accessibilityLabel={gt`Open ${{ title: String(related.title) }}`}
               className="rounded-md bg-subtle px-2 py-0.5"
               onPress={() => props.onOpenRelated?.(related)}
             >

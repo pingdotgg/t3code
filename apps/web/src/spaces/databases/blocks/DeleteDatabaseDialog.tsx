@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { Command } from "@tiptap/pm/state";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
 
@@ -26,15 +27,21 @@ function DeleteDatabaseDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogPopup>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete this database?</AlertDialogTitle>
+          <AlertDialogTitle>
+            <T>Delete this database?</T>
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            Its rows will no longer be reachable. Undo brings it back until you leave this page.
+            <T>
+              Its rows will no longer be reachable. Undo brings it back until you leave this page.
+            </T>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+          <AlertDialogClose render={<Button variant="ghost" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
           <AlertDialogClose render={<Button variant="destructive" />} onClick={onConfirm}>
-            Delete database
+            <T>Delete database</T>
           </AlertDialogClose>
         </AlertDialogFooter>
       </AlertDialogPopup>

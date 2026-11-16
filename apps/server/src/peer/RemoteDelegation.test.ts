@@ -1460,11 +1460,8 @@ it.effect.each([
     Effect.scoped(
       Effect.gen(function* () {
         const effort = { id: "reasoningEffort", value: "high" };
-        const mode = { id: "_t3/session-mode", value: "yolo" };
-        const { thread, a } = yield* setupDelegation({
-          access,
-          parentModelSelection: { ...modelSelection, options: [effort, mode] },
-        });
+        const mode = { id: "_t2/session-mode", value: "yolo" };
+        yield* seedParent(a, { ...modelSelection, options: [effort, mode] });
 
         const result = yield* a.call("delegate_task", {
           task: "Run the suite on the box.",

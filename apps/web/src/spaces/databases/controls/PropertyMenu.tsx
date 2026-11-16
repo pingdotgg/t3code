@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import {
   defaultCondition,
   filterOperatorsFor,
@@ -55,6 +56,8 @@ export function PropertyMenu({
   readonly propertyId: SpacePropertyId;
   readonly render: ReactElement;
 }): ReactNode {
+  const gt = useGT();
+
   const { known, columns, dataSource, limits, canEditView, canEditSchema, actions } =
     useViewControls();
   const [, setControl] = useOpenControl();
@@ -121,7 +124,7 @@ export function PropertyMenu({
           </div>
           <MenuItem onClick={() => setFollowup("edit")}>
             <PencilIcon />
-            Edit property
+            <T>Edit property</T>
           </MenuItem>
           <MenuSeparator />
           <MenuItem
@@ -131,7 +134,7 @@ export function PropertyMenu({
             }
           >
             <ArrowUpIcon />
-            Sort ascending
+            <T>Sort ascending</T>
           </MenuItem>
           <MenuItem
             disabled={!canEditView || !sortable}
@@ -140,7 +143,7 @@ export function PropertyMenu({
             }
           >
             <ArrowDownIcon />
-            Sort descending
+            <T>Sort descending</T>
           </MenuItem>
           <MenuItem
             disabled={!canEditView || !filterable || atConditionLimit}
@@ -155,7 +158,7 @@ export function PropertyMenu({
             }}
           >
             <FilterIcon />
-            Filter
+            <T>Filter</T>
           </MenuItem>
           {groupable ? (
             <MenuItem
@@ -168,7 +171,7 @@ export function PropertyMenu({
               }}
             >
               <GroupIcon />
-              Group
+              <T>Group</T>
             </MenuItem>
           ) : null}
           {known?.type === "table" ? (
@@ -183,7 +186,7 @@ export function PropertyMenu({
               }
             >
               <WrapTextIcon />
-              {column.wrap === true ? "Unwrap column" : "Wrap column"}
+              {column.wrap === true ? gt`Unwrap column` : gt`Wrap column`}
             </MenuItem>
           ) : null}
           {isTitle ? null : (
@@ -194,17 +197,17 @@ export function PropertyMenu({
               }
             >
               <EyeOffIcon />
-              Hide in view
+              <T>Hide in view</T>
             </MenuItem>
           )}
           <MenuSeparator />
           <MenuItem disabled={!canEditSchema} onClick={() => void insert("left")}>
             <ArrowLeftToLineIcon />
-            Insert left
+            <T>Insert left</T>
           </MenuItem>
           <MenuItem disabled={!canEditSchema} onClick={() => void insert("right")}>
             <ArrowRightToLineIcon />
-            Insert right
+            <T>Insert right</T>
           </MenuItem>
           {isTitle ? null : (
             <>
@@ -215,7 +218,7 @@ export function PropertyMenu({
                 onClick={() => setFollowup("delete")}
               >
                 <Trash2Icon />
-                Delete property
+                <T>Delete property</T>
               </MenuItem>
             </>
           )}
@@ -230,10 +233,14 @@ export function PropertyMenu({
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {property.name}?</AlertDialogTitle>
-            <AlertDialogDescription>You can restore it from Properties.</AlertDialogDescription>
+            <AlertDialogDescription>
+              <T>You can restore it from Properties.</T>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() =>
@@ -241,13 +248,13 @@ export function PropertyMenu({
                   if (result !== null)
                     toastManager.add({
                       type: "info",
-                      title: `Deleted ${property.name}`,
-                      description: "Restore it from Properties.",
+                      title: gt`Deleted ${{ name: String(property.name) }}`,
+                      description: gt`Restore it from Properties.`,
                     });
                 })
               }
             >
-              Delete property
+              <T>Delete property</T>
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>

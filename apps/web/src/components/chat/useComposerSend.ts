@@ -5,7 +5,7 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { isClearComposerCommand, isForkComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { assertFanoutRetry, validateFanoutSelections } from "../../lib/composerFanout";
-import { reserveComposerSendRecovery, assertFanoutRecoveryAdmission, restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
+import { reserveComposerSendRecovery, assertFanoutRecoveryAdmission, hasPendingFileUploads, restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
 import { usePromptStashStore } from "../../promptStashStore";
 import { composerDraftSendGuard, prepareComposerSendContext } from "../../lib/prepareComposerSendContext";
 import type { OrchestrationMessageContext } from "@t2code/contracts";
@@ -68,7 +68,7 @@ import { readEnvironmentScope, readPreparedConnection } from "../../state/sessio
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, threadContextsOutsideEnvironment } from "@t2code/shared/composerContextReferences";
-import { draftFanoutSelectionsAtom, draftSendState, draftFanoutSelectionsAtom, type MultipleModelTarget, resolveMultipleModelTargets, prepareTurnAttachments } from "./chatViewSend";
+import { draftFanoutSelectionsAtom, draftSendState, type MultipleModelTarget, resolveMultipleModelTargets, prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t2code/contracts";
 import type { Dispatch } from "react";
@@ -597,6 +597,8 @@ export function useComposerSend(input: ComposerSendInput) {
         };
       }
     }
+    const inputStillCurrent = () =>
+      isCurrentRouteThread() ? promptRef.current === promptAtSend : heldForImages !== null;
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
     ) => {
@@ -789,7 +791,7 @@ export function useComposerSend(input: ComposerSendInput) {
     } catch (error) {
       setThreadError(
         activeThread.id,
-        error instanceof Error ? error.message : "Review fanout recovery before sending.",
+        error instanceof Error ? error.message : m(msg("Review fanout recovery before sending.")),
       );
       return;
     }
@@ -807,7 +809,7 @@ export function useComposerSend(input: ComposerSendInput) {
     } catch (error) {
       setThreadError(
         activeThread.id,
-        error instanceof Error ? error.message : "Could not restore fanout model choices.",
+        error instanceof Error ? error.message : m(msg("Could not restore fanout model choices.")),
       );
       return;
     }
@@ -1057,7 +1059,7 @@ export function useComposerSend(input: ComposerSendInput) {
         sendInFlightRef.current = false;
         setThreadError(
           activeThread.id,
-          error instanceof Error ? error.message : "Could not capture Spaces context.",
+          error instanceof Error ? error.message : m(msg("Could not capture Spaces context.")),
         );
         return;
       }
@@ -1386,8 +1388,7 @@ export function useComposerSend(input: ComposerSendInput) {
         text: messageTextForSend,
         context: outgoingMessageContext,
         contextDraft: sendSnapshot.contextDraft,
-        isCurrentDraft: () =>
-          draftStillCurrent() && currentRouteThreadKeyRef.current === routeThreadKey,
+        isCurrentDraft: () => draftStillCurrent() && inputStillCurrent(),
       });
       const regularIds = new Set(outgoingMessageContext?.records.map((record) => record.contextId));
       capturedExtras =
@@ -1400,7 +1401,7 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = false;
       setThreadError(
         threadIdForSend,
-        error instanceof Error ? error.message : "Could not prepare message context.",
+        error instanceof Error ? error.message : m(msg("Could not prepare message context.")),
       );
       return;
     }
@@ -1504,12 +1505,12 @@ export function useComposerSend(input: ComposerSendInput) {
     try {
       preparedContext.assertCurrent();
       if (sendSnapshot.contextDraft)
-        assertSendDraftCurrent(draftStillCurrent() && promptRef.current === promptAtSend);
+        assertSendDraftCurrent(draftStillCurrent() && inputStillCurrent());
     } catch (error) {
       sendInFlightRef.current = false;
       setThreadError(
         threadIdForSend,
-        error instanceof Error ? error.message : "Could not prepare message context.",
+        error instanceof Error ? error.message : m(msg("Could not prepare message context.")),
       );
       return;
     }
@@ -1518,6 +1519,7 @@ export function useComposerSend(input: ComposerSendInput) {
         environmentId,
         attachments: composerAttachmentsSnapshot,
         usesAttachmentUploads: turnUsesAttachmentUploads,
+        draftTarget: composerDraftTarget,
       });
       await sendToMultipleModels({
         threadId: threadIdForSend,
@@ -1548,32 +1550,32 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
+    // A plain send goes out while its file uploads are still in flight, but a stash entry
+    // needs their uploaded attachment ids. The saved draft keeps the prompt until the uploads
+    // settle, so such sends skip the stash copy instead of refusing to send.
+    const assertSendRecoveryCurrent = () => {
+      preparedContext.assertCurrent();
+      if (!draftStillCurrent() || !inputStillCurrent())
+        throw new Error(
+          "The draft changed before sending. Send again to include your latest draft.",
+        );
+    };
+    const recoveryContents = {
+      prompt: promptForSend,
+      images: composerImages,
+      files: composerFiles,
+      terminalContexts: composerTerminalContexts,
+      reviewComments: composerReviewComments,
+      previewAnnotations: composerPreviewAnnotations,
+      threadContexts: composerThreadContexts,
+      replyTo,
+      contextDraft: composerContextDraft,
+    };
     const recovery =
       multipleModelSelections === null && approvalFeedbackTarget === undefined
-        ? await reserveRecovery(
-            {
-              prompt: promptForSend,
-              images: composerImages,
-              files: composerFiles,
-              terminalContexts: composerTerminalContexts,
-              reviewComments: composerReviewComments,
-              previewAnnotations: composerPreviewAnnotations,
-              threadContexts: composerThreadContexts,
-              replyTo,
-              contextDraft: composerContextDraft,
-            },
-            () => {
-              preparedContext.assertCurrent();
-              if (
-                !draftStillCurrent() ||
-                currentRouteThreadKeyRef.current !== routeThreadKey ||
-                promptRef.current !== promptAtSend
-              )
-                throw new Error(
-                  "The draft changed before sending. Send again to include your latest draft.",
-                );
-            },
-          )
+        ? hasPendingFileUploads(composerFiles, environmentId)
+          ? admitSendWithoutRecovery(assertSendRecoveryCurrent)
+          : await reserveRecovery(recoveryContents, assertSendRecoveryCurrent)
         : null;
     if (
       multipleModelSelections === null &&

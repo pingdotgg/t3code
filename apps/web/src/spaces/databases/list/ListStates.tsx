@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import type { ViewQuery } from "../data/useViewQuery";
@@ -29,7 +30,7 @@ export function RowsError({
     <div role="alert" className="flex items-center gap-2 rounded-lg border px-3 py-4 text-sm">
       <span className="min-w-0 flex-1">{query.error ?? fallback}</span>
       <Button size="xs" variant="outline" onClick={query.retry}>
-        Retry
+        <T>Retry</T>
       </Button>
     </div>
   );
@@ -46,9 +47,11 @@ export function RowsFooter({
   if (query.loadError !== null)
     return (
       <div role="alert" className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
-        <span className="min-w-0 flex-1">Couldn't load more.</span>
+        <span className="min-w-0 flex-1">
+          <T>Couldn't load more.</T>
+        </span>
         <Button size="xs" variant="outline" onClick={query.retryLoad}>
-          Retry
+          <T>Retry</T>
         </Button>
       </div>
     );

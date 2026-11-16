@@ -1,3 +1,4 @@
+import { useMessages, useGT, T } from "gt-react";
 import { type CellTextContext, cellPlainText } from "@t2code/client-runtime/spaces";
 import { CheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -45,10 +46,14 @@ const nameClass =
 
 /** One property of a row page: its name on the left, its value (or its editor) on the right. */
 export function RowPropertyField(props: RowPropertyFieldProps): ReactNode {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
   const { property, known, value, editing, editable } = props;
   const kind = known === null ? "none" : editorKind(known.type);
   const interactive = editable && known !== null && kind !== "none";
-  const text = known === null ? "" : cellPlainText(value, known, props);
+  const text =
+    known === null ? "" : cellPlainText(value, known, { ...props, resolve: resolveSpaceCopy });
   const name = (
     <span className={nameClass}>
       <PropertyTypeIcon type={property.type} />
@@ -63,7 +68,7 @@ export function RowPropertyField(props: RowPropertyFieldProps): ReactNode {
           render={
             <button
               type="button"
-              aria-label={`${property.name} property menu`}
+              aria-label={gt`${{ name: String(property.name) }} property menu`}
               className={cn(
                 nameClass,
                 "hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -138,12 +143,16 @@ export function RowPropertyField(props: RowPropertyFieldProps): ReactNode {
                 {value === true ? <CheckIcon className="size-3" /> : null}
               </span>
             ) : known === null ? (
-              <span className="text-muted-foreground/70">Unsupported property</span>
+              <span className="text-muted-foreground/70">
+                <T>Unsupported property</T>
+              </span>
             ) : text === "" &&
               known.type !== "formula" &&
               known.type !== "rollup" &&
               !(Array.isArray(value) && value.length > 0) ? (
-              <span className="text-muted-foreground/60">Empty</span>
+              <span className="text-muted-foreground/60">
+                <T>Empty</T>
+              </span>
             ) : (
               <CellValue
                 known={known}

@@ -1,17 +1,6 @@
-import {
-  EnvironmentId,
-  EventId,
-  MessageId,
-  RunId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadStreamItem,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { PeerLinkClientPairingResult } from "@t3tools/contracts/peerLink";
+import { EnvironmentId, EventId, MessageId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type { PeerLinkClientPairingResult } from "@t2code/contracts/peerLink";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -22,13 +11,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  connectLinkedEnvironment,
-  followLinkedThread,
-  LINKED_THREAD_RETRY_MS,
-  type LinkedThreadView,
-} from "./linkedThread.ts";
-import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
+import { connectLinkedEnvironment, followLinkedThread, keepLinkedThreadView, LINKED_THREAD_RETRY_MS, type LinkedThreadView } from "./linkedThread.ts";
+import { v2MessageRow, v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
 
 const snapshot = (
   snapshotSequence: number,
@@ -96,6 +80,45 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
   }),
 );
 
+it.effect("keeps the thread a view showed while its reopened stream has read nothing", () =>
+  Effect.gen(function* () {
+    const attempts = [
+      Stream.make(snapshot(1, "cursor-1"), retitled(2, "Renamed")),
+      // The view closed and opened again while the linked environment was out of reach.
+      Stream.fail(failure("unreachable")),
+      Stream.make(snapshot(5)).pipe(Stream.concat(Stream.never)),
+    ];
+    let opened = 0;
+    const follow = () =>
+      followLinkedThread({
+        items: Stream.suspend(() => attempts[opened++]!),
+        historyPage: () => Effect.die("unused"),
+      });
+    let kept: LinkedThreadView | null = null;
+    yield* follow().pipe(
+      Stream.runForEach((view) => Effect.sync(() => (kept = keepLinkedThreadView(kept, view)))),
+    );
+
+    const views = yield* Queue.unbounded<LinkedThreadView>();
+    yield* follow().pipe(
+      Stream.runForEach((view) => Queue.offer(views, keepLinkedThreadView(kept, view))),
+      Effect.forkScoped,
+    );
+    const waiting = yield* Queue.take(views);
+    expect([titleOf(waiting), waiting.error]).toEqual(["Renamed", failure("unreachable")]);
+    // Earlier turns belong to a stream that is gone, so none are offered until one is back.
+    expect(waiting.thread.historyCursor).toBeNull();
+
+    yield* TestClock.adjust(LINKED_THREAD_RETRY_MS);
+    const back = yield* Queue.take(views);
+    expect([titleOf(back), back.error, back.thread.sequence]).toEqual([
+      v2Projection.thread.title,
+      null,
+      5,
+    ]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("loads the turns before a snapshot's window once per request", () =>
   Effect.gen(function* () {
     const asked: string[] = [];
@@ -132,28 +155,25 @@ it.effect("loads the turns before a snapshot's window once per request", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("preserves older loaded messages across a same-sequence linked snapshot refresh", () =>
+it.effect("brings back the turns a closed view had loaded when it opens again", () =>
   Effect.gen(function* () {
-    const olderMessage: OrchestrationV2ConversationMessage = {
-      id: MessageId.make("msg-older"),
-      threadId: v2Projection.thread.id,
-      runId: RunId.make("run-older"),
-      nodeId: null,
-      role: "assistant",
-      text: "Earlier reply",
-      streaming: false,
-      attachments: [],
-      createdBy: "agent",
-      creationSource: "provider",
-      createdAt: v2Now,
-      updatedAt: v2Now,
-    };
-    const page: OrchestrationV2ThreadHistoryPage = {
-      snapshotSequence: 1,
-      items: [],
-      messages: [olderMessage],
-      nextCursor: null,
-      hasMoreHistory: false,
+    const older = v2MessageRow("Older", 1);
+    const recent = v2MessageRow("Recent", 2);
+    const latest = v2MessageRow("Latest", 3);
+    const window = (
+      snapshotSequence: number,
+      historyCursor: string,
+      row: typeof recent,
+    ): OrchestrationV2ThreadStreamItem => ({
+      kind: "snapshot",
+      snapshotSequence,
+      projection: { ...v2Projection, turnItems: [row.item], visibleTurnItems: [row] },
+      historyCursor,
+      hasMoreHistory: true,
+    });
+    const pages: Record<string, Pick<OrchestrationV2ThreadHistoryPage, "items" | "nextCursor">> = {
+      "before-recent": { items: [older], nextCursor: "before-older" },
+      "before-latest": { items: [recent], nextCursor: "before-recent" },
     };
     const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
     const views = yield* Queue.unbounded<LinkedThreadView>();
@@ -165,17 +185,31 @@ it.effect("preserves older loaded messages across a same-sequence linked snapsho
       Effect.forkScoped,
     );
 
-    yield* Queue.offer(items, snapshot(1, "cursor-1"));
-    const first = yield* Queue.take(views);
-    first.loadEarlier();
-    yield* Queue.take(views); // loading: true
-    const loaded = yield* Queue.take(views);
-    expect(loaded.thread.projection?.messages.some((m) => m.id === olderMessage.id)).toBe(true);
+    const first = yield* follow([window(1, "before-recent", recent), retitled(2, "Renamed")], null);
+    (yield* Queue.take(first)).loadEarlier();
+    yield* Queue.take(first); // Loading.
+    yield* Queue.take(first); // The earlier page.
+    const closed = yield* Queue.take(first);
+    expect([rows(closed), closed.thread.sequence]).toEqual([
+      [older.sourceItemId, recent.sourceItemId],
+      2,
+    ]);
 
-    // Same-sequence snapshot refresh merges previously loaded history including messages.
-    yield* Queue.offer(items, snapshot(1, "cursor-1"));
-    const refreshed = yield* Queue.take(views);
-    expect(refreshed.thread.projection?.messages.some((m) => m.id === olderMessage.id)).toBe(true);
+    // Nothing changed while the view was closed: the rows it held are shown as they were.
+    const same = yield* settled(yield* follow([window(2, "before-recent", recent)], closed));
+    expect([rows(same), same.thread.historyCursor]).toEqual([
+      [older.sourceItemId, recent.sourceItemId],
+      "before-older",
+    ]);
+    expect(asked).toEqual(["before-recent"]);
+
+    // The thread moved on: pages are read again until the oldest row it showed is back.
+    const moved = yield* settled(yield* follow([window(3, "before-latest", latest)], closed));
+    expect([rows(moved), moved.thread.historyCursor]).toEqual([
+      [older.sourceItemId, recent.sourceItemId, latest.sourceItemId],
+      "before-older",
+    ]);
+    expect(asked).toEqual(["before-recent", "before-latest", "before-recent"]);
   }).pipe(Effect.scoped),
 );
 
@@ -321,7 +355,7 @@ it.effect(
 );
 
 describe("connectLinkedEnvironment", () => {
-  const lan = "http://192.168.1.20:3773";
+  const lan = "http://192.168.1.20:3772";
   const tailnet = "https://vm.tail.ts.net";
   const target = {
     environmentId: EnvironmentId.make("environment-vm"),
@@ -363,6 +397,42 @@ describe("connectLinkedEnvironment", () => {
       pairs: [{ host: tailnet, pairingCode: "ONE-TIME" }],
     });
     expect((await connect(credential, [tailnet, lan])).pairs[0]?.host).toBe(lan);
+  });
+
+  it.each([
+    {
+      name: "redeems at an alternate after the preferred probe fails",
+      pairing: credential,
+      preferredReachable: false,
+      expected: {
+        outcome: { type: "connected" },
+        pairs: [{ host: tailnet, pairingCode: "ONE-TIME" }],
+      },
+    },
+    {
+      name: "prefills the preferred address even when an alternate answers first",
+      pairing: unsupported,
+      preferredReachable: true,
+      expected: { outcome: { type: "manual", label: "VM", host: lan }, pairs: [] },
+    },
+  ])("$name without waiting for a silent last address", async (row) => {
+    const last = "https://other.example.test";
+    const preferred = Promise.withResolvers<boolean>();
+    const silent = Promise.withResolvers<boolean>();
+    const connecting = connect({ ...row.pairing, urls: [lan, tailnet, last] }, (host) => {
+      if (host === lan) return preferred.promise;
+      if (host === last) return silent.promise;
+      queueMicrotask(() => preferred.resolve(row.preferredReachable));
+      return Promise.resolve(true);
+    });
+    try {
+      // oxlint-disable-next-line t2code/no-real-time-wait-in-tests -- Let the already runnable probe continuations finish while the last probe stays pending.
+      const pending = NodeTimersPromises.setImmediate("still waiting for an address");
+      expect(await Promise.race([connecting, pending])).toEqual(row.expected);
+    } finally {
+      silent.resolve(false);
+      preferred.resolve(false);
+    }
   });
 
   it("says the machine is out of reach, and spends nothing, when no address answers", async () => {

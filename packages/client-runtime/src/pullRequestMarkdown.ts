@@ -1,5 +1,5 @@
-import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { markdownFlowLineLookup } from "@t2code/shared/markdownChunks";
+import { markdownLinkDestinationScanner } from "@t2code/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };

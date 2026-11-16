@@ -1,3 +1,4 @@
+import { m } from "../../../i18n/messages";
 import {
   databaseErrorMessage,
   formRowDraft,
@@ -39,6 +40,6 @@ export async function submitFormResponse(args: {
     );
     return { ok: true, pageId: created.rows[0]?.pageId };
   } catch (failure) {
-    return { ok: false, message: databaseErrorMessage(failure) };
+    return { ok: false, message: databaseErrorMessage(failure, m) };
   }
 }

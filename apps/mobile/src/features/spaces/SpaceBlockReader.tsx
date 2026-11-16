@@ -1,3 +1,4 @@
+import { useGT, T, Var } from "gt-react-native";
 import * as Clipboard from "expo-clipboard";
 import { isKnownSpaceBlock, isSafeSpaceLink } from "@t2code/client-runtime/spaces";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
@@ -133,15 +134,17 @@ export function SpaceBlockReader(props: {
   onImage: (block: SpaceBlock) => void;
   onOpen: (target: MobileSpaceReference) => void;
 }) {
+  const gt = useGT();
+
   const { block } = props;
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const known = isKnownSpaceBlock(block);
   async function copy() {
     try {
       await Clipboard.setStringAsync(JSON.stringify(block));
-      setCopyStatus("Original block copied.");
+      setCopyStatus(gt`Original block copied.`);
     } catch {
-      setCopyStatus("Could not copy this block.");
+      setCopyStatus(gt`Could not copy this block.`);
     }
   }
   if (block.type === "tabs" && props.tabs)
@@ -160,14 +163,18 @@ export function SpaceBlockReader(props: {
           />
         ))}
         {props.tabs.panes.length === 0 ? (
-          <Text className="text-foreground-muted">Tabs are still loading.</Text>
+          <Text className="text-foreground-muted">
+            <T>Tabs are still loading.</T>
+          </Text>
         ) : null}
       </View>
     );
   if (block.type === "synced_block")
     return (
       <View className="px-4 py-2" style={{ marginLeft: props.depth * 16 }}>
-        <Text className="text-sm text-foreground-muted">Synced block</Text>
+        <Text className="text-sm text-foreground-muted">
+          <T>Synced block</T>
+        </Text>
       </View>
     );
   return (
@@ -179,14 +186,17 @@ export function SpaceBlockReader(props: {
     >
       {!known ? (
         <Text selectable className="text-foreground-muted">
-          Unsupported {block.type} block · version {block.version}. Original content retained.
+          <T>
+            Unsupported <Var>{block.type}</Var> block · version <Var>{block.version}</Var>. Original
+            content retained.
+          </T>
         </Text>
       ) : block.type === "divider" ? (
         <View accessibilityRole="separator" className="border-t border-border" />
       ) : block.type === "code" ? (
         <>
           <Text className="text-sm text-foreground-muted">
-            {block.content.language || "Plain text"}
+            {block.content.language || gt`Plain text`}
           </Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             <Text selectable className="font-mono text-foreground">
@@ -197,7 +207,7 @@ export function SpaceBlockReader(props: {
       ) : block.type === "child_page" ? (
         <ControlPill
           variant="pill"
-          label="Open child page"
+          label={gt`Open child page`}
           onPress={() =>
             props.onOpen({
               environmentId: props.target.environmentId,
@@ -209,7 +219,7 @@ export function SpaceBlockReader(props: {
         <>
           {block.type === "todo_item" ? (
             <Text className="text-foreground-muted">
-              {block.content.checked ? "☑ Completed" : "☐ To do"}
+              {block.content.checked ? gt`☑ Completed` : gt`☐ To do`}
             </Text>
           ) : null}
           {block.type === "bulleted_item" ||
@@ -217,9 +227,9 @@ export function SpaceBlockReader(props: {
           block.type === "toggle" ? (
             <Text className="text-foreground-muted">
               {block.type === "numbered_item"
-                ? "Numbered item"
+                ? gt`Numbered item`
                 : block.type === "toggle"
-                  ? "▸ Toggle"
+                  ? gt`▸ Toggle`
                   : "•"}
             </Text>
           ) : null}
@@ -252,12 +262,12 @@ export function SpaceBlockReader(props: {
           {block.type === "image" || block.type === "pdf" || block.type === "video" ? (
             <ControlPill
               variant="pill"
-              label={`Open ${block.type}`}
+              label={gt`Open ${{ type: String(block.type) }}`}
               onPress={() => props.onImage(block)}
             />
           ) : (
             <Text className="text-sm text-foreground-muted">
-              PDF and video viewing is not yet available in mobile Spaces.
+              <T>PDF and video viewing is not yet available in mobile Spaces.</T>
             </Text>
           )}
           {block.content.caption ? (
@@ -266,7 +276,7 @@ export function SpaceBlockReader(props: {
         </>
       ) : null}
       <View className="items-start">
-        <ControlPill variant="pill" label="Copy original block" onPress={() => void copy()} />
+        <ControlPill variant="pill" label={gt`Copy original block`} onPress={() => void copy()} />
       </View>
       {copyStatus ? (
         <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">

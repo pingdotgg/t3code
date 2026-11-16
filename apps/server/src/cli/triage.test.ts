@@ -12,10 +12,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { TRIAGE_PROMPT_FILE_NAME } from "@t2code/contracts";
 import * as NetService from "@t2code/shared/Net";
 import { assert, it } from "@effect/vitest";
-import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts/server";
-import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import { TRIAGE_PROMPT_FILE_NAME } from "@t2code/contracts/server";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { expect } from "vite-plus/test";
 import { hostShellWord } from "./invocation.ts";
@@ -24,7 +22,7 @@ import { matchAgentAnswer, pickAgent } from "./triage.ts";
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 
 async function fixture(commands: ReadonlyArray<string>) {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-triage-"));
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-triage-"));
   const bin = NodePath.join(root, "bin");
   const record = NodePath.join(root, "launch.json");
   await NodeFSP.mkdir(bin);
@@ -252,13 +250,13 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-bin-" });
+      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-triage-bin-" });
       // Relative to this process, as an entry like "." is to the server that checked it.
       const relativeBinDir = NodePath.relative(process.cwd(), binDir);
       // Nested deeper than the entry climbs, so from the session directory it leads nowhere.
       const climbs = relativeBinDir.split(NodePath.sep).filter((part) => part === "..").length;
       const baseDir = NodePath.join(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-cli-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "t2-triage-cli-" }),
         ...Array.from({ length: climbs }, () => "nested"),
       );
       NodeFS.mkdirSync(baseDir, { recursive: true });
@@ -325,4 +323,51 @@ it.live(
       expect(output).not.toContain("ERROR (");
       await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
     }),
+);
+
+it.effect("reports the version the running server recorded, not the CLI's", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const statePath = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t2-triage-" }),
+      "server-runtime.json",
+    );
+    const state = yield* makePersistedServerRuntimeState({
+      config: { host: undefined, devUrl: undefined },
+      port: 3772,
+    });
+    yield* persistServerRuntimeState({ path: statePath, state });
+
+    assert.equal(
+      yield* describeServerProcess(statePath),
+      `running (pid ${String(process.pid)}, http://127.0.0.1:3772, version ${packageJson.version})`,
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("says the server version is unknown when the state file has none", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const statePath = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t2-triage-" }),
+      "server-runtime.json",
+    );
+    yield* fs.writeFileString(
+      statePath,
+      JSON.stringify({
+        version: 1,
+        pid: process.pid,
+        port: 3772,
+        origin: "http://127.0.0.1:3772",
+        startedAt: "2026-09-24T00:08:56.777Z",
+      }),
+    );
+
+    assert.equal(
+      yield* describeServerProcess(statePath),
+      `running (pid ${String(process.pid)}, http://127.0.0.1:3772, version not recorded)`,
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

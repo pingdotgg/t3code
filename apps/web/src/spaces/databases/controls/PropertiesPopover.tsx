@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import type { SpacePropertyId } from "@t2code/contracts/spaces";
 import { ChevronLeftIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -14,6 +15,8 @@ import { useViewControls } from "./useViewControls";
 const TITLE = "title";
 
 export function PropertiesPopover() {
+  const gt = useGT();
+
   const { columns, canEditView, canEditSchema, actions } = useViewControls();
   const [editing, setEditing] = useState<SpacePropertyId | null>(null);
   if (editing !== null)
@@ -21,7 +24,7 @@ export function PropertiesPopover() {
       <div className="space-y-2">
         <Button variant="ghost-muted" size="xs" onClick={() => setEditing(null)}>
           <ChevronLeftIcon />
-          Properties
+          <T>Properties</T>
         </Button>
         <PropertyEditor propertyId={editing} />
       </div>
@@ -39,7 +42,9 @@ export function PropertiesPopover() {
   return (
     <div className="w-72 max-w-[calc(100vw-2rem)] space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">Properties</span>
+        <span className="text-xs text-muted-foreground">
+          <T>Properties</T>
+        </span>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost-muted"
@@ -47,7 +52,7 @@ export function PropertiesPopover() {
             disabled={!canEditView}
             onClick={() => setVisible(true)}
           >
-            Show all
+            <T>Show all</T>
           </Button>
           <Button
             variant="ghost-muted"
@@ -55,7 +60,7 @@ export function PropertiesPopover() {
             disabled={!canEditView}
             onClick={() => setVisible(false)}
           >
-            Hide all
+            <T>Hide all</T>
           </Button>
         </div>
       </div>
@@ -76,7 +81,7 @@ export function PropertiesPopover() {
               <button
                 type="button"
                 className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-1 text-start text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                aria-label={`Edit ${column.property.name}`}
+                aria-label={gt`Edit ${{ name: String(column.property.name) }}`}
                 onClick={() => setEditing(column.property.id)}
               >
                 <PropertyTypeIcon type={column.property.type} />
@@ -84,7 +89,7 @@ export function PropertiesPopover() {
               </button>
               <Switch
                 size="sm"
-                aria-label={`Show ${column.property.name}`}
+                aria-label={gt`Show ${{ name: String(column.property.name) }}`}
                 checked={column.visible}
                 disabled={!canEditView || column.property.id === TITLE}
                 onCheckedChange={(visible) =>
@@ -102,7 +107,7 @@ export function PropertiesPopover() {
           render={
             <Button variant="ghost-muted" size="xs">
               <PlusIcon />
-              New property
+              <T>New property</T>
             </Button>
           }
         />

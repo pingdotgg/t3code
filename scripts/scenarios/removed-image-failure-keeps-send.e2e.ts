@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 declare global {
   interface Window {
@@ -12,9 +12,9 @@ declare global {
 test(
   "A removed unreadable image does not cancel sending the remaining image",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Screenshot work", messages: ["first"] });
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const thread = await t2.thread({ project, title: "Screenshot work", messages: ["first"] });
     await browser.addInitScript(() => {
       const read = Promise.withResolvers<void>();
       window.finishRemovedImageRead = read.resolve;
@@ -29,7 +29,7 @@ test(
       };
     });
 
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
     const composer = screen.getByRole("textbox");
     await composer.fill("What is in this screenshot?");

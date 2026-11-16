@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceDataSource, SpaceDatabaseView, SpacePageId } from "@t2code/contracts/spaces";
 import { useState } from "react";
@@ -19,11 +20,13 @@ export function NewRowPill(props: {
   /** Opens a row's page: used when the new row would land in a section that is not shown. */
   readonly onOpenPage: (pageId: SpacePageId) => void;
 }) {
+  const gt = useGT();
+
   const [open, setOpen] = useState(false);
   if (!props.model.canAddRows) return null;
   return (
     <>
-      <ControlPill variant="pill" label="New row" icon="plus" onPress={() => setOpen(true)} />
+      <ControlPill variant="pill" label={gt`New row`} icon="plus" onPress={() => setOpen(true)} />
       {open ? (
         <NewRowSheet
           environmentId={props.environmentId}

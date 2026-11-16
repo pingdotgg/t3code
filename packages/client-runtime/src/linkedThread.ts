@@ -1,13 +1,6 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { PeerLinkClientPairingResult } from "@t3tools/contracts/peerLink";
-import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadProjection, OrchestrationV2ThreadStreamItem } from "@t2code/contracts/orchestrationV2";
+import type { PeerLinkClientPairingResult } from "@t2code/contracts/peerLink";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
@@ -17,24 +10,9 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { subscriptionRetryDelay } from "./rpc/client.ts";
-import {
-  deriveRunlessWorkStartedAt,
-  deriveThreadStructureRuntime,
-} from "./state/threadExecution.ts";
-import {
-  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
-  nextEarlierHistoryContinuationBudget,
-  type EarlierHistoryContinuationBudget,
-} from "./state/threadHistoryMerge.ts";
-import {
-  applyThreadHistoryPage,
-  applyThreadStreamItem,
-  initialThreadStreamState,
-  MAX_TEXT_DELTA_RESYNCS,
-  prependThreadHistory,
-  THREAD_SUBSCRIPTION_RETRY_DELAY,
-  type ThreadStreamState,
-} from "./state/threadStream.ts";
+import { deriveRunlessWorkStartedAt, deriveThreadStructureRuntime } from "./state/threadExecution.ts";
+import { EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET, nextEarlierHistoryContinuationBudget, type EarlierHistoryContinuationBudget } from "./state/threadHistoryMerge.ts";
+import { applyThreadHistoryPage, applyThreadStreamItem, initialThreadStreamState, MAX_TEXT_DELTA_RESYNCS, prependThreadHistory, THREAD_SUBSCRIPTION_RETRY_DELAY, type ThreadStreamState } from "./state/threadStream.ts";
 
 /** A thread on a linked environment, read through the environment that holds the link. */
 export interface LinkedThreadTarget {

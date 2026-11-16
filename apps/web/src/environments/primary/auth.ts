@@ -1,7 +1,7 @@
-import { markedTextEnglish, type MarkedText, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { AuthBrowserSessionResult, AuthSessionState } from "@t3tools/contracts/auth";
-import { EnvironmentHttpCommonError, type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t3tools/contracts/environmentHttp";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import type { AuthBrowserSessionResult, AuthSessionState } from "@t2code/contracts/auth";
+import { EnvironmentHttpCommonError, type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t2code/contracts/environmentHttp";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
 import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t2code/contracts";
 import { EnvironmentHttpCommonError, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts";
 import * as Effect from "effect/Effect";

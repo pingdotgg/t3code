@@ -42,7 +42,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
 }) {
   // Whether this pane is the shown one, read by cleanups after the switch has committed.
   const activeRef = useRef(props.active);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed active flag to a ref that cleanups read after the tab switch commits
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- publishes the committed active flag to a ref that cleanups read after the tab switch commits
   useLayoutEffect(() => {
     activeRef.current = props.active;
   }, [props.active]);

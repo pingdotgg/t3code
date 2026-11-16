@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { AGENT_DEVICE_SHELL, agentDeviceSessionError, agentDeviceSessions, describeSessions, deviceFailure, type LauncherTarget, launcherHelp, makeDeviceTools, type ShellCall } from "./devices.ts";
-import { buildBase, buildMessages, cannedOutput, makeSample, McpToolUseCase, shellRequest, t3SubagentContext, t3SystemAppend, withDevices } from "./run.ts";
+import { buildBase, buildMessages, cannedOutput, makeSample, McpToolUseCase, shellRequest, t2SubagentContext, t2SystemAppend, withDevices } from "./run.ts";
 import { DeviceOperationError, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -88,15 +88,15 @@ it.effect("answers device calls with T2's handlers over the case's world", () =>
 
 it.effect("gives a native subagent T2's SubagentStart context instead of T2's append", () =>
   Effect.gen(function* () {
-    const subagentContext = yield* Effect.promise(() => t3SubagentContext(model));
+    const subagentContext = yield* Effect.promise(() => t2SubagentContext(model));
     const native = {
       ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
       subagentContext,
     };
     const system = (blocks: typeof base.system) =>
       blocks.map((block) => String(block.text)).join("");
-    assert.include(system(base.system), t3SystemAppend(model));
-    assert.notInclude(system(native.system), t3SystemAppend(model));
+    assert.include(system(base.system), t2SystemAppend(model));
+    assert.notInclude(system(native.system), t2SystemAppend(model));
     const testCase = deviceCase({ role: "native-subagent" });
     const shown = (sample: typeof native) =>
       buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
@@ -594,7 +594,7 @@ it.effect("denies every device tool with T2's own error when agent device access
       );
     }
     // T2 drops its device text for a thread without the capability, on refs that have it.
-    assert.notInclude(t3SystemAppend(model, false), "## T2 Code devices");
+    assert.notInclude(t2SystemAppend(model, false), "## T2 Code devices");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

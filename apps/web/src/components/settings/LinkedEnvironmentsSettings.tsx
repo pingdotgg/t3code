@@ -1,10 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { linkBackBlockLabel, linkBatchFailureLabel, linkWithMintedCode } from "@t2code/client-runtime/link-batch";
-import { ANOTHER_ADDRESS, type LinkPairingInput, linkPairing, staleLinkChoices, linkRequestFailureMessage } from "@t2code/client-runtime/link-request";
+import { ANOTHER_ADDRESS, linkRequestFailureMessage, linkPairing, type LinkPairingInput, staleLinkChoices } from "@t2code/client-runtime/link-request";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
-import { ANOTHER_ADDRESS, linkRequestFailureMessage } from "@t2code/client-runtime/link-request";
 import { isAtomCommandInterrupted, atomCommandFailureMessage, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { peerLinkHealth, type PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
@@ -16,10 +15,10 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
 
 import { requestConfirmDialog } from "~/confirmDialog";
-import { useEnvironment } from "~/state/environments";
+import { useEnvironment, useEnvironments } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines, useLinkBackOffers, useLinkThroughRoutes } from "~/state/peerLinks";
-import { useEnvironments } from "~/state/environments";
+
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope, useEnvironmentScopeDenied, usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -130,7 +129,7 @@ export function LinkedEnvironmentsSettings({
       ) : links.data.links.length === 0 ? (
         <SettingsRow
           title={gt`No linked environments`}
-          description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
+          description={gt`Link another machine running T2 Code, such as a VPS, so agents here can launch and drive threads there.`}
         />
       ) : (
         links.data.links.map((link) => (
@@ -743,7 +742,7 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
         toastManager.add({
           type: "warning",
           title: gt`${{ label: link.label }} did not answer`,
-          description: gt`Revoke "T3 Code · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
+          description: gt`Revoke "T2 Code · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {

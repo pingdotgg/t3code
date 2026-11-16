@@ -75,7 +75,7 @@ function recoveryHint(error: RelayProtectedError): string {
       return "Run `t2code connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t2code connect logout`, then run `t2code connect` again. Restart T2 Code after signing in.";
     case "RelayEnvironmentLinkProofInvalidError":
       if (error.reason === "environment_key_mismatch") {
-        return "T3 Connect already has this environment linked with a different key. Unlink it in T3 Connect, then restart T2 Code on this machine.";
+        return "T2 Connect already has this environment linked with a different key. Unlink it in T2 Connect, then restart T2 Code on this machine.";
       }
       return "Check this machine's date and time, update T2 Code, then restart it.";
     case "RelayEnvironmentLinkProofExpiredError":

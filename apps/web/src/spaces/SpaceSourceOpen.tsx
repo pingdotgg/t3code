@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { useRef, useState } from "react";
 import type {
   SpacePageNavigationTarget,
@@ -19,6 +20,8 @@ export function SpaceSourceOpen({
   onOpen: (target: SpacePageNavigationTarget) => void;
   label: string;
 }) {
+  const gt = useGT();
+
   const stamp = JSON.stringify(target),
     request = useRef(0);
   const [state, setState] = useState<{
@@ -49,19 +52,19 @@ export function SpaceSourceOpen({
         }}
       >
         {saved?.busy
-          ? "Resolving current source…"
+          ? gt`Resolving current source…`
           : resolved && saved?.result
-            ? `Open ${saved.result.page.title || "Untitled page"}`
-            : `Open ${label}`}
+            ? gt`Open ${{ value1: String(saved.result.page.title || "Untitled page") }}`
+            : gt`Open ${{ label: String(label) }}`}
       </Button>
       {saved?.unavailable ? (
         <span role="status">
-          Current source unavailable, deleted or in trash. Its stored reference is retained.
+          <T>Current source unavailable, deleted or in trash. Its stored reference is retained.</T>
         </span>
       ) : null}
       {owner && !owner.canResolve() ? (
         <span role="status">
-          Current-source navigation requires read access and advertised reference resolution.
+          <T>Current-source navigation requires read access and advertised reference resolution.</T>
         </span>
       ) : null}
     </span>

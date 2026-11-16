@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
 import { EnvironmentId } from "@t2code/contracts";
@@ -21,13 +22,15 @@ export function AccessNotice({
   access: SpacesReadAccess;
   environmentId: EnvironmentId;
 }) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   return (
     <View className="gap-3 p-4">
       <Notice>{spacesAvailabilityMessage[access.availability]}</Notice>
       <ControlPill
         variant="pill"
-        label="Environment settings"
+        label={gt`Environment settings`}
         onPress={() => navigation.navigate("SettingsEnvironmentDetail", { environmentId })}
       />
     </View>

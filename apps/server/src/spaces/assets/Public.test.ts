@@ -1,3 +1,4 @@
+import * as WorkspacePreviewRevisions from "../../assets/WorkspacePreviewRevisions.ts";
 import * as Schema from "effect/Schema";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as Console from "effect/Console";
@@ -126,6 +127,7 @@ const fixture = Effect.fn("SpacesAssetsPublicTest.fixture")(
         AssetSigner.layer.pipe(Layer.provide(Secrets.layer.pipe(Layer.provide(configLayer)))),
         RepositoryIdentityResolver.layer,
         WorkspacePaths.layer,
+        WorkspacePreviewRevisions.layer,
         Favicon.layer.pipe(Layer.provide(WorkspacePaths.layer), Layer.provide(ProjectLoader.layer)),
         NativeIcons.layer.pipe(Layer.provide(configLayer)),
         NodeHttpPlatform.layer,

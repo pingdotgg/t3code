@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m, type MessageResolver } from "~/i18n/messages";
 import type {
   SpaceCellValue,
   SpaceKnownDatabaseProperty,
@@ -11,9 +13,9 @@ export type OptionKnown = Extract<
 export type Option = OptionKnown["config"]["options"][number];
 
 const STATUS_GROUPS: ReadonlyArray<{ group: SpaceStatusGroup; label: string }> = [
-  { group: "todo", label: "To-do" },
-  { group: "in_progress", label: "In progress" },
-  { group: "complete", label: "Complete" },
+  { group: "todo", label: msg("To-do") },
+  { group: "in_progress", label: msg("In progress") },
+  { group: "complete", label: msg("Complete") },
 ];
 
 export type OptionRow =
@@ -49,6 +51,7 @@ export function optionRows(
     canCreate,
     createGroup,
   }: { readonly canCreate: boolean; readonly createGroup: SpaceStatusGroup },
+  resolve: MessageResolver = m,
 ): ReadonlyArray<OptionRow> {
   const name = query.trim();
   const needle = name.toLowerCase();
@@ -69,7 +72,7 @@ export function optionRows(
     const inGroup = matching.filter((option) => "group" in option && option.group === group);
     const creates = offerCreate && group === createGroup;
     if (inGroup.length === 0 && !creates) continue;
-    rows.push({ kind: "heading", group, label });
+    rows.push({ kind: "heading", group, label: resolve(label) });
     for (const option of inGroup) rows.push({ kind: "option", option });
     if (creates) rows.push({ kind: "create", name, group });
   }

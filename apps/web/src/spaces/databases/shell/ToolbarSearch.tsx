@@ -1,3 +1,4 @@
+import { useGT, T } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -15,6 +16,8 @@ export function ToolbarSearch({
   readonly search: string;
   readonly onSearch: (search: string) => void;
 }) {
+  const gt = useGT();
+
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -45,14 +48,16 @@ export function ToolbarSearch({
             <Button
               variant="ghost-muted"
               size="icon-sm"
-              aria-label="Search"
+              aria-label={gt`Search`}
               onClick={() => setOpen(true)}
             />
           }
         >
           <SearchIcon className="size-4" />
         </TooltipTrigger>
-        <TooltipPopup side="bottom">Search</TooltipPopup>
+        <TooltipPopup side="bottom">
+          <T>Search</T>
+        </TooltipPopup>
       </Tooltip>
     );
   return (
@@ -60,8 +65,8 @@ export function ToolbarSearch({
       <Input
         type="search"
         size="compact"
-        aria-label="Search rows"
-        placeholder="Type to search…"
+        aria-label={gt`Search rows`}
+        placeholder={gt`Type to search…`}
         autoFocus
         value={draft ?? search}
         onChange={(event) => change(event.target.value)}

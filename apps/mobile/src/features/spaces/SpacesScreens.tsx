@@ -1,3 +1,5 @@
+import { m } from "../../i18n/messages";
+import { useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -29,14 +31,16 @@ type LibraryParams =
   | undefined;
 
 export function SpacesLibraryRouteScreen({ route }: StaticScreenProps<LibraryParams>) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const { environments, isReady } = useEnvironments();
   const params = readSpacesLibraryTarget(route.params);
   const environmentId = params?.environmentId;
   return (
-    <SettingsScreen title="Spaces">
+    <SettingsScreen title={gt`Spaces`}>
       {params === null ? (
-        <Notice>This Spaces link is invalid.</Notice>
+        <Notice>{gt`This Spaces link is invalid.`}</Notice>
       ) : environmentId ? (
         <SpacesLibrary
           key={JSON.stringify(route.params)}
@@ -48,17 +52,21 @@ export function SpacesLibraryRouteScreen({ route }: StaticScreenProps<LibraryPar
           renderScrollComponent={NativeScrollView}
           data={environments}
           keyExtractor={(item) => item.environmentId}
-          ListHeaderComponent={<Notice>Choose an environment to browse its Spaces.</Notice>}
+          ListHeaderComponent={<Notice>{gt`Choose an environment to browse its Spaces.`}</Notice>}
           ListEmptyComponent={
             <Notice>
-              {isReady ? "Add an environment in Settings to use Spaces." : "Loading environments…"}
+              {isReady
+                ? gt`Add an environment in Settings to use Spaces.`
+                : gt`Loading environments…`}
             </Notice>
           }
           renderItem={({ item }) => (
             <ListRow
               icon="server.rack"
               label={item.label}
-              description={item.connection.phase === "connected" ? "Browse Spaces" : "Disconnected"}
+              description={
+                item.connection.phase === "connected" ? gt`Browse Spaces` : gt`Disconnected`
+              }
               onPress={() =>
                 navigation.push("SpacesLibrary", { environmentId: item.environmentId })
               }
@@ -77,6 +85,8 @@ function SpacesLibrary({
   environmentId: EnvironmentId;
   spaceId?: SpaceId;
 }) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const access = useSpacesReadAccess(environmentId);
   const [cursor, setCursor] = useState<SpaceCursor>();
@@ -108,12 +118,12 @@ function SpacesLibrary({
       <View className="flex-row gap-2 px-4 py-2">
         <ControlPill
           variant="pill"
-          label="Environments"
+          label={gt`Environments`}
           onPress={() => navigation.push("SpacesLibrary")}
         />
         <ControlPill
           variant="pill"
-          label="First spaces"
+          label={gt`First spaces`}
           onPress={() => {
             if (cursor) setCursor(undefined);
             else query.refresh();
@@ -121,7 +131,7 @@ function SpacesLibrary({
         />
         <ControlPill
           variant="pill"
-          label="Next spaces"
+          label={gt`Next spaces`}
           disabled={!bounded || data.nextCursor === null}
           onPress={() => {
             if (bounded && data.nextCursor) setCursor(data.nextCursor);
@@ -131,9 +141,9 @@ function SpacesLibrary({
       {query.error ? (
         <Notice>{query.error}</Notice>
       ) : !data ? (
-        <Notice>Loading spaces…</Notice>
+        <Notice>{gt`Loading spaces…`}</Notice>
       ) : !bounded ? (
-        <Notice>This spaces window exceeds the read limit.</Notice>
+        <Notice>{gt`This spaces window exceeds the read limit.`}</Notice>
       ) : (
         <LegendList
           renderScrollComponent={NativeScrollView}
@@ -143,15 +153,15 @@ function SpacesLibrary({
           ListEmptyComponent={
             <Notice>
               {data.nextCursor
-                ? "No spaces in this window. Continue to the next window."
-                : "No spaces in this environment."}
+                ? gt`No spaces in this window. Continue to the next window.`
+                : gt`No spaces in this environment.`}
             </Notice>
           }
           renderItem={({ item }) => (
             <ListRow
               icon="folder"
-              label={item.title || "Untitled space"}
-              description={item.isDefault ? "Default space" : undefined}
+              label={item.title || gt`Untitled space`}
+              description={item.isDefault ? gt`Default space` : undefined}
               onPress={() => navigation.push("SpacesLibrary", { environmentId, spaceId: item.id })}
             />
           )}
@@ -178,12 +188,15 @@ function PageLibrary({
   spaceId: SpaceId;
   access: SpacesReadAccess;
 }) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   // Holds the page change stream open while the list shows; its moves refresh the list through `changed`.
   useAtomValue(spacesEnvironment.treeLive(environmentId));
   const pages = useMemo(
     () =>
       new SpacePageNavigation({
+        resolve: m,
         registry: appAtomRegistry,
         pages: spacesEnvironment.pages,
         environmentId,
@@ -225,7 +238,7 @@ function PageLibrary({
               <View className="items-start px-4">
                 <ControlPill
                   variant="pill"
-                  label="Child pages"
+                  label={gt`Child pages`}
                   onPress={() => pages.expand(item.window.parentPageId, page.id)}
                 />
               </View>
@@ -234,30 +247,30 @@ function PageLibrary({
         ) : (
           <View className="gap-2 p-4">
             <Text className="text-base font-bold text-foreground">
-              {item.window.data?.space.title ?? "Pages"}
-              {item.window.parentPageId ? " · child pages" : ""}
+              {item.window.data?.space.title ?? gt`Pages`}
+              {item.window.parentPageId ? gt` · child pages` : ""}
             </Text>
             {item.window.pending ? (
-              <Notice>Loading pages…</Notice>
+              <Notice>{gt`Loading pages…`}</Notice>
             ) : item.window.error ? (
               <Notice>{item.window.error}</Notice>
             ) : item.window.data?.items.length === 0 ? (
               <Notice>
                 {item.window.data.nextCursor
-                  ? "No pages in this window. Continue to the next window."
-                  : "No pages here yet. Create pages on desktop."}
+                  ? gt`No pages in this window. Continue to the next window.`
+                  : gt`No pages here yet. Create pages on desktop.`}
               </Notice>
             ) : null}
             <View className="flex-row gap-2">
               <ControlPill
                 variant="pill"
-                label="First pages"
+                label={gt`First pages`}
                 disabled={item.window.pending}
                 onPress={() => pages.first(item.window.parentPageId)}
               />
               <ControlPill
                 variant="pill"
-                label="Next pages"
+                label={gt`Next pages`}
                 disabled={item.window.pending || !item.window.data?.nextCursor}
                 onPress={() => pages.next(item.window.parentPageId)}
               />
@@ -277,9 +290,11 @@ export function SpacesPageRouteScreen({
   readonly pageId: SpacePageId;
   readonly block?: string;
 }>) {
+  const gt = useGT();
+
   const target = readSpacesPageTarget(route.params);
   return (
-    <SettingsScreen title="Space page">
+    <SettingsScreen title={gt`Space page`}>
       {target ? (
         <SpacesLibraryActions
           key={target.environmentId}
@@ -293,7 +308,7 @@ export function SpacesPageRouteScreen({
           target={target}
         />
       ) : (
-        <Notice>This Spaces link is invalid.</Notice>
+        <Notice>{gt`This Spaces link is invalid.`}</Notice>
       )}
     </SettingsScreen>
   );

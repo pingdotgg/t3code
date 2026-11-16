@@ -1,9 +1,11 @@
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { createThreadHandoffEnvironmentAtoms } from "@t2code/client-runtime/state/peerLinks";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
+import type { ScopedThreadRef } from "@t2code/contracts";
 
-import { createThreadDialog } from "../components/chat/threadOverlayRetention";
+import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
@@ -24,8 +26,25 @@ export function readCanMoveThreads(environmentId: EnvironmentId): boolean {
   return appAtomRegistry.get(canMoveThreadsAtom(environmentId));
 }
 
-export const threadHandoffDialog = createThreadDialog("thread-handoff:dialog-thread");
-export const openThreadHandoffDialog = threadHandoffDialog.open;
+/**
+ * Which thread has the "Continue on another machine" dialog open. The thread menu and the
+ * command palette both close as their command runs, so the root renders the dialog once.
+ */
+export const threadHandoffDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("thread-handoff:dialog-thread"),
+);
+
+registerThreadOverlay((threadKey) => {
+  const current = appAtomRegistry.get(threadHandoffDialogThreadAtom);
+  if (current !== null && scopedThreadKey(current) !== threadKey) {
+    appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
+  }
+});
+
+export function openThreadHandoffDialog(threadRef: ScopedThreadRef): void {
+  appAtomRegistry.set(threadHandoffDialogThreadAtom, threadRef);
+}
 
 /** Failed moves this client closed, hidden until the environment clears them. */
 export const dismissedThreadHandoffsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(

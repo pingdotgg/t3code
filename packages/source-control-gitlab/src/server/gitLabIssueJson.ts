@@ -8,21 +8,10 @@
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type {
-  IssueActor,
-  IssueAssigneeCandidate,
-  IssueComment,
-  IssueEvent,
-  IssueEventKind,
-  IssueLabel,
-  IssueLabelCandidate,
-  IssueLinkedPullRequest,
-  IssueState,
-  IssueTemplate,
-} from "@t3tools/contracts/issue";
-import type { PullRequestState } from "@t3tools/contracts/pullRequest";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
+import type { IssueActor, IssueAssigneeCandidate, IssueComment, IssueEvent, IssueEventKind, IssueLabel, IssueLabelCandidate, IssueLinkedPullRequest, IssueState, IssueTemplate } from "@t2code/contracts/issue";
+import type { PullRequestState } from "@t2code/contracts/pullRequest";
+import { decodeJsonResult } from "@t2code/shared/schemaJson";
+import type { TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
 
 /** GitLab's ceiling on `per_page`, which is what every bounded read asks for. */
 export const PAGE_SIZE = 100;

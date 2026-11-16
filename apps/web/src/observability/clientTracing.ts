@@ -58,7 +58,7 @@ const CLIENT_TRACING_RESOURCE = {
     "service.namespace": "t2code",
     "service.instance.id": ClientTracer.serviceInstanceId,
     ...releaseResourceAttributes(RELEASE_CHANNEL),
-    "service.runtime": "t3-web",
+    "service.runtime": "t2-web",
     "t2code.client.surface": isElectron ? "desktop" : "web",
     "service.version": APP_VERSION,
     ...browserResourceAttributes(),

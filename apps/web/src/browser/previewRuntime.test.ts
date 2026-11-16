@@ -105,8 +105,8 @@ describe("previewRuntime", () => {
     expect(serverTabTransportId(remote)).toBe(remote);
   });
 
-  it("asks a hosted environment for a server tab", () => {
-    expect(previewRuntimeFor(remote)).toBeUndefined();
+  it("uses the remote server for tab creation with or without a desktop host", () => {
+    expect(previewRuntimeFor(remote)).toBe("server");
     host(remote, "connected");
     expect(previewRuntimeFor(remote)).toBe("server");
   });

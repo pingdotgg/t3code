@@ -1,3 +1,5 @@
+import { m } from "../../i18n/messages";
+import { msg, useGT, T, Var } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -54,7 +56,7 @@ function ownerResult(environmentId: EnvironmentId) {
   } catch (cause) {
     return {
       owner: null,
-      error: cause instanceof Error ? cause.message : "Structural recovery unavailable",
+      error: cause instanceof Error ? cause.message : m(msg("Structural recovery unavailable")),
     };
   }
 }
@@ -78,6 +80,8 @@ function Actions({
   statusOnly = false,
   owner,
 }: Props & { owner: SpaceRootReorder }) {
+  const gt = useGT();
+
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const access = useSpacesReadAccess(environmentId);
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
@@ -115,7 +119,7 @@ function Actions({
   const run = (work: Promise<unknown>) => {
     setError(null);
     void work.catch((cause: unknown) =>
-      setError(cause instanceof Error ? cause.message : "Could not update Spaces"),
+      setError(cause instanceof Error ? cause.message : gt`Could not update Spaces`),
     );
   };
   function choose(value: Intent, initial = "") {
@@ -163,7 +167,7 @@ function Actions({
       case "iconPage": {
         const icon = title.trim() === "" ? null : normalizeSpacePageIcon(title);
         if (icon === null && title.trim() !== "") {
-          setError("Enter a single emoji, or leave this empty to remove the icon.");
+          setError(gt`Enter a single emoji, or leave this empty to remove the icon.`);
           return;
         }
         work = owner.setPageIcon(intent.page, icon);
@@ -237,14 +241,14 @@ function Actions({
       movingBlocks &&
       (placement.kind !== "child" || !blockProof || snapshot.blockSelection !== blockProof)
     ) {
-      setError("The block selection changed. Close this form and select current roots again.");
+      setError(gt`The block selection changed. Close this form and select current roots again.`);
       return;
     }
     const sourceId = intent.page.id;
     Dialog.confirm({
-      title: movingBlocks ? "Move these block subtrees?" : "Move page to this placement?",
-      message: `${label}. IDs and original content are preserved. Undo restores logical placement, not historical ranks or retired markers.`,
-      confirmText: movingBlocks ? "Move blocks" : "Move page",
+      title: movingBlocks ? gt`Move these block subtrees?` : gt`Move page to this placement?`,
+      message: gt`${{ label: String(label) }}. IDs and original content are preserved. Undo restores logical placement, not historical ranks or retired markers.`,
+      confirmText: movingBlocks ? gt`Move blocks` : gt`Move page`,
       onConfirm: () => {
         if (allowedContext())
           run(
@@ -261,7 +265,9 @@ function Actions({
   return (
     <View className="gap-2 p-4">
       {!snapshot.hydrated ? (
-        <Text className="text-foreground-muted">Loading structural recovery…</Text>
+        <Text className="text-foreground-muted">
+          <T>Loading structural recovery…</T>
+        </Text>
       ) : null}
       {message ? (
         <Text accessibilityRole="alert" className="text-destructive">
@@ -275,20 +281,19 @@ function Actions({
         <View className="gap-2">
           <Text className="text-foreground">
             {pending.conflict
-              ? "A known conflict is retained. Inspect explicitly before another operation."
-              : "An exact operation is retained. Recover its receipt before making another library change."}
+              ? gt`A known conflict is retained. Inspect explicitly before another operation.`
+              : gt`An exact operation is retained. Recover its receipt before making another library change.`}
           </Text>
           <ControlPill
             variant="pill"
-            label={pending.conflict ? "Inspect new intent" : "Recover exact operation"}
+            label={pending.conflict ? gt`Inspect new intent` : gt`Recover exact operation`}
             disabled={snapshot.busy || !readable || (pending.conflict && !writable)}
             onPress={() =>
               pending.conflict
                 ? Dialog.confirm({
-                    title: "Inspect a new intent?",
-                    message:
-                      "The previous operation has a definite conflict. Clear that attempted intent and choose current details again.",
-                    confirmText: "Inspect again",
+                    title: gt`Inspect a new intent?`,
+                    message: gt`The previous operation has a definite conflict. Clear that attempted intent and choose current details again.`,
+                    confirmText: gt`Inspect again`,
                     onConfirm: () => run(owner.reinspect()),
                   })
                 : run(owner.recover())
@@ -299,7 +304,7 @@ function Actions({
       {!snapshot.hydrated && message ? (
         <ControlPill
           variant="pill"
-          label="Retry journal load"
+          label={gt`Retry journal load`}
           disabled={!readable || snapshot.busy}
           onPress={() => run(owner.hydrate())}
         />
@@ -318,31 +323,31 @@ function Actions({
               <>
                 <ControlPill
                   variant="pill"
-                  label="Rename page"
+                  label={gt`Rename page`}
                   disabled={disabled || !renamePage || !!page.trash}
                   onPress={() => choose({ kind: "renamePage", page }, page.title)}
                 />
                 <ControlPill
                   variant="pill"
-                  label={page.icon ? "Change icon" : "Add icon"}
+                  label={page.icon ? gt`Change icon` : gt`Add icon`}
                   disabled={disabled || !renamePage || !!page.trash}
                   onPress={() => choose({ kind: "iconPage", page }, page.icon ?? "")}
                 />
                 <ControlPill
                   variant="pill"
-                  label="Create child page"
+                  label={gt`Create child page`}
                   disabled={disabled || !structural || !createChild || !!page.trash}
                   onPress={() => choose({ kind: "child", page })}
                 />
                 <ControlPill
                   variant="pill"
-                  label="Move page"
+                  label={gt`Move page`}
                   disabled={disabled || !structural || !movePage || !!page.trash}
                   onPress={() => choose({ kind: "move", page })}
                 />
                 <ControlPill
                   variant="pill"
-                  label="Move blocks / subtrees"
+                  label={gt`Move blocks / subtrees`}
                   disabled={
                     disabled ||
                     !structural ||
@@ -362,7 +367,7 @@ function Actions({
                 ) : null}
                 {!sourceComplete ? (
                   <Text className="text-foreground-muted">
-                    Block moves require the current complete loaded window.
+                    <T>Block moves require the current complete loaded window.</T>
                   </Text>
                 ) : null}
               </>
@@ -370,13 +375,13 @@ function Actions({
               <>
                 <ControlPill
                   variant="pill"
-                  label="Create space"
+                  label={gt`Create space`}
                   disabled={disabled || !createSpace}
                   onPress={() => choose({ kind: "createSpace" })}
                 />
                 <ControlPill
                   variant="pill"
-                  label="Create root page"
+                  label={gt`Create root page`}
                   disabled={disabled || !createPage || !space}
                   onPress={() => {
                     if (space) choose({ kind: "createPage", space });
@@ -384,7 +389,7 @@ function Actions({
                 />
                 <ControlPill
                   variant="pill"
-                  label="Rename space"
+                  label={gt`Rename space`}
                   disabled={disabled || !renameSpace || !space}
                   onPress={() => {
                     if (space) choose({ kind: "renameSpace", space }, space.title);
@@ -393,7 +398,7 @@ function Actions({
                 {metadata.error ? (
                   <ControlPill
                     variant="pill"
-                    label="Refresh space details"
+                    label={gt`Refresh space details`}
                     disabled={!readable}
                     onPress={() => metadata.refresh()}
                   />
@@ -403,32 +408,32 @@ function Actions({
           </View>
           {space?.isDefault ? (
             <Text className="text-sm text-foreground-muted">
-              Default space. Spaces cannot be deleted here.
+              <T>Default space. Spaces cannot be deleted here.</T>
             </Text>
           ) : null}
           <View className="flex-row flex-wrap gap-2">
             <ControlPill
               variant="pill"
-              label="Undo last action"
+              label={gt`Undo last action`}
               disabled={disabled || !structural || !inverseAllowed || history?.direction !== "undo"}
               onPress={() => run(owner.compensate("undo"))}
             />
             <ControlPill
               variant="pill"
-              label="Redo last action"
+              label={gt`Redo last action`}
               disabled={disabled || !structural || !inverseAllowed || history?.direction !== "redo"}
               onPress={() => run(owner.compensate("redo"))}
             />
           </View>
           {!history ? (
             <Text className="text-sm text-foreground-muted">
-              Undo is unavailable for metadata changes or an unproven inverse.
+              <T>Undo is unavailable for metadata changes or an unproven inverse.</T>
             </Text>
           ) : null}
           {resultPage && readable ? (
             <ControlPill
               variant="pill"
-              label={`Open ${resultPage.title || "page"}`}
+              label={gt`Open ${{ value1: String(resultPage.title || "page") }}`}
               onPress={() =>
                 navigation.push("SpacesPage", {
                   environmentId,
@@ -441,7 +446,7 @@ function Actions({
           {resultSpace && !resultPage && readable ? (
             <ControlPill
               variant="pill"
-              label={`Open ${resultSpace.title || "space"}`}
+              label={gt`Open ${{ value1: String(resultSpace.title || "space") }}`}
               onPress={() =>
                 navigation.push("SpacesLibrary", { environmentId, spaceId: resultSpace.id })
               }
@@ -461,10 +466,10 @@ function Actions({
           <View className="m-4 max-h-[85%] gap-3 rounded-xl bg-background p-4">
             <Text accessibilityRole="header" className="text-lg font-bold text-foreground">
               {movingBlocks
-                ? "Move block subtrees"
+                ? gt`Move block subtrees`
                 : intent?.kind === "move"
-                  ? "Move page"
-                  : "Space library change"}
+                  ? gt`Move page`
+                  : gt`Space library change`}
             </Text>
             {message ? (
               <Text accessibilityRole="alert" className="text-destructive">
@@ -473,15 +478,17 @@ function Actions({
             ) : null}
             {pending ? (
               <Text className="text-foreground-muted">
-                Close this form and recover the exact retained operation.
+                <T>Close this form and recover the exact retained operation.</T>
               </Text>
             ) : moving && intent ? (
               <>
                 {movePhase === "selection" && movingBlocks ? (
                   <>
                     <Text className="text-foreground">
-                      Select contiguous subtree roots in one container. Descendants move with their
-                      root. Original opaque content is preserved.
+                      <T>
+                        Select contiguous subtree roots in one container. Descendants move with
+                        their root. Original opaque content is preserved.
+                      </T>
                     </Text>
                     <LegendList
                       renderScrollComponent={NativeScrollView}
@@ -509,7 +516,7 @@ function Actions({
                     />
                     <ControlPill
                       variant="pill"
-                      label="Prove selection and choose destination"
+                      label={gt`Prove selection and choose destination`}
                       disabled={
                         disabled || !moveBlocks || !sourceComplete || selectedBlocks.length === 0
                       }
@@ -536,23 +543,26 @@ function Actions({
                 ) : movePhase === "source" ? (
                   <>
                     <Text className="text-foreground">
-                      Prove the page’s current position and successor before choosing a destination.
+                      <T>
+                        Prove the page’s current position and successor before choosing a
+                        destination.
+                      </T>
                     </Text>
                     <ControlPill
                       variant="pill"
-                      label="Load source ownership"
+                      label={gt`Load source ownership`}
                       disabled={disabled}
                       onPress={() => run(owner.loadSource(intent.page.id))}
                     />
                     <ControlPill
                       variant="pill"
-                      label="First source roots"
+                      label={gt`First source roots`}
                       disabled={disabled}
                       onPress={() => run(owner.browse(intent.page.spaceId, intent.page.id))}
                     />
                     <ControlPill
                       variant="pill"
-                      label="Next source roots"
+                      label={gt`Next source roots`}
                       disabled={
                         disabled ||
                         snapshot.window?.space.id !== intent.page.spaceId ||
@@ -563,12 +573,12 @@ function Actions({
                     />
                     <Text className="text-sm text-foreground-muted">
                       {sourceReady
-                        ? "Source position is proven."
-                        : "Root pages need their visible successor or the final root window. Nested sources need a complete bounded parent body."}
+                        ? gt`Source position is proven.`
+                        : gt`Root pages need their visible successor or the final root window. Nested sources need a complete bounded parent body.`}
                     </Text>
                     <ControlPill
                       variant="pill"
-                      label="Choose destination space"
+                      label={gt`Choose destination space`}
                       disabled={disabled || !sourceReady}
                       onPress={() => {
                         setMovePhase("destination");
@@ -583,13 +593,13 @@ function Actions({
                         <View className="flex-row gap-2">
                           <ControlPill
                             variant="pill"
-                            label="First spaces"
+                            label={gt`First spaces`}
                             disabled={disabled}
                             onPress={() => run(owner.browseSpaces())}
                           />
                           <ControlPill
                             variant="pill"
-                            label="Next spaces"
+                            label={gt`Next spaces`}
                             disabled={disabled || !snapshot.spaces?.nextCursor}
                             onPress={() => run(owner.browseSpaces(true))}
                           />
@@ -603,7 +613,7 @@ function Actions({
                           renderItem={({ item }) => (
                             <ControlPill
                               variant="pill"
-                              label={item.title || "Untitled space"}
+                              label={item.title || gt`Untitled space`}
                               disabled={disabled}
                               onPress={() => {
                                 setDestinationSpace(item.id);
@@ -623,7 +633,7 @@ function Actions({
                             <View className="flex-row gap-2">
                               <ControlPill
                                 variant="pill"
-                                label="First destination pages"
+                                label={gt`First destination pages`}
                                 disabled={disabled}
                                 onPress={() =>
                                   run(
@@ -638,7 +648,7 @@ function Actions({
                               />
                               <ControlPill
                                 variant="pill"
-                                label="Next destination pages"
+                                label={gt`Next destination pages`}
                                 disabled={disabled || !destination.nextCursor}
                                 onPress={() =>
                                   run(
@@ -653,7 +663,7 @@ function Actions({
                               />
                               <ControlPill
                                 variant="pill"
-                                label="Destination roots"
+                                label={gt`Destination roots`}
                                 disabled={disabled}
                                 onPress={() =>
                                   run(owner.browse(destination.space.id, intent.page.id))
@@ -671,19 +681,19 @@ function Actions({
                               ListEmptyComponent={
                                 <Text className="text-foreground-muted">
                                   {destination.nextCursor
-                                    ? "No pages in this window; continue explicitly."
-                                    : "No other pages in this window."}
+                                    ? gt`No pages in this window; continue explicitly.`
+                                    : gt`No other pages in this window.`}
                                 </Text>
                               }
                               renderItem={({ item }) => (
                                 <View className="gap-1 py-2">
                                   <Text className="text-foreground">
-                                    {item.title || "Untitled page"}
+                                    {item.title || gt`Untitled page`}
                                   </Text>
                                   {!movingBlocks && snapshot.parentPageId === null ? (
                                     <ControlPill
                                       variant="pill"
-                                      label={`Before ${item.title || "untitled page"}`}
+                                      label={gt`Before ${{ value1: String(item.title || "untitled page") }}`}
                                       disabled={disabled}
                                       onPress={() =>
                                         confirmMove(
@@ -699,7 +709,7 @@ function Actions({
                                   ) : null}
                                   <ControlPill
                                     variant="pill"
-                                    label="Browse child pages"
+                                    label={gt`Browse child pages`}
                                     disabled={disabled}
                                     onPress={() =>
                                       run(
@@ -714,7 +724,7 @@ function Actions({
                                   />
                                   <ControlPill
                                     variant="pill"
-                                    label="Choose placement inside"
+                                    label={gt`Choose placement inside`}
                                     disabled={disabled}
                                     onPress={() => {
                                       setDestinationPage(item.id);
@@ -728,7 +738,7 @@ function Actions({
                             {!movingBlocks && snapshot.parentPageId === null ? (
                               <ControlPill
                                 variant="pill"
-                                label="At end of this space"
+                                label={gt`At end of this space`}
                                 disabled={disabled || destination.nextCursor !== null}
                                 onPress={() =>
                                   confirmMove(
@@ -746,7 +756,7 @@ function Actions({
                         ) : (
                           <ControlPill
                             variant="pill"
-                            label="Back to destination pages"
+                            label={gt`Back to destination pages`}
                             disabled={disabled}
                             onPress={() => setDestinationPage(null)}
                           />
@@ -754,23 +764,29 @@ function Actions({
                         {destinationPage && !body ? (
                           <ControlPill
                             variant="pill"
-                            label="Retry destination body"
+                            label={gt`Retry destination body`}
                             disabled={disabled}
                             onPress={() => run(owner.loadBody(destinationPage))}
                           />
                         ) : null}
                         {body ? (
                           <View className="gap-2">
-                            <Text className="text-foreground">Destination page {body.pageId}</Text>
+                            <Text className="text-foreground">
+                              <T>
+                                Destination page <Var>{body.pageId}</Var>
+                              </T>
+                            </Text>
                             {body.nextCursor !== null ? (
                               <Text className="text-destructive">
-                                This destination body is partial. Child placement is unavailable.
+                                <T>
+                                  This destination body is partial. Child placement is unavailable.
+                                </T>
                               </Text>
                             ) : (
                               <>
                                 <ControlPill
                                   variant="pill"
-                                  label="Page body root"
+                                  label={gt`Page body root`}
                                   disabled={disabled}
                                   onPress={() => setContainer(null)}
                                 />
@@ -783,7 +799,7 @@ function Actions({
                                   renderItem={({ item: block }) => (
                                     <ControlPill
                                       variant="pill"
-                                      label={`List ${block.id}${container === block.id ? " (selected)" : ""}`}
+                                      label={gt`List ${{ id: String(block.id) }}${{ value2: String(container === block.id ? " (selected)" : "") }}`}
                                       disabled={disabled}
                                       onPress={() => setContainer(block.id)}
                                     />
@@ -791,8 +807,10 @@ function Actions({
                                 />
                                 {!containerAvailable ? (
                                   <Text className="text-destructive">
-                                    The selected list container is unavailable. Choose a current
-                                    placement again.
+                                    <T>
+                                      The selected list container is unavailable. Choose a current
+                                      placement again.
+                                    </T>
                                   </Text>
                                 ) : null}
                                 <LegendList
@@ -804,7 +822,7 @@ function Actions({
                                   renderItem={({ item: block }) => (
                                     <ControlPill
                                       variant="pill"
-                                      label={`Before ${block.type} (${block.id})`}
+                                      label={gt`Before ${{ type: String(block.type) }} (${{ id: String(block.id) }})`}
                                       disabled={disabled || !containerAvailable}
                                       onPress={() =>
                                         confirmMove(
@@ -824,7 +842,7 @@ function Actions({
                                 />
                                 <ControlPill
                                   variant="pill"
-                                  label={container ? "At list end" : "At page body end"}
+                                  label={container ? gt`At list end` : gt`At page body end`}
                                   disabled={disabled || !containerAvailable}
                                   onPress={() =>
                                     confirmMove(
@@ -847,7 +865,7 @@ function Actions({
                       </>
                     ) : (
                       <Text className="text-foreground-muted">
-                        Choose a space from this bounded window.
+                        <T>Choose a space from this bounded window.</T>
                       </Text>
                     )}
                   </>
@@ -856,7 +874,7 @@ function Actions({
             ) : (
               <>
                 <TextInput
-                  accessibilityLabel={intent?.kind === "iconPage" ? "Page icon" : "Title"}
+                  accessibilityLabel={intent?.kind === "iconPage" ? gt`Page icon` : gt`Title`}
                   value={title}
                   onChangeText={setTitle}
                   editable={writable && !snapshot.busy && !pending}
@@ -865,25 +883,27 @@ function Actions({
                       ? 32
                       : Math.min(1024, access.capability?.limits.maxTitleBytes ?? 256)
                   }
-                  placeholder={intent?.kind === "iconPage" ? "Emoji (empty removes)" : "Title"}
+                  placeholder={intent?.kind === "iconPage" ? gt`Emoji (empty removes)` : gt`Title`}
                   className="rounded-lg border border-border p-3 text-foreground"
                 />
                 {intent?.kind === "child" ? (
                   <>
                     <Text className="text-foreground-muted">
-                      Append a child page only after the complete parent body is loaded. Partial
-                      bodies are unavailable here.
+                      <T>
+                        Append a child page only after the complete parent body is loaded. Partial
+                        bodies are unavailable here.
+                      </T>
                     </Text>
                     <ControlPill
                       variant="pill"
-                      label="Load complete parent"
+                      label={gt`Load complete parent`}
                       disabled={disabled}
                       onPress={() => run(owner.loadBody(intent.page.id))}
                     />
                     {snapshot.body?.pageId === intent.page.id &&
                     snapshot.body.nextCursor !== null ? (
                       <Text className="text-destructive">
-                        This parent is partial. No child will be created.
+                        <T>This parent is partial. No child will be created.</T>
                       </Text>
                     ) : null}
                   </>
@@ -892,10 +912,10 @@ function Actions({
                   variant="pill"
                   label={
                     intent?.kind === "iconPage"
-                      ? "Save icon"
+                      ? gt`Save icon`
                       : intent?.kind === "renamePage" || intent?.kind === "renameSpace"
-                        ? "Confirm rename"
-                        : "Create"
+                        ? gt`Confirm rename`
+                        : gt`Create`
                   }
                   disabled={disabled || !permitted || (intent?.kind === "child" && !bodyReady)}
                   onPress={submit}
@@ -904,7 +924,7 @@ function Actions({
             )}
             <ControlPill
               variant="pill"
-              label={pending ? "Close" : "Cancel"}
+              label={pending ? gt`Close` : gt`Cancel`}
               disabled={snapshot.busy}
               onPress={() => setIntent(null)}
             />
