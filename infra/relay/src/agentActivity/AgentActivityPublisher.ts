@@ -107,27 +107,22 @@ const make = Effect.gen(function* () {
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return [
-            yield* fcmDeliveries.enqueue({
-              target,
-              state: input.state,
-              replay: input.replay ?? false,
-            }),
-          ];
-        }
-        return [
-          yield* apnsDeliveries.sendForTarget({
+          return yield* fcmDeliveries.enqueue({
             target,
-            aggregate: liveActivityAggregate,
-            state: input.deliveryUser.notificationsEnabled ? input.state : null,
-            nowMs: input.nowMs,
+            state: input.state,
             replay: input.replay ?? false,
-          }),
-        ];
+          });
+        }
+        return yield* apnsDeliveries.sendForTarget({
+          target,
+          aggregate: liveActivityAggregate,
+          state: input.deliveryUser.notificationsEnabled ? input.state : null,
+          nowMs: input.nowMs,
+          replay: input.replay ?? false,
+        });
       }),
       { concurrency: 4 },
     );
-    return deliveriesByTarget.flat();
   });
 
   return AgentActivityPublisher.of({
