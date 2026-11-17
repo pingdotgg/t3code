@@ -3,7 +3,6 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   environmentContextRecord,
   environmentContextReference,
