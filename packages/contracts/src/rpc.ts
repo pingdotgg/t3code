@@ -2050,6 +2050,12 @@ const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   stream: true,
 });
 
+const WsVcsRefreshBranchRpc = Rpc.make(WS_METHODS.vcsRefreshBranch, {
+  payload: VcsStatusInput,
+  success: Schema.Void,
+  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
+});
+
 const WsProviderVoiceSessionRpc = Rpc.make(WS_METHODS.providerVoiceSession, {
   payload: ProviderVoiceSessionInput,
   success: ProviderVoiceSessionEvent,
