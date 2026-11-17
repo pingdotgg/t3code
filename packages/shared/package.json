@@ -16,6 +16,10 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./linearLaunch": {
+      "types": "./src/linearLaunch.ts",
+      "import": "./src/linearLaunch.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
