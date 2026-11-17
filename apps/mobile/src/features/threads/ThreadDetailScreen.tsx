@@ -141,11 +141,17 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
-  setFreshSessionPending,
   insertComposerDraftText,
+  rememberComposerDraftSelection,
+  setComposerDraftText,
+  setFreshSessionPending,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
+import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
@@ -232,6 +238,17 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
+
+const freshCitationSource = (fresh: FreshCitation, comment: string) =>
+  serializeAssistantCitation(withAssistantCitationComment(fresh.citation, comment));
+
+/** A citation just inserted by Cite, located by where its chip landed in the draft. */
+interface FreshCitation {
+  readonly draftKey: string;
+  readonly citation: AssistantCitation;
+  readonly source: string;
+  readonly start: number;
+}
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -1455,6 +1472,7 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
+  const [freshCitation, setFreshCitation] = useState<FreshCitation | null>(null);
   const canCiteAssistantText =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1469,7 +1487,8 @@ function ThreadDetailBody(
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
     const target = captureComposerDraftInsertion(props.composerDraftKey);
     const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
-    const value = `${prefix}${serializeAssistantCitation(citation)} `;
+    const source = serializeAssistantCitation(citation);
+    const value = `${prefix}${source} `;
     const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
     if (!assistantCitationDraftWithinLimit(text)) {
       Dialog.alert(
@@ -1480,7 +1499,25 @@ function ThreadDetailBody(
       );
       return;
     }
-    insertComposerDraftText(props.composerDraftKey, value, target);
+    const start = insertComposerDraftText(props.composerDraftKey, value, target) + prefix.length;
+    // Like desktop, Cite goes straight to the quote's comment.
+    setFreshCitation({ draftKey: props.composerDraftKey, citation, source, start });
+  };
+
+  // Rewrites the just-cited chip in place, unless the draft changed under it.
+  const replaceFreshCitation = (fresh: FreshCitation, next: string) => {
+    const { text } = getComposerDraftSnapshot(fresh.draftKey);
+    const end = fresh.start + fresh.source.length;
+    if (text.slice(fresh.start, end) !== fresh.source) return;
+    const updated = text.slice(0, fresh.start) + next + text.slice(end);
+    // After the space inserted with the chip.
+    const cursor = Math.min(fresh.start + next.length + 1, updated.length);
+    setComposerDraftText(fresh.draftKey, updated);
+    rememberComposerDraftSelection(fresh.draftKey, updated, { start: cursor, end: cursor });
+  };
+
+  const closeFreshCitation = () => {
+    setFreshCitation(null);
     composerEditorRef.current?.focus();
   };
 
@@ -2063,6 +2100,25 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+      {freshCitation ? (
+        <AssistantCitationSheet
+          citation={freshCitation.citation}
+          justCited
+          onClose={closeFreshCitation}
+          onCommentChange={(comment) =>
+            replaceFreshCitation(freshCitation, freshCitationSource(freshCitation, comment))
+          }
+          canChangeComment={(comment) => {
+            const { text } = getComposerDraftSnapshot(freshCitation.draftKey);
+            const end = freshCitation.start + freshCitation.source.length;
+            return assistantCitationDraftWithinLimit(
+              text.slice(0, freshCitation.start) +
+                freshCitationSource(freshCitation, comment) +
+                text.slice(end),
+            );
+          }}
+        />
       ) : null}
     </View>
   );

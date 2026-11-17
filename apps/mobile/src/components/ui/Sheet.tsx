@@ -60,8 +60,11 @@ export function Sheet(props: SheetProps) {
               headerRightBarButtonItems={[
                 {
                   type: "button",
-                  icon: { name: "xmark", type: "sfSymbol" },
-                  accessibilityLabel: gt("Close {title}", { title: props.title }),
+                  ...(props.closeLabel
+                    ? { title: props.closeLabel, variant: "done" as const }
+                    : { icon: { name: "xmark", type: "sfSymbol" as const } }),
+                  accessibilityLabel:
+                    props.closeLabel ?? gt("Close {title}", { title: props.title }),
                   identifier: `app-sheet-close-${screenId}`,
                   disabled: props.dismissDisabled,
                   onPress: close,

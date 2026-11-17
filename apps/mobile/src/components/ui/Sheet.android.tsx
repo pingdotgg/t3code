@@ -4,6 +4,7 @@ import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { Button } from "./Button";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import type { SheetProps } from "./Sheet.types";
@@ -29,7 +30,19 @@ export function Sheet(props: SheetProps) {
             <AppBar
               sheet
               title={props.title}
-              onBack={props.dismissDisabled ? undefined : () => setIsOpen(false)}
+              onBack={
+                props.dismissDisabled || props.closeLabel ? undefined : () => setIsOpen(false)
+              }
+              trailing={
+                props.closeLabel ? (
+                  <Button
+                    label={props.closeLabel}
+                    tone="text"
+                    disabled={props.dismissDisabled}
+                    onPress={() => setIsOpen(false)}
+                  />
+                ) : undefined
+              }
               hideBottomBorder
             />
             <ScreenContent>{props.children}</ScreenContent>

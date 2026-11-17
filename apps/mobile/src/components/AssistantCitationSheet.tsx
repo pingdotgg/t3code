@@ -34,6 +34,8 @@ export function AssistantCitationSheet(props: {
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
+  /** Opened by Cite: only the comment, focused, closed with Done. */
+  readonly justCited?: boolean;
 }) {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
@@ -52,22 +54,30 @@ export function AssistantCitationSheet(props: {
   return (
     <Sheet
       title={gt("Quote", { $context: "noun, a quoted passage" })}
+      closeLabel={props.justCited ? gt("Done") : undefined}
       onClose={close}
       dismissDisabled={commentTooLong}
     >
       <ScrollView
         contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
         automaticallyAdjustKeyboardInsets
+        className="flex-1"
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
-          gap: 24,
+          gap: 16,
           paddingBottom: Math.max(20, insets.bottom),
         }}
       >
         <View className="flex-row gap-3 rounded-2xl bg-grouped-card p-4">
           <View className="w-1 rounded-full bg-primary" />
-          <Text selectable textRole="body" className="min-w-0 flex-1 text-foreground-muted">
+          <Text
+            selectable
+            textRole="body"
+            // Keeps the focused comment field above the keyboard.
+            numberOfLines={props.justCited ? 4 : undefined}
+            className="min-w-0 flex-1 text-foreground-muted"
+          >
             {contextBefore(citation.prefix)}
             <Text className="font-t3-medium text-foreground">{citation.text}</Text>
             {contextAfter(citation.suffix)}
@@ -77,6 +87,7 @@ export function AssistantCitationSheet(props: {
           <ListSection title={gt("Comment", { $context: "noun" })}>
             <TextInput
               accessibilityLabel={gt("Comment on quote")}
+              autoFocus={props.justCited}
               placeholder={gt("Add an optional comment…")}
               placeholderTextColorClassName="accent-foreground-muted"
               multiline
@@ -101,31 +112,33 @@ export function AssistantCitationSheet(props: {
             </Text>
           </ListSection>
         ) : null}
-        <ListSection>
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt("Go to message")}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
-          />
-          <ListActionRow
-            icon="doc.on.doc"
-            label={gt("Copy quote")}
-            onPress={() => copyTextWithHaptic(citation.text)}
-          />
-          {props.onRemove ? (
+        {props.justCited ? null : (
+          <ListSection>
             <ListActionRow
-              icon="trash"
-              label={gt("Remove from draft")}
-              tone="danger"
-              onPress={props.onRemove}
+              icon="arrow.up.right"
+              label={gt("Go to message")}
+              onPress={() => {
+                if (commentTooLong) return;
+                close();
+                requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
+                openLinkedThread(citation);
+              }}
             />
-          ) : null}
-        </ListSection>
+            <ListActionRow
+              icon="doc.on.doc"
+              label={gt("Copy quote")}
+              onPress={() => copyTextWithHaptic(citation.text)}
+            />
+            {props.onRemove ? (
+              <ListActionRow
+                icon="trash"
+                label={gt("Remove from draft")}
+                tone="danger"
+                onPress={props.onRemove}
+              />
+            ) : null}
+          </ListSection>
+        )}
       </ScrollView>
     </Sheet>
   );
