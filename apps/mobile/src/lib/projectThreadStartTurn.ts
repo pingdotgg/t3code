@@ -40,6 +40,10 @@ export interface ProjectThreadStartTurnSpec {
   readonly startFromOrigin: boolean;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
+  /** The branch an issue names for its worktree; absent lets the server name a temporary one. */
+  readonly worktreeBranchName?: string;
+  /** A taken `worktreeBranchName` gets the next free `-2` suffix instead of refusing the launch. */
+  readonly freeBranchName?: boolean;
 }
 
 export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpec) {
@@ -80,7 +84,9 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
               projectCwd: spec.projectCwd,
               // The launch needs a base ref; the server ignores it for a plain project folder.
               baseBranch: spec.branch ?? "HEAD",
+              ...(spec.worktreeBranchName === undefined ? {} : { branch: spec.worktreeBranchName }),
               ...(spec.startFromOrigin ? { startFromOrigin: true } : {}),
+              ...(spec.freeBranchName ? { freeBranchName: true } : {}),
               ...(spec.worktreeRepositories === undefined
                 ? {}
                 : { repositories: spec.worktreeRepositories.map((path) => ({ path })) }),

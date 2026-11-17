@@ -28,7 +28,7 @@ import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fro
 import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -55,6 +55,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { issueBrowseTeams } from "@t3tools/client-runtime/issue-browse";
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
@@ -260,6 +261,7 @@ export function IssuesScreen(
           (candidate) =>
             candidate.environmentId === project.environmentId && candidate.id === project.projectId,
         );
+  const browseTeams = issueBrowseTeams(list.answers);
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
     ...(entries.length > 0 && list.error ? [list.error] : []),
@@ -491,6 +493,26 @@ export function IssuesScreen(
                   scrollToTop();
                 }}
               />
+              {browseTeams.length > 0 ? (
+                <Chip
+                  label="Projects"
+                  icon="folder.fill"
+                  trailingIcon="chevron.right"
+                  glass
+                  colorScheme={themeAppearance}
+                  accessibilityLabel="Browse projects"
+                  onPress={() =>
+                    navigation.dispatch(
+                      StackActions.push(
+                        "IssueBrowse",
+                        browseTeams.length === 1
+                          ? { team: browseTeams[0]! }
+                          : { teams: browseTeams },
+                      ),
+                    )
+                  }
+                />
+              ) : null}
               <ListFilterMenu
                 label={messages(STATES[state])}
                 active={state !== "open"}
