@@ -2,6 +2,7 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
+import { attachedLinearDraftIssue } from "@t3tools/client-runtime/linear/launch";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
@@ -941,6 +942,13 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
+  const draftIssue =
+    pendingTask.kind === "draft"
+      ? attachedLinearDraftIssue(
+          pendingTask.draft.linearIssue,
+          pendingTask.draft.context?.records ?? [],
+        )
+      : null;
   const deleteLabel = isDraft
     ? gt({ context: "verb, thread action" })`Discard`
     : gt({ context: "verb, thread action" })`Delete`;
@@ -1049,7 +1057,13 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                   : "text-adaptive-amber-700-300",
               )}
             >
+              {draftIssue ? (
+                <T>
+                  Draft · from <Var>{draftIssue.identifier}</Var>
+                </T>
+              ) : (
               <T>Draft</T>
+              )}
             </Text>
           </View>
         ) : null}
