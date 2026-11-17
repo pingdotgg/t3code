@@ -3,6 +3,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { T, useGT } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -14,6 +15,7 @@ export function PullRequestsUnavailableState({
   onRetry,
   refreshing = false,
   host,
+  icon,
 }: {
   title?: string;
   error: string;
@@ -24,14 +26,13 @@ export function PullRequestsUnavailableState({
     readonly openLabel: string;
     readonly threadRef: ScopedThreadRef | null;
   };
+  icon?: ReactNode;
 }) {
   const gt = useGT();
   const openLink = useOpenLink(host?.threadRef);
   return (
     <Empty className="scrollbar-gutter-both min-h-0 justify-center-safe overflow-y-auto [&>*]:shrink-0">
-      <EmptyMedia variant="icon">
-        <PullRequestGlyph.pullRequest />
-      </EmptyMedia>
+      <EmptyMedia variant="icon">{icon ?? <PullRequestGlyph.pullRequest />}</EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>{title ?? gt`Could not load pull requests`}</EmptyTitle>
         <EmptyDescription>{error}</EmptyDescription>
