@@ -219,6 +219,8 @@ import {
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
+  IssueBrowseInput,
+  IssueBrowseResult,
   IssueCandidates,
   IssueCandidatesInput,
   IssueCommentInput,
@@ -784,6 +786,7 @@ export const WS_METHODS = {
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
   issuesSummaries: "issues.summaries",
+  issuesBrowse: "issues.browse",
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
@@ -1631,6 +1634,12 @@ const WsIssuesSummariesRpc = Rpc.make(WS_METHODS.issuesSummaries, {
 const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
   payload: IssueDetailInput,
   success: IssueDetail,
+  error: IssueRpcError,
+});
+
+const WsIssuesBrowseRpc = Rpc.make(WS_METHODS.issuesBrowse, {
+  payload: IssueBrowseInput,
+  success: IssueBrowseResult,
   error: IssueRpcError,
 });
 
@@ -2824,6 +2833,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
+  WsIssuesBrowseRpc,
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,

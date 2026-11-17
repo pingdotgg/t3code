@@ -821,3 +821,34 @@ it.live("leaves delegated tasks out of the top-level project list", () =>
     }).pipe(Effect.provide(fixture.layer));
   }),
 );
+
+it.live("suffixes a requested worktree branch that already exists locally", () =>
+  withGitRepo("launch-free-branch-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const command = (args: ReadonlyArray<string>) =>
+        git.execute({ operation: "launch-test", cwd: repo, args });
+      yield* command(["branch", "jan/ENG-1-fix"]);
+      yield* command(["branch", "jan/eng-1-fix-2"]);
+
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:taken-branch",
+            thread: "thread:launch:taken-branch",
+            message: "Fix the issue",
+            workspace: {
+              type: "worktree",
+              baseRef: "main",
+              branch: "jan/eng-1-fix",
+              freeBranchName: true,
+            },
+          }),
+        );
+        const projection = yield* preparationSettled(launched.threadId);
+        assert.equal(projection.thread.branch, "jan/eng-1-fix-3");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
