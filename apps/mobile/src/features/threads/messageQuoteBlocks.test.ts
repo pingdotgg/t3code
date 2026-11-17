@@ -1,0 +1,52 @@
+import { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vite-plus/test";
+
+import { splitMessageQuoteBlocks } from "./messageQuoteBlocks";
+
+const citation = Schema.decodeSync(AssistantCitation)({
+  version: 1,
+  environmentId: "environment-1",
+  threadId: "thread-1",
+  messageId: "message-1",
+  text: "the sheet slides up",
+  start: 10,
+  end: 29,
+  prefix: "Keyboard: ",
+  suffix: " and stays",
+  comment: "nice",
+});
+
+const reply = Schema.decodeSync(ResponseContextRecord)({
+  version: 1,
+  contextId: "ctx_reply",
+  kind: "response",
+  label: "Reviewer finished",
+  citation: { ...citation, comment: undefined },
+  itemId: "turn-item-1",
+});
+
+describe("splitMessageQuoteBlocks", () => {
+  it("lifts quotes and replies out of the text in order", () => {
+    const text = [
+      "[Reviewer finished](t3-context://v1/response/ctx_reply) check this",
+      serializeAssistantCitation(citation),
+      "and that",
+    ].join(" ");
+
+    expect(splitMessageQuoteBlocks(text, [reply])).toEqual([
+      { kind: "reply", record: reply },
+      { kind: "text", text: "check this" },
+      { kind: "quote", citation },
+      { kind: "text", text: "and that" },
+    ]);
+  });
+
+  it("leaves other context links and unknown replies in the text", () => {
+    const text =
+      "see [notes.md](t3-context://v1/mention/ctx_m) and [gone](t3-context://v1/response/x)";
+
+    expect(splitMessageQuoteBlocks(text, [reply])).toEqual([{ kind: "text", text }]);
+  });
+});

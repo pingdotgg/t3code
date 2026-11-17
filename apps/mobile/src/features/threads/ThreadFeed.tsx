@@ -226,6 +226,9 @@ import {
   parseReviewCommentMessageSegments,
   reviewCommentChipLabel,
 } from "../review/reviewCommentSelection";
+import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+import { MessageQuoteCard } from "./MessageQuoteCard";
+import { splitMessageQuoteBlocks } from "./messageQuoteBlocks";
 import {
   ReviewCommentCard,
   useReviewCommentColors,
@@ -2979,9 +2982,17 @@ function UserMessageContent(props: UserMessageContentProps) {
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
   const text = props.text;
   const models = useModelMentions(props.environmentId, text);
+  const gt = useGT();
   const messages = useMessages();
-  const segments = parseReviewCommentMessageSegments(text, messages);
-  const hasReviewComment = segments.some((segment) => segment.kind === "review-comment");
+  const segments = parseReviewCommentMessageSegments(text, messages).map((segment) =>
+    segment.kind === "review-comment"
+      ? segment
+      : { ...segment, blocks: splitMessageQuoteBlocks(segment.text, props.context?.records) },
+  );
+  const hasCardBlocks = segments.some(
+    (segment) =>
+      segment.kind === "review-comment" || segment.blocks.some((block) => block.kind !== "text"),
+  );
   const contextClipboardFragment = props.context
     ? (encodeComposerContextFragment({
         version: 1,
@@ -2989,7 +3000,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         records: props.context.records,
       }) ?? undefined)
     : undefined;
-  if (!hasReviewComment) {
+  if (!hasCardBlocks) {
     return (
       <SelectableMarkdownText
         markdown={text}
@@ -3017,24 +3028,46 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           );
         }
 
-        const text = segment.text.trim();
-        if (text.length === 0) {
-          return null;
-        }
-
-        return (
-          <SelectableMarkdownText
-            key={segment.id}
-            markdown={text}
-            contextClipboardFragment={contextClipboardFragment}
-            skills={props.skills}
-            models={models}
-            textStyle={props.markdownStyles.nativeTextStyle}
-            preserveSoftBreaks
-            {...props.linkHandlers}
-            renderImage={props.renderImage}
-          />
-        );
+        return segment.blocks.map((block, index) => {
+          const key = `${segment.id}:${index}`;
+          if (block.kind === "quote") {
+            return (
+              <MessageQuoteCard
+                key={key}
+                citation={block.citation}
+                accessibilityLabel={gt("Go to quoted response: {quote}", {
+                  quote: assistantCitationLabel(block.citation),
+                })}
+              />
+            );
+          }
+          if (block.kind === "reply") {
+            return (
+              <MessageQuoteCard
+                key={key}
+                citation={block.record.citation}
+                opening
+                title={block.record.subagents?.map((subagent) => subagent.title).join(", ")}
+                accessibilityLabel={gt("Go to the response this replies to: {label}", {
+                  label: block.record.label,
+                })}
+              />
+            );
+          }
+          return (
+            <SelectableMarkdownText
+              key={key}
+              markdown={block.text}
+              contextClipboardFragment={contextClipboardFragment}
+              skills={props.skills}
+              models={models}
+              textStyle={props.markdownStyles.nativeTextStyle}
+              preserveSoftBreaks
+              {...props.linkHandlers}
+              renderImage={props.renderImage}
+            />
+          );
+        });
       })}
     </View>
   );
