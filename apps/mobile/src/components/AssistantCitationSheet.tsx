@@ -34,13 +34,14 @@ export function AssistantCitationSheet(props: {
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
-  /** Opened by Cite: only the comment, focused, closed with Done. */
+  /** Opened by Cite: only the quote and its comment. */
   readonly justCited?: boolean;
 }) {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
   const citation = props.citation;
+  const editable = props.onCommentChange !== undefined;
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -54,14 +55,17 @@ export function AssistantCitationSheet(props: {
   return (
     <Sheet
       title={gt("Quote", { $context: "noun, a quoted passage" })}
-      closeLabel={props.justCited ? gt("Done") : undefined}
+      // Done reads as saving the comment, where a back arrow reads as discarding it.
+      closeLabel={editable ? gt("Done") : undefined}
+      fitToContents
       onClose={close}
       dismissDisabled={commentTooLong}
     >
       <ScrollView
         contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
         automaticallyAdjustKeyboardInsets
-        className="flex-1"
+        // Android sizes this sheet to its content; iOS keeps the half-height sheet.
+        className={Platform.OS === "android" ? "shrink grow-0" : "flex-1"}
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
@@ -75,7 +79,7 @@ export function AssistantCitationSheet(props: {
             selectable
             textRole="body"
             // Keeps the focused comment field above the keyboard.
-            numberOfLines={props.justCited ? 4 : undefined}
+            numberOfLines={editable ? 4 : undefined}
             className="min-w-0 flex-1 text-foreground-muted"
           >
             {contextBefore(citation.prefix)}
@@ -83,11 +87,11 @@ export function AssistantCitationSheet(props: {
             {contextAfter(citation.suffix)}
           </Text>
         </View>
-        {props.onCommentChange ? (
+        {editable ? (
           <ListSection title={gt("Comment", { $context: "noun" })}>
             <TextInput
               accessibilityLabel={gt("Comment on quote")}
-              autoFocus={props.justCited}
+              autoFocus
               placeholder={gt("Add an optional comment…")}
               placeholderTextColorClassName="accent-foreground-muted"
               multiline
