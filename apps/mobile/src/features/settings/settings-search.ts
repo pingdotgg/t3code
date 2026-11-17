@@ -171,7 +171,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pull requests`,
     msg({ context: "settings search keyword" })`co-authors`,
     msg({ context: "settings search keyword" })`agent credits`,
-    msg({ context: "settings search keyword" })`git host issues`,
+    msg({ context: "settings search keyword" })`issues from git hosts`,
     msg({ context: "settings search keyword" })`linear only`,
     msg({ context: "settings search keyword" })`default branch`,
     msg({ context: "settings search keyword" })`automatically pull`,
