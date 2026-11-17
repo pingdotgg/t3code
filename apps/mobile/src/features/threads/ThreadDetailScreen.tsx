@@ -250,6 +250,7 @@ import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input"
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { ComposerVoiceStrip } from "../voice-mode/ComposerVoiceMode";
 import { useVoiceModePhase } from "../voice-mode/useVoiceMode";
+import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
