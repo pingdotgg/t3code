@@ -49,7 +49,8 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
 } from "lucide-react";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   createContext,
@@ -146,12 +147,8 @@ import {
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import {
   getFileViewedRange,
-  isFileDiffCollapsed,
   isLineInFileDiff,
-  withFileDiffFold,
   retainReviewDiffSlices,
-  type DiffFoldOverride,
-  type FileDiffFoldChoices,
 } from "./pullRequestDiff.logic";
 import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
 import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableState";
@@ -726,6 +723,7 @@ function PullRequestCodeTab({
       ...retainReviewDiffSlices(current, scopeKey),
       refreshing: [],
     }));
+    refreshWithheldFiles();
     refreshFilesViewed();
   }, [
     refreshToken,
@@ -1408,11 +1406,13 @@ function PullRequestCodeTab({
         }
       }
       codeViewReveal.flush();
-      fileContainer.toggleAttribute(
-        "data-cut-lines",
-        "fileDiff" in instance && cutFiles.has(instance.fileDiff),
-      );
-      if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      if (phase !== "unmount") {
+        fileContainer.toggleAttribute(
+          "data-cut-lines",
+          "fileDiff" in instance && cutFiles.has(instance.fileDiff),
+        );
+        if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      }
     },
     onItemCollapsedChange: (
       _item: CodeViewItem<ReviewAnnotationGroup>,
