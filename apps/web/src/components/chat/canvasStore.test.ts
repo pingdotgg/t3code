@@ -5,12 +5,14 @@ import {
   resolveChatCanvasModel,
   type ChatCanvasMeasurements,
 } from "./canvasStore";
+import type { ChatCanvasPreview } from "./chatCanvasLayout";
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
 };
 const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
+  direction: "ltr",
   width,
   height,
   padding: 48,
@@ -22,21 +24,49 @@ const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
   timelineGutter: 0,
   findBar: null,
 });
+const preview: ChatCanvasPreview = {
+  key: "browser:one",
+  width: 320,
+  position: null,
+  source: { width: 1600, height: 1000 },
+};
 
 describe("chat canvas model", () => {
-  it("shows the details card inline only where the canvas fits it beside the chat", () => {
+  it.each(["ltr", "rtl"] as const)("fits the details card beside the chat in %s", (direction) => {
     const resolve = (width: number, narrowestWidth = width) =>
       resolveChatCanvasModel({
-        measurements: { ...measurements(width), narrowestWidth },
+        measurements: { ...measurements(width), narrowestWidth, direction },
         detailsCardMeasurement: null,
         threadRef,
         preview: null,
         detailsCardInlineOpen: true,
-      }).detailsCardMode;
-    expect(resolve(1400)).toBe("inline");
-    expect(resolve(900)).toBe("popover");
-    expect(resolve(1400, 900)).toBe("popover");
+      });
+    expect(resolve(1400).detailsCardMode).toBe("inline");
+    expect(resolve(1400).detailsCardPlacement?.x).toBe(direction === "rtl" ? 12 : 1108);
+    expect(resolve(900).detailsCardMode).toBe("popover");
+    expect(resolve(1400, 900).detailsCardMode).toBe("popover");
   });
+
+  it.each(["ltr", "rtl"] as const)(
+    "avoids the card when a preview leaves too little height in %s",
+    (direction) => {
+      const resolve = (fullContentHeight: number) =>
+        resolveChatCanvasModel({
+          measurements: { ...measurements(1100, 300), direction },
+          detailsCardMeasurement: { threadRef, width: 280, fullContentHeight },
+          threadRef,
+          preview: {
+            ...preview,
+            position: { x: direction === "rtl" ? 20 : 760, y: 150 },
+            lastInteraction: "drag",
+          },
+          detailsCardInlineOpen: true,
+        });
+      const model = resolve(400);
+      expect(model.layout.overlapsDetailsCard).toBe(true);
+      expect(model.detailsCardMode).toBe("popover");
+    },
+  );
 
   it("keeps state identity when a measurement repeats", () => {
     const store = createChatCanvasStore();
