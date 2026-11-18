@@ -8,6 +8,7 @@ import {
   unknownRemoteProvider as unknownHostProvider,
 } from "@t3tools/source-control-core/shared/definition";
 
+import * as GitLabDependencies from "./gitLabMergeRequestDependencies.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabChangeRequestTemplate from "./gitLabChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -233,6 +234,7 @@ export const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => null),
   );
+  const dependencies = yield* GitLabDependencies.make;
 
   const readLinkSubject = Effect.fn("GitLabSourceControlProvider.readLinkSubject")(function* (
     input: { readonly cwd: string; readonly url: URL },
@@ -382,6 +384,7 @@ export const make = Effect.gen(function* () {
       },
     ),
     createsDraftChangeRequests: true,
+    changeRequestDependencies: dependencies,
     retargetChangeRequest: Effect.fn("GitLabSourceControlProvider.retargetChangeRequest")(
       function (input) {
         return gitlab

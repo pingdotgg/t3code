@@ -4888,7 +4888,7 @@ const layerWsRpc = (
                     Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
                   ),
             ),
-            Effect.tap(() => input.action === "update" || input.action === "continue"
+            Effect.tap(() => input.action !== "untrack" && input.action !== "abort"
               ? refreshPushedPullRequests({ cwd: input.cwd }, { push: { status: "pushed" } })
               : Effect.void),
             Effect.ensuring(refreshStatusForCwd(input.cwd)),
