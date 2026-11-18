@@ -39,6 +39,7 @@ export function Sheet(props: SheetProps) {
       prefersGrabberVisible={false}
       preventNativeDismiss={props.dismissDisabled}
       nativeContainerStyle={containerStyle}
+      onDidAppear={props.onDidAppear}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
     >

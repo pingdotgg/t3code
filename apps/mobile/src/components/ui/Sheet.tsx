@@ -32,6 +32,7 @@ export function Sheet(props: SheetProps) {
       // The header holds the close button, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       nativeContainerStyle={containerStyle}
+      onDidAppear={props.onDidAppear}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
     >

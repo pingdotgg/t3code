@@ -8,6 +8,8 @@ export interface SheetProps {
   readonly closeLabel?: string;
   /** Android only: sizes the sheet to its content instead of half the screen. */
   readonly fitToContents?: boolean;
+  /** Called once the open transition ends, when an input can take focus. */
+  readonly onDidAppear?: () => void;
   /** Blocks the close button and the swipe, such as while a submit is in flight. */
   readonly dismissDisabled?: boolean;
 }

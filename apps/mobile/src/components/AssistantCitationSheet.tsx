@@ -1,8 +1,8 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { T, useGT } from "gt-react-native";
-import { Platform, ScrollView, TextInput, View } from "react-native";
+import { Platform, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 import { requestThreadMessageJump } from "../features/threads/threadMessageJump";
@@ -42,6 +42,7 @@ export function AssistantCitationSheet(props: {
   const insets = useSafeAreaInsets();
   const citation = props.citation;
   const editable = props.onCommentChange !== undefined;
+  const commentInput = useRef<TextInputInstance>(null);
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -59,6 +60,8 @@ export function AssistantCitationSheet(props: {
       closeLabel={editable ? gt("Done") : undefined}
       fitToContents
       onClose={close}
+      // autoFocus fires before a fit-to-content Android sheet is on screen, so the keyboard never opens.
+      onDidAppear={editable ? () => commentInput.current?.focus() : undefined}
       dismissDisabled={commentTooLong}
     >
       <ScrollView
@@ -90,8 +93,8 @@ export function AssistantCitationSheet(props: {
         {editable ? (
           <ListSection title={gt("Comment", { $context: "noun" })}>
             <TextInput
+              ref={commentInput}
               accessibilityLabel={gt("Comment on quote")}
-              autoFocus
               placeholder={gt("Add an optional comment…")}
               placeholderTextColorClassName="accent-foreground-muted"
               multiline
