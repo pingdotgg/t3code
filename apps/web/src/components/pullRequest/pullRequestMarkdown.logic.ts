@@ -1,5 +1,7 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestReferenceAutolinker,
+  pageRepositoryUrl,
+} from "@t3tools/client-runtime/pull-request-references";
 import type { Nodes } from "hast";
 
 import {
@@ -141,23 +143,24 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
 
 /**
  * One extension object per repository, so every comment of a pull request shares one markdown
- * renderer and its parse cache instead of parsing again on each render.
+ * renderer and its parse cache instead of parsing again on each render. `changeRequest` may also
+ * be an issue, whose references are not linked.
  */
 export function pullRequestMarkdownExtensions(
   changeRequest: { readonly provider: string; readonly url: string } | null,
 ): MarkdownExtensions {
   if (changeRequest === null) return NO_EXTENSIONS;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_EXTENSIONS;
-  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  const repositoryUrl = pageRepositoryUrl(changeRequest);
+  if (repositoryUrl === null) return NO_EXTENSIONS;
+  const autolinks = changeRequestReferenceAutolinker(changeRequest);
+  const key = `${changeRequest.provider}\u0000${repositoryUrl}\u0000${autolinks !== null}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
     extensions = {
       changeRequest: {
         provider: changeRequest.provider,
         url: changeRequest.url,
-        autolinks: changeRequestReferenceAutolinker(changeRequest),
+        autolinks,
       },
       githubEmoji: changeRequest.provider === "github",
     };
