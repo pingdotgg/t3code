@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { T, useGT } from "gt-react";
+import { he } from "@daypicker/react/locale/he";
+import { T, useGT, useLocale } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { finishCustomSnooze } from "./customSnoozeDialogStore";
 import {
@@ -45,6 +46,7 @@ function startOfLocalDay(ms: number) {
 export function CustomSnoozeDialog() {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const hebrew = useLocale() === "he";
   const id = useId();
   const navigate = useNavigate();
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
@@ -128,7 +130,7 @@ export function CustomSnoozeDialog() {
                             />
                           }
                         >
-                          {date.toLocaleDateString(locale, {
+                          {date.toLocaleDateString(hebrew ? "he" : locale, {
                             month: "short",
                             day: "numeric",
                             year: "numeric",
@@ -141,7 +143,11 @@ export function CustomSnoozeDialog() {
                             required
                             selected={date}
                             defaultMonth={date}
-                            {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
+                            {...(hebrew
+                              ? { locale: he, dir: "rtl" }
+                              : weekStartsOn === undefined
+                                ? {}
+                                : { weekStartsOn })}
                             disabled={{ before: today }}
                             onSelect={(selected) => {
                               setDate(selected);
@@ -232,7 +238,7 @@ export function CustomSnoozeDialog() {
             <Button
               type="button"
               variant="ghost-muted"
-              className="sm:mr-auto"
+              className="sm:me-auto"
               onClick={() => {
                 finishCustomSnooze(null);
                 void navigate({

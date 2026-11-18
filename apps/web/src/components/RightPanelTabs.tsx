@@ -1174,7 +1174,10 @@ function RightPanelTab(
               onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
-              <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
+              <span
+                dir={surface.kind === "file" ? "ltr" : undefined}
+                className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
+              >
                 {title}
               </span>
             </button>
