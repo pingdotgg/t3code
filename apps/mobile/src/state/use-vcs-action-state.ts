@@ -169,13 +169,17 @@ export function useGitActionProgress(
     const description =
       actionState.lastOutputLine ??
       formatElapsedSeconds(
-        actionState.hookStartedAtMs ?? actionState.phaseStartedAtMs,
+        workflow?.activity?.startedAtMs ??
+          actionState.hookStartedAtMs ??
+          actionState.phaseStartedAtMs,
         nowMs,
-        resolve,
       );
     return {
       phase: "running",
-      label: workflow?.state === "running" ? workflow.label : vcsActionLabelText(actionState, resolve),
+      label:
+        workflow?.state === "running"
+          ? (workflow.activity?.label ?? workflow.label)
+          : vcsActionLabelText(actionState, resolve),
       description,
       ...(actionState.operation === "split_commits" &&
       actionState.actionId &&
