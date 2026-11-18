@@ -22017,5 +22017,11 @@
   "466fedece1f482ae": "モデル",
   "b04d07a7e53f477b": "音声入力を文字起こしする OpenRouter のモデル。",
   "e7099a2abf7a2773": "tts 音声合成 読み上げ 音声 再生 Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["プルリクエスト ", ["references"], " を監視中"]
+  "9cbfb8fc9be6b579": ["プルリクエスト ", ["references"], " を監視中"],
+  "8f4c87540cda0501": "コスト",
+  "c777dcec7fc957e8": [["tokens"], " トークン"],
+  "e2ae957aa36c0633": "コスト: このモデルの価格は不明です",
+  "a600661456cfbade": ["コスト: ", ["value"], " · API の推定額"],
+  "baa3b53503864377": ["価格不明の記録 ", ["share"], " を除く"],
+  "fe9ac0d59ee91c0e": "コスト"
 }

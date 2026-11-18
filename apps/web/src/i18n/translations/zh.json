@@ -21469,5 +21469,11 @@
   "466fedece1f482ae": "模型",
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
   "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["正在监视拉取请求 ", ["references"]]
+  "9cbfb8fc9be6b579": ["正在监视拉取请求 ", ["references"]],
+  "8f4c87540cda0501": "费用",
+  "c777dcec7fc957e8": [["tokens"], " token"],
+  "e2ae957aa36c0633": "费用：此模型没有已知价格",
+  "a600661456cfbade": ["费用：", ["value"], " · API 估算"],
+  "baa3b53503864377": ["不含 ", ["share"], " 的未定价记录"],
+  "fe9ac0d59ee91c0e": "费用"
 }

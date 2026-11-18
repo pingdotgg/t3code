@@ -22741,5 +22741,11 @@
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
   "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
-  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
+  "8f4c87540cda0501": "Cost",
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "e2ae957aa36c0633": "Cost: no known price for this model",
+  "a600661456cfbade": ["Cost: ", ["value"], " · API estimate"],
+  "baa3b53503864377": ["Excludes ", ["share"], " unpriced records"],
+  "fe9ac0d59ee91c0e": "Cost"
 }

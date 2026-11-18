@@ -4,6 +4,8 @@ import {
   defaultInstanceIdForDriver,
   providerInstanceConfigEnabledFlag,
   type ProviderInstanceConfig,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -37,6 +39,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
@@ -56,6 +59,7 @@ import {
   usageTimestampFilter,
   UsageAggregator,
   type PreAggregatedFileRollup,
+  type UsageSessions,
 } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
@@ -298,6 +302,22 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+/** A summary request once its thread, if any, is resolved to sessions. */
+type UsageScanInput = Omit<UsageSummaryInput, "threadId">;
+
+/** Where a thread's usage is recorded: the native conversations of its provider threads. */
+function threadUsageSessions(records: {
+  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "createdAt">;
+  readonly providerThreads: ReadonlyArray<Pick<OrchestrationV2ProviderThread, "nativeThreadRef">>;
+}): UsageSessions {
+  return {
+    ids: new Set(
+      records.providerThreads.flatMap((thread) => thread.nativeThreadRef?.nativeId ?? []),
+    ),
+    sinceTimeMs: DateTime.toEpochMillis(records.thread.createdAt),
+  };
+}
+
 export class UsageService extends Context.Service<
   UsageService,
   {
@@ -333,6 +353,7 @@ export const make = Effect.gen(function* () {
       return id;
     });
   const hostname = yield* HostProcess.Hostname;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
 
   const fileCache: ScanCache = new Map();
@@ -1601,9 +1622,10 @@ export const make = Effect.gen(function* () {
   };
 
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
-    input: UsageSummaryInput,
+    input: UsageScanInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    sessions: UsageSessions | undefined,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -1649,7 +1671,7 @@ export const make = Effect.gen(function* () {
     // On a restarted server before the large scan cache is parsed, answer a provisional daily
     // read straight from the persisted summary snapshot (validated against scan/rates cache stat)
     // and warm the raw caches in the background for the follow-up exact scan.
-    if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
+    if (sessions === undefined && provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
       const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
       if (saved !== undefined && persistedSummaryMeta !== null) {
@@ -1702,7 +1724,7 @@ export const make = Effect.gen(function* () {
 
     yield* ensureScanCacheLoaded;
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
-    if (maxStaleMs !== undefined && maxStaleMs > 0) {
+    if (sessions === undefined && maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
@@ -1948,6 +1970,7 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: rateModelResolver,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      ...(sessions === undefined ? {} : { sessions }),
     });
 
     let resolvedAny = false;
@@ -2103,6 +2126,7 @@ export const make = Effect.gen(function* () {
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
         const canUseRollup =
+          sessions === undefined &&
           isDaily &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
@@ -2286,6 +2310,7 @@ export const make = Effect.gen(function* () {
     } satisfies UsageSummary;
 
     const isSettledSummary =
+      sessions === undefined &&
       !fromMemory &&
       !staleFileSnapshot &&
       scanFileCacheVersion === fileCacheVersion &&
@@ -2314,23 +2339,25 @@ export const make = Effect.gen(function* () {
   });
 
   const readWindow = Effect.fn("UsageService.readWindow")(function* (
-    input: UsageSummaryInput,
+    input: UsageScanInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    sessions: UsageSessions | undefined,
   ) {
-    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional);
+    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional, sessions);
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, false)).summary
+      ? (yield* scanSummary(input, settings, false, sessions)).summary
       : summary;
   });
 
   const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
 
   const scanKey = (
-    input: UsageSummaryInput,
+    input: UsageScanInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    sessions: UsageSessions | undefined,
   ): string =>
     JSON.stringify([
       input.timeZone,
@@ -2344,17 +2371,32 @@ export const make = Effect.gen(function* () {
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
+      sessions === undefined ? null : [[...sessions.ids].sort(), sessions.sinceTimeMs],
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
   ) {
-    const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
+    const { modelFilter: requestedFilter, ifRevision, threadId, ...unfiltered } = requested;
+    const sessions =
+      threadId === undefined
+        ? undefined
+        : yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]).pipe(
+            Effect.map(threadUsageSessions),
+            Effect.mapError(
+              (cause) =>
+                new UsageReadError({
+                  reason: "scanFailed",
+                  detail: "Could not read the thread's provider sessions",
+                  cause,
+                }),
+            ),
+          );
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
     const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const key = scanKey(input, settings, provisional);
+    const key = scanKey(input, settings, provisional, sessions);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -2365,7 +2407,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional).pipe(
+        yield* readWindow(input, settings, provisional, sessions).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),

@@ -4,6 +4,7 @@ import {
   ForwardCompatibleArray,
   NonBlankString,
   NonNegativeInt,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -155,6 +156,8 @@ export const UsageSummaryInput = Schema.Struct({
   modelFilter: Schema.optional(UsageModelFilter),
   /** Revision from a previous summary; when matched, the server omits `buckets` and sets `notModified`. */
   ifRevision: Schema.optional(TrimmedNonEmptyString),
+  /** Narrows usage to one thread: its provider sessions, from when it was created. */
+  threadId: Schema.optional(ThreadId),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 

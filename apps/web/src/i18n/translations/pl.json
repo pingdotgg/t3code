@@ -24668,5 +24668,11 @@
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]]
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
+  "8f4c87540cda0501": "Koszt",
+  "c777dcec7fc957e8": [["tokens"], " tokenów"],
+  "e2ae957aa36c0633": "Koszt: brak znanej ceny tego modelu",
+  "a600661456cfbade": ["Koszt: ", ["value"], " · szacunek według cen API"],
+  "baa3b53503864377": ["Pomija ", ["share"], " wpisów bez ceny"],
+  "fe9ac0d59ee91c0e": "Koszt"
 }

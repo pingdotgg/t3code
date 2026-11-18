@@ -17,6 +17,7 @@ describe("thread details items", () => {
     });
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
+    expect(visibility.cost).toBe(false);
     expect(visibility.servers).toBe(true);
   });
 
@@ -30,6 +31,7 @@ describe("thread details items", () => {
       "tasks",
       "usage",
       "context",
+      "cost",
       "machineLoad",
       "environment",
       "openIn",

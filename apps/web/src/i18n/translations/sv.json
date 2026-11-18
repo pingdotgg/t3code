@@ -22876,5 +22876,11 @@
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
+  "8f4c87540cda0501": "Kostnad",
+  "c777dcec7fc957e8": [["tokens"], " token"],
+  "e2ae957aa36c0633": "Kostnad: inget känt pris för den här modellen",
+  "a600661456cfbade": ["Kostnad: ", ["value"], " · API-uppskattning"],
+  "baa3b53503864377": ["Exkluderar ", ["share"], " poster utan pris"],
+  "fe9ac0d59ee91c0e": "Kostnad"
 }

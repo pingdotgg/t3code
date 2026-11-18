@@ -23138,5 +23138,11 @@
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]]
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
+  "8f4c87540cda0501": "Coût",
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "e2ae957aa36c0633": "Coût : aucun prix connu pour ce modèle",
+  "a600661456cfbade": ["Coût : ", ["value"], " · Estimation API"],
+  "baa3b53503864377": ["Hors ", ["share"], " d’enregistrements sans prix"],
+  "fe9ac0d59ee91c0e": "Coût"
 }

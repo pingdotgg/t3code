@@ -15,6 +15,14 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
 
+On web and desktop, turn on **Cost** in **Settings → Appearance → Thread details** or the card's
+**Show in thread details** menu. The row shows the API-equivalent cost of the thread's recorded
+usage so far and updates when a turn ends. Hover over it for the cost by token type. It includes
+usage recorded within the thread's own provider conversations. If the provider starts a fresh
+conversation after a failed resume, earlier usage may be missing. The row needs a server that
+supports thread-level usage, usage read access, and records that identify the provider conversation.
+Pi usage records do not identify that conversation.
+
 ## Custom model prices and filtering
 
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.
