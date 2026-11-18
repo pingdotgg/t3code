@@ -86,6 +86,7 @@ export interface RunVcsStackedActionInput {
   readonly action: GitStackedAction;
   readonly forceWithLease?: boolean;
   readonly commitMessage?: string;
+  readonly instructions?: string;
   readonly splitCommits?: boolean;
   readonly featureBranch?: boolean;
   readonly expectedBranch?: string;
@@ -532,6 +533,7 @@ export function createVcsActionManager<R, E>(
           action: input.action,
           ...(input.forceWithLease ? { forceWithLease: true } : {}),
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
+          ...(input.instructions ? { instructions: input.instructions } : {}),
           ...(input.splitCommits !== undefined ? { splitCommits: input.splitCommits } : {}),
           ...(input.featureBranch ? { featureBranch: true } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),

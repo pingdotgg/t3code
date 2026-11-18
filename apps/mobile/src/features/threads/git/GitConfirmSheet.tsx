@@ -29,6 +29,12 @@ type GitConfirmSheetProps = StaticScreenProps<
     readonly environmentId: string;
     readonly threadId: string;
     readonly confirmAction?: string;
+  readonly branchName?: string;
+  readonly includesCommit?: string;
+  readonly commitMessage?: string;
+  readonly instructions?: string;
+  readonly filePaths?: string;
+
   } & GitRepositoryRouteParams
 >;
 
@@ -96,6 +102,9 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     await gitActions.onRunSelectedThreadGitAction({
       action: confirmAction,
       expectedBranch: branchName,
+      ...(params.commitMessage ? { commitMessage: params.commitMessage } : {}),
+      ...(params.instructions ? { instructions: params.instructions } : {}),
+      ...(params.filePaths ? { filePaths: params.filePaths.split(",") } : {}),
     });
   };
 
@@ -104,7 +113,14 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     returnToThread({ environmentId, threadId });
 
     if (includesCommit) {
-      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+      await gitActions.onRunSelectedThreadGitAction({
+        action: confirmAction,
+        featureBranch: true,
+        expectedBranch: branchName,
+        ...(params.commitMessage ? { commitMessage: params.commitMessage } : {}),
+        ...(params.instructions ? { instructions: params.instructions } : {}),
+        ...(params.filePaths ? { filePaths: params.filePaths.split(",") } : {}),
+      });
       return;
     }
 
