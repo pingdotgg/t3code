@@ -119,12 +119,17 @@ export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boole
   }
 
   try {
+    const { hostname, protocol, port } = window.location;
+    // Locally served apps authenticate through the server's native Clerk proxy.
+    if (!isHostedStaticApp() && (protocol === "http:" || protocol === "https:")) {
+      return true;
+    }
+
     // Custom Frontend API hosts use clerk.<production domain>.
     const domain = clerkFrontendApiHostnameFromPublishableKey(config.clerkPublishableKey).replace(
       /^clerk\./u,
       "",
     );
-    const { hostname, protocol, port } = window.location;
     return (
       protocol === "https:" &&
       port === "" &&
