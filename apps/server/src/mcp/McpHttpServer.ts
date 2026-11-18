@@ -1,4 +1,6 @@
 import * as Cache from "effect/Cache";
+import { SourceControlToolkit } from "./toolkits/sourceControl/tools.ts";
+import * as SourceControlHandlers from "./toolkits/sourceControl/handlers.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1662,6 +1664,11 @@ const layerHomeWidgetToolkit = Layer.unwrap(
   ),
 );
 
+export const layerSourceControlToolkit = servedToolkitRegistration(
+  SourceControlToolkit,
+  SourceControlHandlers.layer,
+);
+
 export const layerProjectRegistration = servedToolkitRegistration(
   ProjectToolkit,
   ProjectHandlers.layer,
@@ -1753,6 +1760,7 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
+  layerSourceControlToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
