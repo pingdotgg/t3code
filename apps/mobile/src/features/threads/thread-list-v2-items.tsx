@@ -1844,8 +1844,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : hideSettleAction
         ? gt`Opens the thread. Swipe left to snooze.`
         : secondaryAction === null
-      ? primaryAction.swipeHint
-      : primaryAction.swipeSnoozeHint;
+          ? primaryAction.swipeHint
+          : primaryAction.swipeSnoozeHint;
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const rowItemContent: ThreadRowItemContent = {
