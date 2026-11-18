@@ -283,7 +283,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import * as CommitWorkflowService from "./git/CommitWorkflowService.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
-import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
+import { linkCreatedPullRequest, linkStackPullRequests } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -2216,6 +2216,7 @@ export const runGitStackedActionStream = (
     >;
     readonly refreshStatus: (cwd: string) => Effect.Effect<void>;
     readonly beforeCheckout: Effect.Effect<void, GitManagerServiceError>;
+    readonly onPullRequest?: GitManager.GitRunStackedActionOptions["onPullRequest"];
     readonly onSuccess: (result: GitRunStackedActionResult) => Effect.Effect<void>;
   },
 ) =>
@@ -2228,6 +2229,7 @@ export const runGitStackedActionStream = (
         },
         // Checked once the branch name is ready: preparing it can take a while.
         beforeCheckout: deps.beforeCheckout,
+        ...(deps.onPullRequest ? { onPullRequest: deps.onPullRequest } : {}),
       })
       .pipe(
         Effect.tap(deps.onSuccess),
@@ -4821,6 +4823,20 @@ const layerWsRpc = (
                       "GitWorkflowService.runStackedAction",
                       input.cwd,
                     ).pipe(Effect.provide(services)),
+                onPullRequest: (pr, source) =>
+                  input.threadId === undefined
+                    ? Effect.void
+                    : linkCreatedPullRequest({
+                        threadId: input.threadId,
+                        cwd: input.cwd,
+                        result: { pr },
+                        source,
+                        commandId: serverCommandId("pr-created-link"),
+                      }).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                        Effect.provideService(ProjectService.ProjectService, projectService),
+                        Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, repositoryIdentityResolver),
+                      ),
                     onSuccess: (result) =>
                       (input.threadId === undefined
                         ? Effect.void
@@ -4860,6 +4876,18 @@ const layerWsRpc = (
           [WS_METHODS.gitSubscribeWorkflowProgress]: (input) => gitWorkflow.subscribeWorkflowProgress(input),
           [WS_METHODS.gitStackStatus]: (input) => gitWorkflow.stackStatus(input),
           [WS_METHODS.gitStackManage]: (input) => gitWorkflow.manageStack(input).pipe(
+            Effect.tap((stack) =>
+              input.action === "untrack" || input.action === "abort"
+                ? Effect.void
+                : linkStackPullRequests({
+                    cwd: input.cwd,
+                    stack,
+                    commandId: serverCommandId("pr-stack-link"),
+                  }).pipe(
+                    Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                    Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                  ),
+            ),
             Effect.tap(() => input.action === "update" || input.action === "continue"
               ? refreshPushedPullRequests({ cwd: input.cwd }, { push: { status: "pushed" } })
               : Effect.void),

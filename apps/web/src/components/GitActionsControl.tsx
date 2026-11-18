@@ -1308,6 +1308,11 @@ function CheckoutGitActionsControl({
   };
   const isDefaultRef = gitStatusForActions?.isDefaultRef ?? false;
 
+  const stackQuery = useEnvironmentQuery(
+    activeEnvironmentId && gitCwd
+      ? gitEnvironment.stackStatus({ environmentId: activeEnvironmentId, input: { cwd: gitCwd } })
+      : null,
+  );
   const gitActionMenuItems = buildMenuItems(
     gitStatusForActions,
     isGitActionRunning,
