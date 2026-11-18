@@ -3239,7 +3239,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3251,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -13231,5 +13237,28 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "823e4a35ba91a124": "La conversation vocale a été transférée vers une autre fenêtre ou un autre appareil.",
+  "5f1973fa3f60dd9b": "La conversation vocale est terminée.",
+  "a53db1aa31b7b8a5": "La conversation vocale est terminée : {reason}.",
+  "91ed2a58f11e1a25": "L’accès au microphone a été refusé.",
+  "2790ccdd22d4ae74": "Aucun microphone n’a été trouvé.",
+  "f0629e45d48ce196": "La conversation vocale a échoué.",
+  "42c5bdf1d551212a": "La session du fournisseur n’est plus active. Envoyez d’abord un message.",
+  "d394fce5a1b98ea8": "Démarrer une conversation vocale",
+  "c8064012b82f0849": "Arrêter la conversation vocale",
+  "2bb4255e60242a94": "Réactiver le microphone",
+  "b11faf835fd94171": "Couper le microphone",
+  "e53c1992c68ba598": "Conversation vocale terminée",
+  "ed4268280d2ed2b2": "Impossible de démarrer la conversation vocale",
+  "f09eef7d73da2dca": "Parle",
+  "695ac7932f6e78e3": "Microphone coupé",
+  "1568aaf4ef22264b": "Connexion vocale établie",
+  "d0cb139f3129d239": "Connexion vocale…",
+  "87f43ab4913275da": "Niveau du microphone",
+  "030556dd13f9b181": "Niveau du haut-parleur",
+  "4acd198d86a05fe1": "Réactiver le son",
+  "7c9d104d5fc75704": "Couper le son",
+  "5907f334f138e7af": "Arrêter la conversation vocale",
+  "326dd639b2afc02f": "Démarrer une conversation vocale"
 }

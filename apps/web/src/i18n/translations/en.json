@@ -3239,7 +3239,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3251,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13239,5 +13245,28 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "823e4a35ba91a124": "Voice conversation moved to another window or device.",
+  "5f1973fa3f60dd9b": "Voice conversation ended.",
+  "a53db1aa31b7b8a5": "Voice conversation ended: {reason}.",
+  "91ed2a58f11e1a25": "Microphone access was denied.",
+  "2790ccdd22d4ae74": "No microphone was found.",
+  "f0629e45d48ce196": "Voice conversation failed.",
+  "42c5bdf1d551212a": "The provider session is no longer running. Send a message first.",
+  "d394fce5a1b98ea8": "Start voice conversation",
+  "c8064012b82f0849": "Stop voice conversation",
+  "2bb4255e60242a94": "Unmute voice",
+  "b11faf835fd94171": "Mute voice",
+  "e53c1992c68ba598": "Voice conversation ended",
+  "ed4268280d2ed2b2": "Couldn't start voice",
+  "f09eef7d73da2dca": "Speaking",
+  "695ac7932f6e78e3": "Muted",
+  "1568aaf4ef22264b": "Voice connected",
+  "d0cb139f3129d239": "Connecting voice…",
+  "87f43ab4913275da": "Microphone level",
+  "030556dd13f9b181": "Speaker level",
+  "4acd198d86a05fe1": "Unmute",
+  "7c9d104d5fc75704": "Mute",
+  "5907f334f138e7af": "Stop the voice conversation",
+  "326dd639b2afc02f": "Start a voice conversation"
 }
