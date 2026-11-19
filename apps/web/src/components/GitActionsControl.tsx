@@ -1365,12 +1365,18 @@ function CheckoutGitActionsControl({
         messages,
       )
     : null;
+  const isPushOnlyDialog =
+    pendingDefaultBranchAction !== null &&
+    !pendingDefaultBranchAction.includesCommit &&
+    (pendingDefaultBranchAction.action === "push" ||
+      pendingDefaultBranchAction.action === "commit_push");
   // Keep enabled until live status loads; the server rejects stale requests.
   const featureBranchUnavailableReason = pendingDefaultBranchAction
     ? resolveFeatureBranchUnavailableReason(
         {
           action: pendingDefaultBranchAction.action,
           branchName: pendingDefaultBranchAction.branchName,
+          hasOutgoingCommits: (gitStatus?.aheadCount ?? 0) > 0,
           hasWorkingTreeChanges: gitStatus?.hasWorkingTreeChanges ?? true,
         },
         messages,
@@ -1539,7 +1545,13 @@ function CheckoutGitActionsControl({
       pendingDefaultBranchAction;
     setPendingDefaultBranchAction(null);
     void runGitActionWithToast({
-      action,
+      action: featureBranch
+        ? action === "push"
+          ? "commit_push"
+          : action === "create_pr"
+            ? "commit_push_pr"
+            : action
+        : action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(instructions ? { instructions } : {}),
       ...(onConfirmed ? { onConfirmed } : {}),
@@ -1799,19 +1811,26 @@ function CheckoutGitActionsControl({
   };
   const renderGitMenuItem = (item: GitActionMenuItem) => {
     const configure =
-      item.id === "commit"
-        ? () => {
-            setExcludedFiles(new Set());
-            setIsEditingFiles(false);
-            setCommitMode("logical");
-            setIsCommitDialogOpen(true);
-          }
-        : item.id === "branch" ||
-            item.id === "pr" ||
-            (item.id === "push" &&
-              (gitStatusForActions?.hasWorkingTreeChanges || item.featureBranch))
-          ? () => setContextAction(item)
-          : undefined;
+      item.id === "push" && isDefaultRef && !gitStatusForActions?.hasWorkingTreeChanges
+        ? () =>
+            setPendingDefaultBranchAction({
+              action: "push",
+              branchName: gitStatusForActions?.refName ?? "",
+              includesCommit: false,
+            })
+        : item.id === "commit"
+          ? () => {
+              setExcludedFiles(new Set());
+              setIsEditingFiles(false);
+              setCommitMode("logical");
+              setIsCommitDialogOpen(true);
+            }
+          : item.id === "branch" ||
+              item.id === "pr" ||
+              (item.id === "push" &&
+                (gitStatusForActions?.hasWorkingTreeChanges || item.featureBranch))
+            ? () => setContextAction(item)
+            : undefined;
     const disabledReason = getMenuActionDisabledReason({
       item,
       gitStatus: gitStatusForActions,
@@ -2502,14 +2521,29 @@ function CheckoutGitActionsControl({
         <DialogPopup className="max-w-xl">
           <DialogHeader>
             <DialogTitle>
-              {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
+              {isPushOnlyDialog
+                ? gt`Push commits`
+                : (pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`)}
             </DialogTitle>
-            <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
+            <DialogDescription>
+              {isPushOnlyDialog
+                ? "Push existing commits on a new branch or the current branch."
+                : pendingDefaultBranchActionCopy?.description}
+            </DialogDescription>
             {featureBranchUnavailableReason && (
               <p className="text-xs text-muted-foreground">{featureBranchUnavailableReason}</p>
             )}
           </DialogHeader>
-          <DialogFooter variant="bare" className="sm:items-center">
+          {isPushOnlyDialog ? (
+            <DialogPanel>
+              <p className="text-sm">Branch: {pendingDefaultBranchAction?.branchName}</p>
+              <p className="text-sm text-muted-foreground">
+                {gitStatusForActions?.aheadCount ?? 0} outgoing{" "}
+                {(gitStatusForActions?.aheadCount ?? 0) === 1 ? "commit" : "commits"}
+              </p>
+            </DialogPanel>
+          ) : null}
+          <DialogFooter variant="bare" className="sm:flex-wrap sm:items-center">
             <Button
               className="w-full sm:mr-auto sm:w-auto"
               variant="outline"
@@ -2525,7 +2559,9 @@ function CheckoutGitActionsControl({
               onClick={() => continuePendingDefaultBranchAction(false)}
               disabled={!canWriteSourceControl}
             >
-              {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
+              {isPushOnlyDialog
+                ? gt`Push on current branch`
+                : (pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`)}
             </Button>
             <Button
               className="w-full max-w-full sm:w-auto"
@@ -2533,7 +2569,7 @@ function CheckoutGitActionsControl({
               onClick={() => continuePendingDefaultBranchAction(true)}
               disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
             >
-              <T>Check out feature branch & continue</T>
+              {isPushOnlyDialog ? gt`Push on new branch` : gt`Check out feature branch & continue`}
             </Button>
           </DialogFooter>
         </DialogPopup>

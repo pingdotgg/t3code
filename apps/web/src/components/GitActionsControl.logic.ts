@@ -210,9 +210,11 @@ export function buildMenuItems(
   const missingReviews = getStackHasMissingReviews(gitStatus, stack);
   const hasOpenPr = gitStatus.pr?.state === "open";
   const isBehind = gitStatus.behindCount > 0;
-  const hasDefaultBranchDelta = (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
-  const hasFeatureChanges =
-    hasChanges || (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 || !hasBranch;
+  const hasDefaultBranchDelta =
+    (gitStatus.isDefaultRef
+      ? gitStatus.aheadCount
+      : (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount)) > 0;
+  const hasFeatureChanges = hasChanges || hasDefaultBranchDelta || !hasBranch;
   const canPushWithoutUpstream = hasPrimaryRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
   const canPush =
@@ -670,9 +672,11 @@ export function resolveFeatureBranchUnavailableReason(
     action: DefaultBranchConfirmableAction;
     branchName: string;
     hasWorkingTreeChanges: boolean;
+    hasOutgoingCommits?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): string | null {
+  if (input.hasOutgoingCommits) return null;
   if (!input.hasWorkingTreeChanges) {
     return resolve(
       msg`There are no changes to commit, so a feature branch can't be named. Create a branch yourself or continue on ${{ branch: input.branchName }}.`,

@@ -76,7 +76,8 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   // The route only names the action; what the sheet says about it comes from the checkout.
   const confirmAction = CONFIRMABLE_ACTIONS.find((action) => action === params.confirmAction);
   const branchName = gitStatus.data?.refName ?? null;
-  const includesCommit = confirmAction === "commit_push" || confirmAction === "commit_push_pr";
+  const includesCommit = (confirmAction === "commit_push" || confirmAction === "commit_push_pr") && (gitStatus.data?.hasWorkingTreeChanges ?? false);
+  const pushOnly = !includesCommit && (confirmAction === "push" || confirmAction === "commit_push");
   const environmentId = params.environmentId ?? "";
   const threadId = params.threadId ?? "";
 
@@ -155,13 +156,13 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       <View className="gap-3">
         <SheetActionButton
           icon="arrow.right.circle"
-          label={copy?.continueLabel ?? gt`Continue`}
+          label={pushOnly ? gt`Push on current branch` : (copy?.continueLabel ?? gt`Continue`)}
           disabled={!canWriteSourceControl || !copy}
           onPress={() => void continuePendingAction()}
         />
         <SheetActionButton
           icon="arrow.branch"
-          label={gt`Feature branch & continue`}
+          label={pushOnly ? gt`Push on new branch` : gt`Feature branch & continue`}
           disabled={!canCreateFeatureBranch || !copy}
           tone="primary"
           onPress={() => void movePendingActionToFeatureBranch()}
