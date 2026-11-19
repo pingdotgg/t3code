@@ -909,49 +909,59 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           })
         )}
       </View>
-          {isWorkflow ? (
-            <View className="gap-2">
-              <Button
-                label={rewriteHistory ? "Rebuild history" : "Create logical commits"}
-                icon="arrow.branch"
-                tone="primary"
-                fullWidth
-                disabled={!canStartWorkflow || workflowUnavailable || busy}
-                onPress={() => void runWorkflow()}
-              />
-              {!rewriteHistory ? (
-                <Button
-                  label="Commit on a new branch"
-                  icon="arrow.branch"
-                  tone="text"
-                  fullWidth
-                  disabled={
-                    !canStartWorkflow || !canChangeThreadBranch || workflowUnavailable || busy
-                  }
-                  onPress={() => void runWorkflow(true)}
-                />
-              ) : null}
-            </View>
-          ) : (
-      <View className="gap-2">
-        <Button
-          label={gt`Commit changes`}
-          icon="checkmark"
-          tone="primary"
-          fullWidth
-          disabled={!canWriteSourceControl || noneSelected || busy}
-          onPress={() => void runCommitAction(false)}
-        />
-        <Button
-          label={gt`Commit on a new branch`}
-          icon="arrow.branch"
-          tone="text"
-          fullWidth
-          disabled={!canWriteSourceControl || !canCreateFeatureBranch || noneSelected || busy}
-          onPress={() => void runCommitAction(true)}
-        />
-      </View>          )}
-
+      {isWorkflow ? (
+        <View className="gap-2">
+          <Button
+            label={rewriteHistory ? gt`Rebuild history` : gt`Create logical commits`}
+            icon="arrow.branch"
+            tone="primary"
+            fullWidth
+            disabled={
+              !canStartWorkflow ||
+              (!rewriteHistory && isDefaultRef && !canCreateFeatureBranch) ||
+              workflowUnavailable ||
+              busy
+            }
+            onPress={() => void runWorkflow(!rewriteHistory && isDefaultRef)}
+          />
+          {!rewriteHistory && isDefaultRef ? (
+            <Button
+              label={gt`Commit on current branch`}
+              icon="arrow.branch"
+              tone="text"
+              fullWidth
+              disabled={!canStartWorkflow || workflowUnavailable || busy}
+              onPress={() => void runWorkflow(false)}
+            />
+          ) : null}
+        </View>
+      ) : (
+        <View className="gap-2">
+          <Button
+            label={gt`Commit changes`}
+            icon="checkmark"
+            tone="primary"
+            fullWidth
+            disabled={
+              !canWriteSourceControl ||
+              (isDefaultRef && !canCreateFeatureBranch) ||
+              noneSelected ||
+              busy
+            }
+            onPress={() => void runCommitAction(isDefaultRef)}
+          />
+          {isDefaultRef ? (
+            <Button
+              label={gt`Commit on current branch`}
+              icon="arrow.branch"
+              tone="text"
+              fullWidth
+              disabled={!canWriteSourceControl || noneSelected || busy}
+              onPress={() => void runCommitAction(false)}
+            />
+          ) : null}
+        </View>
+      )}
     </FitSheet>
   );
 }

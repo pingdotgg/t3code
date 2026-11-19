@@ -1581,7 +1581,7 @@ function CheckoutGitActionsControl({
       ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
       statusOverride: commitFilesStatus,
       featureBranch,
-      skipDefaultBranchPrompt: featureBranch,
+      skipDefaultBranchPrompt: true,
     });
     if (!committed && commitMessage) {
       // Keep a typed message for the retry unless the user already started a new one.
@@ -1697,7 +1697,11 @@ function CheckoutGitActionsControl({
       return;
     }
     if (refreshedQuickAction.action) {
-      void runGitActionWithToast({ action: refreshedQuickAction.action, statusOverride: status });
+      void runGitActionWithToast({
+        action: refreshedQuickAction.action,
+        statusOverride: status,
+        featureBranch: status.isDefaultRef,
+      });
     }
   };
 
@@ -2367,36 +2371,33 @@ function CheckoutGitActionsControl({
                     size="sm"
                   />
                 </label>
-          </DialogPanel>
-          <DialogFooter variant="bare">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setIsCommitDialogOpen(false);
-                setDialogCommitMessage("");
-                setExcludedFiles(new Set());
-                setIsEditingFiles(false);
-              }}
-            >
-              <T>Cancel</T>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canCreateFeatureBranch || noneSelected}
-              onClick={() => void runDialogAction(true)}
-            >
-              <T>Commit on new branch</T>
-            </Button>
-            <Button
-              size="sm"
-              disabled={!canWriteSourceControl || noneSelected}
-              onClick={() => void runDialogAction(false)}
-            >
-              <T context="verb">Commit</T>
-            </Button>
-          </DialogFooter>
+              </DialogPanel>
+              <DialogFooter variant="bare">
+                <Button variant="outline" size="sm" onClick={closeCommitDialog}>
+                  <T>Cancel</T>
+                </Button>
+                {isDefaultRef ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canWriteSourceControl || noneSelected}
+                    onClick={() => runDialogAction(false)}
+                  >
+                    <T>Commit on current branch</T>
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  disabled={
+                    !canWriteSourceControl ||
+                    (isDefaultRef && !canCreateFeatureBranch) ||
+                    noneSelected
+                  }
+                  onClick={() => runDialogAction(isDefaultRef)}
+                >
+                  <T>Commit</T>
+                </Button>
+              </DialogFooter>
             </>
           )}
         </DialogPopup>
