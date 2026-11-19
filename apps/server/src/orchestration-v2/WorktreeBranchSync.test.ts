@@ -112,6 +112,7 @@ it.effect(
         yield* Layer.build(
           WorktreeBranchSync.layerWith({
             currentBranch: () => Effect.succeed("union"),
+            listLocalBranchNames: () => Effect.succeed(["union", "main"]),
             branchChanges: Stream.fromIterable([null, "t3/bfc349ae", "union"]).pipe(
               Stream.map((refName) => ({ cwd: "/worktree", refName })),
               Stream.ensuring(Deferred.succeed(reconciled, undefined)),

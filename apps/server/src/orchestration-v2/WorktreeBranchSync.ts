@@ -14,12 +14,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 export interface WorktreeBranchSyncDependencies {
+  readonly listLocalBranchNames: GitWorkflowService.GitWorkflowService["Service"]["listLocalBranchNames"];
   readonly currentBranch: GitWorkflowService.GitWorkflowService["Service"]["currentBranch"];
   readonly branchChanges: Stream.Stream<{ readonly cwd: string; readonly refName: string | null }>;
 }
 
 const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(function* (
   currentBranch: WorktreeBranchSyncDependencies["currentBranch"],
+  listLocalBranchNames: WorktreeBranchSyncDependencies["listLocalBranchNames"],
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -30,7 +32,7 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
     readonly refName: string | null;
   }) {
     if (input.refName === null) return;
-    const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+    const paths = yield* projections.getThreadWorktreePaths({ includeArchived: false });
     const matchingPaths = new Set<string>();
     yield* Effect.forEach(
       new Set(paths.map((thread) => thread.worktreePath)),
@@ -54,7 +56,12 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
     const live = rows.flatMap((t) => (t !== null && t.deletedAt === null ? [t] : []));
     const sharing = live.filter(
       (thread) =>
-        thread.worktreePath === matchingThreads.get(thread.id) && thread.branch !== input.refName,
+        (thread.activeRunId !== null || thread.latestRunId === null) &&
+        thread.archivedAt === null &&
+        thread.settledAt === null &&
+        thread.settledOverride !== "settled" &&
+        thread.worktreePath === matchingThreads.get(thread.id) &&
+        thread.branch !== input.refName,
     );
     // Same order as the shell snapshot: each update stamps updatedAt, so this keeps recency order.
     sharing.sort(
@@ -66,7 +73,10 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
     if (sharing.length === 0) return;
     // Status events may queue behind a generated rename or another checkout.
     if ((yield* currentBranch(input.cwd)) !== input.refName) return;
+    const localBranches = new Set(yield* listLocalBranchNames(input.cwd));
     for (const thread of sharing) {
+      // A checkout keeps the old branch; only a removed ref can be a rename.
+      if (thread.branch !== null && localBranches.has(thread.branch)) continue;
       yield* threads
         .dispatch({
           type: "thread.metadata.update",
@@ -90,13 +100,13 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
 });
 
 export const makeReconcile = Effect.flatMap(GitWorkflowService.GitWorkflowService, (git) =>
-  makeReconcileWith((cwd) => git.currentBranch(cwd)),
+  makeReconcileWith((cwd) => git.currentBranch(cwd), (cwd) => git.listLocalBranchNames(cwd)),
 );
 
 export const layerWith = (dependencies: WorktreeBranchSyncDependencies) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
-      const reconcile = yield* makeReconcileWith(dependencies.currentBranch);
+      const reconcile = yield* makeReconcileWith(dependencies.currentBranch, dependencies.listLocalBranchNames);
       // Each update waits on its thread's lock, so a busy thread delays only its own worktree.
       const worktrees = yield* KeyedLock.makeRunner<string>();
       yield* forkParked(
@@ -120,6 +130,7 @@ export const layer = Layer.unwrap(
     const git = yield* GitWorkflowService.GitWorkflowService;
     return layerWith({
       currentBranch: (cwd) => git.currentBranch(cwd),
+      listLocalBranchNames: (cwd) => git.listLocalBranchNames(cwd),
       branchChanges: broadcaster.streamBranchChanges,
     });
   }),
