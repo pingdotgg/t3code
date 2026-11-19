@@ -1,4 +1,5 @@
 import * as Stream from "effect/Stream";
+import * as CiMonitor from "../ci/CiMonitor.ts";
 import type { GitWorkflowProgress } from "@t3tools/contracts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -267,6 +268,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
+  const ciMonitor = yield* CiMonitor.CiMonitor;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const checkoutRoot = (rootPath: string) =>
@@ -530,12 +532,16 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       },
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
-      return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
-        Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
-        Effect.flatMap((cwd) =>
-          withGitActionLease(cwd, (withLocalChanges) =>
-            gitManager.runStackedAction(input, { ...options, withLocalChanges }),
-          ),
+      return ciMonitor.withPublication(input.cwd,
+        ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
+          Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
+          Effect.flatMap((cwd) => withGitActionLease(cwd, (withLocalChanges) =>
+            gitManager.runStackedAction(input, { ...options, withLocalChanges,
+              onPush: (cwd, branch, remoteName) => ciMonitor.recordPush({
+                cwd, branch, ...(remoteName ? { remoteName } : {}), threadId: input.threadId ?? null,
+              }).pipe(Effect.andThen(options?.onPush ? options.onPush(cwd, branch, remoteName) : Effect.void)),
+            }),
+          )),
         ),
       );
     }),

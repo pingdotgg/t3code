@@ -20,6 +20,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { BranchStackControl } from "../BranchStackControl";
+import { CiActivities } from "../CiActivities";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -365,6 +366,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   onBranchChange={props.onActiveThreadBranchOverrideChange}
                 />
               ) : null}
+              <CiActivities environmentId={props.environmentId} />
 
 
 

@@ -283,6 +283,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import * as CommitWorkflowService from "./git/CommitWorkflowService.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
+import * as CiMonitor from "./ci/CiMonitor.ts";
 import { linkCreatedPullRequest, linkStackPullRequests } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -3431,6 +3432,7 @@ const layerWsRpc = (
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+        const ciMonitor = yield* CiMonitor.CiMonitor;
         const commitWorkflow = yield* CommitWorkflowService.CommitWorkflowService;
         const review = yield* ReviewService.ReviewService;
         const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
@@ -4874,6 +4876,7 @@ const layerWsRpc = (
           [WS_METHODS.gitStartCommitWorkflow]: (input) => commitWorkflow.start(input).pipe(Effect.ensuring(refreshStatusForCwd(input.cwd))),
           [WS_METHODS.gitCancelCommitWorkflow]: (input) => commitWorkflow.cancel(input),
           [WS_METHODS.gitSubscribeWorkflowProgress]: (input) => gitWorkflow.subscribeWorkflowProgress(input),
+          [WS_METHODS.gitSubscribeCiActivities]: () => ciMonitor.subscribe,
           [WS_METHODS.gitStackStatus]: (input) => gitWorkflow.stackStatus(input),
           [WS_METHODS.gitStackManage]: (input) => gitWorkflow.manageStack(input).pipe(
             Effect.tap((stack) =>
