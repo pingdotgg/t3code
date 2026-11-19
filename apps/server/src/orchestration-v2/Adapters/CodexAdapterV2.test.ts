@@ -2251,8 +2251,14 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
             },
           },
         });
-        const turn = yield* thread.compact("/compact");
-        yield* turn.awaitTerminal();
+        yield* thread.compact("/compact");
+        const compactProviderTurnId = yield* deriveCodexTurnId("compact-turn");
+        // The resumed turn ends interrupted too, so the first terminal cannot
+        // tell the turns apart; wait for the compaction turn's own terminal.
+        yield* harness.awaitEventOf(
+          "turn.terminal",
+          (event) => event.providerTurnId === compactProviderTurnId,
+        );
         const items = harness
           .eventsOf("turn_item.updated")
           .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
@@ -2261,10 +2267,21 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
           items.map((item) => item.status),
           hookStopped ? [] : ["running", "completed"],
         );
-        // The resumed turn was never adopted: the only terminal is the compaction's.
+        // The resumed turn was never adopted: the only terminal is the
+        // compaction's own, with the hook stop reason attached when stopped.
         assert.deepEqual(
-          harness.terminals().map((event) => event.status),
-          [hookStopped ? "interrupted" : "completed"],
+          harness.terminals().map((event) => ({
+            providerTurnId: event.providerTurnId,
+            status: event.status,
+            reason: event.status === "failed" ? undefined : event.reason,
+          })),
+          [
+            {
+              providerTurnId: compactProviderTurnId,
+              status: hookStopped ? "interrupted" : "completed",
+              reason: hookStopped ? "preCompact hook (project): Not now." : undefined,
+            },
+          ],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
