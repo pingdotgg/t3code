@@ -34,6 +34,7 @@ export * from "./agentTools.ts";
 export * from "./git.ts";
 export * from "./gitStack.ts";
 export * from "./gitWorkflowProgress.ts";
+export * from "./ci.ts";
 export * from "./gitCommitWorkflow.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";
