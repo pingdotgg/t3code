@@ -1,16 +1,32 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
-import type { SpeechService, SpeechStream } from "./SpeechService.ts";
-import { runSpeechSocket } from "./stream.ts";
+import {
+  AuthOrchestrationOperateScope,
+  SPEECH_STREAM_PATH,
+  SpeechStreamEvent,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+} from "@t3tools/contracts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { SpeechService, type SpeechStream } from "./SpeechService.ts";
+import { runSpeechSocket, speechStreamRouteLayer } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
@@ -260,3 +276,79 @@ it.effect("releases the stream when the engine never answers a frame", () =>
     expect(yield* Deferred.isDone(released)).toBe(true);
   }),
 );
+
+const layerAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-speech-stream-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.live("stops in-flight work, closes the socket, and releases the stream on revocation", () => {
+  const feeding = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<boolean>();
+  let feedInterrupted = false;
+  const stream: SpeechStream = {
+    feed: () =>
+      Effect.sync(() => feeding.resolve()).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Effect.sync(() => (feedInterrupted = true))),
+      ),
+    finish: Effect.never,
+  };
+  const unused = Effect.die("not used");
+  const speech = SpeechService.of({
+    status: unused,
+    models: () => unused,
+    downloadModel: () => unused,
+    selectModel: () => unused,
+    cancelDownload: () => unused,
+    removeModel: () => unused,
+    linkModels: () => unused,
+    prepareModel: unused,
+    unloadModel: () => unused,
+    transcribe: () => unused,
+    updateAcceleration: () => unused,
+    updateModelUnloadTimeout: () => unused,
+    startStream: () =>
+      Effect.acquireRelease(Effect.succeed(stream), () =>
+        Effect.sync(() => released.resolve(feedInterrupted)),
+      ),
+  });
+  return Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(speechStreamRouteLayer, {
+        disableLogger: true,
+        disableListenLog: true,
+      }).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provideMerge(layerAuth),
+        Layer.provide(Layer.succeed(SpeechService, speech)),
+      ),
+    );
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const sessions = Context.get(services, SessionStore.SessionStore);
+    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+    const origin = HttpServer.formatAddress(
+      Context.get(services, HttpServer.HttpServer).address,
+    ).replace(/^http/, "ws");
+    const connection = client(
+      `${origin}${SPEECH_STREAM_PATH}?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => connection.socket.close()));
+    const closed = new Promise<void>((resolve) =>
+      connection.socket.addEventListener("close", () => resolve(), { once: true }),
+    );
+    expect(yield* Effect.promise(() => connection.next())).toEqual({ type: "ready" });
+    connection.socket.send(new Float32Array([0.25]));
+    yield* Effect.promise(() => feeding.promise);
+    yield* sessions.revoke(session.sessionId);
+    const [, interruptedBeforeRelease] = yield* Effect.promise(() =>
+      Promise.all([closed, released.promise]),
+    );
+    expect(interruptedBeforeRelease).toBe(true);
+  }).pipe(Effect.scoped);
+});
