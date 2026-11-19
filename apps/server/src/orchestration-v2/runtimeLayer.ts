@@ -44,6 +44,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import * as HostAdmission from "./HostAdmission.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
@@ -228,10 +229,14 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
   Layer.provide(layerCheckpointCaptureServiceProvided),
 );
 
+// One instance for the orchestrator, the MCP server and the config stream: layers memoize by reference.
+export const layerHostAdmission = HostAdmission.layer.pipe(Layer.provide(ProjectionStore.layer));
+
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       BackgroundCompactionService.layer,
+      layerHostAdmission,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,
@@ -440,6 +445,7 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
+  layerHostAdmission,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerManagedProjectFoldersProvided,

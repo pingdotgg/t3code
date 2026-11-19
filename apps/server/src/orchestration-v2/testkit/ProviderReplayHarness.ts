@@ -27,6 +27,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as ProjectSetupScriptRunner from "../../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../../project/WorktreeSetupTracker.ts";
@@ -218,6 +219,14 @@ export interface ProviderReplayLayerOptions {
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
    */
   readonly continuationRequests?: Layer.Layer<never>;
+  /** Host admission settings and load; tests change the settings through the settings service. */
+  readonly hostCapacity?: {
+    readonly settings: {
+      readonly maxRunningTurns?: number | null;
+      readonly paceNewTurnsByHostLoad?: boolean;
+    };
+    readonly hostResources?: Layer.Layer<HostResources.HostResources>;
+  };
 }
 
 export function runOrchestratorV2ProviderReplayScenario<
@@ -319,6 +328,7 @@ export function layerWithRegistry<Error>(
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
+          ...options.hostCapacity?.settings,
           ...options.settings,
         },
         policy.summary,
@@ -375,6 +385,9 @@ export function layerWithRegistry<Error>(
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
     RuntimeLayer.layerEventSink,
+    // The orchestrator's own instance: layers memoize by reference.
+    RuntimeLayer.layerHostAdmission,
+    layerServerSettings,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.
     PreviewAgentActivity.layer,
@@ -403,6 +416,7 @@ export function layerWithRegistry<Error>(
         McpSessionRegistryTestkit.layer,
         layerServerSettings,
         layerServerConfig,
+        options.hostCapacity?.hostResources ?? Layer.empty,
       ),
     ),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),

@@ -46,7 +46,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { useMissingWorkspace } from "./useThreadWorkspace";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -58,6 +58,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  resolveAdmissionWaitReason,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -172,6 +173,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const queuedRuns = workflow?.queuedRuns ?? [];
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
+  const hostAdmission = useServerConfigs().get(target.environmentId)?.hostAdmission;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
@@ -231,7 +233,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           })
         : action === "remove"
           ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-          : workflow?.canSendNow
+          : workflow?.canSendNow || queuedRuns[index]!.run.admissionWait !== undefined
             ? await resume({ ...target, input: { threadId: target.threadId, runId } })
             : workflow?.activeRun && workflow.canPromoteToSteer
               ? await promote({
@@ -311,12 +313,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          // A run held for the host can start now whatever its thread is doing.
+          canSendNow:
+            !workspaceMissing &&
+            (workflow?.canSendNow === true || run.admissionWait !== undefined),
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
+        const admissionReason = resolveAdmissionWaitReason(run.admissionWait, hostAdmission);
+        const canStartNow = run.admissionWait !== undefined;
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
@@ -332,11 +339,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow || canStartNow
                       ? [
                           {
                             id: "steer",
-                            title: gt`Send now`,
+                            title: canStartNow ? gt`Start now` : gt`Send now`,
                             attributes: { disabled: !controls.canSend },
                             image: "arrow.up",
                           },
@@ -402,6 +409,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      {admissionReason !== null ? (
+                        <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+                          {admissionReason}
+                        </Text>
+                      ) : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
@@ -412,11 +424,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {workflow?.canPromoteToSteer || workflow?.canSendNow || canStartNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
+                    accessibilityLabel={
+                      canStartNow
+                        ? gt`Start now, queued message ${{ number: index + 1 }}`
+                        : gt`Send now, queued message ${{ number: index + 1 }}`
+                    }
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
@@ -428,7 +444,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         tintColorClassName="accent-primary-foreground"
                       />
                       <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
+                        {canStartNow ? <T>Start now</T> : <T>Send now</T>}
                       </Text>
                     </View>
                   </Pressable>
