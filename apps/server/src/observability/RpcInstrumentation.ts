@@ -249,6 +249,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.gitRunStackedAction]: "vcs",
   [WS_METHODS.gitSubscribeCiActivities]: "git",
   [WS_METHODS.gitDismissCiActivity]: "git",
+  [WS_METHODS.gitRefreshCiActivities]: "git",
   [WS_METHODS.gitSubscribeWorkflowProgress]: "git",
   [WS_METHODS.gitStackStatus]: "git",
   [WS_METHODS.gitStackManage]: "git",
