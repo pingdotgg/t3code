@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   SourceControlProviderKind,
   ThreadId,
+  RunId,
   type GitRunStackedActionResult,
   type RepositoryIdentity,
 } from "@t3tools/contracts";
