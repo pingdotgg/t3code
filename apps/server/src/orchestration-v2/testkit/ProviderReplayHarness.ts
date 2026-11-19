@@ -220,7 +220,7 @@ export interface ProviderReplayLayerOptions {
    */
   readonly continuationRequests?: Layer.Layer<never>;
   /** Host admission settings and load; tests change the settings through the settings service. */
-  readonly hostCapacity?: {
+  readonly hostAdmission?: {
     readonly settings: {
       readonly maxRunningTurns?: number | null;
       readonly paceNewTurnsByHostLoad?: boolean;
@@ -328,7 +328,7 @@ export function layerWithRegistry<Error>(
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
-          ...options.hostCapacity?.settings,
+          ...options.hostAdmission?.settings,
           ...options.settings,
         },
         policy.summary,
@@ -384,7 +384,7 @@ export function layerWithRegistry<Error>(
   );
   // Exported only with host capacity: callers that provide their own settings must not get this one.
   const layerHostCapacitySettings: Layer.Layer<ServerSettings.ServerSettingsService> =
-    options.hostCapacity === undefined
+    options.hostAdmission === undefined
       ? (Layer.empty as Layer.Layer<ServerSettings.ServerSettingsService>)
       : layerServerSettings;
   const layerReplayRuntime = Layer.mergeAll(
@@ -421,7 +421,7 @@ export function layerWithRegistry<Error>(
         McpSessionRegistryTestkit.layer,
         layerServerSettings,
         layerServerConfig,
-        options.hostCapacity?.hostResources ?? Layer.empty,
+        options.hostAdmission?.hostResources ?? Layer.empty,
       ),
     ),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
