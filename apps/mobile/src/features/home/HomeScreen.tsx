@@ -124,6 +124,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { HostAdmissionCard } from "./HostAdmissionCard";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
@@ -972,6 +973,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      <HostAdmissionCard />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

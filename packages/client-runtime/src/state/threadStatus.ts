@@ -10,6 +10,7 @@ export type ThreadListStatus =
   | "request"
   | "preparing"
   | "working"
+  | "queued"
   | "waiting"
   | "failed"
   | "limited"
@@ -64,6 +65,10 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (connectionStatus !== null) return connectionStatus;
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
+  }
+  // Nothing of the thread is running, so only the host's admission holds its queued run back.
+  if (thread.runtime?.status === "queued" && thread.runtime.activeRunId === null) {
+    return "queued";
   }
   if (thread.runtime?.status === "preparing") {
     return "preparing";

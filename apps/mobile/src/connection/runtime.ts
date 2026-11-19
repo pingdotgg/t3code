@@ -43,6 +43,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       sparseSettings: true,
       usageLimitSources: true,
       hostPressure: true,
+      hostAdmission: true,
       usageLimitsCommand: true,
       providerCatalogsOnDemand: true,
       providerCatalogDigests: true,
