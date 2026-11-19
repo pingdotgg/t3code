@@ -6,9 +6,12 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
 import { View } from "react-native";
 
+import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
@@ -72,6 +75,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   ).changeRequest;
 
   const params = props.route.params;
+  const [instructions, setInstructions] = useState(params.instructions ?? "");
 
   // The route only names the action; what the sheet says about it comes from the checkout.
   const confirmAction = CONFIRMABLE_ACTIONS.find((action) => action === params.confirmAction);
@@ -101,10 +105,15 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     if (!canWriteSourceControl || !confirmAction || !copy || !branchName) return;
     returnToThread({ environmentId, threadId });
     await gitActions.onRunSelectedThreadGitAction({
-      action: confirmAction,
+      action:
+        confirmAction === "commit_push_pr"
+          ? "commit_push"
+          : confirmAction === "create_pr"
+            ? "push"
+            : confirmAction,
       expectedBranch: branchName,
       ...(params.commitMessage ? { commitMessage: params.commitMessage } : {}),
-      ...(params.instructions ? { instructions: params.instructions } : {}),
+      ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
       ...(params.filePaths ? { filePaths: params.filePaths.split(",") } : {}),
     });
   };
@@ -119,7 +128,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
         featureBranch: true,
         expectedBranch: branchName,
         ...(params.commitMessage ? { commitMessage: params.commitMessage } : {}),
-        ...(params.instructions ? { instructions: params.instructions } : {}),
+        ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
         ...(params.filePaths ? { filePaths: params.filePaths.split(",") } : {}),
       });
       return;
@@ -130,7 +139,10 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+    });
   }, [
     canCreateFeatureBranch,
     confirmAction,
@@ -138,6 +150,8 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     gitActions,
     includesCommit,
     returnToThread,
+    instructions,
+    params,
     environmentId,
     threadId,
   ]);
@@ -150,13 +164,22 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       <SheetIntro
         eyebrow={gt({ context: "eyebrow label above a confirmation title" })`Confirm`}
         title={copy?.title ?? gt`Run action on default branch?`}
-        description={copy?.description ?? gt`Choose how to continue.`}
+        description={confirmAction === "create_pr" || confirmAction === "commit_push_pr" ? gt`Push directly to ${{ branchName }} without creating a ${{ shortLabel: terminology.shortLabel }}, or create a feature branch for the full action.` : (copy?.description ?? gt`Choose how to continue.`)}
       />
 
       <View className="gap-3">
+        <Text className="text-sm text-foreground-secondary">Additional context (optional)</Text>
+        <TextInput
+          multiline
+          accessibilityLabel="Additional context"
+          value={instructions}
+          onChangeText={setInstructions}
+          maxLength={10_000}
+          className="min-h-24 rounded-xl border border-border bg-card p-3 text-foreground"
+        />
         <SheetActionButton
           icon="arrow.right.circle"
-          label={pushOnly ? gt`Push on current branch` : (copy?.continueLabel ?? gt`Continue`)}
+          label={includesCommit ? gt`Commit & push on current branch` : gt`Push on current branch`}
           disabled={!canWriteSourceControl || !copy}
           onPress={() => void continuePendingAction()}
         />
