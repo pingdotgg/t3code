@@ -422,6 +422,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+@utility bg-stretch {
+  background-size: 100% 100%;
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   @apply glass-backdrop;
