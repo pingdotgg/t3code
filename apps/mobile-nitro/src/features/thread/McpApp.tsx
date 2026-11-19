@@ -11,9 +11,16 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { type EnvironmentId, ThreadId, type TurnItemId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type McpAppPresentation,
+  ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts";
 import {
   clampMcpAppHeight,
+  resolveMcpAppPresentation,
+  setMcpAppServerPresentation,
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
@@ -37,6 +44,13 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, shareFile } from "../../ui/uikit.ts";
@@ -639,7 +653,97 @@ export function TimelineMcpApp(props: {
   readonly app: McpAppReference;
 }) {
   const width = useTimelineEmbedWidth();
-  return <McpAppFrame {...props} width={width} />;
+  const theme = useTheme();
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  const loaded = useAtomValue(preferencesLoadedAtom);
+  const { server, tool } = props.app;
+  const configured = resolveMcpAppPresentation(
+    preferences.mcpAppPresentation,
+    preferences.mcpAppServerPresentation,
+    server,
+  );
+  const [chosen, setChosen] = useState<{
+    configured: McpAppPresentation;
+    mode: McpAppPresentation;
+  } | null>(null);
+  if (chosen && chosen.configured !== configured) setChosen(null);
+  if (!loaded) return null;
+  const collapsed = (chosen?.mode ?? configured) === "collapsed";
+  const next = configured === "inline" ? "collapsed" : "inline";
+  return (
+    <View layout={{ width }}>
+      {collapsed ? (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingRight: 44,
+            marginBottom: ROW_BOTTOM_MARGIN,
+          }}
+        >
+          <Text layout={{ flex: 1 }} fontSize={13} color={theme.muted} numberOfLines={1}>
+            {server} · {tool}
+          </Text>
+          <Button
+            compact
+            tone="text"
+            label={m(msg("Show app"))}
+            onPress={() => setChosen({ configured, mode: "inline" })}
+          />
+        </View>
+      ) : (
+        <McpAppFrame {...props} width={width} />
+      )}
+      <View
+        layout={{
+          position: "absolute",
+          right: 0,
+          top: 0,
+          width: 40,
+          height: 40,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        style={{ background: theme.secondaryButton, cornerRadius: 20 }}
+      >
+        <Icon
+          name={collapsed ? "ellipsis" : "chevron.up"}
+          size={16}
+          color={theme.secondaryButtonForeground}
+        />
+        <MenuOverlay
+          accessibilityTitle={m(
+            collapsed ? msg`${{ server }} app options` : msg`Collapse the ${{ server }} app`,
+          )}
+          {...(collapsed ? {} : { onPress: () => setChosen({ configured, mode: "collapsed" }) })}
+          items={[
+            {
+              id: next,
+              title: m(
+                next === "collapsed"
+                  ? msg`Always collapse ${{ server }} apps`
+                  : msg`Always show ${{ server }} apps`,
+              ),
+              group: "",
+              on: false,
+            },
+          ]}
+          onSelect={() =>
+            void savePreferences({
+              mcpAppServerPresentation: setMcpAppServerPresentation(
+                preferences.mcpAppPresentation,
+                preferences.mcpAppServerPresentation,
+                server,
+                next,
+              ),
+            })
+          }
+        />
+      </View>
+    </View>
+  );
 }
 
 function useIsFocused(): boolean {

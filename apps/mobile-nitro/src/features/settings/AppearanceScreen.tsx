@@ -1,10 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { McpAppPresentation, type ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
   type MobileThemeAppearance,
 } from "@t3tools/shared/mobileTheme";
+import {
+  setMcpAppServerPresentation,
+  withoutMcpAppServerPresentation,
+} from "@t3tools/shared/mcpApp";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -634,6 +638,49 @@ export function AppearanceScreen() {
         </GroupedSection>
       ) : null}
 
+      <GroupedSection key="mcp-apps" title={m(msg("MCP apps"))}>
+        {McpAppPresentation.literals.map((mode) => (
+          <ChoiceRow
+            key={mode}
+            title={m(mode === "inline" ? msg("Inline") : msg("Collapsed"))}
+            selected={preferences.mcpAppPresentation === mode}
+            disabled={!preferencesLoaded}
+            onPress={() =>
+              void savePreferences({
+                mcpAppPresentation: mode,
+                mcpAppServerPresentation: withoutMcpAppServerPresentation(
+                  preferences.mcpAppServerPresentation,
+                  mode,
+                ),
+              })
+            }
+          />
+        ))}
+      </GroupedSection>
+      {Object.keys(preferences.mcpAppServerPresentation).length > 0 ? (
+        <GroupedSection key="mcp-app-exceptions" title={m(msg("Exceptions"))}>
+          {Object.entries(preferences.mcpAppServerPresentation).map(([server, mode]) => (
+            <ChoiceRow
+              key={server}
+              title={m(
+                msg`${{ server }}: ${{ mode: m(mode === "inline" ? msg("Inline") : msg("Collapsed")) }}`,
+              )}
+              description={m(msg("Tap to remove"))}
+              selected={false}
+              onPress={() =>
+                void savePreferences({
+                  mcpAppServerPresentation: setMcpAppServerPresentation(
+                    preferences.mcpAppPresentation,
+                    preferences.mcpAppServerPresentation,
+                    server,
+                    preferences.mcpAppPresentation,
+                  ),
+                })
+              }
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
       <View key="tool-calls" layout={{ gap: 8 }}>
         <GroupedSection title={m(msg("Tool calls in chat"))}>
           {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (

@@ -52,6 +52,8 @@ describe("decodePreferences", () => {
       lightThemeId: "grove",
       darkThemeId: "material-you",
       toolCallVisibility: "hideSuccessful",
+      mcpAppPresentation: "inline",
+      mcpAppServerPresentation: { Atlassian: "collapsed" },
       fontId: "dm-sans",
       monoFontId: "meslo",
       baseFontSize: 18,

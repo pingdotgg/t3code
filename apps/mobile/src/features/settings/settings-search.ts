@@ -74,6 +74,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`spacer`,
     msg({ context: "settings search keyword" })`hide`,
     msg({ context: "settings search keyword" })`row height`,
+    msg({ context: "settings search keyword" })`mcp apps`,
+    msg({ context: "settings search keyword" })`collapse widgets`,
   ],
   SettingsNavigation: [
     msg({ context: "settings search keyword" })`tabs`,

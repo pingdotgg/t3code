@@ -17,3 +17,7 @@ MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ex
 - **Safety**: T3 Code asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.
+
+Apps show inline by default. Use the collapse button on a card to fold it to one line. Choose **Show app** to open it again. Reopening reloads the app, so it can lose unsaved input.
+
+To fold Jira cards automatically, collapse one, open its options menu, and choose **Always collapse** for its server. To fold apps from every server, set **MCP apps** to **Collapsed** in **Settings → Chat** on web or desktop, or **Settings → Appearance** on mobile. You can review and remove server exceptions there. These choices apply to the current device.
