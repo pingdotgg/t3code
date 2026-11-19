@@ -9,7 +9,6 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
   type ScopedProjectRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -18,6 +17,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { providerInstanceReady } from "@t3tools/client-runtime/load-balancing";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -141,25 +141,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             referencedThreadContexts.every(
               (record) => record.environmentId === candidate.environmentId,
             ) &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveProjectProviderInstanceEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider.instanceId,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
+            providersByEnvironment.get(candidate.environmentId)?.some(
+              (provider) =>
+                (activeProviderInstanceId === null ||
+                  provider.instanceId === activeProviderInstanceId) &&
+                provider.driver === selectedProvider &&
+                providerInstanceReady({
+                  provider,
+                  settings: environment.serverConfig?.settings ?? null,
+                  projectId: candidate.projectId,
+                }),
+            )
           );
         })
         .toSorted((a, b) => {

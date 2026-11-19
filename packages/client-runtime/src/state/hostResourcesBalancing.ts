@@ -5,9 +5,9 @@ import { Atom } from "effect/reactivity";
 import { chooseLoadBalancedEnvironment, HOST_RESOURCES_FRESH_MS } from "../load-balancing.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
-type HostResourcesQuery = ReturnType<
-  typeof createServerEnvironmentAtoms<never, never>
->["hostResources"];
+type ServerEnvironmentAtoms = ReturnType<typeof createServerEnvironmentAtoms<never, never>>;
+type HostResourcesQuery = ServerEnvironmentAtoms["hostResources"];
+type ConfigValueAtom = ServerEnvironmentAtoms["configValueAtom"];
 
 export const DEFAULT_LOAD_BALANCING_WEIGHT = 50;
 
@@ -15,7 +15,10 @@ export const DEFAULT_LOAD_BALANCING_WEIGHT = 50;
  * Host resources of the given environments, keyed by their ids joined with "\n" so equal lists
  * share one atom. Reading it is what polls, so mount it only while a pick is unresolved.
  */
-export function createHostResourcesAtom(hostResources: HostResourcesQuery) {
+export function createHostResourcesAtom(
+  hostResources: HostResourcesQuery,
+  configValueAtom: ConfigValueAtom,
+) {
   return Atom.family((environmentIdsKey: string) =>
     Atom.make((get) => {
       const evaluatedAt = Date.now();
@@ -27,6 +30,7 @@ export function createHostResourcesAtom(hostResources: HostResourcesQuery) {
           environmentId,
           resources: result._tag === "Success" ? result.value : null,
           receivedAt: result._tag === "Success" ? result.timestamp : 0,
+          alwaysOn: get(configValueAtom(environmentId))?.environment.alwaysOn,
           pending: result._tag === "Initial" || result.waiting,
           failed: result._tag === "Failure",
         };
@@ -54,6 +58,7 @@ export function selectLoadBalancedFromHostResources(
       readonly environmentId: EnvironmentId;
       readonly resources: HostResourcesSnapshot | null;
       readonly receivedAt: number;
+      readonly alwaysOn?: boolean | undefined;
       readonly pending: boolean;
       readonly failed: boolean;
     }>;
@@ -66,6 +71,7 @@ export function selectLoadBalancedFromHostResources(
       environmentId: resource.environmentId,
       resources: resource.resources,
       receivedAt: resource.receivedAt,
+      alwaysOn: resource.alwaysOn,
       weight: weights[resource.environmentId] ?? DEFAULT_LOAD_BALANCING_WEIGHT,
     })),
     snapshot.evaluatedAt,
