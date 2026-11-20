@@ -181,6 +181,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   };
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 }) {
+  const gt = useGT();
   const previousAgents = props.previous;
   const previousRows = previousAgents?.rows ?? [];
   const expanded = previousAgents?.expanded ?? false;
@@ -218,7 +219,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
         <ThreadDetailsControl aria-expanded={expanded} onClick={previousAgents.onToggle}>
           <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
           <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
-            <T>Previous agents</T>
+            {gt`Previous agents`}
           </span>
           {failedCount > 0 ? (
             <SectionHeaderStatus>
@@ -761,9 +762,7 @@ export function ThreadRelationshipsPanel(props: {
     return band(left) - band(right);
   });
   const previous = lineageRows.filter((row) =>
-    "remote" in row
-      ? isFinishedAgentStatus(row.remote.status)
-      : isPreviousAgentRow(row),
+    "remote" in row ? isFinishedAgentStatus(row.remote.status) : isPreviousAgentRow(row),
   );
   const runningCount =
     (projection?.subagents.filter(
