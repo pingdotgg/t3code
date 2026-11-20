@@ -122,7 +122,7 @@ function markdownThreadFindText(
   };
   const labelText = (node: TextTree): string =>
     node.value ?? (node.children ?? []).map(labelText).join("");
-  const visit = (node: TextTree, inPre = false, inlineSkills = false, inAnchor = false) => {
+  const visit = (node: TextTree, inPre = false, inlineSkills = false) => {
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) {
       flush();
@@ -153,13 +153,6 @@ function markdownThreadFindText(
             candidate = authoredSrc;
           }
         }
-      } else if (
-        node.tagName === "code" &&
-        !inPre &&
-        !inAnchor &&
-        (!userMessage || node.properties?.dataInlineCode !== undefined)
-      ) {
-        candidate = inlineCodeFilePathCandidate(labelText(node));
       }
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
@@ -198,7 +191,7 @@ function markdownThreadFindText(
         ? false
         : inlineSkills || node.tagName === "p" || node.tagName === "li";
     for (const child of node.children ?? [])
-      visit(child, inPre || node.tagName === "pre", renderSkills, inAnchor || node.tagName === "a");
+      visit(child, inPre || node.tagName === "pre", renderSkills);
     if (block) flush();
   };
   visit(tree);

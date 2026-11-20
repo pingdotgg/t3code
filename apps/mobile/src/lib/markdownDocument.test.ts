@@ -21,7 +21,14 @@ it.each([
   ["CRLF", "\r\n"],
 ])("links an inline file path split by %s", async (_name, separator) => {
   const markdown = "`/home/alice/my" + separator + "report.pdf`";
-  const tree = await parseEnrichedMarkdown(render(markdown));
+  const inlineCodeHrefs = new Set<string>();
+  const rendered = markdownForNativeRendering(
+    markdown,
+    ENRICHED_INLINE_FILE_LINK_REGEX,
+    inlineCodeHrefs,
+  );
+  const tree = await parseEnrichedMarkdown(rendered);
+  expect([...inlineCodeHrefs]).toEqual(["/home/alice/my report.pdf"]);
   expect(tree.children?.[0]?.children?.[0]).toMatchObject({
     type: "Link",
     attributes: { url: "/home/alice/my report.pdf" },

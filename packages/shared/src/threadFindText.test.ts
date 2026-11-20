@@ -99,9 +99,12 @@ const assistantSegments = (text: string, cwd?: string) =>
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
-  ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  ).toEqual(["important description actual.ts. /tmp/inline-example.ts:42"]);
+  expect(assistantSegments("`avatars/{userId}.webp` gives `avatars/u1.webp`", "/repo")).toEqual([
+    "avatars/{userId}.webp gives avatars/u1.webp",
+  ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
-    "See index.ts · L42.",
+    "See ./src/index.ts:42.",
   ]);
   expect(
     assistantSegments(
@@ -171,7 +174,7 @@ it("keeps fence paths literal and indexes file-chip labels in user messages", ()
   expect(assistantSegments("```text\n/tmp/file.ts:42\n```")).toEqual(["/tmp/file.ts:42\n"]);
   expect(
     searchableMessageSegments({ role: "user", text: "`/tmp/file.ts:42`", streaming: false }),
-  ).toEqual(["file.ts · L42"]);
+  ).toEqual(["/tmp/file.ts:42"]);
   expect(
     searchableMessageSegments(
       { role: "user", text: "<code>./src/index.ts:42</code>", streaming: false },
@@ -197,7 +200,7 @@ it.each([
     source: "assistant",
     cwd: "/workspace/repo",
     text: "[Read notes](src/notes.ts:42-64) and `test/notes.ts:42-64`",
-    expected: ["Read notes notes.ts · repo/src · L42–64 and notes.ts · repo/test · L42–64"],
+    expected: ["Read notes notes.ts · repo/src · L42–64 and test/notes.ts:42-64"],
   },
   {
     source: "assistant",
