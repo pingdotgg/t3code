@@ -1,6 +1,7 @@
 /**
  * Jira Cloud's REST API (v3), signed with the account email and API token saved in Settings and
- * sent to the site saved beside them. Jira writes its refusals for people, so they pass through.
+ * sent to the site saved beside them, or with a session the environment's own login supplies.
+ * Jira writes its refusals for people, so they pass through.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -9,7 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as Redacted from "effect/Redacted";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
 import {
   IssueTrackerError,
@@ -113,10 +115,42 @@ const ErrorBody = Schema.fromJsonString(
 );
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
 
+/** Atlassian's gateway answers a token that lacks a scope with 401, as it does a dead one. */
+const missingScope = (response: HttpClientResponse.HttpClientResponse, body: string) =>
+  /insufficient[_ ]scope|scope does not match/iu.test(
+    `${response.headers["www-authenticate"] ?? ""}\n${body}`,
+  );
+
+/** A Jira session an environment login supplies, such as TWG's, held in memory only. */
+export interface JiraSession {
+  /** The site, as `siteOrigin` spells it. */
+  readonly origin: string;
+  /** Where requests go: the site, or Atlassian's API gateway for an OAuth session. */
+  readonly apiOrigin: string;
+  readonly authorization: Redacted.Redacted<string>;
+  /** The account, which must not change within one operation. */
+  readonly identity: string;
+  readonly profile: string | null;
+  readonly oauth: boolean;
+  readonly expiresAt: number;
+}
+
+/** Sessions for one tracker operation, which keeps the first it resolves. */
+export class JiraSessions extends Context.Service<
+  JiraSessions,
+  {
+    /** Given the session Jira refused, a fresh one for the same account. */
+    readonly resolve: (rejected?: JiraSession) => Effect.Effect<JiraSession, IssueTrackerError>;
+    /** Stops later operations from reusing a session Jira refused. */
+    readonly reject: (session: JiraSession) => Effect.Effect<void>;
+  }
+>()("@t3tools/issue-tracker-jira/server/JiraApi/JiraSessions") {}
+
 interface JiraSite {
   readonly origin: string;
   readonly email: string;
   readonly token: string;
+  readonly session?: JiraSession | undefined;
 }
 
 export const fail = (
@@ -248,6 +282,27 @@ export class JiraApi extends Context.Service<
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const host = yield* IssueTrackerHost.IssueTrackerHost;
+  const sessions = yield* Effect.serviceOption(JiraSessions);
+
+  const resolveSite = Effect.fn("JiraApi.resolveSite")(function* (
+    operation: string,
+    credential: IssueTrackerCredential,
+  ) {
+    if (credential.authentication !== "environment") return yield* toSite(operation, credential);
+    const origin = siteOrigin(credential.fields["site"] ?? "");
+    if (origin === null) {
+      return yield* fail(
+        operation,
+        "unauthenticated",
+        "Enter the Jira site as yourteam.atlassian.net.",
+      );
+    }
+    if (Option.isNone(sessions)) {
+      return yield* fail(operation, "unauthenticated", "This environment cannot sign in to Jira.");
+    }
+    const session = yield* sessions.value.resolve();
+    return { origin, email: "", token: "", session } satisfies JiraSite;
+  });
 
   const storedSite = (operation: string) =>
     host.credentials.get(KIND).pipe(
@@ -256,15 +311,16 @@ export const make = Effect.gen(function* () {
           fail(operation, "unauthenticated", "Jira is not connected on this server."),
         ),
       ),
-      Effect.flatMap((credential) => toSite(operation, credential)),
+      Effect.flatMap((credential) => resolveSite(operation, credential)),
     );
 
   const refusal = Effect.fn("JiraApi.refusal")(function* (
     operation: string,
     response: HttpClientResponse.HttpClientResponse,
+    body: string,
+    session: JiraSession | undefined,
   ): Effect.fn.Return<never, IssueTrackerError> {
     const now = yield* Clock.currentTimeMillis;
-    const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
     const said = Option.match(decodeErrorBody(body), {
       onNone: () => undefined,
       onSome: (error) =>
@@ -277,8 +333,17 @@ export const make = Effect.gen(function* () {
         retryAt: retryAt(response.headers["retry-after"], now),
       });
     }
+    if (response.status === 401 && session !== undefined && missingScope(response, body)) {
+      return yield* fail(operation, "failed", "This environment's Jira login may not do that.");
+    }
     if (response.status === 401) {
-      return yield* fail(operation, "unauthenticated", "Jira rejected the email or API token.");
+      return yield* fail(
+        operation,
+        "unauthenticated",
+        session === undefined
+          ? "Jira rejected the email or API token."
+          : "Jira rejected this environment's login. Sign in there again.",
+      );
     }
     if (response.status === 404) {
       return yield* fail(operation, "not-found", said ?? "Jira has nothing at that address.");
@@ -308,25 +373,62 @@ export const make = Effect.gen(function* () {
     const site =
       request.credential === undefined
         ? yield* storedSite(operation)
-        : yield* toSite(operation, request.credential);
-    const base = HttpClientRequest.make(request.method)(`${site.origin}${request.path}`, {
-      urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
-        value === undefined ? [] : [[key, String(value)] as const],
-      ),
-    }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
-    const unreachable = (cause: unknown) =>
-      fail(operation, "failed", "Jira could not be reached.", { cause });
-    // The deadline covers the body too: a site can send its headers and then stall.
+        : yield* resolveSite(operation, request.credential);
     return yield* Effect.gen(function* () {
-      const response = yield* httpClient
-        .execute(
-          request.body === undefined
-            ? base
-            : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
-        )
-        .pipe(Effect.mapError(unreachable));
-      if (response.status < 200 || response.status >= 300) {
-        return yield* refusal(operation, response);
+      const execute = (session: JiraSession | undefined) => {
+        const base = HttpClientRequest.make(request.method)(
+          `${session?.apiOrigin ?? site.origin}${request.path}`,
+          {
+            urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
+              value === undefined ? [] : [[key, String(value)] as const],
+            ),
+          },
+        ).pipe(
+          HttpClientRequest.acceptJson,
+          session === undefined
+            ? HttpClientRequest.basicAuth(site.email, site.token)
+            : HttpClientRequest.setHeader("authorization", Redacted.value(session.authorization)),
+        );
+        return httpClient
+          .execute(
+            request.body === undefined
+              ? base
+              : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
+          )
+          .pipe(
+            // A session's credential does not follow a redirect anywhere.
+            Effect.provideService(
+              FetchHttpClient.RequestInit,
+              session === undefined ? {} : { redirect: "manual" },
+            ),
+            Effect.timeout(REQUEST_TIMEOUT),
+            Effect.mapError((cause) =>
+              fail(operation, "failed", "Jira could not be reached.", { cause }),
+            ),
+          );
+      };
+      // Search is a POST that changes nothing.
+      const read = request.method === "GET" || request.path === "/rest/api/3/search/jql";
+      let session = site.session;
+      let response: HttpClientResponse.HttpClientResponse;
+      for (let retried = false; ; retried = true) {
+        response = yield* execute(session);
+        if (response.status >= 200 && response.status < 300) break;
+        const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+        if (
+          response.status === 401 &&
+          session !== undefined &&
+          Option.isSome(sessions) &&
+          !missingScope(response, body)
+        ) {
+          yield* sessions.value.reject(session);
+          // A read is retried once on a fresh session; a write is never replayed.
+          if (read && !retried) {
+            session = yield* sessions.value.resolve(session);
+            continue;
+          }
+        }
+        return yield* refusal(operation, response, body, session);
       }
       // A write answers 204 with no body; `Schema.Void` reads nothing.
       if (response.status === 204) return undefined as S["Type"];
@@ -337,7 +439,11 @@ export const make = Effect.gen(function* () {
       );
     }).pipe(
       Effect.timeout(REQUEST_TIMEOUT),
-      Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
+      Effect.mapError((error) =>
+        Cause.isTimeoutError(error)
+          ? fail(operation, "failed", "Jira could not be reached.", { cause: error })
+          : error,
+      ),
     );
   });
 

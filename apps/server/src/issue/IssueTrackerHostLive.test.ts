@@ -13,4 +13,13 @@ describe("issue tracker credential storage", () => {
     expect(encodeIssueTrackerCredential(credential)).toEqual(bytes("lin_api_123"));
     expect(decodeIssueTrackerCredential(bytes("lin_api_123"))).toEqual(credential);
   });
+
+  it("keeps an environment login, which has no key, as one even without fields", () => {
+    for (const fields of [{}, { site: "acme.atlassian.net" }]) {
+      const credential = { authentication: "environment" as const, token: "", fields };
+      expect(decodeIssueTrackerCredential(encodeIssueTrackerCredential(credential))).toEqual(
+        credential,
+      );
+    }
+  });
 });

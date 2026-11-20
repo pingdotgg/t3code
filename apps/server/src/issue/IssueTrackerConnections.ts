@@ -135,6 +135,7 @@ const make = Effect.gen(function* () {
         detail: null,
         ...(probe.workspace === undefined ? {} : { workspace: probe.workspace }),
         scopes: probe.scopes,
+        authentication: credential.authentication ?? "token",
         fields: credential.fields,
       })),
       Effect.catch((error) =>
@@ -145,6 +146,7 @@ const make = Effect.gen(function* () {
           account: null,
           detail: IssueService.trackerDetail(error),
           scopes: [],
+          authentication: credential.authentication ?? "token",
           fields: credential.fields,
         }),
       ),
@@ -260,7 +262,24 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const wanted = api.standalone.credential.fields ?? [];
+    const authentication = input.authentication ?? "token";
+    const environmentLogin = api.standalone.environmentLogin;
+    // A token goes with token authentication only, so an environment login never stores one.
+    if (
+      authentication === "token"
+        ? input.token === undefined
+        : environmentLogin === undefined || input.token !== undefined
+    ) {
+      return yield* new IssueTrackerConnectionError({
+        tracker: input.tracker,
+        reason: "rejected",
+        detail: `${api.standalone.displayName} cannot sign in that way.`,
+      });
+    }
+    const wanted =
+      authentication === "environment"
+        ? (environmentLogin?.fields ?? [])
+        : (api.standalone.credential.fields ?? []);
     const missing = wanted.find((field) => input.fields?.[field.key] === undefined);
     if (missing !== undefined) {
       return yield* new IssueTrackerConnectionError({
@@ -270,7 +289,8 @@ const make = Effect.gen(function* () {
       });
     }
     const credential: IssueTrackerCredential = {
-      token,
+      ...(authentication === "environment" ? { authentication } : {}),
+      token: input.token ?? "",
       fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
     };
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
@@ -329,6 +349,7 @@ const make = Effect.gen(function* () {
       detail: null,
       ...(probed.workspace === undefined ? {} : { workspace: probed.workspace }),
       scopes: probed.scopes,
+      authentication,
       fields: credential.fields,
     };
   });

@@ -15,6 +15,7 @@ import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react
 import { useState, type ElementType } from "react";
 import type {
   EnvironmentId,
+  IssueTrackerAuthentication,
   IssueTrackerConnection,
   IssueTrackerConnectionList,
   ProjectId,
@@ -140,10 +141,15 @@ function TrackerRow({
     readonly text: string;
   } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
-  const fields = tracker.credential.fields ?? [];
+  const login = tracker.environmentLogin;
+  const [authentication, setAuthentication] = useState<IssueTrackerAuthentication>(
+    tracker.authentication ?? "token",
+  );
+  const environment = authentication === "environment" && login !== undefined;
+  const fields = environment ? login.fields : (tracker.credential.fields ?? []);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
 
-  const submit = async (token: string | null, values = drafts, addAccount = false) => {
+  const submit = async (token: string | null | undefined, values = drafts, addAccount = false) => {
     const missing = fields.find((field) => !values[field.key]?.trim());
     if (token !== null && missing !== undefined) {
       setFailure({
@@ -158,7 +164,7 @@ function TrackerRow({
       environmentId,
       input: {
         tracker: tracker.tracker,
-        token,
+        ...(token === undefined ? { authentication: "environment" as const } : { token }),
         ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
         ...(token === null || fields.length === 0
           ? {}
@@ -230,18 +236,55 @@ function TrackerRow({
           {/* Locked while saving, so an edit made mid-request is not overwritten by the saved value. */}
           <fieldset disabled={!canEdit || busy} className="contents">
             <div className="px-3 pb-4 pt-1 sm:px-4">
+              {login ? (
+                <SettingsRow
+                  title={gt`Authentication`}
+                  control={
+                    <Select
+                      value={authentication}
+                      onValueChange={(value) => {
+                        if (value === "token" || value === "environment") {
+                          setAuthentication(value);
+                          setFailure(null);
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label={gt`Authentication`}
+                        className="w-full @min-[32rem]/settings-row:w-56"
+                      >
+                        <SelectValue>
+                          {environment ? login.label : tracker.credential.label}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="token">{tracker.credential.label}</SelectItem>
+                        <SelectItem value="environment">{login.label}</SelectItem>
+                      </SelectPopup>
+                    </Select>
+                  }
+                />
+              ) : null}
               <CredentialFieldRows
                 tracker={tracker}
+                fields={fields}
                 inputId={inputId}
                 values={drafts}
                 onChange={setDrafts}
               />
               <SettingsRow
-                title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+                title={
+                  environment ? (
+                    login.label
+                  ) : (
+                    <label htmlFor={inputId}>{tracker.credential.label}</label>
+                  )
+                }
                 description={
                   <>
-                    <T>Stored on the server.</T>
-                    {tracker.credential.helpUrl ? (
+                    {environment ? login.description : <T>Stored on the server.</T>}
+                    {!environment && tracker.credential.helpUrl ? (
                       <>
                         {" "}
                         <InlineButton
@@ -265,16 +308,27 @@ function TrackerRow({
                 }
                 control={
                   <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
-                    <SecretInput
-                      id={inputId}
-                      size="sm"
-                      className="min-w-0 flex-1"
-                      configured={tracker.connected}
-                      value=""
-                      onCommit={(next) => {
-                        if (next.trim()) void submit(next.trim());
-                      }}
-                    />
+                    {environment ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void submit(undefined)}
+                      >
+                        {gt`Connect`}
+                      </Button>
+                    ) : (
+                      <SecretInput
+                        id={inputId}
+                        size="sm"
+                        className="min-w-0 flex-1"
+                        configured={tracker.connected}
+                        value=""
+                        onCommit={(next) => {
+                          if (next.trim()) void submit(next.trim());
+                        }}
+                      />
+                    )}
                     {tracker.connected ? (
                       <Button
                         type="button"
@@ -423,16 +477,18 @@ function ProjectBindings({
 /** What a tracker needs beside its secret, such as a Jira site and email. */
 function CredentialFieldRows({
   tracker,
+  fields = tracker.credential.fields ?? [],
   inputId,
   values,
   onChange,
 }: {
   readonly tracker: IssueTrackerConnection;
+  readonly fields?: NonNullable<IssueTrackerConnection["credential"]["fields"]>;
   readonly inputId: string;
   readonly values: Readonly<Record<string, string>>;
   readonly onChange: (values: Readonly<Record<string, string>>) => void;
 }) {
-  return (tracker.credential.fields ?? []).map((field) => (
+  return fields.map((field) => (
     <SettingsRow
       key={field.key}
       title={<label htmlFor={`${inputId}-${field.key}`}>{field.label}</label>}
