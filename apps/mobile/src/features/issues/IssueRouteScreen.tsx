@@ -1,3 +1,7 @@
+import { useIssuePropertyPins } from "./useIssuePropertyPins";
+import { IssuePropertiesView, IssuePropertyRow } from "./IssuePropertiesView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { pinnedIssueProperties } from "@t3tools/client-runtime/issue-properties";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
@@ -17,7 +21,7 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
-import { Platform, Pressable, Share, View } from "react-native";
+import { Keyboard, Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 
@@ -605,7 +609,51 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
+  const pins = useIssuePropertyPins(detail);
+  const [selectedTab, setSelectedTab] = useState<"overview" | "properties">("overview");
+  const properties = detail?.properties;
+  // A server from before properties sends none, and the screen shows only the overview.
+  const tab = properties === undefined ? "overview" : selectedTab;
+  const pinned = properties === undefined ? [] : pinnedIssueProperties(properties, pins.ids);
   const url = issue?.url;
+  const refreshControl = (
+    <RefreshControl
+      refreshing={pullRefresh.refreshing}
+      onRefresh={() => void pager.refresh(registry, () => pullRefresh.onRefresh(async () => issueEnvironment.oweDetailRefresh(registry, detailAtom)))}
+    />
+  );
+  const issueHeader = issue ? (
+    <View className="gap-5">
+      <IssueIdentity
+        issue={issue}
+        access={access}
+        busy={busy === "state"}
+        onMove={moveTo}
+        onEditLabels={() => navigation.navigate("IssueLabels", identity)}
+        onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
+      />
+      {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
+        <Text selectable className="text-sm text-danger-foreground">
+          {mutationError ?? olderCommentsError ?? detailQuery.error}
+        </Text>
+      ) : null}
+      {properties === undefined ? null : (
+        <SegmentedControl
+          options={[
+            { value: "overview", label: gt("Overview") },
+            { value: "properties", label: gt("Properties", { $context: "issue tab" }) },
+          ]}
+          selected={tab}
+          onSelect={(next) => {
+            Keyboard.dismiss();
+            setSelectedTab(next);
+          }}
+          role="tab"
+          size="compact"
+        />
+      )}
+    </View>
+  ) : null;
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -678,24 +726,15 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
           {!usesNativeWorkspaceColumns ? (
             <NativeLayoutObserver onChange={setScreenMetrics} />
           ) : null}
-          {/* Not a bare marker: Android wraps a refreshable scroll view, which the marker rejects. */}
-          <NativeScrollView
-            className="flex-1"
-            contentInsetAdjustmentBehavior="automatic"
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
-            refreshControl={
-              <RefreshControl
-                refreshing={pullRefresh.refreshing}
-                onRefresh={() =>
-                  void pager.refresh(registry, () =>
-                    pullRefresh.onRefresh(async () =>
-                      issueEnvironment.oweDetailRefresh(registry, detailAtom),
-                    ),
-                  )
-                }
-              />
-            }
+          {tab === "properties" && properties !== undefined ? (
+            <IssuePropertiesView header={issueHeader} refreshControl={refreshControl} properties={properties} pins={pins.ids} ready={pins.ready} onTogglePin={pins.toggle} />
+          ) : (
+            <NativeScrollView
+              className="flex-1"
+              contentInsetAdjustmentBehavior="automatic"
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              refreshControl={refreshControl}
             contentContainerStyle={{
               paddingHorizontal: 16,
               paddingTop: 8,
@@ -714,19 +753,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
               )
             ) : (
               <View className="gap-5">
-                <IssueIdentity
-                  issue={issue}
-                  access={access}
-                  busy={busy === "state"}
-                  onMove={moveTo}
-                  onEditLabels={() => navigation.navigate("IssueLabels", identity)}
-                  onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
-                />
-                {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
-                  <Text selectable className="text-sm text-danger-foreground">
-                    {mutationError ?? olderCommentsError ?? detailQuery.error}
-                  </Text>
-                ) : null}
+                {issueHeader}
                 {!detail ? (
                   detailQuery.error && !detailQuery.isPending ? (
                     <EmptyState
@@ -739,6 +766,19 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   )
                 ) : (
                   <>
+                      {pinned.length > 0 ? (
+                        <View accessibilityLabel={gt("Pinned properties")} className="gap-1">
+                          {pinned.map((property) => (
+                            <IssuePropertyRow
+                              key={property.id}
+                              property={property}
+                              pinned
+                              disabled={!pins.ready}
+                              onTogglePin={pins.toggle}
+                            />
+                          ))}
+                        </View>
+                      ) : null}
                     <PullRequestDescription
                       markdown={detail.body}
                       footer={
@@ -801,8 +841,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                 )}
               </View>
             )}
-          </NativeScrollView>
-          {showComposer ? (
+            </NativeScrollView>
+          )}
+          {showComposer && tab === "overview" ? (
             <KeyboardStickyView
               // On the unfolded Duo the sidebar's search shares the keyboard; follow it only for ours.
               enabled={deviceType !== "duo-unfolded" || composerFocused}

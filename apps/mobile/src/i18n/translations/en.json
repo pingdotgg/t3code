@@ -13881,5 +13881,20 @@
       "v": "v"
     },
     "% used by now"
-  ]
+  ],
+  "255624ca3232b204": "Yes",
+  "d2a4c751fe055ac5": "No",
+  "99a42647ebec4cc9": "Hide value",
+  "0f035f4159c38ec6": "View value",
+  "10d47fdb0cd94bbf": "Unpin {field}",
+  "778a36f6df8e74c4": "Pin {field}",
+  "9969b10aec0d5b40": "Search issue properties",
+  "9f4c3a14ce52cf77": "Search fields by name or ID",
+  "718e31fbb7683b86": "{shown} of {total}",
+  "d550d3080ba4a626": "Hide empty fields",
+  "e3b3e0d4ee5884e3": "Show empty fields",
+  "ace870cb4b7a0e82": "None",
+  "522c822cc68c109d": "No fields match.",
+  "6ff4a75f7298a123": "Pinned properties",
+  "385d040c1cb9a233": "Properties"
 }

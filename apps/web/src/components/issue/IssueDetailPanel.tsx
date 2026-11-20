@@ -1,3 +1,4 @@
+import { IssuePinnedProperties, IssuePropertiesTab } from "./IssuePropertiesTab";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -474,6 +475,7 @@ export function IssueDetailPanel({
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
+  const [selectedTab, setSelectedTab] = useState<"summary" | "properties">("summary");
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
   const scrollKey =
@@ -531,6 +533,10 @@ export function IssueDetailPanel({
   const otherStates = access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
+
+  const properties = detail.properties;
+  // A server from before properties sends none, and the panel shows only the summary.
+  const tab = properties === undefined ? "summary" : selectedTab;
 
   const host = reference.host === undefined ? {} : { host: reference.host };
   const openEventSource = (source: IssueEventReference) => {
@@ -814,6 +820,23 @@ export function IssueDetailPanel({
             )}
           </PullRequestMetaLine>
 
+          {properties !== undefined ? (
+            <PullRequestDetailTabBar
+              aria-label={gt`Issue tabs`}
+              value={tab}
+              onValueChange={setSelectedTab}
+              tabs={[
+                { value: "summary", label: gt("Summary", { $context: "issue tab" }) },
+                { value: "properties", label: gt("Properties", { $context: "issue tab" }) },
+              ]}
+            />
+          ) : null}
+        </div>
+        {tab === "properties" && properties !== undefined ? (
+          <IssuePropertiesTab issue={detail} properties={properties} />
+        ) : null}
+        <div className={tab === "summary" ? "contents" : "hidden"}>
+          <div className="px-4 pb-1">
           <WorkflowRunsAbout
             environmentId={environmentId}
             item={{
@@ -879,6 +902,9 @@ export function IssueDetailPanel({
           </div>
         </div>
 
+        {properties === undefined ? null : (
+          <div className="px-4"><IssuePinnedProperties issue={detail} properties={properties} /></div>
+        )}
         <PullRequestSection
           key={`description:${detail.url}`}
           openKey={`${scrollKey}:description`}
@@ -1057,8 +1083,10 @@ export function IssueDetailPanel({
             )}
           </div>
         </PullRequestSection>
+        </div>
       </div>
 
+      <div className={tab === "summary" ? "contents" : "hidden"}>
       {detail.capabilities.comment ? (
         <IssueCommentComposer
           environmentId={environmentId}
@@ -1068,6 +1096,7 @@ export function IssueDetailPanel({
           audiences={detail.commentAudiences === true}
         />
       ) : null}
+      </div>
     </div>
   );
 }
