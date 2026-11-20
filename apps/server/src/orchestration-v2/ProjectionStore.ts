@@ -11148,8 +11148,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
 
-    // Pruning old events can only move a revision, which drops a waiting action rather than
-    // applying one that is stale. Without the hint, SQLite walks every event of the thread.
+    // Event pruning keeps this row, so a revision never goes back to one a waiting action
+    // recorded. Without the hint, SQLite walks every event of the thread.
     const issueAutomationRevision = (threadId: Statement.Fragment) => sql`(
       SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
         INDEXED BY idx_orchestration_events_thread_organization
