@@ -25,6 +25,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
@@ -276,10 +277,19 @@ export function createIssueEnvironmentAtoms<R, E>(
       ),
     );
   });
+  const statusRefreshes = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:issues:status-refreshes",
+    tag: WS_METHODS.issuesSubscribeStatusRefreshes,
+  });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     staleTimeMs: 30_000,
+    refreshTrigger: ({ environmentId, input }) =>
+      statusRefreshes({
+        environmentId,
+        input: { tracker: input.tracker, key: input.key.toUpperCase() },
+      }),
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
     ): Effect.fn.Return<
