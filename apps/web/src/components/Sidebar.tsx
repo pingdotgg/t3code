@@ -3085,8 +3085,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (isInsideKeybindingCapture(event.target)) return;
+      const command = resolveShortcutCommand(event, keybindings, {
+        platform: navigator.platform,
+        context: threadShortcutContext(routeThreadRef),
+      });
+      // A shortcut the user bound to the key keeps it.
       if (
         !capture &&
+        command === null &&
         routeThreadRef &&
         routeThreadKey &&
         isOpenThreadRenameKey(event, routeThreadKey)
@@ -3097,10 +3103,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         startThreadRename(routeThreadRef, routeThread.title);
         return;
       }
-      const command = resolveShortcutCommand(event, keybindings, {
-        platform: navigator.platform,
-        context: threadShortcutContext(routeThreadRef),
-      });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
