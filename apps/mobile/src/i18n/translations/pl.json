@@ -15187,5 +15187,20 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
+  ],
+  "1576ca9943828f5c": "Yes",
+  "8d237c21512045de": "No",
+  "fc5d65d34f6852e1": "Hide value",
+  "8bbf3a28bb574fcb": "View value",
+  "5c505b7d68a53725": ["Unpin ", ["field"]],
+  "3908c0698b8fb492": ["Pin ", ["field"]],
+  "0b6a46698142d8eb": "Search issue properties",
+  "db7755640229e47d": "Search fields by name or ID",
+  "6066e550af466e1a": [["shown"], " of ", ["total"]],
+  "929418d385ae69e4": "Hide empty fields",
+  "63b4320578fb4006": "Show empty fields",
+  "ace870cb4b7a0e82": "None",
+  "522c822cc68c109d": "No fields match.",
+  "994feacc7a5582e9": "Properties",
+  "3ac11174aac9355c": "Pinned properties"
 }

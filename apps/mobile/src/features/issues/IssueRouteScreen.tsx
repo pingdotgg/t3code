@@ -619,7 +619,13 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const refreshControl = (
     <RefreshControl
       refreshing={pullRefresh.refreshing}
-      onRefresh={() => void pager.refresh(registry, () => pullRefresh.onRefresh(async () => issueEnvironment.oweDetailRefresh(registry, detailAtom)))}
+      onRefresh={() =>
+        void pager.refresh(registry, () =>
+          pullRefresh.onRefresh(async () =>
+            issueEnvironment.oweDetailRefresh(registry, detailAtom),
+          ),
+        )
+      }
     />
   );
   const issueHeader = issue ? (
@@ -640,8 +646,8 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       {properties === undefined ? null : (
         <SegmentedControl
           options={[
-            { value: "overview", label: gt("Overview") },
-            { value: "properties", label: gt("Properties", { $context: "issue tab" }) },
+            { value: "overview", label: gt`Overview` },
+            { value: "properties", label: gt({ context: "issue tab" })`Properties` },
           ]}
           selected={tab}
           onSelect={(next) => {
@@ -727,7 +733,14 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
             <NativeLayoutObserver onChange={setScreenMetrics} />
           ) : null}
           {tab === "properties" && properties !== undefined ? (
-            <IssuePropertiesView header={issueHeader} refreshControl={refreshControl} properties={properties} pins={pins.ids} ready={pins.ready} onTogglePin={pins.toggle} />
+            <IssuePropertiesView
+              header={issueHeader}
+              refreshControl={refreshControl}
+              properties={properties}
+              pins={pins.ids}
+              ready={pins.ready}
+              onTogglePin={pins.toggle}
+            />
           ) : (
             <NativeScrollView
               className="flex-1"
@@ -735,39 +748,39 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
               refreshControl={refreshControl}
-            contentContainerStyle={{
-              paddingHorizontal: 16,
-              paddingTop: 8,
-              paddingBottom: showComposer ? composerHeight + 16 : 24,
-            }}
-          >
-            {!issue ? (
-              detailQuery.error && !detailQuery.isPending ? (
-                <EmptyState
-                  title={gt`Couldn't load this issue`}
-                  detail={detailQuery.error}
-                  variant="plain"
-                />
-              ) : (
-                <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
-              )
-            ) : (
-              <View className="gap-5">
-                {issueHeader}
-                {!detail ? (
-                  detailQuery.error && !detailQuery.isPending ? (
-                    <EmptyState
-                      title={gt`Couldn't load this issue`}
-                      detail={detailQuery.error}
-                      variant="plain"
-                    />
-                  ) : (
-                    <IssueLoadingBody />
-                  )
+              contentContainerStyle={{
+                paddingHorizontal: 16,
+                paddingTop: 8,
+                paddingBottom: showComposer ? composerHeight + 16 : 24,
+              }}
+            >
+              {!issue ? (
+                detailQuery.error && !detailQuery.isPending ? (
+                  <EmptyState
+                    title={gt`Couldn't load this issue`}
+                    detail={detailQuery.error}
+                    variant="plain"
+                  />
                 ) : (
-                  <>
+                  <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
+                )
+              ) : (
+                <View className="gap-5">
+                  {issueHeader}
+                  {!detail ? (
+                    detailQuery.error && !detailQuery.isPending ? (
+                      <EmptyState
+                        title={gt`Couldn't load this issue`}
+                        detail={detailQuery.error}
+                        variant="plain"
+                      />
+                    ) : (
+                      <IssueLoadingBody />
+                    )
+                  ) : (
+                    <>
                       {pinned.length > 0 ? (
-                        <View accessibilityLabel={gt("Pinned properties")} className="gap-1">
+                        <View accessibilityLabel={gt`Pinned properties`} className="gap-1">
                           {pinned.map((property) => (
                             <IssuePropertyRow
                               key={property.id}
@@ -779,68 +792,68 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                           ))}
                         </View>
                       ) : null}
-                    <PullRequestDescription
-                      markdown={detail.body}
-                      footer={
-                        detail.reactions !== undefined ? (
-                          <IssueReactions
-                            params={params}
-                            reactions={detail.reactions}
-                            canReact={access?.react === true}
+                      <PullRequestDescription
+                        markdown={detail.body}
+                        footer={
+                          detail.reactions !== undefined ? (
+                            <IssueReactions
+                              params={params}
+                              reactions={detail.reactions}
+                              canReact={access?.react === true}
+                            />
+                          ) : undefined
+                        }
+                      />
+                      {detail.linkedPullRequests.length > 0 ? (
+                        <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
+                      ) : null}
+                      <LinkedThreads params={params} host={detail.host} />
+                      <WorkflowRunsAbout
+                        environmentId={issueTarget(params).environmentId}
+                        item={{
+                          subject: detail.url,
+                          issue: {
+                            ...issueTarget(params).input,
+                            host: params.host ?? detail.host,
+                          },
+                        }}
+                      />
+                      <View className="gap-3">
+                        <PullRequestSectionHeading>
+                          {detail.commentCount > 0
+                            ? gt`${plural(
+                                { count: detail.commentCount },
+                                {
+                                  one: part`Activity · ${{ count: detail.commentCount }} comment`,
+                                  other: part`Activity · ${{ count: detail.commentCount }} comments`,
+                                },
+                              )}`
+                            : gt`Activity`}
+                        </PullRequestSectionHeading>
+                        {nextCursor !== null ? (
+                          <Button
+                            label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
+                            disabled={busy !== null || !canLoadOlder}
+                            onPress={() => void loadOlder()}
                           />
-                        ) : undefined
-                      }
-                    />
-                    {detail.linkedPullRequests.length > 0 ? (
-                      <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
-                    ) : null}
-                    <LinkedThreads params={params} host={detail.host} />
-                    <WorkflowRunsAbout
-                      environmentId={issueTarget(params).environmentId}
-                      item={{
-                        subject: detail.url,
-                        issue: {
-                          ...issueTarget(params).input,
-                          host: params.host ?? detail.host,
-                        },
-                      }}
-                    />
-                    <View className="gap-3">
-                      <PullRequestSectionHeading>
-                        {detail.commentCount > 0
-                          ? gt`${plural(
-                              { count: detail.commentCount },
-                              {
-                                one: part`Activity · ${{ count: detail.commentCount }} comment`,
-                                other: part`Activity · ${{ count: detail.commentCount }} comments`,
-                              },
-                            )}`
-                          : gt`Activity`}
-                      </PullRequestSectionHeading>
-                      {nextCursor !== null ? (
-                        <Button
-                          label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
-                          disabled={busy !== null || !canLoadOlder}
-                          onPress={() => void loadOlder()}
-                        />
-                      ) : null}
-                      {detail.commentsUnavailable ? (
-                        <Text className="text-sm text-foreground-muted">
-                          <T>Comments could not be loaded.</T>
-                        </Text>
-                      ) : timeline.length === 0 ? (
-                        <Text className="text-sm text-foreground-muted">
-                          <T>Nothing has happened here yet.</T>
-                        </Text>
-                      ) : null}
-                      {timeline.map((item) => (
-                        <View key={item.key}>{item.content}</View>
-                      ))}
-                    </View>
-                  </>
-                )}
-              </View>
-            )}
+                        ) : null}
+                        {detail.commentsUnavailable ? (
+                          <Text className="text-sm text-foreground-muted">
+                            <T>Comments could not be loaded.</T>
+                          </Text>
+                        ) : timeline.length === 0 ? (
+                          <Text className="text-sm text-foreground-muted">
+                            <T>Nothing has happened here yet.</T>
+                          </Text>
+                        ) : null}
+                        {timeline.map((item) => (
+                          <View key={item.key}>{item.content}</View>
+                        ))}
+                      </View>
+                    </>
+                  )}
+                </View>
+              )}
             </NativeScrollView>
           )}
           {showComposer && tab === "overview" ? (

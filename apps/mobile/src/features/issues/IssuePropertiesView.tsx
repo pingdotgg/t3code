@@ -31,11 +31,7 @@ function IssuePropertyValue({ value }: { readonly value: IssueProperty["value"] 
   if (typeof value !== "object") {
     return (
       <Text selectable className="text-sm text-foreground">
-        {typeof value === "boolean"
-          ? value
-            ? gt("Yes")
-            : gt("No")
-          : formatIssuePropertyScalar(value)}
+        {typeof value === "boolean" ? (value ? gt`Yes` : gt`No`) : formatIssuePropertyScalar(value)}
       </Text>
     );
   }
@@ -43,8 +39,8 @@ function IssuePropertyValue({ value }: { readonly value: IssueProperty["value"] 
     return (
       <View className="gap-1">
         {value.map((entry, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- Tracker values have no ids of their own.
-          <IssuePropertyValue key={index} value={entry} />
+          // oxlint-disable-next-line react/no-array-index-key -- Values have no ids; the content keeps an expanded entry from passing to the next.
+          <IssuePropertyValue key={`${index}:${JSON.stringify(entry)}`} value={entry} />
         ))}
       </View>
     );
@@ -60,7 +56,7 @@ function IssuePropertyValue({ value }: { readonly value: IssueProperty["value"] 
   return (
     <View className="items-start gap-2">
       <Button
-        label={expanded ? gt("Hide value") : gt("View value")}
+        label={expanded ? gt`Hide value` : gt`View value`}
         size="compact"
         tone="text"
         onPress={() => setExpanded(!expanded)}
@@ -102,9 +98,7 @@ export function IssuePropertyRow({
         accessibilityRole="button"
         accessibilityState={{ disabled, selected: pinned }}
         accessibilityLabel={
-          pinned
-            ? gt("Unpin {field}", { field: property.label })
-            : gt("Pin {field}", { field: property.label })
+          pinned ? gt`Unpin ${{ field: property.label }}` : gt`Pin ${{ field: property.label }}`
         }
         onPress={() => onTogglePin(property.id)}
         hitSlop={8}
@@ -165,20 +159,20 @@ export function IssuePropertiesView({
               autoFocus={false}
               value={search}
               onChangeText={setSearch}
-              accessibilityLabel={gt("Search issue properties")}
-              clearAccessibilityLabel={gt("Clear search")}
-              placeholder={gt("Search fields by name or ID")}
+              accessibilityLabel={gt`Search issue properties`}
+              clearAccessibilityLabel={gt`Clear search`}
+              placeholder={gt`Search fields by name or ID`}
             />
           </View>
           <View className="min-h-10 flex-row items-center justify-between">
             <Text className="text-xs text-foreground-muted">
-              {gt("{shown} of {total}", { shown: visible.length, total: properties.length })}
+              {gt`${{ shown: visible.length }} of ${{ total: properties.length }}`}
             </Text>
             {hasEmpty && search.trim() === "" ? (
               <Button
                 size="compact"
                 tone="text"
-                label={showEmpty ? gt("Hide empty fields") : gt("Show empty fields")}
+                label={showEmpty ? gt`Hide empty fields` : gt`Show empty fields`}
                 onPress={() => setShowEmpty(!showEmpty)}
               />
             ) : null}

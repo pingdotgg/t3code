@@ -43,7 +43,7 @@ export function IssuePinnedProperties({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Unpin {field}", { field: property.label })}
+              aria-label={gt`Unpin ${{ field: property.label }}`}
               onClick={() => pins.toggle(property.id)}
             >
               <PinOffIcon />
@@ -70,19 +70,19 @@ export function IssuePropertiesTab({
   const visible = visibleIssueProperties(properties, search, showEmpty);
   const hasEmpty = properties.some((property) => isEmptyIssuePropertyValue(property.value));
   return (
-    <section aria-label={gt("Issue properties")} className="h-full overflow-y-auto">
+    <section aria-label={gt`Issue properties`} className="h-full overflow-y-auto">
       <div className="sticky top-0 z-10 space-y-2 border-b border-border/60 bg-background px-4 py-3">
         <Input
           type="search"
           size="sm"
-          aria-label={gt("Search issue properties")}
-          placeholder={gt("Search fields by name or ID")}
+          aria-label={gt`Search issue properties`}
+          placeholder={gt`Search fields by name or ID`}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         <div className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground">
           <span className="tabular-nums">
-            {gt("{shown} of {total}", { shown: visible.length, total: properties.length })}
+            {gt`${{ shown: visible.length }} of ${{ total: properties.length }}`}
           </span>
           {hasEmpty && search.trim() === "" ? (
             <Button
@@ -105,8 +105,8 @@ export function IssuePropertiesTab({
           {visible.map((property) => {
             const pinned = pins.ids.includes(property.id);
             const action = pinned
-              ? gt("Unpin {field}", { field: property.label })
-              : gt("Pin {field}", { field: property.label });
+              ? gt`Unpin ${{ field: property.label }}`
+              : gt`Pin ${{ field: property.label }}`;
             return (
               <div
                 key={property.id}

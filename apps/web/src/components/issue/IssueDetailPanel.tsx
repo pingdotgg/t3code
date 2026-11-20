@@ -65,7 +65,10 @@ import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
-import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
+import {
+  PullRequestDetailTabBar,
+  PullRequestDetailTitleRow,
+} from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
@@ -672,25 +675,8 @@ export function IssueDetailPanel({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div
-        ref={scrollRef}
-        onScroll={(event) => {
-          if (scrollKey !== null && !restoringScroll.current) {
-            issueScrollPositions.set(
-              scrollKey,
-              event.currentTarget.scrollTop,
-              8 + scrollKey.length * 2,
-            );
-          }
-        }}
-        className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
-          // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && "pb-32",
-        )}
-        data-pull-request-summary-scroll
-      >
-        <div className="px-4 pb-1">
+      <div className="flex max-h-1/2 shrink-0 flex-col border-b border-border/60">
+        <div className="min-h-0 overflow-y-auto px-4 pb-4">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
@@ -819,24 +805,44 @@ export function IssueDetailPanel({
               </span>
             )}
           </PullRequestMetaLine>
-
-          {properties !== undefined ? (
-            <PullRequestDetailTabBar
-              aria-label={gt`Issue tabs`}
-              value={tab}
-              onValueChange={setSelectedTab}
-              tabs={[
-                { value: "summary", label: gt("Summary", { $context: "issue tab" }) },
-                { value: "properties", label: gt("Properties", { $context: "issue tab" }) },
-              ]}
-            />
-          ) : null}
         </div>
-        {tab === "properties" && properties !== undefined ? (
-          <IssuePropertiesTab issue={detail} properties={properties} />
+        {properties !== undefined ? (
+          <PullRequestDetailTabBar
+            aria-label={gt`Issue tabs`}
+            value={tab}
+            onValueChange={setSelectedTab}
+            tabs={[
+              { value: "summary", label: gt({ context: "issue tab" })`Summary` },
+              { value: "properties", label: gt({ context: "issue tab" })`Properties` },
+            ]}
+          />
         ) : null}
-        <div className={tab === "summary" ? "contents" : "hidden"}>
-          <div className="px-4 pb-1">
+      </div>
+      {tab === "properties" && properties !== undefined ? (
+        <div className="min-h-0 flex-1">
+          <IssuePropertiesTab issue={detail} properties={properties} />
+        </div>
+      ) : null}
+      <div
+        ref={scrollRef}
+        onScroll={(event) => {
+          if (scrollKey !== null && !restoringScroll.current) {
+            issueScrollPositions.set(
+              scrollKey,
+              event.currentTarget.scrollTop,
+              8 + scrollKey.length * 2,
+            );
+          }
+        }}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto",
+          tab !== "summary" && "hidden",
+          // Room for the floating composer, so the last comment can scroll clear of it.
+          detail.capabilities.comment && "pb-32",
+        )}
+        data-pull-request-summary-scroll
+      >
+        <div className="px-4 pb-1">
           <WorkflowRunsAbout
             environmentId={environmentId}
             item={{
@@ -903,7 +909,9 @@ export function IssueDetailPanel({
         </div>
 
         {properties === undefined ? null : (
-          <div className="px-4"><IssuePinnedProperties issue={detail} properties={properties} /></div>
+          <div className="px-4">
+            <IssuePinnedProperties issue={detail} properties={properties} />
+          </div>
         )}
         <PullRequestSection
           key={`description:${detail.url}`}
@@ -1083,19 +1091,18 @@ export function IssueDetailPanel({
             )}
           </div>
         </PullRequestSection>
-        </div>
       </div>
 
       <div className={tab === "summary" ? "contents" : "hidden"}>
-      {detail.capabilities.comment ? (
-        <IssueCommentComposer
-          environmentId={environmentId}
-          reference={reference}
-          issueUrl={detail.url}
-          blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
-          audiences={detail.commentAudiences === true}
-        />
-      ) : null}
+        {detail.capabilities.comment ? (
+          <IssueCommentComposer
+            environmentId={environmentId}
+            reference={reference}
+            issueUrl={detail.url}
+            blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+            audiences={detail.commentAudiences === true}
+          />
+        ) : null}
       </div>
     </div>
   );
