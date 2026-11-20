@@ -3924,8 +3924,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // An input method commits its open word after this keydown, so switching now would move the word.
       if (event.isComposing || event.keyCode === 229) return;
       if (isInsideKeybindingCapture(event.target)) return;
-      if (!capture && routeThreadRef && isOpenThreadRenameKey(event)) {
-        const routeThread = threadByKey.get(scopedThreadKey(routeThreadRef));
+      if (
+        !capture &&
+        routeThreadRef &&
+        routeThreadKey &&
+        isOpenThreadRenameKey(event, routeThreadKey)
+      ) {
+        const routeThread = threadByKey.get(routeThreadKey);
         if (!routeThread) return;
         event.preventDefault();
         startThreadRename(routeThreadRef, routeThread.title);
@@ -3985,6 +3990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
+    routeThreadKey,
     routeThreadRef,
     shortcutPanelRef,
     startThreadRename,
