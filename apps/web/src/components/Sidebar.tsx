@@ -3085,24 +3085,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (isInsideKeybindingCapture(event.target)) return;
-      const command = resolveShortcutCommand(event, keybindings, {
-        platform: navigator.platform,
-        context: threadShortcutContext(routeThreadRef),
-      });
-      // A shortcut the user bound to the key keeps it.
+      const platform = navigator.platform;
+      const context = threadShortcutContext(routeThreadRef);
       if (
         !capture &&
-        command === null &&
         routeThreadRef &&
         routeThreadKey &&
         isOpenThreadRenameKey(event, routeThreadKey)
       ) {
+        // A shortcut bound to the key in the composer keeps it.
+        const bound = resolveShortcutCommand(event, keybindings, {
+          platform,
+          context: { ...context, composerFocus: true },
+        });
         const routeThread = threadByKey.get(routeThreadKey);
-        if (!routeThread) return;
-        event.preventDefault();
-        startThreadRename(routeThreadRef, routeThread.title);
-        return;
+        if (bound === null && routeThread) {
+          event.preventDefault();
+          startThreadRename(routeThreadRef, routeThread.title);
+          return;
+        }
       }
+      const command = resolveShortcutCommand(event, keybindings, { platform, context });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
