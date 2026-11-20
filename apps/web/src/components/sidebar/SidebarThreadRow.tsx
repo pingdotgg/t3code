@@ -1306,22 +1306,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     useRightPanelStore.getState().open(threadRef, "pull-requests");
     if (!props.isRouteThread) onThreadActivate(threadRef);
   };
-  const prBadge =
-    prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
-      <ThreadPullRequestBadgeControl
-        render={<InlineButton />}
-        badge={prBadgeShape}
-        environmentId={thread.environmentId}
-        projectId={thread.projectId}
-        pullRequests={thread.pullRequests}
-        number={pr?.number ?? currentLinkedPr?.number}
-        url={pr?.url ?? currentLinkedPr?.url}
-        status={prStatus}
-        onOpenList={openLinkedItems}
-        onOpenPullRequest={handlePrClick}
-        side="right"
-      />
-    ) : null;
   const firstIssue = thread.issues?.[0];
   const issueCount = thread.issues?.length ?? 0;
   const issueState = useSidebarLinkedIssueState(
@@ -1341,29 +1325,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             other: part`${{ count: issueCount }} linked issues`,
           },
         )}`;
-  const issueBadge = firstIssue ? (
-    <ThreadLinkBadge
-      control={
-        <InlineButton
-          // Starts from the old capped width (icon and 4rem of key) and grows only into room the
-          // line's text (grow-[100]) leaves over, so a long key never squeezes a label.
-          className="min-w-0 max-w-max shrink basis-[4.875rem] grow"
-          aria-label={issueLabel}
-          onPointerEnter={preloadThreadPullRequestsPanel}
-          onFocus={preloadThreadPullRequestsPanel}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            openLinkedItems();
-          }}
-        />
-      }
-      Icon={issueStatus?.Icon ?? IssueGlyph.issue}
-      toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
-      text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
-      capText={false}
-      side="right"
-    >
+  const IssueIcon = issueStatus?.Icon ?? IssueGlyph.issue;
+  const combineBadges =
+    firstIssue !== undefined &&
+    (prBadgeShape?.kind === "stack" || pr != null || currentLinkedPr != null) &&
+    !props.layout.hidden.some((token) => token.id === "pullRequest" || token.id === "issues");
+  const issueRows = (
+    <>
       <ThreadDetailsIssueRows
         links={(thread.issues ?? []).slice(0, LINKED_ITEMS_PREVIEW_LIMIT)}
         threadRef={threadRef}
@@ -1377,8 +1345,66 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         hidden={issueCount - LINKED_ITEMS_PREVIEW_LIMIT}
         onShowAll={openLinkedItems}
       />
-    </ThreadLinkBadge>
-  ) : null;
+    </>
+  );
+  const prBadge =
+    prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
+      <ThreadPullRequestBadgeControl
+        render={<InlineButton />}
+        badge={prBadgeShape}
+        environmentId={thread.environmentId}
+        projectId={thread.projectId}
+        pullRequests={thread.pullRequests}
+        number={pr?.number ?? currentLinkedPr?.number}
+        url={pr?.url ?? currentLinkedPr?.url}
+        status={prStatus}
+        onOpenList={openLinkedItems}
+        onOpenPullRequest={handlePrClick}
+        side="right"
+        issues={
+          combineBadges
+            ? {
+                count: issueCount,
+                label: issueLabel,
+                mark: (
+                  <IssueIcon
+                    aria-hidden
+                    className={cn("size-3 shrink-0", issueStatus?.toneClassName)}
+                  />
+                ),
+                rows: issueRows,
+              }
+            : undefined
+        }
+      />
+    ) : null;
+  const issueBadge =
+    firstIssue && !combineBadges ? (
+      <ThreadLinkBadge
+        control={
+          <InlineButton
+            // Starts from the old capped width (icon and 4rem of key) and grows only into room the
+            // line's text (grow-[100]) leaves over, so a long key never squeezes a label.
+            className="min-w-0 max-w-max shrink basis-[4.875rem] grow"
+            aria-label={issueLabel}
+            onPointerEnter={preloadThreadPullRequestsPanel}
+            onFocus={preloadThreadPullRequestsPanel}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              openLinkedItems();
+            }}
+          />
+        }
+        Icon={issueStatus?.Icon ?? IssueGlyph.issue}
+        toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
+        text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
+        capText={false}
+        side="right"
+      >
+        {issueRows}
+      </ThreadLinkBadge>
+    ) : null;
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton
       threadRef={threadRef}

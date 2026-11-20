@@ -894,8 +894,16 @@ describe("sidebar thread card layout", () => {
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
-    if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
-      await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
+    const resolved = resolveSidebarRowLayout(layout);
+    const hides = (id: "pullRequest" | "issues") =>
+      resolved.hidden.some((token) => token.id === id);
+    if (!hides("pullRequest")) {
+      if (hides("issues")) {
+        await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
+      } else {
+        const badge = screen.getByRole("button", { name: /Issue ABCDE-1234: .*PR #4242/ });
+        await expect.element(badge).toHaveTextContent("+2");
+      }
     }
     for (const [index, state] of states.entries()) {
       const item = screen.container.querySelector<HTMLElement>(
@@ -960,7 +968,6 @@ describe("sidebar thread card layout", () => {
         );
       }
       // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
       );
