@@ -14138,5 +14138,19 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "560e546c9dd13e52": "Dieses Feld ist erforderlich.",
+  "78e06eb845971a06": "Wähle einen gültigen Wert.",
+  "e3e4e4e98806b070": "Gib einen Wert ein.",
+  "613176dbeeccd6d7": "Gib eine gültige Zahl ein.",
+  "d05678d8b247012c": "Verwende das Format YYYY-MM-DD.",
+  "afc362b8027c521d": "Gib ein gültiges Datum und eine gültige Uhrzeit ein.",
+  "e2308f51e089a1a7": "Optional",
+  "ffea13d32ad53049": "Dieses Feld muss im Jira-Editor bearbeitet werden.",
+  "a585cad745fbd26f": "YYYY-MM-DD",
+  "3594eccd0edf4da3": "YYYY-MM-DDTHH:mm±HH:mm",
+  "d9fe6b8a2f660e7b": "Ein Pflichtfeld benötigt den Jira-Editor. Führe diesen Statuswechsel in Jira aus.",
+  "553b6ca4dea977db": "Wird angewendet…",
+  "99b0242c710a400a": "Statuswechsel ausführen",
+  "70c19b23c2161635": "In Jira öffnen"
 }

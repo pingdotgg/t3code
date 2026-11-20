@@ -23205,5 +23205,17 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "560e546c9dd13e52": "Este campo es obligatorio.",
+  "78e06eb845971a06": "Elige un valor válido.",
+  "e3e4e4e98806b070": "Introduce un valor.",
+  "613176dbeeccd6d7": "Introduce un número válido.",
+  "d05678d8b247012c": "Usa el formato YYYY-MM-DD.",
+  "afc362b8027c521d": "Introduce una fecha y una hora válidas.",
+  "ffea13d32ad53049": "Este campo requiere el editor de Jira.",
+  "d75eaa59aa4e3221": "Elige un valor…",
+  "d9fe6b8a2f660e7b": "Un campo obligatorio requiere el editor de Jira. Completa esta transición en Jira.",
+  "70c19b23c2161635": "Abrir en Jira",
+  "553b6ca4dea977db": "Aplicando…",
+  "99b0242c710a400a": "Aplicar transición"
 }

@@ -14145,5 +14145,19 @@
       "v": "v"
     },
     " % utilisé à ce stade"
-  ]
+  ],
+  "560e546c9dd13e52": "Ce champ est obligatoire.",
+  "78e06eb845971a06": "Choisissez une valeur valide.",
+  "e3e4e4e98806b070": "Saisissez une valeur.",
+  "613176dbeeccd6d7": "Saisissez un nombre valide.",
+  "d05678d8b247012c": "Utilisez le format YYYY-MM-DD.",
+  "afc362b8027c521d": "Saisissez une date et une heure valides.",
+  "e2308f51e089a1a7": "Facultatif",
+  "ffea13d32ad53049": "Ce champ nécessite l’éditeur de Jira.",
+  "a585cad745fbd26f": "YYYY-MM-DD",
+  "3594eccd0edf4da3": "YYYY-MM-DDTHH:mm±HH:mm",
+  "d9fe6b8a2f660e7b": "Un champ obligatoire nécessite l’éditeur de Jira. Effectuez cette transition dans Jira.",
+  "553b6ca4dea977db": "Application…",
+  "99b0242c710a400a": "Appliquer la transition",
+  "70c19b23c2161635": "Ouvrir dans Jira"
 }
