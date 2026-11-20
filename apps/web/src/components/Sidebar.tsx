@@ -238,6 +238,7 @@ import {
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
+  isOpenThreadRenameKey,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -3923,6 +3924,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // An input method commits its open word after this keydown, so switching now would move the word.
       if (event.isComposing || event.keyCode === 229) return;
       if (isInsideKeybindingCapture(event.target)) return;
+      if (!capture && routeThreadRef && isOpenThreadRenameKey(event)) {
+        const routeThread = threadByKey.get(scopedThreadKey(routeThreadRef));
+        if (!routeThread) return;
+        event.preventDefault();
+        startThreadRename(routeThreadRef, routeThread.title);
+        return;
+      }
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
         matchCommand: (candidate) =>
@@ -3977,7 +3985,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
+    routeThreadRef,
     shortcutPanelRef,
+    startThreadRename,
     threadByKey,
   ]);
 
