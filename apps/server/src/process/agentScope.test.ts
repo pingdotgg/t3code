@@ -54,7 +54,7 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
-    readonly memory: { total: number; swapKb: number };
+    readonly memory: { total: number; swapKb: number; freeSwapKb: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -89,7 +89,7 @@ const withFakeSystemd = <A, E>(
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
     const oomdKills = new Set<string>();
-    const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2, freeSwapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -159,7 +159,7 @@ const withFakeSystemd = <A, E>(
         readFileString: (path) =>
           Effect.sync(() => {
             if (path === "/proc/meminfo") {
-              return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
+              return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\nSwapFree:       ${memory.freeSwapKb} kB\n`;
             }
             const target = path.replace("/sys/fs/cgroup", cgroupRoot);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
@@ -526,10 +526,20 @@ describe("AgentScope service", () => {
           grown,
         ]);
 
+        const unthrottled = ["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`];
+        memory.freeSwapKb = 0;
+        yield* launch;
+        expect(memoryLimits().at(-1)).toEqual(unthrottled);
+
+        memory.freeSwapKb = 1;
+        yield* launch;
+        expect(memoryLimits().at(-1)).toEqual(grown);
+
         // Without swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
         memory.swapKb = 0;
+        memory.freeSwapKb = 0;
         yield* launch;
-        expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
+        expect(memoryLimits().at(-1)).toEqual(unthrottled);
       }),
     ),
   );
