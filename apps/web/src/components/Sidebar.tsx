@@ -3421,10 +3421,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         routeThreadKey &&
         isOpenThreadRenameKey(event, routeThreadKey)
       ) {
-        // A shortcut the user bound to the key keeps it.
+        // A shortcut bound to the key in the composer keeps it.
         const bound = resolveShortcutCommand(event, keybindings, {
           platform: navigator.platform,
-          readContext: () => threadShortcutContext(routeThreadRef),
+          readContext: () => ({ ...threadShortcutContext(routeThreadRef), composerFocus: true }),
         });
         const routeThread = threadByKey.get(routeThreadKey);
         if (bound === null && routeThread) {
