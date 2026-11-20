@@ -3421,11 +3421,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         routeThreadKey &&
         isOpenThreadRenameKey(event, routeThreadKey)
       ) {
+        // A shortcut the user bound to the key keeps it.
+        const bound = resolveShortcutCommand(event, keybindings, {
+          platform: navigator.platform,
+          readContext: () => threadShortcutContext(routeThreadRef),
+        });
         const routeThread = threadByKey.get(routeThreadKey);
-        if (!routeThread) return;
-        event.preventDefault();
-        startThreadRename(routeThreadRef, routeThread.title);
-        return;
+        if (bound === null && routeThread) {
+          event.preventDefault();
+          startThreadRename(routeThreadRef, routeThread.title);
+          return;
+        }
       }
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
