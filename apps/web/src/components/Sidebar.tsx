@@ -198,6 +198,7 @@ import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
   firstValidTimestampMs,
+  isOpenThreadRenameKey,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -3084,6 +3085,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (isInsideKeybindingCapture(event.target)) return;
+      if (!capture && routeThreadRef && isOpenThreadRenameKey(event)) {
+        const routeThread = threadByKey.get(scopedThreadKey(routeThreadRef));
+        if (!routeThread) return;
+        event.preventDefault();
+        startThreadRename(routeThreadRef, routeThread.title);
+        return;
+      }
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
         context: threadShortcutContext(routeThreadRef),
@@ -3135,6 +3143,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    startThreadRename,
     threadByKey,
   ]);
 
