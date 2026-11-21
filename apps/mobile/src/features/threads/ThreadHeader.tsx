@@ -37,6 +37,8 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   readonly hasSubagents?: boolean;
   readonly onOpenAgentsInspector?: () => void;
+  /** Present only on a delegated child the user may pop out. */
+  readonly onPopOut?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -89,6 +91,16 @@ export function ThreadHeader(props: {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
         }
       },
+    });
+  }
+  if (props.onPopOut) {
+    actions.push({
+      accessibilityLabel: gt`Pop out to top level`,
+      icon: "arrow.up.right.circle",
+      subtitle: gt`Make it an ordinary thread`,
+      overflowOnly: true,
+      separateBackground: false,
+      onPress: props.onPopOut,
     });
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
