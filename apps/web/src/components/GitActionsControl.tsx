@@ -111,7 +111,7 @@ import {
   revisionedQuery,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
-  selectThreadBranchBaseRef,
+  selectRepositoryBranchBaseRef,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "~/diffPanelStore";
@@ -2258,7 +2258,7 @@ export default function ThreadGitActionsControl({
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
   const changesBaseRef = useDiffPanelStore((state) =>
-    selectThreadBranchBaseRef(state, activeThreadRef),
+    selectRepositoryBranchBaseRef(state, activeThreadRef, null),
   );
   const sourceControlScope = { environmentId: activeEnvironmentId, cwd: gitCwd };
   // The same subscription the control below holds, so this adds no read of its own.
