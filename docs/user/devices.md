@@ -33,10 +33,16 @@ Device video streams through the environment server (works over LAN, Tailscale, 
 
 ## SSH device hosts
 
-Use simulators/emulators on another macOS or Linux machine (e.g., a Mac build host from Linux/Windows):
+Use devices on another macOS or Linux machine. The host needs a POSIX-compatible `sh`, Node.js 22.12 or newer, and a compatible version of npm on the `PATH` used by non-interactive SSH sessions.
+
+**Windows hosts have limited support.** Only SSH command transport and the read-only **Test connection** check have been verified. A passing check does not confirm that you can run devices. After you turn off **Use devices**, the device hub can keep running on the Windows host even if T3 Code has stopped tracking it.
+
+- Install Node.js 22.12 or newer. For a POSIX-compatible `sh`, add Git for Windows' `bin` directory (for example `C:\Program Files\Git\bin`) to the non-interactive SSH `PATH`.
+- Install a compatible npm package so that `node_modules/npm/bin/npm-cli.js` exists under the directory containing `node.exe` or a directory on that `PATH`. An npm launcher alone is insufficient.
+- Enable Developer Mode or grant the SSH account permission to create symbolic links for device-tool installation and runtime locks.
 
 1. Open **Settings → Devices → Add source → Machine over SSH** and enter an SSH alias or `user@host` (uses the environment server's SSH config/keys; no password prompts).
-2. Run **Test connection** to verify SSH, Node.js 22.12+, npm, and SDK tools (Android on SSH hosts requires full SDK tools + `ffmpeg` for emulators).
+2. Run **Test connection** to verify the SSH host and SDK tools. Android on SSH hosts requires the full SDK tools. Emulators also need `ffmpeg` for video.
 3. First listing installs pinned device helpers on the SSH host.
 
 > Note: Remote simulators cannot reach `localhost` dev servers (like Metro) on your main host without port forwarding or a reachable network address.
