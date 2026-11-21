@@ -242,7 +242,12 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
         .transcribe(
           "openrouter",
           new Uint8Array(new Float32Array([0, 0.5]).buffer),
-          { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "en",
+            speechHints: ["Vite"],
+            speechCustomWords: [{ term: "T3 Code", aliases: ["tea three"] }],
+          },
           model,
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
@@ -272,7 +277,10 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     };
     expect(body).toMatchObject({
       model: "acme/transcribe-2",
-      provider: { zdr: true },
+      provider: {
+        zdr: true,
+        options: { azure: { phraseList: { phrases: ["Vite", "T3 Code"] } } },
+      },
       input_audio: { format: "wav" },
     });
     expect(body.models).toBeUndefined();
