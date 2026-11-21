@@ -49,6 +49,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -1633,6 +1634,124 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness.subagents().find((s) => s.title === "Again"),
           { status: "completed", result: "SECOND_OK" },
         );
+      }),
+  );
+
+  it.effect.each([
+    "dispatched",
+    "failed",
+    "cleared",
+    "stopped",
+    "cancelled",
+    "interrupted",
+  ] as const)(
+    "lists a finished background subagent until its wake's continuation is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const offered =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const dispatching = outcome === "dispatched" || outcome === "failed";
+        const wakes = outcome !== "cancelled" && outcome !== "interrupted";
+        const gate = makeProviderReplayGate(["end", "dispatching"]);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...launchedAndRunning,
+            ...(outcome === "interrupted" ? [] : [execOk()]),
+            execOk(CHILD),
+            subagentReport("msg_report", "CHILD_OK"),
+            ...(wakes ? [execStart()] : []),
+            modelSel(CHILD, "barrier"),
+            ...(outcome === "cancelled"
+              ? [
+                  ev(
+                    "session.inbox.cancelled",
+                    { sessionID: SESSION, inboxID: "msg_report" },
+                    "end",
+                  ),
+                ]
+              : []),
+            ...(outcome === "interrupted"
+              ? [ev("session.execution.interrupted", { sessionID: SESSION }, "end")]
+              : []),
+            ...(outcome === "stopped" ? interruptSeq() : []),
+            ...(dispatching ? [modelSel(CHILD, "dispatching", undefined, "dispatching")] : []),
+          ],
+          !wakes || dispatching ? { replayGate: gate } : undefined,
+        ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+        // The rosters published before a child's model change are recorded by the time it is.
+        const childModel = (model: string) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+          );
+        const ptId = thread.currentProviderThread().id;
+        const rosterUpdates = () =>
+          harness.eventsOf("provider_thread.updated").filter((e) => e.providerThread.id === ptId);
+        const released = (seen: ReadonlySet<unknown>) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) =>
+              !seen.has(e) &&
+              e.providerThread.id === ptId &&
+              e.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
+        );
+        assert.deepInclude(
+          harness.subagents().find((s) => s.nativeTaskRef?.nativeId === "call-background"),
+          { status: "completed", result: "CHILD_OK" },
+        );
+        const held = () => {
+          const rosters = rosterUpdates().map((e) => e.providerThread.pendingBackgroundTasks ?? []);
+          const listed = rosters.findIndex((roster) => roster.length > 0);
+          assert.isAtLeast(listed, 0);
+          assert.isFalse(rosters.slice(listed).some((roster) => roster.length === 0));
+          assert.deepEqual(
+            rosters.at(-1)?.map(({ taskId, ended }) => ({ taskId, ended })),
+            [{ taskId: "call-background", ended: true }],
+          );
+        };
+        if (!wakes) {
+          yield* childModel("barrier");
+          held();
+          const seen = new Set(harness.events());
+          gate.release("end");
+          yield* released(seen);
+          return;
+        }
+        const offer = yield* Deferred.await(offered);
+        yield* childModel("barrier");
+        held();
+        const seen = new Set(harness.events());
+        if (dispatching) {
+          let heldWhileDispatching = false;
+          const dispatch = Effect.gen(function* () {
+            gate.release("dispatching");
+            yield* childModel("dispatching");
+            held();
+            heldWhileDispatching = true;
+          });
+          const dispatched = yield* Effect.exit(
+            offer.dispatchIfCurrent!(
+              outcome === "dispatched"
+                ? dispatch
+                : dispatch.pipe(Effect.andThen(Effect.fail("dispatch failed"))),
+            ),
+          );
+          assert.isTrue(heldWhileDispatching);
+          assert.strictEqual(Exit.isSuccess(dispatched), outcome === "dispatched");
+        } else if (outcome === "cleared") {
+          yield* offer.clearIfCurrent!();
+        } else {
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+        }
+        yield* released(seen);
+        if (outcome === "stopped") {
+          assert.isTrue(Option.isNone(yield* offer.dispatchIfCurrent!(Effect.void)));
+        }
       }),
   );
 
