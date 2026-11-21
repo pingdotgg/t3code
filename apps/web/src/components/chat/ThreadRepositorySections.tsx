@@ -37,6 +37,7 @@ import { vcsEnvironment } from "~/state/vcs";
 import { useThreadRepositoryPins, useThreadRepositoryPinsStore } from "~/threadRepositoryPinsStore";
 
 import { GitActionsControl } from "../GitActionsControl";
+import { resolveChangesTotals } from "../GitActionsControl.logic";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -91,10 +92,12 @@ const RepositorySection = memo(function RepositorySection(props: {
   const status = useEnvironmentQuery(
     vcsEnvironment.status({
       environmentId: props.threadRef.environmentId,
-      input: { cwd: props.cwd, includeRemote: false },
+      input: { cwd: props.cwd, includeRemote: false, includeBranchChanges: true },
     }),
   );
   const summary = repositorySectionSummary(status.data);
+  // Against the branch's base, as the Changes row counts, so unpushed commits show too.
+  const totals = resolveChangesTotals(status.data);
   const changesBaseRef = useDiffPanelStore((state) =>
     selectRepositoryBranchBaseRef(state, props.threadRef, props.sectionKey),
   );
@@ -178,17 +181,18 @@ const RepositorySection = memo(function RepositorySection(props: {
                   #{summary.pullRequest.number}
                 </span>
               ) : null}
-              {summary.changedFiles > 0 ? (
+              {totals &&
+              (totals.insertions > 0 || totals.deletions > 0 || summary.changedFiles > 0) ? (
                 <span
                   role="group"
-                  aria-label={gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`}
+                  aria-label={gt`${{ additions: totals.insertions }} additions, ${{ deletions: totals.deletions }} deletions`}
                   className="flex items-baseline gap-2"
                 >
                   <span aria-hidden="true" className="text-diff-addition-foreground">
-                    +{formatDiffTotal(summary.insertions)}
+                    +{formatDiffTotal(totals.insertions)}
                   </span>
                   <span aria-hidden="true" className="text-diff-deletion-foreground">
-                    -{formatDiffTotal(summary.deletions)}
+                    -{formatDiffTotal(totals.deletions)}
                   </span>
                 </span>
               ) : null}
