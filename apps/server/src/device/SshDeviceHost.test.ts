@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Net from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,7 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import type * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
@@ -33,6 +34,8 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     let forwards = 0;
     let failForward = true;
     let rejectConfig = true;
+    const nativeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const platform = yield* HostProcess.Platform;
     const releases: Array<string | undefined> = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
@@ -76,10 +79,23 @@ it.effect("preserves installed status after probes and cleans failed agent activ
             ),
           );
           const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
+          if (!mode && script.includes("readFileSync")) {
+            const remoteCommand = command.args.slice(-2).join(" ");
+            return yield* nativeSpawner.spawn(
+              ChildProcess.make(
+                platform === "win32" ? "powershell.exe" : "sh",
+                platform === "win32"
+                  ? ["-NoProfile", "-NonInteractive", "-Command", remoteCommand]
+                  : ["-c", remoteCommand],
+                { stdin, env: { ...process.env, HOME: home } },
+              ),
+            );
+          }
           modes.push(mode);
           owners.push(/const owner = "([^"]+)"/.exec(script)?.[1] ?? "");
           output = JSON.stringify({
             nodePath: "/node",
+            windows: false,
             platforms: [{ platform: "ios", available: true }],
             hubPort: 1234,
             hubToken: "hub-token",
@@ -140,7 +156,29 @@ it.effect("preserves installed status after probes and cleans failed agent activ
         ),
       ),
     );
-    yield* host.ensureReady(() => Effect.void);
+    const initial = yield* host.ensureReady(() => Effect.void);
+    const owner = owners[0]!;
+    yield* fs.makeDirectory(home + "/.t3/device/hosts/" + owner, { recursive: true });
+    const value = "quotes ' \" $HOME \nno trailing newline";
+    const args = [value, "/sdcard", "/sdcard/DCIM"];
+    const input = value + "\r\nCR\rNUL\0backslash \\ \\0015 %s";
+    const code =
+      "process.stdout.write(JSON.stringify({args:process.argv.slice(1),input:require('node:fs').readFileSync(0,'utf8'),cwd:process.cwd()}));process.exitCode=23";
+    const exact = yield* initial.run(
+      process.execPath.replaceAll("\\", "/"),
+      ["-e", code, ...args],
+      {
+        stdin: input,
+      },
+    );
+    // PowerShell -Command maps a failing native command's exit status to 1.
+    expect(exact.code).toBe(platform === "win32" ? 1 : 23);
+    const received = JSON.parse(exact.stdout);
+    expect(received.args).toEqual(args);
+    expect(received.input).toBe(input);
+    expect(received.cwd.replaceAll("\\", "/")).toBe(
+      (yield* fs.realPath(home + "/.t3/device/hosts/" + owner)).replaceAll("\\", "/"),
+    );
     yield* SshDeviceHost.probe({
       kind: "ssh",
       id: "test",
@@ -225,6 +263,7 @@ it.effect("sends nothing to a forwarded port until ssh reports it holds the port
           ? ""
           : JSON.stringify({
               nodePath: "/node",
+              windows: false,
               platforms: [{ platform: "ios", available: true }],
               hubPort: 1234,
               hubToken: "hub-token",
@@ -284,11 +323,19 @@ it.effect("does not go ready on a forward whose ssh exited after confirming it",
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
         const forwarding = command._tag === "StandardCommand" && command.args.includes("-L");
+        if (forwarding) {
+          expect(command.args.slice(command.args.indexOf("test.example") + 1)).toEqual([
+            "sh",
+            "-c",
+            '"echo t3-device-forwards-held; while read -r -t 60 _; do :; done"',
+          ]);
+        }
         const output = forwarding
           ? FORWARDS_HELD
           : JSON.stringify({
-              nodePath: "/node",
-              platforms: [{ platform: "ios", available: true }],
+              nodePath: "C:\\node.exe",
+              windows: true,
+              platforms: [{ platform: "android", available: true }],
               hubPort: 1234,
               hubToken: "hub-token",
               helpers: { serveSimAxSettings: null, serveSimCli: null },
@@ -368,6 +415,7 @@ it.effect("lists Android devices without probing the host again once it reports 
               ? "Pixel_8\n"
               : JSON.stringify({
                   nodePath: "/node",
+                  windows: false,
                   platforms: [
                     { platform: "ios", available: true },
                     { platform: "android", available: androidInstalled },
@@ -475,6 +523,7 @@ it.effect(
             ? FORWARDS_HELD
             : JSON.stringify({
                 nodePath: "/node",
+                windows: false,
                 platforms: [{ platform: "ios", available: true }],
                 hubPort: 1234,
                 hubToken: "hub-token",
