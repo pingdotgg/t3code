@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   resolveToolCallDiffTarget,
+  selectRepositoryBranchBaseRef,
+  selectThreadBranchBaseRef,
   selectThreadGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
@@ -172,5 +174,28 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("switching the Git repository drops the left repository's commit and base ref", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const state = () => useDiffPanelStore.getState();
+    const store = state();
+    store.selectBranchBaseRef(ref, "origin/release");
+    store.selectCommit(ref, "abc123", null);
+    store.selectGitRepository(ref, "/work/base");
+    expect(selectThreadGitRepositoryPath(state(), ref)).toBe("/work/base");
+    expect(state().byThreadKey[scopedThreadKey(ref)]).toEqual({ kind: "branch", baseRef: null });
+    expect(selectThreadBranchBaseRef(state(), ref)).toBeNull();
+
+    store.selectBranchBaseRef(ref, "origin/main");
+    store.selectGitScope(ref, "unstaged");
+    store.selectGitRepository(ref, "/work/base");
+    expect(selectThreadBranchBaseRef(state(), ref)).toBe("origin/main");
+    expect(selectRepositoryBranchBaseRef(state(), ref, "/work/base")).toBe("origin/main");
+    expect(selectRepositoryBranchBaseRef(state(), ref, null)).toBeNull();
+    store.selectGitRepository(ref, null);
+    expect(selectThreadGitRepositoryPath(state(), ref)).toBeNull();
+    expect(state().byThreadKey[scopedThreadKey(ref)]).toEqual({ kind: "unstaged" });
+    expect(selectThreadBranchBaseRef(state(), ref)).toBeNull();
   });
 });
