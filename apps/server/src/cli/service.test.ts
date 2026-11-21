@@ -79,8 +79,12 @@ it.layer(layerTest)("service commands", (it) => {
       {
         command,
         label: "another home's service",
-        status: { ...newerServiceStatus, otherBaseDir: "/srv/t3" },
-        error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t3" },
+        status: { ...newerServiceStatus, otherBaseDir: "/srv/t3", otherBaseDirHostname: "peer" },
+        error: {
+          _tag: "BootServiceOtherBaseDirError",
+          installedBaseDir: "/srv/t3",
+          hostname: "peer",
+        },
       },
     ]),
   )(
