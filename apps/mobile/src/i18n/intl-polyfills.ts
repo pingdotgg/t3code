@@ -18,6 +18,9 @@ import "@formatjs/intl-pluralrules/locale-data/ru";
 import "@formatjs/intl-pluralrules/locale-data/sv";
 import "@formatjs/intl-pluralrules/locale-data/zh";
 import { Platform } from "react-native";
+import { installIntlPolyfillCache } from "./intl-polyfill-cache";
+
+installIntlPolyfillCache();
 
 // Hermes on Android builds a fresh collator across JNI for every localeCompare, so sorting a few
 // hundred labels took a quarter second; one shared collator compares the same way ~17x faster.
