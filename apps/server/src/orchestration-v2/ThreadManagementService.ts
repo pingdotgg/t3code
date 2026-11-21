@@ -2698,8 +2698,17 @@ const make = Effect.gen(function* () {
   ) => Effect.Effect<void, StopDelegatedTasksError> = Effect.fn(
     "ThreadManagementService.stopRunningDelegatedTasks",
   )(function* (input, walk) {
+    if (input.remoteDispatch === undefined) {
+      return yield* orchestrator.withDelegatedTasksStopLock(input.threadId, (remoteDispatch) =>
+        stopRunningDelegatedTasks({ ...input, remoteDispatch }, walk),
+      );
+    }
     const { failures } = walk;
     const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    // A child popped out to top level no longer answers to this parent's Stop.
+    const attachedChildThreadIds = new Set(
+      yield* orchestrator.listAppOwnedChildThreadIds(input.threadId),
+    );
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
@@ -2754,7 +2763,7 @@ const make = Effect.gen(function* () {
       }
       const threadId = task.childThreadId;
       // Follow-up tasks reuse a child thread; walk its subtree only once.
-      if (stoppedChildThreadIds.has(threadId)) continue;
+      if (stoppedChildThreadIds.has(threadId) || !attachedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
       if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
       yield* Effect.gen(function* () {
@@ -2790,11 +2799,14 @@ const make = Effect.gen(function* () {
             commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
             threadId,
             stopDelegatedTasks: false,
+            expectedParentThreadId: input.threadId,
             ...(input.reason === undefined ? {} : { reason: input.reason }),
             ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
           });
         }
         if (hasAppOwnedChildren) {
+          const child = yield* orchestrator.getThreadRecords(threadId, []);
+          if (child.thread.lineage.parentThreadId !== input.threadId) return;
           yield* stopRunningDelegatedTasks(
             {
               threadId,
@@ -2820,6 +2832,11 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
+    if (input.remoteDispatch === undefined) {
+      return yield* orchestrator.withDelegatedTasksStopLock(input.threadId, (remoteDispatch) =>
+        stopDelegatedTasks({ ...input, remoteDispatch }),
+      );
+    }
     const walk: Parameters<typeof stopRunningDelegatedTasks>[1] = {
       failures: [],
       finishedRemoteTasks: [],
@@ -2828,8 +2845,8 @@ const make = Effect.gen(function* () {
     // A coordinator can have thousands of these, enough to use up the time a Stop has, so they
     // come after everything still running. Each shares its command id with the stop it would get
     // while running: a retry then replays that one instead of stopping newer work there.
-    for (const { taskId, threadId, commandId, remoteDispatch } of walk.finishedRemoteTasks) {
-      yield* (remoteDispatch ?? dispatch)({
+    for (const { taskId, threadId, commandId } of walk.finishedRemoteTasks) {
+      yield* ((threadId === input.threadId ? input.remoteDispatch : undefined) ?? dispatch)({
         type: "delegated_task.remote.stop",
         commandId: CommandId.make(`${commandId}:stop:${taskId}`),
         parentThreadId: threadId,

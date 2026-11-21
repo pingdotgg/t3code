@@ -46,7 +46,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it.",
+    "Pin, snooze, settle, archive, mark unread, or pop out a finished child. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settle/archive waits for turn end; a failed turn or queue cancels it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -60,6 +60,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "archive",
       "unarchive",
       "mark_unread",
+      "pop_out",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
   }),
