@@ -126,6 +126,8 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
   includeRemote: Schema.optional(Schema.Boolean),
   /** Omit `workingTree.files` from stream payloads; summary counts and digest remain. */
   omitWorkingTreeFiles: Schema.optional(Schema.Boolean),
+  /** Reads Changes totals for a passive observer too; ignored by servers that predate it. */
+  includeBranchChanges: Schema.optional(Schema.Boolean),
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
