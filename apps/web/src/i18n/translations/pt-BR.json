@@ -23208,5 +23208,10 @@
   "a32f97127d264e6a": ["Remover ", ["status"]],
   "8da2cb2319c96a81": "Descartar",
   "a604c737746664a2": "Regras de status de issues",
-  "44426c0eda893830": "linear equipe jira quadro issue status fluxo despertar adiar concluir thread"
+  "44426c0eda893830": "linear equipe jira quadro issue status fluxo despertar adiar concluir thread",
+  "bee2b3222e72ffed": "Pesquisar equipes",
+  "93e910c469d15af8": "Pesquisar quadros",
+  "8e86990b3469022c": "Nenhuma equipe corresponde.",
+  "a85b03db3909c710": "Nenhum quadro corresponde.",
+  "8acae9a8ed9e26ee": "Primeira página"
 }

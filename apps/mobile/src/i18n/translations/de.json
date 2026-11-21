@@ -14061,5 +14061,11 @@
   "cf8fa1badda06233": ["Status zu ", ["bucket"], " hinzufügen"],
   "ae6800aa6f8d0f9a": "Jeder Status ist bereits zugeordnet.",
   "a32f97127d264e6a": [["status"], " entfernen"],
-  "8da2cb2319c96a81": "Verwerfen"
+  "8da2cb2319c96a81": "Verwerfen",
+  "bee2b3222e72ffed": "Teams suchen",
+  "93e910c469d15af8": "Boards suchen",
+  "8e86990b3469022c": "Keine passenden Teams.",
+  "a85b03db3909c710": "Keine passenden Boards.",
+  "134f15fef3d90829": "Nächste Seite",
+  "8acae9a8ed9e26ee": "Erste Seite"
 }

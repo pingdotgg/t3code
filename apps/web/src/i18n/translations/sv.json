@@ -23041,5 +23041,10 @@
   "a32f97127d264e6a": ["Ta bort ", ["status"]],
   "8da2cb2319c96a81": "Kasta",
   "a604c737746664a2": "Regler för ärendestatus",
-  "44426c0eda893830": "linear team jira tavla ärende status arbetsflöde väck snooza klar tråd"
+  "44426c0eda893830": "linear team jira tavla ärende status arbetsflöde väck snooza klar tråd",
+  "bee2b3222e72ffed": "Sök team",
+  "93e910c469d15af8": "Sök tavlor",
+  "8e86990b3469022c": "Inga matchande team.",
+  "a85b03db3909c710": "Inga matchande tavlor.",
+  "8acae9a8ed9e26ee": "Första sidan"
 }

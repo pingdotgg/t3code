@@ -23307,5 +23307,10 @@
   "a32f97127d264e6a": ["Retirer ", ["status"]],
   "8da2cb2319c96a81": "Abandonner",
   "a604c737746664a2": "Règles de statut des tickets",
-  "44426c0eda893830": "linear équipe jira tableau ticket statut workflow réveiller reporter clore fil"
+  "44426c0eda893830": "linear équipe jira tableau ticket statut workflow réveiller reporter clore fil",
+  "bee2b3222e72ffed": "Rechercher des équipes",
+  "93e910c469d15af8": "Rechercher des tableaux",
+  "8e86990b3469022c": "Aucune équipe correspondante.",
+  "a85b03db3909c710": "Aucun tableau correspondant.",
+  "8acae9a8ed9e26ee": "Première page"
 }

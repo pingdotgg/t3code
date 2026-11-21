@@ -22906,5 +22906,10 @@
   "a32f97127d264e6a": ["Remove ", ["status"]],
   "8da2cb2319c96a81": "Discard",
   "a604c737746664a2": "Issue status rules",
-  "44426c0eda893830": "linear team jira board issue status workflow wake snooze settle thread"
+  "44426c0eda893830": "linear team jira board issue status workflow wake snooze settle thread",
+  "bee2b3222e72ffed": "Search teams",
+  "93e910c469d15af8": "Search boards",
+  "8e86990b3469022c": "No matching teams.",
+  "a85b03db3909c710": "No matching boards.",
+  "8acae9a8ed9e26ee": "First page"
 }

@@ -14068,5 +14068,11 @@
   "cf8fa1badda06233": ["Ajouter un statut à ", ["bucket"]],
   "ae6800aa6f8d0f9a": "Chaque statut est déjà dans un groupe.",
   "a32f97127d264e6a": ["Retirer ", ["status"]],
-  "8da2cb2319c96a81": "Abandonner"
+  "8da2cb2319c96a81": "Abandonner",
+  "bee2b3222e72ffed": "Rechercher des équipes",
+  "93e910c469d15af8": "Rechercher des tableaux",
+  "8e86990b3469022c": "Aucune équipe correspondante.",
+  "a85b03db3909c710": "Aucun tableau correspondant.",
+  "134f15fef3d90829": "Page suivante",
+  "8acae9a8ed9e26ee": "Première page"
 }

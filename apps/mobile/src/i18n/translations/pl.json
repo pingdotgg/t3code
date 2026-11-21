@@ -15106,5 +15106,11 @@
   "cf8fa1badda06233": ["Dodaj status do grupy ", ["bucket"]],
   "ae6800aa6f8d0f9a": "Wszystkie statusy są przypisane do grup.",
   "a32f97127d264e6a": ["Usuń ", ["status"]],
-  "8da2cb2319c96a81": "Odrzuć"
+  "8da2cb2319c96a81": "Odrzuć",
+  "bee2b3222e72ffed": "Szukaj zespołów",
+  "93e910c469d15af8": "Szukaj tablic",
+  "8e86990b3469022c": "Brak pasujących zespołów.",
+  "a85b03db3909c710": "Brak pasujących tablic.",
+  "134f15fef3d90829": "Następna strona",
+  "8acae9a8ed9e26ee": "Pierwsza strona"
 }

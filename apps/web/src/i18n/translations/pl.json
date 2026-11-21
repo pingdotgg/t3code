@@ -24833,5 +24833,10 @@
   "a32f97127d264e6a": ["Usuń ", ["status"]],
   "8da2cb2319c96a81": "Odrzuć",
   "a604c737746664a2": "Reguły statusów zgłoszeń",
-  "44426c0eda893830": "linear zespół jira tablica zgłoszenie status przepływ pracy wznów uśpij zakończ wątek"
+  "44426c0eda893830": "linear zespół jira tablica zgłoszenie status przepływ pracy wznów uśpij zakończ wątek",
+  "bee2b3222e72ffed": "Szukaj zespołów",
+  "93e910c469d15af8": "Szukaj tablic",
+  "8e86990b3469022c": "Brak pasujących zespołów.",
+  "a85b03db3909c710": "Brak pasujących tablic.",
+  "8acae9a8ed9e26ee": "Pierwsza strona"
 }

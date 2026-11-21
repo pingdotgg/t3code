@@ -14007,5 +14007,11 @@
   "cf8fa1badda06233": ["Adicionar um status a ", ["bucket"]],
   "ae6800aa6f8d0f9a": "Todos os status já estão em um grupo.",
   "a32f97127d264e6a": ["Remover ", ["status"]],
-  "8da2cb2319c96a81": "Descartar"
+  "8da2cb2319c96a81": "Descartar",
+  "bee2b3222e72ffed": "Pesquisar equipes",
+  "93e910c469d15af8": "Pesquisar quadros",
+  "8e86990b3469022c": "Nenhuma equipe corresponde.",
+  "a85b03db3909c710": "Nenhum quadro corresponde.",
+  "134f15fef3d90829": "Próxima página",
+  "8acae9a8ed9e26ee": "Primeira página"
 }
