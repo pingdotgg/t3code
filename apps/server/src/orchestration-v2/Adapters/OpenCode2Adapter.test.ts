@@ -1601,6 +1601,113 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each(["dispatched", "failed", "cleared", "stopped", "cancelled"] as const)(
+    "lists a finished background subagent until its wake's continuation is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const offered =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const dispatching = outcome === "dispatched" || outcome === "failed";
+        const gate = makeProviderReplayGate(["cancel", "dispatching"]);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...launchedAndRunning,
+            execOk(),
+            execOk(CHILD),
+            subagentReport("msg_report", "CHILD_OK"),
+            ...(outcome === "cancelled"
+              ? [
+                  modelSel(CHILD, "barrier"),
+                  ev(
+                    "session.inbox.cancelled",
+                    { sessionID: SESSION, inboxID: "msg_report" },
+                    "cancel",
+                  ),
+                ]
+              : [execStart(), modelSel(CHILD, "barrier")]),
+            ...(outcome === "stopped" ? interruptSeq() : []),
+            ...(dispatching ? [modelSel(CHILD, "dispatching", undefined, "dispatching")] : []),
+          ],
+          outcome === "cancelled" || dispatching ? { replayGate: gate } : undefined,
+        ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+        // The rosters published before a child's model change are recorded by the time it is.
+        const childModel = (model: string) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+          );
+        const ptId = thread.currentProviderThread().id;
+        const rosterUpdates = () =>
+          harness.eventsOf("provider_thread.updated").filter((e) => e.providerThread.id === ptId);
+        const released = (seen: ReadonlySet<unknown>) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) =>
+              !seen.has(e) &&
+              e.providerThread.id === ptId &&
+              e.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
+        );
+        assert.deepInclude(
+          harness.subagents().find((s) => s.nativeTaskRef?.nativeId === "call-background"),
+          { status: "completed", result: "CHILD_OK" },
+        );
+        // The held task matches the running call, so the roster published at launch stays current.
+        const held = () => {
+          const rosters = rosterUpdates().map((e) =>
+            (e.providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+          );
+          const listed = rosters.findIndex((roster) => roster.includes("call-background"));
+          assert.isAtLeast(listed, 0);
+          assert.deepEqual(rosters.at(-1), ["call-background"]);
+          assert.isFalse(rosters.slice(listed).some((roster) => roster.length === 0));
+        };
+        held();
+        if (outcome === "cancelled") {
+          yield* childModel("barrier");
+          held();
+          const seen = new Set(harness.events());
+          gate.release("cancel");
+          yield* released(seen);
+          return;
+        }
+        const offer = yield* Deferred.await(offered);
+        yield* childModel("barrier");
+        held();
+        const seen = new Set(harness.events());
+        if (dispatching) {
+          let heldWhileDispatching = false;
+          const dispatch = Effect.gen(function* () {
+            gate.release("dispatching");
+            yield* childModel("dispatching");
+            held();
+            heldWhileDispatching = true;
+          });
+          const dispatched = yield* Effect.exit(
+            offer.dispatchIfCurrent!(
+              outcome === "dispatched"
+                ? dispatch
+                : dispatch.pipe(Effect.andThen(Effect.fail("dispatch failed"))),
+            ),
+          );
+          assert.isTrue(heldWhileDispatching);
+          assert.strictEqual(Exit.isSuccess(dispatched), outcome === "dispatched");
+        } else if (outcome === "cleared") {
+          yield* offer.clearIfCurrent!();
+        } else {
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+        }
+        yield* released(seen);
+        if (outcome === "stopped") {
+          assert.isTrue(Option.isNone(yield* offer.dispatchIfCurrent!(Effect.void)));
+        }
+      }),
+  );
+
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
     Effect.gen(function* () {
       const offered = yield* Deferred.make<void>();
