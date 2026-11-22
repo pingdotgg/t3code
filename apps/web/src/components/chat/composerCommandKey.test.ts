@@ -1,13 +1,24 @@
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId } from "../../composerDraftStore";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 
-function setup(prompt: string, composerRichTextEnabled: boolean) {
+type ComposerCommandKeyInput = Parameters<typeof composerCommandKeyHandler>[0];
+
+function setup(
+  prompt: string,
+  composerRichTextEnabled: boolean,
+  overrides: Partial<ComposerCommandKeyInput> = {},
+) {
   const applyPromptReplacement = vi.fn(() => true);
   const submitComposer = vi.fn();
-  const input: Parameters<typeof composerCommandKeyHandler>[0] = {
+  const dismissPromptSuggestion = vi.fn();
+  const input: ComposerCommandKeyInput = {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     getShortcutContext: () => ({
       terminalFocus: false,
@@ -69,12 +80,14 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     applyPromptReplacement,
     submitComposer,
     promptSuggestion: null,
-    dismissPromptSuggestion: vi.fn(),
+    dismissPromptSuggestion,
+    ...overrides,
   };
   return {
     onKey: composerCommandKeyHandler(input),
     applyPromptReplacement,
     submitComposer,
+    dismissPromptSuggestion,
   };
 }
 
@@ -92,5 +105,30 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
     onKey(key, keyEvent(key, shift));
     expect(applyPromptReplacement).toHaveBeenCalledTimes(richText ? 1 : 0);
     expect(submitComposer).not.toHaveBeenCalled();
+  });
+});
+
+describe("prompt suggestion keys", () => {
+  it.each([
+    ["tab", "Escape", false, "dismissed"],
+    ["escape", "Escape", false, "accepted"],
+    ["shift+tab", "Tab", true, "accepted"],
+  ] as const)("bound to %s, %s (shift: %s) is %s", (binding, key, shiftKey, outcome) => {
+    const { onKey, applyPromptReplacement, dismissPromptSuggestion } = setup("", true, {
+      keybindings: mergeWithDefaultKeybindings(
+        compileResolvedKeybindingsConfig([
+          { key: binding, command: "composer.acceptPromptSuggestion", when: "composerFocus" },
+        ]),
+      ),
+      promptSuggestion: "Run the tests",
+    });
+    onKey(key, keyEvent(key, shiftKey));
+    expect({
+      accepted: applyPromptReplacement.mock.calls.length,
+      dismissed: dismissPromptSuggestion.mock.calls.length,
+    }).toEqual({
+      accepted: outcome === "accepted" ? 1 : 0,
+      dismissed: outcome === "dismissed" ? 1 : 0,
+    });
   });
 });
