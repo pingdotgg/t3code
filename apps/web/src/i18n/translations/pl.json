@@ -24923,5 +24923,12 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "c21347bad5275f39": ["Użyj domyślnego (", ["profile"], ")"],
+  "4575767f271891d3": "Nowe karty tego repozytorium otwierają się w tym profilu, w każdej kopii roboczej i na każdej maszynie, łącznie z kartami otwieranymi przez agentów.",
+  "bcc2571f2ec7c33e": "Nowe karty tego projektu otwierają się w tym profilu, łącznie z kartami otwieranymi przez agentów.",
+  "a97d5163ab9612a2": "Przywróć domyślny profil przeglądarki projektu",
+  "4534d6bcc9514876": "Profil przeglądarki projektu",
+  "2eb846cf56bffaac": "Profil przeglądarki",
+  "ed90ba4945cbf0e5": "domyślny profil projekt repozytorium nowe karty agent ciasteczka logowania praca prywatny profile"
 }

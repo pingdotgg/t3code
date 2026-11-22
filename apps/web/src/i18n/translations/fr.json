@@ -23396,5 +23396,12 @@
     },
     " ne peut pas créer de codes d’appairage."
   ],
-  "906ff163a619191c": "Utiliser plutôt un code d’appairage"
+  "906ff163a619191c": "Utiliser plutôt un code d’appairage",
+  "c21347bad5275f39": ["Utiliser le profil par défaut (", ["profile"], ")"],
+  "4575767f271891d3": "Les nouveaux onglets de ce dépôt s’ouvrent dans ce profil, sur chaque checkout et chaque machine, y compris ceux ouverts par les agents.",
+  "bcc2571f2ec7c33e": "Les nouveaux onglets de ce projet s’ouvrent dans ce profil, y compris ceux ouverts par les agents.",
+  "a97d5163ab9612a2": "Réinitialiser le profil de navigateur du projet",
+  "4534d6bcc9514876": "Profil de navigateur du projet",
+  "2eb846cf56bffaac": "Profil de navigateur",
+  "ed90ba4945cbf0e5": "profil par défaut projet dépôt nouveaux onglets agent cookies connexions travail personnel profile"
 }

@@ -23289,5 +23289,12 @@
     },
     " no puede crear códigos de emparejamiento."
   ],
-  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
+  "c21347bad5275f39": ["Usar el predeterminado (", ["profile"], ")"],
+  "4575767f271891d3": "Las pestañas nuevas de este repositorio se abren en este perfil, en cada checkout y equipo, incluidas las que abren los agentes.",
+  "bcc2571f2ec7c33e": "Las pestañas nuevas de este proyecto se abren en este perfil, incluidas las que abren los agentes.",
+  "a97d5163ab9612a2": "Restablecer el perfil de navegador del proyecto al predeterminado",
+  "4534d6bcc9514876": "Perfil de navegador del proyecto",
+  "2eb846cf56bffaac": "Perfil de navegador",
+  "ed90ba4945cbf0e5": "perfil predeterminado proyecto repositorio pestañas nuevas agente cookies sesiones trabajo personal profile"
 }
