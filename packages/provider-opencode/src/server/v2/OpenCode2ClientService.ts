@@ -103,7 +103,7 @@ export interface OpenCode2Api {
     sessionID: string,
   ) => Effect.Effect<typeof ScriptJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;
   readonly cancelScript: (id: string) => Effect.Effect<void, HttpClientError.HttpClientError>;
-  /** Running background jobs of any kind owned by a session or the subagent sessions below it. */
+  /** Running background jobs other than subagents owned by a session or the subagent sessions below it. */
   readonly runningJobs?: (
     sessionID: string,
   ) => Effect.Effect<number, HttpClientError.HttpClientError | Schema.SchemaError>;
