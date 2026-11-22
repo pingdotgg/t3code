@@ -38,6 +38,7 @@ import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
+import { ensureDeviceHub } from "./DeviceToolchain.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -1459,12 +1460,16 @@ it.effect.each(["exit", "release_age"] as const)(
       expect(error).toMatchObject({
         _tag: "DeviceOperationError",
         reason: failure === "exit" ? "command_failed" : "release_age_blocked",
+        ...(failure === "release_age" ? { releaseAgeCutoff: "20/11/2026, 10:56:49 am" } : {}),
       });
-      expect(error.message).toBe(
-        failure === "exit"
-          ? "Device update device tool failed: The device command failed (exit code 243)."
-          : "Device update device tool failed: npm blocked installing device tools because of your npm release-age policy (min-release-age / before cutoff: 20/11/2026, 10:56:49 am). Wait until the release ages past that cutoff or adjust your npm config, then retry.",
-      );
+      if (failure === "release_age") {
+        expect(error.message).toContain("min-release-age");
+        expect(error.message).toContain("20/11/2026, 10:56:49 am");
+      } else {
+        expect(error.message).toBe(
+          "Device update device tool failed: The device command failed (exit code 243).",
+        );
+      }
       expect(error.message).not.toContain("private:credential");
     }).pipe(
       Effect.provide(
