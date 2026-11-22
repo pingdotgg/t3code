@@ -7,6 +7,7 @@ import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitManagerError,
   GitCommandError,
+  type VcsSetPushRemoteInput,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -167,6 +168,7 @@ export class GitWorkflowService extends Context.Service<
       input: VcsSwitchRefInput,
       options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
+    readonly setPushRemote: (input: VcsSetPushRemoteInput) => Effect.Effect<void, GitCommandError>;
     readonly renameBranch: (input: {
       readonly exactName?: boolean;
       readonly cwd: string;
@@ -646,6 +648,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             ),
           ),
         ),
+      );
+    }),
+    setPushRemote: Effect.fn("GitWorkflowService.setPushRemote")(function (input) {
+      return ensureGitCommand("GitWorkflowService.setPushRemote", input.cwd).pipe(
+        Effect.andThen(git.setPushRemote(input)),
       );
     }),
     renameBranch: Effect.fn("GitWorkflowService.renameBranch")(function (input) {

@@ -7358,5 +7358,11 @@
   "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
   "414ba0bf9da5e49a": "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
   "248998a27f8071ad": "Anyone with this code can connect. It works once and is not shown again after you leave this page.",
-  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again."
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "ea8ce1c79f81b25d": "Changing push remote",
+  "18cf05cd2cd7dd0e": "Push remote",
+  "8ba218cd9a65f767": "Not chosen",
+  "00c1e5d0b43e70be": "This repository has several remotes and the branch has none chosen yet. It will track the one you pick.",
+  "db3369af717edbfb": "Push to which remote?"
 }

@@ -120,6 +120,7 @@ function makeTestWorkflowService(
     deleteLocalBranch: () => unimplemented("deleteLocalBranch"),
     createRef: () => unimplemented("createRef"),
     switchRef: () => unimplemented("switchRef"),
+    setPushRemote: () => unimplemented("setPushRemote"),
     renameBranch: () => unimplemented("renameBranch"),
     ...overrides,
   });

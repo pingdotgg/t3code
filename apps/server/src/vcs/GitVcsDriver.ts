@@ -20,6 +20,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import {
   GitCommandError,
+  type VcsSetPushRemoteInput,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -117,6 +118,9 @@ export interface GitStatusDetails {
   isRepo: boolean;
   sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
   hasOriginRemote: boolean;
+  remotes?: VcsStatusResult["remotes"];
+  pushRemote?: VcsStatusResult["pushRemote"];
+  pushRemoteChoices?: VcsStatusResult["pushRemoteChoices"];
   isDefaultBranch: boolean;
   branch: string | null;
   headSha?: string;
@@ -510,7 +514,11 @@ export class GitVcsDriver extends Context.Service<
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
-      current: { readonly branch: string; readonly hasUpstream: boolean },
+      current: {
+        readonly branch: string;
+        readonly hasUpstream: boolean;
+        readonly remoteName?: string | undefined;
+      },
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,
@@ -637,6 +645,7 @@ export class GitVcsDriver extends Context.Service<
     readonly switchRef: (
       input: VcsSwitchRefInput,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
+    readonly setPushRemote: (input: VcsSetPushRemoteInput) => Effect.Effect<void, GitCommandError>;
     readonly initRepo: (input: VcsInitInput) => Effect.Effect<void, GitCommandError>;
     /** Drops cached refs after something outside this driver changed them, such as a clone into `cwd`. */
     readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;

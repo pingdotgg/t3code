@@ -7870,5 +7870,11 @@
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "414ba0bf9da5e49a": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus.",
   "248998a27f8071ad": "Toute personne disposant de ce code peut se connecter. Il fonctionne une seule fois et n’est plus affiché une fois cette page quittée.",
-  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter."
+  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "ea8ce1c79f81b25d": "Modification du dépôt distant de push",
+  "18cf05cd2cd7dd0e": "Dépôt distant de push",
+  "8ba218cd9a65f767": "Non choisi",
+  "00c1e5d0b43e70be": "Ce dépôt a plusieurs dépôts distants et la branche n’en a pas encore choisi. Elle suivra celui que vous choisissez.",
+  "db3369af717edbfb": "Vers quel dépôt distant pousser ?"
 }

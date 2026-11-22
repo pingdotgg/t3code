@@ -1,6 +1,11 @@
 import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { describe, expect, it } from "vite-plus/test";
-import { buildMenuItems, getGitActionDisabledReason, resolveQuickAction } from "./gitActions.ts";
+import {
+  buildMenuItems,
+  getGitActionDisabledReason,
+  pushRemoteChoicesFor,
+  resolveQuickAction,
+} from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -76,5 +81,24 @@ describe("git action copy", () => {
         false,
       ),
     ).toMatchObject({ kind: "show_hint", disabled: true });
+  });
+});
+
+describe("pushRemoteChoicesFor", () => {
+  const choices = ["fork", "upstream"];
+  const unclear = { pushRemoteChoices: choices };
+
+  it("asks before a push when the remote is unclear", () => {
+    expect(pushRemoteChoicesFor({ action: "commit_push_pr" }, unclear)).toEqual(choices);
+    expect(pushRemoteChoicesFor({ action: "commit" }, unclear)).toBeNull();
+    expect(pushRemoteChoicesFor({ action: "push", pushRemote: "fork" }, unclear)).toBeNull();
+    expect(pushRemoteChoicesFor({ action: "push" }, {})).toBeNull();
+    expect(pushRemoteChoicesFor({ action: "push" }, { ...unclear, pushRemote: "fork" })).toBeNull();
+    expect(
+      pushRemoteChoicesFor(
+        { action: "commit_push", featureBranch: true },
+        { ...unclear, pushRemote: "fork" },
+      ),
+    ).toEqual(choices);
   });
 });

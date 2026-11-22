@@ -71,10 +71,12 @@ import {
 } from "../workspace/workspaceLease.ts";
 import type {
   SourceControlProvider,
+  SourceControlProviderContext,
   SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -613,6 +615,7 @@ function runStackedAction(
     featureBranch?: boolean;
     expectedBranch?: string;
     filePaths?: readonly string[];
+    pushRemote?: string;
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
 ) {
@@ -703,6 +706,10 @@ function makeManager(input?: {
   sourceControlProvider?: SourceControlProvider["Service"];
   /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
   providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
+  /** Served when a caller resolves the provider for a specific remote. */
+  remoteSourceControlProvider?: SourceControlProvider["Service"];
+  /** The checkout-wide context the default provider was resolved from. */
+  sourceControlContext?: SourceControlProviderContext;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -802,14 +809,15 @@ function makeManager(input?: {
         SourceControlProviderRegistry.SourceControlProviderRegistry.of({
           resolveLink: (input) => Effect.succeed(provider.resolveLink?.(input)),
           get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
-          resolveHandle: (handleInput) => {
-            const kind = handleInput.context?.provider.kind;
-            const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
-            return Effect.succeed(
-              other === undefined
-                ? { provider, context: null }
-                : { provider: other, context: handleInput.context ?? null },
-            );
+          resolveHandle: (request) => {
+            const kind = request.context?.provider.kind;
+            const other =
+              (kind && input?.providersByKind?.[kind]) ||
+              (request.context && input?.remoteSourceControlProvider);
+            return Effect.succeed({
+              provider: other || provider,
+              context: request.context ?? input?.sourceControlContext ?? null,
+            });
           },
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
@@ -914,6 +922,160 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         state: "open",
         updatedAt: null,
       });
+    }),
+  );
+
+  it.effect("status detects the host from the branch's push remote before the first push", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/status-push-remote-host"]);
+      yield* runGit(repoDir, ["remote", "add", "hub", "https://github.com/acme/repo.git"]);
+      yield* runGit(repoDir, ["remote", "add", "lab", "https://gitlab.com/acme/repo.git"]);
+      yield* runGit(repoDir, [
+        "config",
+        "branch.feature/status-push-remote-host.pushRemote",
+        "lab",
+      ]);
+
+      const { manager } = yield* makeManager();
+
+      const status = yield* manager.status({ cwd: repoDir });
+
+      expect(status.sourceControlProvider?.kind).toBe("gitlab");
+    }),
+  );
+
+  it.effect("status finds the PR on the host of the remote the branch is pushed to", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/status-mixed-hosts"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "hub", "https://github.com/acme/repo.git"]);
+      yield* runGit(repoDir, ["remote", "add", "lab", "https://gitlab.com/acme/repo.git"]);
+      yield* runGit(repoDir, ["config", "remote.lab.pushurl", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "lab", "feature/status-mixed-hosts"]);
+
+      const gitlab = createFakeSourceControlProvider({
+        kind: "gitlab",
+        prListSequence: [
+          [
+            {
+              number: 21,
+              title: "Mixed hosts",
+              url: "https://gitlab.com/acme/repo/-/merge_requests/21",
+              baseRefName: "main",
+              headRefName: "feature/status-mixed-hosts",
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: "acme/repo",
+              headRepositoryOwnerLogin: "acme",
+            },
+          ],
+        ],
+      });
+      const { manager } = yield* makeManager({ remoteSourceControlProvider: gitlab.service });
+
+      const status = yield* manager.status({ cwd: repoDir });
+
+      expect(status.pr?.url).toBe("https://gitlab.com/acme/repo/-/merge_requests/21");
+    }),
+  );
+
+  it.effect(
+    "create_pr reads the base from the branch host when the primary has a different base",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        const labDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "origin", "HEAD:main"]);
+        yield* runGit(repoDir, ["remote", "add", "lab", "https://gitlab.com/acme/repo.git"]);
+        yield* runGit(repoDir, ["config", "remote.lab.pushurl", labDir]);
+        yield* runGit(repoDir, ["update-ref", "refs/remotes/lab/develop", "HEAD"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/lab-base"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "lab.txt"), "lab\n");
+        yield* runGit(repoDir, ["add", "lab.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Lab base"]);
+        yield* runGit(repoDir, ["push", "-u", "lab", "feature/lab-base"]);
+
+        const gitlab = createFakeSourceControlProvider({
+          kind: "gitlab",
+          defaultBranch: "develop",
+          prListSequence: [
+            [],
+            [
+              {
+                number: 8,
+                title: "Lab base",
+                url: "https://gitlab.com/acme/repo/-/merge_requests/8",
+                baseRefName: "develop",
+                headRefName: "feature/lab-base",
+              },
+            ],
+          ],
+        });
+        yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        let commitSummary = "";
+        const { manager } = yield* makeManager({
+          remoteSourceControlProvider: gitlab.service,
+          textGeneration: {
+            generatePrContent: (input) => {
+              commitSummary = input.commitSummary;
+              return Effect.succeed({ title: "Lab base", body: "Lab changes" });
+            },
+          },
+        });
+
+        const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+
+        expect(result.pr.status).toBe("created");
+        expect(commitSummary).toContain("Lab base");
+        expect(created(gitlab.calls).map((call) => call.baseRefName)).toEqual(["develop"]);
+      }),
+  );
+
+  it.effect("status finds the PR on the branch remote's host when both hosts are GitHub", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/status-mixed-github-hosts"]);
+      const remoteDir = yield* createBareRemote();
+      const originUrl = "https://github.com/acme/repo.git";
+      const originProvider = sourceControlDefinitions.recognizeRemote(originUrl);
+      if (!originProvider) throw new Error("github.com is not recognized");
+      yield* runGit(repoDir, ["remote", "add", "origin", originUrl]);
+      yield* runGit(repoDir, ["remote", "add", "ghe", "https://acme.ghe.com/acme/repo.git"]);
+      yield* runGit(repoDir, ["config", "remote.ghe.pushurl", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "ghe", "feature/status-mixed-github-hosts"]);
+
+      const enterprise = createFakeSourceControlProvider({
+        prListSequence: [
+          [
+            {
+              number: 5,
+              title: "Enterprise host",
+              url: "https://acme.ghe.com/acme/repo/pull/5",
+              baseRefName: "main",
+              headRefName: "feature/status-mixed-github-hosts",
+            },
+          ],
+        ],
+      });
+      const { manager } = yield* makeManager({
+        remoteSourceControlProvider: enterprise.service,
+        sourceControlContext: {
+          provider: originProvider,
+          remoteName: "origin",
+          remoteUrl: originUrl,
+        },
+      });
+
+      const status = yield* manager.status({ cwd: repoDir });
+
+      expect(status.pr?.url).toBe("https://acme.ghe.com/acme/repo/pull/5");
     }),
   );
 

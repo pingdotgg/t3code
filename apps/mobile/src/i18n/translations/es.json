@@ -7850,5 +7850,11 @@
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
   "414ba0bf9da5e49a": "Esta conexión no puede ver cuándo se usa o se revoca el enlace, así que puede que ya haya dejado de funcionar.",
   "248998a27f8071ad": "Cualquiera que tenga este código puede conectarse. Funciona una sola vez y no se vuelve a mostrar cuando sales de esta página.",
-  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse."
+  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "ea8ce1c79f81b25d": "Cambiando remoto de push",
+  "18cf05cd2cd7dd0e": "Remoto de push",
+  "8ba218cd9a65f767": "Sin elegir",
+  "00c1e5d0b43e70be": "Este repositorio tiene varios remotos y la rama aún no tiene uno elegido. Seguirá al que elijas.",
+  "db3369af717edbfb": "¿A qué remoto enviar?"
 }

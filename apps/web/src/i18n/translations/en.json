@@ -12300,5 +12300,15 @@
   "8dd67277f2d1cd24": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
   "2a2edb6abfed5ac8": "Connect this environment to manage who can access it.",
   "084c575a3deafc62": "This connection does not have permission to manage access.",
-  "05eafb32f5469017": "Revoked access for all other devices"
+  "05eafb32f5469017": "Revoked access for all other devices",
+  "5f73e41e553c9a44": "Failed to change push remote.",
+  "f1f79cc2176e78cf": "Push remote: {remote}",
+  "51cedd4eb8107a17": "not chosen",
+  "5acc37f1d6e38012": "Choose remote",
+  "0a4603a2b21d2f44": "Push to",
+  "5e8b5f680d43ceb4": "Remote",
+  "471f6cca2b22396e": "Choose a remote",
+  "1bfda67456c96c4d": "Push to which remote?",
+  "938cb93ed8cc07be": "This repository has several remotes and the branch has none chosen yet. It will track the one you pick.",
+  "e997516a93d245d7": "Push"
 }

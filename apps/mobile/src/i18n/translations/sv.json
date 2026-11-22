@@ -7610,5 +7610,11 @@
   "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
   "414ba0bf9da5e49a": "Den här anslutningen kan inte se när länken används eller återkallas, så den kan redan ha slutat fungera.",
   "248998a27f8071ad": "Alla som har koden kan ansluta. Den fungerar en gång och visas inte igen när du har lämnat sidan.",
-  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen."
+  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "ea8ce1c79f81b25d": "Ändrar fjärrarkiv för push",
+  "18cf05cd2cd7dd0e": "Fjärrarkiv för push",
+  "8ba218cd9a65f767": "Inte valt",
+  "00c1e5d0b43e70be": "Det här arkivet har flera fjärrarkiv och grenen har inget valt ännu. Den kommer att spåra det du väljer.",
+  "db3369af717edbfb": "Till vilket fjärrarkiv vill du pusha?"
 }

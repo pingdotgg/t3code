@@ -10,6 +10,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import { BranchToolbarRemoteSelector } from "./BranchToolbarRemoteSelector";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -777,6 +778,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
+  // The branch a new worktree will get does not exist yet, so it has no remote to select.
+  const startsInNewWorktree = effectiveEnvMode === "worktree" && activeWorktreePath === null;
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
   const previousWorktreeSeed = useAtomValue(
@@ -912,6 +915,13 @@ export const BranchToolbar = memo(function BranchToolbar({
             composerTarget={composerTarget}
           />
         ) : null}
+        {panelSection !== "workspace" && !startsInNewWorktree ? (
+          <BranchToolbarRemoteSelector
+            displayMode="panel"
+            cwd={activeWorktreePath ?? activeProject.workspaceRoot}
+            environmentId={environmentId}
+          />
+        ) : null}
       </div>
     );
   }
@@ -1008,6 +1018,12 @@ export const BranchToolbar = memo(function BranchToolbar({
           {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
         />
       )}
+      {showBranchControls && !startsInNewWorktree ? (
+        <BranchToolbarRemoteSelector
+          cwd={activeWorktreePath ?? activeProject.workspaceRoot}
+          environmentId={environmentId}
+        />
+      ) : null}
       {trailing}
     </ComposerSurface.ContextStrip>
   );

@@ -8010,5 +8010,11 @@
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "414ba0bf9da5e49a": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr.",
   "248998a27f8071ad": "Jeder mit diesem Code kann sich verbinden. Er funktioniert einmal und wird nach dem Verlassen dieser Seite nicht mehr angezeigt.",
-  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann."
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "69b9a667f6add019": ["Referenz in ", ["source"]],
+  "ea8ce1c79f81b25d": "Push-Remote wird geändert",
+  "18cf05cd2cd7dd0e": "Push-Remote",
+  "8ba218cd9a65f767": "Nicht ausgewählt",
+  "00c1e5d0b43e70be": "Dieses Repository hat mehrere Remotes und für diesen Branch wurde noch keines ausgewählt. Er wird das ausgewählte Remote verfolgen.",
+  "db3369af717edbfb": "An welches Remote pushen?"
 }
