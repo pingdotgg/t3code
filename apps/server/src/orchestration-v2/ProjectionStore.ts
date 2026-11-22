@@ -2930,6 +2930,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly createdBy?: "user" | "agent" | "system";
       readonly messageId?: MessageId;
       readonly runStatus?: string | undefined;
+      readonly runProviderThreadId?: OrchestrationV2Run["providerThreadId"] | undefined;
       readonly attemptId?: string | null;
       readonly attemptStatus?: string | null;
       readonly persistentOutput?: boolean;
@@ -4109,6 +4110,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
                     item.run_id, item.node_id, item.type, item.status, item.inline_work_output,
                     run.status AS run_status,
+          json_extract(run.payload_json, '$.providerThreadId') AS run_provider_thread_id,
                     attempt.attempt_id, attempt.status AS attempt_status
                   FROM orchestration_v2_projection_turn_items AS item ${index}
                   LEFT JOIN orchestration_v2_projection_runs AS run
@@ -9337,7 +9339,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         WHERE item.thread_id = ${threadId}
         ORDER BY item.ordinal ASC, item.turn_item_id ASC`;
-        const runStatuses = new Map(records.runs.map((run) => [String(run.id), run.status]));
+        const indexedRuns = new Map(records.runs.map((run) => [String(run.id), run]));
         const items: Array<TimelineIndexItem> = rows.map((row) => ({
           id: TurnItemId.make(row.turn_item_id),
           threadId,
@@ -9347,7 +9349,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           type: row.type,
           status: row.status,
           ordinal: row.ordinal,
-          runStatus: row.run_id === null ? undefined : runStatuses.get(row.run_id),
+          runStatus: row.run_id === null ? undefined : indexedRuns.get(row.run_id)?.status,
+          runProviderThreadId:
+            row.run_id === null ? undefined : indexedRuns.get(row.run_id)?.providerThreadId,
           attemptId: row.attempt_id,
           attemptStatus: row.attempt_status,
           persistentOutput: row.persistent_output === 1,
@@ -9584,8 +9588,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         attempt_id: string | null;
         attempt_status: string | null;
         run_status: OrchestrationV2Run["status"] | null;
+        run_provider_thread_id: string | null;
       }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
           run.status AS run_status,
+          json_extract(run.payload_json, '$.providerThreadId') AS run_provider_thread_id,
           ${includePersistentOutput ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includePersistentOutput ? sql`attempt.status` : sql`NULL`} AS attempt_status,
           ${includePersistentOutput ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
@@ -9617,6 +9623,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         status: row.status,
         ordinal: row.ordinal,
         runStatus: row.run_status ?? undefined,
+        runProviderThreadId: row.run_provider_thread_id === null ? undefined : ProviderThreadId.make(row.run_provider_thread_id),
         attemptId: row.attempt_id,
         attemptStatus: row.attempt_status,
         persistentOutput: row.persistent_output === 1,
@@ -10496,6 +10503,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       visibility: row.visibility,
                       sourceThreadId: row.sourceThreadId,
                       sourceItemId: row.sourceItemId,
+                      ...(row.item.runStatus === "completed" || row.item.runStatus === "failed" || row.item.runStatus === "interrupted" || row.item.runStatus === "cancelled"
+                        ? { runStatus: row.item.runStatus, runProviderThreadId: row.item.runProviderThreadId }
+                        : {}),
+
                       item: projectTurnItemForWire(
                         row.item.deferredWork === undefined
                           ? item
