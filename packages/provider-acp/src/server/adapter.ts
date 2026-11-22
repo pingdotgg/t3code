@@ -216,6 +216,29 @@ const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
 const ACP_HOST_SLEEP_TOLERANCE_MILLIS = 10_000;
 
+const GENERIC_ACP_COMMAND_TITLES = new Set([
+  "",
+  "command",
+  "run command",
+  "ran command",
+  "running command",
+  "bash",
+  "run bash",
+  "ran bash",
+  "running bash",
+  "shell",
+  "run shell",
+  "ran shell",
+  "running shell",
+  "run_command",
+  "run run_command",
+  "running run_command",
+]);
+
+function isGenericAcpCommandTitle(title: string | undefined): boolean {
+  return GENERIC_ACP_COMMAND_TITLES.has(title?.trim().toLowerCase() ?? "");
+}
+
 // pi-agent-core agents (oh-my-pi) end a turn while background work runs and reject
 // prompts until it finishes; the prompt is resent rather than failing the turn.
 function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
@@ -864,6 +887,18 @@ export interface AcpAdapterFlavor {
     sessionId: string,
     promptSentAt: number | undefined,
   ) => Effect.Effect<boolean>;
+  /**
+   * Tails a running command's live output (and optional human summary) from provider-owned
+   * storage when the ACP agent does not stream terminal output chunks itself. Complete `stop`
+   * on command completion or turn end; the adapter awaits the final flush.
+   */
+  readonly tailCommandOutput?: (input: {
+    readonly sessionId: string;
+    readonly toolCallId: string;
+    readonly stop: Deferred.Deferred<void>;
+    readonly onChunk: (chunk: string) => Effect.Effect<void>;
+    readonly onTitle: (title: string) => Effect.Effect<void>;
+  }) => Effect.Effect<void>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -2180,6 +2215,7 @@ interface ActiveAcpTurn {
   readonly liveCommandRows: Map<string, "stored" | "streaming">;
   /** Characters of tool output that arrived since the tool's row was stored; see `holdsOutput`. */
   readonly heldOutput: Map<string, number>;
+  readonly commandOutputTitles: Map<string, string>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
@@ -3105,6 +3141,120 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         if (clientTerminals !== undefined) {
           yield* Scope.addFinalizer(sessionScope, clientTerminals.disposeAll);
         }
+        const commandOutputTailScope = yield* Scope.make();
+        yield* Scope.addFinalizer(sessionScope, Scope.close(commandOutputTailScope, Exit.void));
+        const MAX_COMMAND_OUTPUT_TAIL_CHARS = 256 * 1024;
+        const MAX_SETTLED_COMMAND_OUTPUT_ENTRIES = 16;
+        const MAX_SETTLED_COMMAND_OUTPUT_TOTAL_CHARS = 512 * 1024;
+        const settledCommandOutputs = new Map<
+          string,
+          { readonly output: string; readonly totalChars: number }
+        >();
+        let settledCommandOutputChars = 0;
+        const rememberSettledCommandOutput = (
+          nativeItemId: string,
+          entry: { readonly output: string; readonly totalChars: number },
+        ): void => {
+          const existing = settledCommandOutputs.get(nativeItemId);
+          if (existing !== undefined) {
+            settledCommandOutputChars -= existing.output.length;
+            settledCommandOutputs.delete(nativeItemId);
+          }
+          settledCommandOutputs.set(nativeItemId, entry);
+          settledCommandOutputChars += entry.output.length;
+          for (const [oldestKey, oldestEntry] of settledCommandOutputs) {
+            if (
+              settledCommandOutputs.size <= MAX_SETTLED_COMMAND_OUTPUT_ENTRIES &&
+              settledCommandOutputChars <= MAX_SETTLED_COMMAND_OUTPUT_TOTAL_CHARS
+            ) {
+              break;
+            }
+            if (oldestKey === nativeItemId) break;
+            settledCommandOutputs.delete(oldestKey);
+            settledCommandOutputChars -= oldestEntry.output.length;
+          }
+        };
+        const commandOutputTails = new Map<
+          string,
+          {
+            readonly context: ActiveAcpTurn;
+            readonly toolCallId: string;
+            readonly fiber: Fiber.Fiber<void>;
+            readonly stop: Deferred.Deferred<void>;
+            item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+            output: string;
+            totalChars: number;
+            persisted: boolean;
+          }
+        >();
+        const ACP_COMMAND_STATUS_SUMMARY_RE =
+          /^(?:(?:the\s+)?command\s+exited\s+with\s+(?:code\s+-?\d+|signal\s+\S+)|tool\s+execution(?:\s+(?:failed|was\s+cancell?ed(?:\s+by\s+the\s+user)?))?)\.?$/i;
+
+        function isAcpCommandStatusSummary(output: string | undefined): boolean {
+          if (output === undefined) return true;
+          const trimmed = output.trim();
+          return trimmed.length === 0 || ACP_COMMAND_STATUS_SUMMARY_RE.test(trimmed);
+        }
+
+        // Waits for the tail's last read so its output lands before the call settles.
+        const stopCommandOutputTail = Effect.fn("AcpAdapter.stopCommandOutputTail")(function* (
+          nativeItemId: string,
+          options?: { readonly persist?: boolean },
+        ) {
+          const tail = commandOutputTails.get(nativeItemId);
+          if (tail === undefined) return;
+          yield* Deferred.succeed(tail.stop, undefined);
+          yield* Fiber.await(tail.fiber);
+          if (commandOutputTails.get(nativeItemId) === tail) {
+            commandOutputTails.delete(nativeItemId);
+          }
+          if (tail.output.length > 0) {
+            rememberSettledCommandOutput(nativeItemId, {
+              output: tail.output,
+              totalChars: tail.totalChars,
+            });
+          }
+          if (
+            options?.persist === true &&
+            !tail.persisted &&
+            tail.output.length > 0 &&
+            (isAcpCommandStatusSummary(tail.item.output) ||
+              tail.totalChars > tail.item.output!.length)
+          ) {
+            tail.persisted = true;
+            const updatedAt = yield* DateTime.now;
+            tail.item = { ...tail.item, output: tail.output, updatedAt };
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem: tail.item,
+            });
+          }
+        });
+        const stopTurnCommandOutputTails = Effect.fn("AcpAdapter.stopTurnCommandOutputTails")(
+          function* (context: ActiveAcpTurn) {
+            const keys = [...commandOutputTails.entries()].flatMap(([key, tail]) =>
+              tail.context === context &&
+              !(context.unawaitedToolCallIds.has(tail.toolCallId) && tail.item.status === "running")
+                ? [key]
+                : [],
+            );
+            yield* Effect.forEach(keys, (key) => stopCommandOutputTail(key, { persist: true }), {
+              discard: true,
+            });
+          },
+        );
+        // Registered after commandOutputTailScope so LIFO drains final reads before interruption.
+        yield* Scope.addFinalizer(
+          sessionScope,
+          Effect.suspend(() =>
+            Effect.forEach(
+              [...commandOutputTails.keys()],
+              (key) => stopCommandOutputTail(key, { persist: true }),
+              { discard: true },
+            ),
+          ),
+        );
         const sessionScopedId = (sessionId: string, nativeId: string): string =>
           JSON.stringify([sessionId, nativeId]);
         const embeddedTerminalsByToolCallId = new Map<
@@ -7095,7 +7245,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.liveCommandRows.get(incoming.toolCallId) === "streaming"
               ? boundStreamedOutput(next, MAX_AGENT_TERMINAL_OUTPUT_CHARS)
               : next;
-          const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
+          const rawNormalized = flavor.normalizeToolCall?.(merged) ?? merged;
+          const discoveredTitle = context.commandOutputTitles.get(rawNormalized.toolCallId);
+          const toolCall =
+            discoveredTitle !== undefined &&
+            isGenericAcpCommandTitle(rawNormalized.title) &&
+            rawNormalized.title !== discoveredTitle
+              ? { ...rawNormalized, title: discoveredTitle }
+              : rawNormalized;
           context.tools.set(toolCall.toolCallId, toolCall);
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
@@ -7435,6 +7592,111 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             });
           }
+          if (turnItem.type === "command_execution") {
+            const activeTail = commandOutputTails.get(nativeItemId);
+            if (status !== "pending" && status !== "running") {
+              if (activeTail !== undefined) {
+                activeTail.persisted = true;
+              }
+              yield* stopCommandOutputTail(nativeItemId);
+              const recoveredTitle = context.commandOutputTitles.get(toolCall.toolCallId);
+              if (
+                recoveredTitle !== undefined &&
+                isGenericAcpCommandTitle(turnItem.title ?? undefined) &&
+                turnItem.title !== recoveredTitle
+              ) {
+                turnItem = { ...turnItem, title: recoveredTitle };
+              }
+              const recovered = settledCommandOutputs.get(nativeItemId);
+              if (
+                recovered !== undefined &&
+                (isAcpCommandStatusSummary(turnItem.output) ||
+                  recovered.totalChars > turnItem.output!.length)
+              ) {
+                turnItem = { ...turnItem, output: recovered.output };
+              }
+            } else if (activeTail !== undefined) {
+              activeTail.item = turnItem;
+            } else if (status === "running" && flavor.tailCommandOutput !== undefined) {
+              const stop = yield* Deferred.make<void>();
+              const tailCommandOutput = flavor.tailCommandOutput;
+              const tailedToolCallId = toolCall.toolCallId;
+              const fiber = yield* tailCommandOutput({
+                sessionId: context.nativeThreadId,
+                toolCallId: tailedToolCallId,
+                stop,
+                // The output tail already traces both callbacks as part of the same read.
+                onChunk: Effect.fnUntraced(function* (chunk: string) {
+                  const tail = commandOutputTails.get(nativeItemId);
+                  if (tail?.stop !== stop) return;
+                  // A detached command can restart its tail from byte zero on the same row.
+                  const firstChunk = tail.totalChars === 0;
+                  const output = (tail.output + chunk).slice(-MAX_COMMAND_OUTPUT_TAIL_CHARS);
+                  tail.output = output;
+                  tail.totalChars += chunk.length;
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  yield* Ref.update(detachedAwaitedToolIds, (current) => {
+                    if (!current.has(tailedToolCallId)) return current;
+                    const next = new Map(current);
+                    next.set(tailedToolCallId, nowMs);
+                    return next;
+                  });
+                  yield* emitProviderEvent({
+                    type: "command_output.delta",
+                    driver,
+                    threadId: context.input.threadId,
+                    itemId: turnItem.id,
+                    chunk,
+                    ...(firstChunk ? { replace: true } : { snapshot: () => output }),
+                  });
+                }),
+                onTitle: Effect.fnUntraced(function* (nextTitle: string) {
+                  const trimmed = nextTitle.trim();
+                  const updatedAt = yield* DateTime.now;
+                  const tail = commandOutputTails.get(nativeItemId);
+                  if (trimmed.length === 0 || tail?.stop !== stop) return;
+                  context.commandOutputTitles.set(tailedToolCallId, trimmed);
+                  const current = context.tools.get(tailedToolCallId);
+                  if (
+                    current === undefined ||
+                    !isGenericAcpCommandTitle(current.title) ||
+                    current.title === trimmed
+                  ) {
+                    return;
+                  }
+                  const currentStatus = toolStatus(current.status);
+                  if (currentStatus !== "pending" && currentStatus !== "running") return;
+                  // Re-entering emitTool during completion could await this very fiber.
+                  context.tools.set(tailedToolCallId, { ...current, title: trimmed });
+                  tail.item = { ...tail.item, title: trimmed, updatedAt };
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver,
+                    turnItem: tail.item,
+                  });
+                }),
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (commandOutputTails.get(nativeItemId)?.stop === stop) {
+                      commandOutputTails.delete(nativeItemId);
+                    }
+                  }),
+                ),
+                Effect.forkIn(commandOutputTailScope),
+              );
+              commandOutputTails.set(nativeItemId, {
+                context,
+                toolCallId: tailedToolCallId,
+                fiber,
+                stop,
+                item: turnItem,
+                output: "",
+                totalChars: 0,
+                persisted: false,
+              });
+            }
+          }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
             turnItem.type === "command_execution" &&
@@ -7442,6 +7704,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             if (
               context.liveCommandRows.has(toolCall.toolCallId) &&
+              // Once the task log streams, ACP snapshots can lag behind its read offset.
+              !commandOutputTails.get(nativeItemId)?.totalChars &&
               (previous?.data.rawOutput !== toolCall.data.rawOutput ||
                 previous?.data.content !== toolCall.data.content)
             ) {
@@ -7490,11 +7754,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ).slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           context.tools.set(toolCall.toolCallId, toolCall);
           context.liveCommandRows.set(toolCall.toolCallId, "streaming");
+          const nativeItemId = `${context.nativeTurnId}:tool:${toolCall.toolCallId}`;
+          if (commandOutputTails.get(nativeItemId)?.totalChars) {
+            yield* rearmDeferredFinalize(context);
+            return true;
+          }
           yield* emitProviderEvent({
             type: "command_output.delta",
             driver,
             threadId: context.input.threadId,
-            itemId: providerTurnItemId(`${context.nativeTurnId}:tool:${toolCall.toolCallId}`),
+            itemId: providerTurnItemId(nativeItemId),
             // The first chunk after a stored update carries what the row already showed.
             ...(row === "streaming" ? { chunk, snapshot } : { chunk: snapshot(), replace: true }),
           });
@@ -11448,6 +11717,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* reportReadLaunchNotices(context, yield* readLaunchNotices(context));
+          yield* stopTurnCommandOutputTails(context);
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
@@ -13202,6 +13472,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               toolStartedAt: new Map(),
               liveCommandRows: new Map(),
               heldOutput: new Map(),
+              commandOutputTitles: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),
