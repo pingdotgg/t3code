@@ -25,6 +25,7 @@ import {
 } from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
+  commandCustomTitle,
   commandlessCommandLabel,
   contextCompactionLabel,
   isCommandCompletion,
@@ -230,10 +231,23 @@ export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly historyEndOrdinal?: number | undefined;
 };
 
+function maxActivityHistoryEndOrdinal(
+  activities: ReadonlyArray<ThreadFeedActivity>,
+): number | undefined {
+  let max: number | undefined;
+  for (const activity of activities) {
+    const ordinal = activity.projectedItem.item.ordinal;
+    if (ordinal !== undefined && (max === undefined || ordinal > max)) {
+      max = ordinal;
+    }
+  }
+  return max;
+}
+
 export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
   if (entry.type === "message") return entry.message.projectedItem?.item.ordinal;
   if (entry.type === "activity-group") {
-    return entry.activities.at(-1)?.projectedItem.item.ordinal;
+    return maxActivityHistoryEndOrdinal(entry.activities);
   }
   return entry.historyEndOrdinal;
 }
@@ -343,6 +357,8 @@ export function workEntryRowLabel(
       : resolve(msg("Thought"));
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  const customCommandTitle = commandCustomTitle(entry);
+  if (customCommandTitle) return compactWorkEntryText(customCommandTitle);
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
   const commandless = commandlessCommandLabel(
     entry,
@@ -1205,6 +1221,8 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
       : compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
+  const customCommandTitle = commandCustomTitle(activity.workEntry);
+  if (customCommandTitle) return compactWorkEntryText(customCommandTitle);
   const command = activity.workEntry.command?.trim();
   return command ? truncate(command, WORK_LOG_LABEL_MAX_LENGTH) : activity.summary;
 }
@@ -2416,6 +2434,8 @@ export function deriveThreadFeedPresentation(
       for (const entryId of fold.hiddenEntryIds) collapsedEntryIds.add(entryId);
     }
   }
+  const trailingRunningCommands: ThreadFeedActivity[] = [];
+  const pinRunningCommands = !zen && answering && (activeRunId !== null || runlessWorkActive);
   // The working run's fold row shows its live timer where "Worked for" lands once it settles.
   // Zen never folds, so it keeps only the Thinking row.
   // Runless work folds under its prompt's key once it settles, so the live row takes that key.
@@ -2601,6 +2621,32 @@ export function deriveThreadFeedPresentation(
               : { ...visibleEntry, activities };
       }
       if (visibleEntry === null) continue;
+      if (pinRunningCommands && visibleEntry.type === "activity-group") {
+        if (isActiveTailGroup) {
+          if (trailingRunningCommands.length > 0 && !isSpecializedActivityGroup(visibleEntry)) {
+            visibleEntry = {
+              ...visibleEntry,
+              activities: [...visibleEntry.activities, ...trailingRunningCommands],
+            };
+            trailingRunningCommands.length = 0;
+          }
+        } else if (visibleEntry.runId === activeRunId) {
+          const activities = visibleEntry.activities.filter((activity) => {
+            if (
+              activity.projectedItem.item.type !== "command_execution" ||
+              activity.lifecycleStatus !== "inProgress" ||
+              activity.runId !== activeRunId
+            )
+              return true;
+            trailingRunningCommands.push(activity);
+            return false;
+          });
+          if (activities.length === 0) continue;
+          if (activities.length !== visibleEntry.activities.length) {
+            visibleEntry = { ...visibleEntry, activities };
+          }
+        }
+      }
       appendPresentedFeedEntry(
         result,
         visibleEntry,
@@ -2620,6 +2666,27 @@ export function deriveThreadFeedPresentation(
   }
   const lastContentRow = result.at(-1);
   if (liveFold !== null && !liveFoldPlaced) result.push(liveFold);
+  if (trailingRunningCommands.length > 0) {
+    const anchor = trailingRunningCommands[0]!;
+    appendPresentedFeedEntry(
+      result,
+      {
+        type: "activity-group",
+        id: anchor.id,
+        createdAt: anchor.createdAt,
+        runId: activeRunId,
+        activities: trailingRunningCommands,
+      },
+      expandedWorkGroupIds,
+      activeRunId,
+      isWorking,
+      true,
+      false,
+      windowsHost,
+      resolve,
+      locale,
+    );
+  }
   const latestRow = result.at(-1);
   const replyIsStreaming =
     latestRow?.type === "message" &&
@@ -2825,6 +2892,21 @@ function thinkingRow(
   return cachedThinkingRow;
 }
 
+function isSpecializedActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
+  return (
+    isContextCompactionActivityGroup(entry) ||
+    isContextHandoffActivityGroup(entry) ||
+    isUserInputActivityGroup(entry) ||
+    entry.activities[0]?.projectedItem.item.type === "subagent" ||
+    (singleActivity !== undefined &&
+      (singleActivity.prominent ||
+        (singleActivity.projectedItem.item.type === "error" &&
+          singleActivity.projectedItem.item.status === "failed") ||
+        singleActivity.projectedItem.item.type === "notification"))
+  );
+}
+
 function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
   entry: Exclude<
@@ -2844,18 +2926,7 @@ function appendPresentedFeedEntry(
     result.push(entry);
     return;
   }
-  const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
-  if (
-    isContextCompactionActivityGroup(entry) ||
-    isContextHandoffActivityGroup(entry) ||
-    isUserInputActivityGroup(entry) ||
-    entry.activities[0]?.projectedItem.item.type === "subagent" ||
-    (singleActivity !== undefined &&
-      (singleActivity.prominent ||
-        (singleActivity.projectedItem.item.type === "error" &&
-          singleActivity.projectedItem.item.status === "failed") ||
-        singleActivity.projectedItem.item.type === "notification"))
-  ) {
+  if (isSpecializedActivityGroup(entry)) {
     result.push(entry);
     return;
   }
@@ -3070,7 +3141,7 @@ function appendToolGroupRows(
   result.push({
     type: "work-toggle",
     id,
-    historyEndOrdinal: activities.at(-1)?.projectedItem.item.ordinal,
+    historyEndOrdinal: maxActivityHistoryEndOrdinal(activities),
     createdAt: sourceGroup.createdAt,
     runId: sourceGroup.runId,
     groupId,
@@ -3131,6 +3202,8 @@ function liveToolActivitySummary(
     resolve,
   );
   if (presentation) return presentation.displayName;
+  const customCommandTitle = commandCustomTitle(activity.workEntry);
+  if (customCommandTitle) return compactWorkEntryText(customCommandTitle);
   const command = activity.workEntry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
