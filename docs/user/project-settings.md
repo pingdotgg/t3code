@@ -46,6 +46,15 @@ Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by defau
 - **Manual run**: Click **Delete now** to run rules immediately and inspect what was removed, kept, or orphaned (untracked folders are listed but never auto-deleted).
 - **Captures and logs**: Browser captures and rotated logs have separate machine-wide retention periods.
 
+## Quiet recurring checks
+
+For recurring checks that should stay quiet, ask the agent to finish with exactly
+`NO_UPDATE` when a completed check has nothing to report. Consecutive quiet runs
+collapse into an expandable history entry and do not create completion alerts.
+The exact final response controls this, even if earlier tool calls failed or files
+changed. This also works for ordinary turns. Active turns stay visible.
+
+
 ## Keep the default branch current
 
 Enable **Settings → Source control & issues → Automatically pull** to fast-forward clean default-branch checkouts from their configured upstream. Skips checkouts with local changes, untracked files, local commits, other branches, or no upstream.
