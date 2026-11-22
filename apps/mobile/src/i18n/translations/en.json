@@ -13881,5 +13881,10 @@
       "v": "v"
     },
     "% used by now"
-  ]
+  ],
+  "ea8ce1c79f81b25d": "Changing push remote",
+  "18cf05cd2cd7dd0e": "Push remote",
+  "8ba218cd9a65f767": "Not chosen",
+  "00c1e5d0b43e70be": "This repository has several remotes and the branch has none chosen yet. It will track the one you pick.",
+  "db3369af717edbfb": "Push to which remote?"
 }

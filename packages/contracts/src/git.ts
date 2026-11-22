@@ -143,6 +143,8 @@ export const GitRunStackedActionInput = Schema.Struct({
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  /** Remote for a branch without an upstream, picked from `pushRemoteChoices`. */
+  pushRemote: Schema.optional(TrimmedNonEmptyStringSchema),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
 });
@@ -209,6 +211,13 @@ export const VcsSwitchRefInput = Schema.Struct({
 });
 export type VcsSwitchRefInput = typeof VcsSwitchRefInput.Type;
 
+export const VcsSetPushRemoteInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  refName: TrimmedNonEmptyStringSchema,
+  remoteName: TrimmedNonEmptyStringSchema,
+});
+export type VcsSetPushRemoteInput = typeof VcsSetPushRemoteInput.Type;
+
 export const VcsInitInput = Schema.Struct({
   cwd: NonBlankString,
   kind: Schema.optional(VcsDriverKind),
@@ -230,6 +239,15 @@ const VcsStatusLocalShape = {
   isRepo: Schema.Boolean,
   sourceControlProvider: Schema.optional(SourceControlProviderInfo),
   hasPrimaryRemote: Schema.Boolean,
+  /** Every remote, present only when there are at least two to select between. */
+  remotes: Schema.optional(Schema.Array(TrimmedNonEmptyStringSchema)),
+  /** Where the current branch pushes. Absent with one remote, or while the choice is unclear. */
+  pushRemote: Schema.optional(TrimmedNonEmptyStringSchema),
+  /**
+   * Remotes to ask between before pushing a branch without an upstream: present only when
+   * there are several, none is `origin`, and `remote.pushDefault` names none of them.
+   */
+  pushRemoteChoices: Schema.optional(Schema.Array(TrimmedNonEmptyStringSchema)),
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
   hasWorkingTreeChanges: Schema.Boolean,

@@ -13946,5 +13946,10 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
+  ],
+  "ea8ce1c79f81b25d": "Ändrar fjärrarkiv för push",
+  "18cf05cd2cd7dd0e": "Fjärrarkiv för push",
+  "8ba218cd9a65f767": "Inte valt",
+  "00c1e5d0b43e70be": "Det här arkivet har flera fjärrarkiv och grenen har inget valt ännu. Den kommer att spåra det du väljer.",
+  "db3369af717edbfb": "Till vilket fjärrarkiv vill du pusha?"
 }
