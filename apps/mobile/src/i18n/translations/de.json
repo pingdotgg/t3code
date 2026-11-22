@@ -12859,5 +12859,10 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "ea8ce1c79f81b25d": "Push-Remote wird geändert",
+  "18cf05cd2cd7dd0e": "Push-Remote",
+  "8ba218cd9a65f767": "Nicht ausgewählt",
+  "00c1e5d0b43e70be": "Dieses Repository hat mehrere Remotes und für diesen Branch wurde noch keines ausgewählt. Er wird das ausgewählte Remote verfolgen.",
+  "db3369af717edbfb": "An welches Remote pushen?"
 }

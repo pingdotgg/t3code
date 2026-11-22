@@ -22540,5 +22540,15 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "5f73e41e553c9a44": "Impossible de modifier le dépôt distant de push.",
+  "f1f79cc2176e78cf": "Dépôt distant de push : {remote}",
+  "51cedd4eb8107a17": "non choisi",
+  "5acc37f1d6e38012": "Choisir un dépôt distant",
+  "0a4603a2b21d2f44": "Pousser vers",
+  "5e8b5f680d43ceb4": "Dépôt distant",
+  "471f6cca2b22396e": "Choisir un dépôt distant",
+  "1bfda67456c96c4d": "Vers quel dépôt distant pousser ?",
+  "938cb93ed8cc07be": "Ce dépôt a plusieurs dépôts distants et la branche n’en a pas encore choisi. Elle suivra celui que vous choisissez.",
+  "e997516a93d245d7": "Pousser"
 }

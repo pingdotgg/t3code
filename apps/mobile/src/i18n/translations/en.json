@@ -12614,5 +12614,10 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "ea8ce1c79f81b25d": "Changing push remote",
+  "18cf05cd2cd7dd0e": "Push remote",
+  "8ba218cd9a65f767": "Not chosen",
+  "00c1e5d0b43e70be": "This repository has several remotes and the branch has none chosen yet. It will track the one you pick.",
+  "db3369af717edbfb": "Push to which remote?"
 }
