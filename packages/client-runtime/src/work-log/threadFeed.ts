@@ -238,10 +238,23 @@ export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly historyEndOrdinal?: number | undefined;
 };
 
+function maxActivityHistoryEndOrdinal(
+  activities: ReadonlyArray<ThreadFeedActivity>,
+): number | undefined {
+  let max: number | undefined;
+  for (const activity of activities) {
+    const ordinal = activity.projectedItem.item.ordinal;
+    if (ordinal !== undefined && (max === undefined || ordinal > max)) {
+      max = ordinal;
+    }
+  }
+  return max;
+}
+
 export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
   if (entry.type === "message") return entry.message.projectedItem?.item.ordinal;
   if (entry.type === "activity-group") {
-    return entry.activities.at(-1)?.projectedItem.item.ordinal;
+    return maxActivityHistoryEndOrdinal(entry.activities);
   }
   return entry.historyEndOrdinal;
 }
@@ -2546,6 +2559,9 @@ export function deriveThreadFeedPresentation(
       for (const entryId of fold.hiddenEntryIds) collapsedEntryIds.add(entryId);
     }
   }
+  const trailingRunningCommands: ThreadFeedActivity[] = [];
+  let trailingRunningCommandAnchorId: string | undefined;
+  const pinRunningCommands = !zen && answering && (activeRunId !== null || runlessWorkActive);
   // The working run's fold row shows its live timer where "Worked for" lands once it settles.
   // Zen never folds, so it keeps only the Thinking row.
   // Runless work folds under its prompt's key once it settles, so the live row takes that key.
@@ -2731,6 +2747,44 @@ export function deriveThreadFeedPresentation(
               : { ...visibleEntry, activities };
       }
       if (visibleEntry === null) continue;
+      let relocatedAnchorId: string | undefined;
+      if (pinRunningCommands && visibleEntry.type === "activity-group") {
+        if (isActiveTailGroup) {
+          if (trailingRunningCommands.length > 0 && !isSpecializedActivityGroup(visibleEntry)) {
+            visibleEntry = {
+              ...visibleEntry,
+              activities: [...visibleEntry.activities, ...trailingRunningCommands],
+            };
+            relocatedAnchorId = trailingRunningCommandAnchorId;
+            trailingRunningCommands.length = 0;
+            trailingRunningCommandAnchorId = undefined;
+          }
+        } else if (visibleEntry.runId === activeRunId) {
+          const sourceAnchorId = visibleEntry.activities[0]?.id;
+          const moved: ThreadFeedActivity[] = [];
+          const activities = visibleEntry.activities.filter((activity) => {
+            if (
+              activity.projectedItem.item.type !== "command_execution" ||
+              activity.lifecycleStatus !== "inProgress" ||
+              activity.runId !== activeRunId
+            )
+              return true;
+            moved.push(activity);
+            return false;
+          });
+          if (moved.length > 0) {
+            // Only reuse the source group's anchor when the source group is emptied;
+            // if earlier activities remain visible, keep a distinct disclosure key.
+            trailingRunningCommandAnchorId ??=
+              activities.length === 0 ? (sourceAnchorId ?? moved[0]!.id) : moved[0]!.id;
+            trailingRunningCommands.push(...moved);
+          }
+          if (activities.length === 0) continue;
+          if (activities.length !== visibleEntry.activities.length) {
+            visibleEntry = { ...visibleEntry, activities };
+          }
+        }
+      }
       appendPresentedFeedEntry(
         result,
         visibleEntry,
@@ -2745,11 +2799,34 @@ export function deriveThreadFeedPresentation(
         windowsHost,
         resolve,
         locale,
+        relocatedAnchorId,
       );
     }
   }
   const lastContentRow = result.at(-1);
   if (liveFold !== null && !liveFoldPlaced) result.push(liveFold);
+  if (trailingRunningCommands.length > 0) {
+    const anchor = trailingRunningCommands[0]!;
+    appendPresentedFeedEntry(
+      result,
+      {
+        type: "activity-group",
+        id: anchor.id,
+        createdAt: anchor.createdAt,
+        runId: activeRunId,
+        activities: trailingRunningCommands,
+      },
+      expandedWorkGroupIds,
+      activeRunId,
+      isWorking,
+      true,
+      false,
+      windowsHost,
+      resolve,
+      locale,
+      trailingRunningCommandAnchorId,
+    );
+  }
   const latestRow = result.at(-1);
   const replyIsStreaming =
     latestRow?.type === "message" &&
@@ -2963,6 +3040,21 @@ function thinkingRow(
   return cachedThinkingRow;
 }
 
+function isSpecializedActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
+  return (
+    isContextCompactionActivityGroup(entry) ||
+    isContextHandoffActivityGroup(entry) ||
+    isUserInputActivityGroup(entry) ||
+    entry.activities[0]?.projectedItem.item.type === "subagent" ||
+    (singleActivity !== undefined &&
+      (singleActivity.prominent ||
+        (singleActivity.projectedItem.item.type === "error" &&
+          singleActivity.projectedItem.item.status === "failed") ||
+        singleActivity.projectedItem.item.type === "notification"))
+  );
+}
+
 function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
   entry: Exclude<
@@ -2977,12 +3069,12 @@ function appendPresentedFeedEntry(
   windowsHost: boolean,
   resolve: M,
   locale: string | undefined,
+  relocatedAnchorId?: string,
 ): void {
   if (entry.type !== "activity-group") {
     result.push(entry);
     return;
   }
-  const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
   if (isContextCompactionActivityGroup(entry)) {
     const previous = result.at(-1);
     if (
@@ -2997,16 +3089,7 @@ function appendPresentedFeedEntry(
     }
     return;
   }
-  if (
-    isContextHandoffActivityGroup(entry) ||
-    isUserInputActivityGroup(entry) ||
-    entry.activities[0]?.projectedItem.item.type === "subagent" ||
-    (singleActivity !== undefined &&
-      (singleActivity.prominent ||
-        (singleActivity.projectedItem.item.type === "error" &&
-          singleActivity.projectedItem.item.status === "failed") ||
-        singleActivity.projectedItem.item.type === "notification"))
-  ) {
+  if (isSpecializedActivityGroup(entry)) {
     result.push(entry);
     return;
   }
@@ -3036,6 +3119,7 @@ function appendPresentedFeedEntry(
       windowsHost,
       resolve,
       locale,
+      relocatedAnchorId,
     );
     cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
@@ -3056,6 +3140,7 @@ function appendActivityGroupRows(
   windowsHost: boolean,
   resolve: M,
   locale: string | undefined,
+  relocatedAnchorId?: string,
 ): void {
   const groupAnchorIdByActivityId = new Map<string, string>();
   let groupAnchorId: string | null = null;
@@ -3082,7 +3167,11 @@ function appendActivityGroupRows(
   let groupableRun: ThreadFeedActivity[] = [];
   const flushGroupableRun = (isTrailingRun: boolean) => {
     if (groupableRun.length === 0) return;
-    const groupId = `work-group:${groupAnchorIdByActivityId.get(groupableRun[0]!.id) ?? groupableRun[0]!.id}`;
+    const groupId = `work-group:${
+      isTrailingRun && relocatedAnchorId !== undefined
+        ? relocatedAnchorId
+        : (groupAnchorIdByActivityId.get(groupableRun[0]!.id) ?? groupableRun[0]!.id)
+    }`;
     appendToolGroupRows(
       result,
       entry,
@@ -3235,7 +3324,7 @@ function appendToolGroupRows(
   result.push({
     type: "work-toggle",
     id,
-    historyEndOrdinal: activities.at(-1)?.projectedItem.item.ordinal,
+    historyEndOrdinal: maxActivityHistoryEndOrdinal(activities),
     createdAt: sourceGroup.createdAt,
     runId: sourceGroup.runId,
     groupId,

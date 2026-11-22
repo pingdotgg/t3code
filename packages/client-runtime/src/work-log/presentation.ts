@@ -347,8 +347,10 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
 
 export function workEntryCommandDescription(entry: WorkLogPresentationEntry, resolve: M) {
   const item = entry.structuredPayload;
-  if (item?.type !== "command_execution") return undefined;
-  const label = item.description?.trim();
+  const label =
+    (item?.type === "command_execution" ? item.description?.trim() : undefined) ||
+    commandCustomTitle(entry) ||
+    undefined;
   if (!label) return undefined;
   const status = entry.toolLifecycleStatus;
   if (status === "declined") return resolve(msg`Declined · ${{ label }}`);
@@ -375,7 +377,57 @@ export function genericCommandStatusLabel(
   );
 }
 
-const GENERIC_COMMAND_TITLES = new Set(["Ran command", "Run command", "Command"]);
+const GENERIC_COMMAND_TITLES = new Set([
+  "ran command",
+  "run command",
+  "running command",
+  "command",
+  "bash",
+  "run bash",
+  "running bash",
+  "ran bash",
+  "shell",
+  "run shell",
+  "running shell",
+  "ran shell",
+  "powershell",
+  "run powershell",
+  "running powershell",
+  "ran powershell",
+  "run_command",
+  "run run_command",
+  "running run_command",
+  "usershell",
+  "exec_command",
+]);
+
+/** Non-generic human summary a provider attached to a command (e.g. Antigravity `toolSummary`). */
+function commandCustomTitle(
+  entry: Pick<
+    WorkLogPresentationEntry,
+    "itemType" | "command" | "rawCommand" | "toolTitle" | "label" | "structuredPayload"
+  >,
+): string | null {
+  if (entry.itemType !== "command_execution") return null;
+  // The provider's own title, before a client substitutes its translated fallback.
+  const title = (
+    entry.structuredPayload ? entry.structuredPayload.title : entry.toolTitle || entry.label
+  )?.trim();
+  if (!title) return null;
+  const normalized = normalizeCompactToolLabel(title).toLowerCase();
+  if (GENERIC_COMMAND_TITLES.has(normalized)) return null;
+  const rawCommand = (entry.rawCommand ?? entry.command)?.trim();
+  if (rawCommand) {
+    const normalizedCommand = rawCommand.toLowerCase();
+    if (normalized === normalizedCommand) return null;
+    const firstToken = normalizedCommand.split(/\s+/, 1)[0];
+    const executable = firstToken?.split(/[\\/]/).at(-1);
+    if ((firstToken && normalized === firstToken) || (executable && normalized === executable)) {
+      return null;
+    }
+  }
+  return title;
+}
 
 export function commandlessCommandLabel(
   entry: Pick<
@@ -386,13 +438,7 @@ export function commandlessCommandLabel(
   resolve: M = mSource,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
-  // The provider's own title, before a client substitutes its translated fallback.
-  const title = (
-    entry.structuredPayload ? entry.structuredPayload.title : entry.toolTitle || entry.label
-  )?.trim();
-  return !title || GENERIC_COMMAND_TITLES.has(normalizeCompactToolLabel(title))
-    ? genericCommandStatusLabel(status, resolve)
-    : null;
+  return commandCustomTitle(entry) === null ? genericCommandStatusLabel(status, resolve) : null;
 }
 
 export function resolveWorkEntryToolPresentation(

@@ -64,6 +64,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { commandStep } from "../../provider/acp/AntigravityChildWork.testkit.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
@@ -305,46 +306,43 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
-  const writePlannerStep = (
-    index: number,
-    options?: { readonly status?: number; readonly withToolCall?: boolean },
-  ) =>
+  const writeProtoStep = (index: number, type: number, status: number, payload: Uint8Array) =>
     Effect.sync(() => {
-      const varint = (v: number) => {
-        const bytes: number[] = [];
-        let rem = v;
-        do {
-          let b = rem & 0x7f;
-          rem >>>= 7;
-          if (rem > 0) b |= 0x80;
-          bytes.push(b);
-        } while (rem > 0);
-        return Buffer.from(bytes);
-      };
-      const field = (n: number, body: Uint8Array) =>
-        Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
-      const body = options?.withToolCall
-        ? Buffer.concat([
-            field(1, Buffer.from("Running tool.")),
-            field(7, field(1, Buffer.from("call_1"))),
-          ])
-        : field(1, Buffer.from("Recovered reply."));
       const db = new NodeSqlite.DatabaseSync(dbPath);
       try {
         db.exec(
           "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
         );
-        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(
-          index,
-          15,
-          options?.status ?? 3,
-          0,
-          field(20, body),
-        );
+        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(index, type, status, 0, payload);
       } finally {
         db.close();
       }
     });
+  const writePlannerStep = (
+    index: number,
+    options?: { readonly status?: number; readonly withToolCall?: boolean },
+  ) => {
+    const varint = (v: number) => {
+      const bytes: number[] = [];
+      let rem = v;
+      do {
+        let b = rem & 0x7f;
+        rem >>>= 7;
+        if (rem > 0) b |= 0x80;
+        bytes.push(b);
+      } while (rem > 0);
+      return Buffer.from(bytes);
+    };
+    const field = (n: number, body: Uint8Array) =>
+      Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+    const body = options?.withToolCall
+      ? Buffer.concat([
+          field(1, Buffer.from("Running tool.")),
+          field(7, field(1, Buffer.from("call_1"))),
+        ])
+      : field(1, Buffer.from("Recovered reply."));
+    return writeProtoStep(index, 15, options?.status ?? 3, field(20, body));
+  };
   return {
     dir,
     dbPath,
@@ -356,6 +354,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     seedSubagent,
     seedSwarmWorker,
     appendStep,
+    writeProtoStep,
     writePlannerStep,
   };
 });
@@ -2048,6 +2047,83 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal(completed.turnItem.id, original!.id);
       assert.include(encodeJson(completed.turnItem), "Command exited with code 0.");
       assert.lengthOf(agy.offers, 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps background output and the SQLite summary across detachment and completion", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile();
+      const cmd = {
+        toolCallId: "call_bg_capture",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: "python3 capture.py", WaitMsBeforeAsync: 5000 },
+      } as const;
+      const toolSummary = "Capture 60 frames if sky is clean";
+      yield* profile.writeProtoStep(
+        17,
+        132,
+        2,
+        commandStep({ callId: cmd.toolCallId, commandLine: cmd.rawInput.CommandLine, toolSummary }),
+      );
+      const writeLog = (body: string) =>
+        profile.writeFile(SESSION_ID, "tasks", "task-17.log", body);
+      const initial = "sky median 412 ADU\n";
+      yield* writeLog(initial);
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...cmd, status: "in_progress" }],
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn = yield* agy.thread.startTurn("capture");
+      const running = yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "command_execution" &&
+          e.turnItem.status === "running" &&
+          e.turnItem.title === toolSummary,
+      );
+      const itemId = running.turnItem.id;
+      const live = yield* agy.harness.awaitEventOf(
+        "command_output.delta",
+        (e) => e.itemId === itemId,
+      );
+      assert.equal(live.chunk, initial);
+
+      yield* profile.writePlannerStep(18);
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+      const progress = initial + "30 frames captured\n";
+      yield* writeLog(progress);
+      // Verify the detached command keeps polling its task log before any new ACP update arrives.
+      yield* TestClock.adjust("500 millis");
+      yield* agy.harness.awaitEventOf(
+        "command_output.delta",
+        (e) => e.itemId === itemId && e.chunk.includes("30 frames captured"),
+      );
+      yield* agy.send(u.tcu(cmd.toolCallId, "in_progress", { rawOutput: { output: progress } }));
+      const output = progress + "60 frames captured\n";
+      yield* writeLog(output);
+      yield* agy.send(u.cmdDone(cmd, output));
+      const completed = yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.id === itemId && e.turnItem.status === "completed",
+      );
+      assert.equal(completed.turnItem.title, toolSummary);
+      assert.equal(
+        agy.harness
+          .eventsOf("command_output.delta")
+          .filter((e) => e.itemId === itemId)
+          .reduce((text, e) => (e.replace ? e.chunk : text + e.chunk), ""),
+        output,
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
