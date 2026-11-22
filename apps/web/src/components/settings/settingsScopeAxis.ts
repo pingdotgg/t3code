@@ -112,6 +112,15 @@ export function selectProjectAxis(search: SettingsScopeSearch, value: string): S
   return next;
 }
 
+/** Settings keep a picked project across pages, so on its Projects page, Projects leads back to the list. */
+export function projectListScope(
+  pathname: string,
+  search: SettingsScopeSearch,
+): SettingsScopeSearch | null {
+  if (pathname.replace(/\/+$/, "") !== "/settings/projects" || !search.project) return null;
+  return selectProjectAxis(search, ALL_PROJECTS_VALUE);
+}
+
 /** Empty unless the selection spans several checkouts of one environment, which only this axis can split. */
 export function settingsScopeCheckoutChoices(
   group: SidebarProjectSnapshot,
