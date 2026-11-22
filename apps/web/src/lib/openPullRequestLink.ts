@@ -24,6 +24,7 @@ import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
+  selectThreadGitRepositoryPath,
   useDiffPanelStore,
 } from "../diffPanelStore";
 
@@ -216,7 +217,12 @@ export function useOpenChangeRequestLink(
       const stopWatchingRoute = router.subscribe("onBeforeLoad", ({ pathChanged }) => {
         if (pathChanged) leftThread = true;
       });
-      const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
+      // The commit is looked up in the thread folder, whatever repository the Diff panel remembers.
+      const diffState = useDiffPanelStore.getState();
+      const baseRef =
+        selectThreadGitRepositoryPath(diffState, resolvedThreadRef) === null
+          ? selectThreadBranchBaseRef(diffState, resolvedThreadRef)
+          : null;
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState(),
         resolvedThreadRef,
@@ -247,7 +253,12 @@ export function useOpenChangeRequestLink(
               (source) => source.kind === "commit" && source.headRef === commit.sha,
             )
           ) {
-            useDiffPanelStore.getState().selectCommit(resolvedThreadRef, commit.sha, null);
+            const diff = useDiffPanelStore.getState();
+            // The base ref of a remembered repository means nothing in the thread folder.
+            if (selectThreadGitRepositoryPath(diff, resolvedThreadRef) !== null) {
+              diff.selectBranchBaseRef(resolvedThreadRef, null, null);
+            }
+            diff.selectCommit(resolvedThreadRef, commit.sha, null);
             useRightPanelStore.getState().open(resolvedThreadRef, "diff");
             return;
           }
