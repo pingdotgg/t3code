@@ -136,6 +136,7 @@ export function buildMenuItems(
   isBusy: boolean,
   hasOriginRemote = true,
   stack?: GitStackStatusResult | null,
+  createFeatureBranchOnMain = false,
   resolve: M = mSource,
 ): GitActionMenuItem[] {
   if (!gitStatus) return [];
@@ -144,6 +145,8 @@ export function buildMenuItems(
   const needsRestack = getStackRestackRequired(gitStatus, stack);
   const hasBranch = gitStatus.refName !== null;
   const needsFeatureBranch = !hasBranch || gitStatus.isDefaultRef;
+  const branchBeforeCommitOrPush =
+    !hasBranch || (gitStatus.isDefaultRef && createFeatureBranchOnMain);
   const hasChanges = gitStatus.hasWorkingTreeChanges;
   const missingReviews = getStackHasMissingReviews(gitStatus, stack);
   const hasOpenPr = gitStatus.pr?.state === "open";
@@ -196,13 +199,14 @@ export function buildMenuItems(
       icon: "commit",
       kind: "open_dialog",
       dialogAction: "commit",
+      featureBranch: branchBeforeCommitOrPush,
     },
     {
       id: "push",
       label: getStackPushLabel(gitStatus, stack, "commit_push", hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`),
     action: "commit_push"),
       action: "commit_push",
-      ...(needsFeatureBranch ? { featureBranch: true } : {}),
+      featureBranch: branchBeforeCommitOrPush,
       disabled: !canPush,
       icon: "push",
       kind: "open_dialog",

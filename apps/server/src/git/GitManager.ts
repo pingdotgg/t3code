@@ -6316,9 +6316,6 @@ export const make = Effect.gen(function* () {
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
       const createdBranch = yield* Ref.make<string | undefined>(undefined);
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
-      // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
-      const featureBranch = input.featureBranch === true || input.action === "create_branch";
-      const stepBranch = featureBranch ? undefined : input.expectedBranch;
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
         const initialStatus = yield* input.forceWithLease ? gitCore.statusDetailsLocal(input.cwd) : gitCore.statusDetails(input.cwd, { includeNumstat: false });
@@ -6360,8 +6357,26 @@ export const make = Effect.gen(function* () {
               input.cwd,
               localStack.layers.map((layer) => layer.branch),
             )));
+        const actionSettings = yield* projectSettingsFor(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitManagerError({
+                operation: "runStackedAction",
+                cwd: input.cwd,
+                detail: "Failed to get server settings.",
+                cause,
+              }),
+          ),
+        );
+        const featureBranch =
+          input.action === "create_branch" ||
+          (input.featureBranch ??
+            (actionSettings.settings.createFeatureBranchOnMain &&
+              initialStatus.isDefaultBranch &&
+              !input.forceWithLease));
+        const stepBranch = featureBranch ? undefined : input.expectedBranch;
         const maintainStack =
-          !input.featureBranch &&
+          !featureBranch &&
           respectsExplicitBase &&
           autoTrackingAllowed &&
           publishing &&
@@ -6406,13 +6421,6 @@ export const make = Effect.gen(function* () {
           });
         }
 
-        if (featureBranch && !wantsCommit && !branchOnly) {
-          return yield* new GitManagerError({
-            operation: "runStackedAction",
-            cwd: input.cwd,
-            detail: "Feature-branch checkout is only supported for commit actions.",
-          });
-        }
         const phases: GitActionProgressPhase[] = [
           ...(featureBranch ? (["branch"] as const) : []),
           ...(wantsCommit ? (["commit"] as const) : []),
@@ -6451,7 +6459,7 @@ export const make = Effect.gen(function* () {
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
-        const textGenerationSettings = yield* projectSettingsFor(input).pipe(
+        const textGenerationSettings = yield* Effect.succeed(actionSettings).pipe(
           Effect.flatMap(({ settings, projectId }) =>
             settings.sourceControlWriterModelSelection === null
               ? Effect.succeed({
@@ -6519,7 +6527,7 @@ export const make = Effect.gen(function* () {
         const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
         // before anything is committed or pushed to it.
-        if (changeRequestTerms && !input.featureBranch && initialStatus.branch) {
+        if (changeRequestTerms && !featureBranch && initialStatus.branch) {
           yield* ensurePrHeadIsNotBase(
             input.cwd,
             { ...initialStatus, branch: initialStatus.branch },
@@ -6575,6 +6583,7 @@ export const make = Effect.gen(function* () {
               )
             : { status: "skipped_not_requested" as const };
         return {
+          stepBranch,
           localStack,
           maintainStack,
           layerIndex,
@@ -6592,6 +6601,7 @@ export const make = Effect.gen(function* () {
         GitManagerServiceError
       > {
         let {
+          stepBranch,
           localStack,
           maintainStack,
           layerIndex,
