@@ -23523,5 +23523,12 @@
   "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
   "454bb336dd9f898e": "Zurück",
   "0cba1f5dd57f69fe": "Verstanden",
-  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal."
+  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
+  "c21347bad5275f39": ["Standard verwenden (", ["profile"], ")"],
+  "4575767f271891d3": "Neue Tabs für dieses Repository öffnen sich in diesem Profil, in jedem Checkout und auf jedem Rechner, auch Tabs, die Agenten öffnen.",
+  "4534d6bcc9514876": "Browserprofil des Projekts",
+  "bcc2571f2ec7c33e": "Neue Tabs für dieses Projekt öffnen sich in diesem Profil, auch Tabs, die Agenten öffnen.",
+  "ed90ba4945cbf0e5": "standardprofil projekt repository neue tabs agent cookies anmeldungen arbeit privat profile project",
+  "2eb846cf56bffaac": "Browserprofil",
+  "a97d5163ab9612a2": "Browserprofil des Projekts auf Standard zurücksetzen"
 }
