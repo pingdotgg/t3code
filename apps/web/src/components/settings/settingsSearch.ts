@@ -1427,6 +1427,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("auto pull default branch current checkout fast forward upstream")],
   },
   {
+    id: "create-feature-branch-on-main",
+    title: "Create a feature branch on the main ref",
+    to: "/settings/source-control",
+    scope: "project-defaults",
+    searchTerms: ["commit push default main branch automatic feature branch"],
+  },
+  {
     id: "remove-agent-credits-on-merge",
     title: msg("Remove agent credits when merging"),
     to: "/settings/source-control",
