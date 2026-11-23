@@ -2709,7 +2709,6 @@
   "5a916ca92d569ef7": "Nie można otworzyć ścieżki",
   "77c351e5a0a29bb8": "Nie można zainicjalizować libghostty-vt",
   "27955c5552a789d2": "{message}. Zamknij i otwórz ponownie terminal, aby ponowić.",
-  "310d656152b20e71": "Pojedynczy",
   "1ae13c99cdda574f": "Skumulowany",
   "b9509e8462b3be86": "Obok siebie",
   "f59d335f54f40e27": "Zamknij {terminal} ({shortcut})",
@@ -13289,5 +13288,9 @@
   "38785e57e9d383b9": "Dodaj projekt i przenieś",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "47761133a401f4d7": "Zamknij grupę terminali",
+  "91df5a4ebc153f68": "Akcje terminala",
+  "56bf1a5648547723": "Zamknij grupę terminali",
+  "d87129d4d373add0": "Zamknij wszystkie"
 }

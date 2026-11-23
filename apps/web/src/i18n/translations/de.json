@@ -2710,7 +2710,6 @@
   "5a916ca92d569ef7": "Pfad kann nicht geöffnet werden",
   "77c351e5a0a29bb8": "libghostty-vt kann nicht initialisiert werden",
   "27955c5552a789d2": "{message}. Schließe das Terminal und öffne es erneut, um es noch einmal zu versuchen.",
-  "310d656152b20e71": "Einzeln",
   "1ae13c99cdda574f": "Gestapelt",
   "b9509e8462b3be86": "Nebeneinander",
   "f59d335f54f40e27": "{terminal} schließen ({shortcut})",
@@ -13281,5 +13280,9 @@
   "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "47761133a401f4d7": "Terminalgruppe schließen",
+  "91df5a4ebc153f68": "Terminalaktionen",
+  "56bf1a5648547723": "Terminalgruppe schließen",
+  "d87129d4d373add0": "Alle schließen"
 }

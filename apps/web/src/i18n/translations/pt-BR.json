@@ -2709,7 +2709,6 @@
   "5a916ca92d569ef7": "Não foi possível abrir o caminho",
   "77c351e5a0a29bb8": "Não foi possível inicializar o libghostty-vt",
   "27955c5552a789d2": "{message}. Feche e reabra o terminal para tentar novamente.",
-  "310d656152b20e71": "Único",
   "1ae13c99cdda574f": "Empilhados",
   "b9509e8462b3be86": "Lado a lado",
   "f59d335f54f40e27": "Fechar {terminal} ({shortcut})",
@@ -13281,5 +13280,9 @@
   "38785e57e9d383b9": "Adicionar projeto e mover",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
+  "47761133a401f4d7": "Fechar grupo de terminais",
+  "91df5a4ebc153f68": "Ações do terminal",
+  "56bf1a5648547723": "Fechar grupo de terminais",
+  "d87129d4d373add0": "Fechar tudo"
 }
