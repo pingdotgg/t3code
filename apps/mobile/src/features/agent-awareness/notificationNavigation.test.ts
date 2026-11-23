@@ -28,6 +28,7 @@ vi.mock("../../native/androidLaunchIntent", () => ({
   consumeAndroidLaunchIntent: vi.fn(),
 }));
 vi.mock("./androidNotifications", () => ({ setAndroidThreadOnScreen: vi.fn() }));
+vi.mock("./threadLiveFeed", () => ({ threadHasLiveFeed: vi.fn(() => true) }));
 
 function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
   return {
