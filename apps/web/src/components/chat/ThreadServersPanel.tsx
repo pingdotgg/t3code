@@ -39,6 +39,7 @@ import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openDiscoveredPort } from "../preview/openDiscoveredPort";
+import { resolveDiscoveredServerOpenUrl } from "../preview/resolveDiscoveredServerOpenUrl";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -83,6 +84,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const locality = useForwardLocality(forwardable ? props.environmentId : null);
   const canForward = locality === "remote";
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const probeDiscoveredServerTls = useAtomCommand(previewEnvironment.probeDiscoveredServerTls, {
+    reportFailure: false,
+  });
   const stopServer = useAtomCommand(previewEnvironment.stopLocalServer, {
     label: "thread server stop",
   });
@@ -107,6 +111,14 @@ function ThreadServersList(props: ThreadServersPanelProps) {
 
   const open = async (server: DiscoveredLocalServer, event: MouseEvent<HTMLElement>) => {
     if (event.button > 1) return;
+    // Discovered listeners are listed as plain HTTP; an HTTPS-only dev server opens at
+    // http:// and fails, so resolve the scheme first. Both click paths use the result.
+    const effectiveUrl = await resolveDiscoveredServerOpenUrl({
+      threadRef,
+      port: server,
+      probeTls: probeDiscoveredServerTls,
+    });
+    const effectiveServer = effectiveUrl === server.url ? server : { ...server, url: effectiveUrl };
     // Like links: modified and middle clicks go to the system browser.
     if (event.metaKey || event.ctrlKey || event.button === 1) {
       event.preventDefault();
@@ -114,14 +126,14 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       // Starting a forward runs the probe; only a confirmed local environment opens directly.
       const forwarding = forwardable && locality !== "local";
       const url = forwarding
-        ? await forwardPort(props.environmentId, server.port).then(
-            (forward) => forwardedUrl(forward, server.url),
+        ? await forwardPort(props.environmentId, effectiveServer.port).then(
+            (forward) => forwardedUrl(forward, effectiveServer.url),
             (error: unknown) => {
-              reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
+              reportFailure(gt`Could not forward port ${{ port: effectiveServer.port }}`, error);
               return null;
             },
           )
-        : resolveExternalServerUrl(props.environmentId, server.url);
+        : resolveExternalServerUrl(props.environmentId, effectiveServer.url);
       if (url === null) return;
       // Without a forward, a remote environment's localhost would open this machine's instead.
       if (
@@ -133,7 +145,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
         reportFailure(
           gt`Unable to open in browser`,
           new Error(
-            gt`localhost:${{ port: server.port }} runs on another machine, and port forwarding isn't available for it right now.`,
+            gt`localhost:${{ port: effectiveServer.port }} runs on another machine, and port forwarding isn't available for it right now.`,
           ),
         );
         return;
@@ -143,7 +155,11 @@ function ThreadServersList(props: ThreadServersPanelProps) {
         .catch((error: unknown) => reportFailure(gt`Unable to open in browser`, error));
       return;
     }
-    const result = await openDiscoveredPort({ threadRef, port: server, openPreview });
+    const result = await openDiscoveredPort({
+      threadRef,
+      port: effectiveServer,
+      openPreview,
+    });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       reportFailure(gt`Unable to open preview`, squashAtomCommandFailure(result));
     }
