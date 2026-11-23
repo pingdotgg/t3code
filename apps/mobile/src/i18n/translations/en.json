@@ -4704,6 +4704,8 @@
   "df7605770e66adfc": "Copy context",
   "1faa5753d46bb7f1": "Could not copy context",
   "f3b55993040fa00a": "Try copying this context again.",
+  "c29f777c10bd5044": "Go to quoted response: {quote}",
+  "c156140c3f5ebb75": "Go to the response this replies to: {label}",
   "e570d8c51c227494": "Copy skill",
   "29b99b6828ed8295": "New session",
   "42606de8b5a5e786": "Context handoff pending",

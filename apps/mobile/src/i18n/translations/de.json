@@ -4702,6 +4702,8 @@
   "df7605770e66adfc": "Kontext kopieren",
   "1faa5753d46bb7f1": "Kontext konnte nicht kopiert werden",
   "f3b55993040fa00a": "Versuch erneut, diesen Kontext zu kopieren.",
+  "c29f777c10bd5044": "Zur zitierten Antwort: {quote}",
+  "c156140c3f5ebb75": "Zur Antwort, auf die sich das bezieht: {label}",
   "e570d8c51c227494": "Skill kopieren",
   "29b99b6828ed8295": "Neue Sitzung",
   "42606de8b5a5e786": "Kontextübergabe ausstehend",

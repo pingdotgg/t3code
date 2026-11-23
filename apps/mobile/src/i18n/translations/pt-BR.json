@@ -4696,6 +4696,8 @@
   "df7605770e66adfc": "Copiar contexto",
   "1faa5753d46bb7f1": "Não foi possível copiar o contexto",
   "f3b55993040fa00a": "Tente copiar este contexto novamente.",
+  "c29f777c10bd5044": "Ir para a resposta citada: {quote}",
+  "c156140c3f5ebb75": "Ir para a resposta à qual isto responde: {label}",
   "e570d8c51c227494": "Copiar skill",
   "29b99b6828ed8295": "Nova sessão",
   "42606de8b5a5e786": "Transferência de contexto pendente",
