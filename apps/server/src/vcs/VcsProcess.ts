@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ServerConfig from "../config.ts";
@@ -276,7 +277,7 @@ export const make = Effect.gen(function* () {
   );
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
-  const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY / 2);
   // Providers also run git directly, outside the Git driver's two background slots.
   const backgroundGitProcesses = yield* Semaphore.make(2);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
@@ -476,7 +477,7 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    const background = input.command !== "git" && (yield* Background);
+    const background = input.command !== "git" && (yield* Background) && !(yield* SourceControlRateLimit.Interactive);
     const shared =
       input.command === "git"
         ? bounded
