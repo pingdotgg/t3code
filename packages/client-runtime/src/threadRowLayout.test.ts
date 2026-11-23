@@ -115,7 +115,8 @@ describe.each([
         const index = pick([0, 1, 3, Number.POSITIVE_INFINITY]);
         layout = pick([
           () => moveSidebarRowToken(layout, pick(keys), pick(LINES), index),
-          () => setSidebarRowTokenForm(layout, pick(keys), pick(["wide", "compact"] as const)),
+          () =>
+            setSidebarRowTokenForm(layout, pick(keys), pick(["wide", "compact", "text"] as const)),
           () => {
             // Both settings screens toggle both lines together.
             const kept = next() < 0.5;
@@ -155,11 +156,11 @@ describe("mobile thread row defaults", () => {
 });
 
 describe("item forms", () => {
-  it("saves Environment as icon only, and keeps an unchanged layout saved as empty", () => {
+  it.each(["compact", "text"] as const)("round-trips the environment form %s", (form) => {
     const layout = resolveSidebarRowLayout({});
     expect(storedSidebarRowLayout(layout)).toEqual({});
-    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", "compact"));
-    expect(stored.bottom?.[0]).toBe("environment:compact");
-    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
+    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", form));
+    expect(stored.bottom?.[0]).toBe(`environment:${form}`);
+    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe(form);
   });
 });

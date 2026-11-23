@@ -85,6 +85,7 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
+import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -653,6 +654,7 @@ type SidebarThreadRowProps = {
   readOpensPullRequestsInRightPanel: () => boolean;
   jumpLabel: string | null;
   environmentLabel: string | null;
+  hideLocalEnvironmentLabel?: boolean;
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
@@ -777,6 +779,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const hideEnvironmentLabel = useAtomValue(
+    clientHostEnvironmentAtom(props.hideLocalEnvironmentLabel ? thread.environmentId : null),
+  );
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1538,7 +1543,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         ) : null;
       case "environment":
-        if (props.environmentLabel === null) return null;
+        if (props.environmentLabel === null || hideEnvironmentLabel) return null;
         return token.form === "compact" ? (
           compactEnvironment
         ) : (
@@ -1548,7 +1553,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
-            {environmentIcon}
+            {token.form === "text" ? null : environmentIcon}
             <span className="min-w-0 truncate">{props.environmentLabel}</span>
           </span>
         );
