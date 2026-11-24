@@ -211,7 +211,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           value={
             maxTokens !== null && usedTokens !== null
               ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
-              : (usedTokens ?? percentageValue ?? gt("Unavailable"))
+              : (usedTokens ?? percentageValue ?? gt`Unavailable`)
           }
           ariaValue={
             used !== null
