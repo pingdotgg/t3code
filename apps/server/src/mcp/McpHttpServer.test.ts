@@ -58,6 +58,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -2413,6 +2414,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         oversizedTool,
         smallBudgetTool,
         disabledTool,
+        tool("t3_theme_set", "Restyles T3 Code.").annotate(McpToolExposure.Pack, "customization"),
       );
       const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
       const pngBytes = new Uint8Array([
@@ -2429,6 +2431,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
+              t3_theme_set: reads,
             }),
           ),
           McpHttpServer.layerDeviceToolkit,
@@ -2552,7 +2555,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const other = yield* session("otherToken");
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
-      expect(yield* other.listed).toEqual([
+      const everything = [
         "delegate_task",
         "device_close",
         "device_list",
@@ -2562,7 +2565,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
-      ]);
+        "t3_theme_set",
+      ];
+      expect(yield* other.listed).toEqual(everything);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
@@ -2654,16 +2659,30 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
-      expect(yield* other.listed).toEqual([
+      expect(yield* other.listed).toEqual(everything);
+
+      // A pack's name finds its tools, whatever their text says.
+      expect(
+        (yield* deferring.call("tool_search", { query: "customization" })).result
+          ?.structuredContent,
+      ).toEqual({ tools: [{ name: "t3_theme_set", description: "Restyles T3 Code." }] });
+      expect(
+        (yield* proxying.call("tool_search", { query: "customization" })).result
+          ?.structuredContent,
+      ).toEqual({
+        tools: [
+          {
+            name: "t3_theme_set",
+            description: "Restyles T3 Code.",
+            inputSchema: expect.objectContaining({ type: "object" }),
+          },
+        ],
+      });
+      expect(yield* deferring.listed).toEqual([
         "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
-        "oversized_budget_tool",
         "preview_open",
-        "schedule_task",
-        "small_budget_tool",
+        "t3_theme_set",
+        "tool_search",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

@@ -22,6 +22,7 @@ import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolExposure from "../mcp/McpToolExposure.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
@@ -157,16 +158,16 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
-// CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
+// CI rejects a PR that raises a gated value above main's agentContextBudget.json, so growth
 // needs the agent-context-increase label. Lower the values when the text shrinks.
+// mcpPackToolListJsonBytes is recorded but not gated: harnesses that defer tools never list
+// a pack up front, and the eager ones are the fallback (docs/internals/03_providers.md).
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
-    const measured = {
-      claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
-      codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
-      // The model sees these fields. outputSchema and annotations are protocol metadata.
-      mcpToolListJsonBytes: utf8Bytes(
+    // The model sees these fields. outputSchema and annotations are protocol metadata.
+    const toolListBytes = (inPack: boolean) =>
+      utf8Bytes(
         JSON.stringify(
           mcp.tools
             // No agent in a thread is offered these, so they cost no agent any context.
@@ -174,7 +175,9 @@ it.effect("agent context matches the committed budget", () =>
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                (Context.getOrUndefined(annotations, McpToolExposure.Pack) !== undefined) ===
+                  inPack
               );
             })
             .map(({ tool }) => ({
@@ -183,7 +186,12 @@ it.effect("agent context matches the committed budget", () =>
               inputSchema: tool.inputSchema,
             })),
         ),
-      ),
+      );
+    const measured = {
+      claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
+      codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
+      mcpToolListJsonBytes: toolListBytes(false),
+      mcpPackToolListJsonBytes: toolListBytes(true),
     };
 
     expect(
