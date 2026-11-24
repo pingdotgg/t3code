@@ -54,7 +54,10 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+const loadUserMessageReviewCommentCard = () =>
+  import("./UserMessageReviewCommentCard").then((module) => ({
+    default: module.default,
+  }));
 
 const LazyUserMessageReviewCommentCard = lazy(() =>
   trackRequiredChunkLoad(loadUserMessageReviewCommentCard),

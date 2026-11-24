@@ -8,7 +8,10 @@ import type { DeviceScreenSize, DeviceStreamClient } from "@t3tools/client-runti
 import { createDuoPinch } from "@t3tools/client-runtime/device/duo-control";
 import { mountDeviceViewer } from "./mountDeviceViewer";
 
-const loadDuoViewer = () => import("@t3tools/client-runtime/device/duo-viewer");
+const loadDuoViewer = () =>
+  import("@t3tools/client-runtime/device/duo-viewer").then(
+    ({ createDuoViewer }) => createDuoViewer,
+  );
 
 export function DeviceDuoViewport(props: {
   readonly model: DeviceModelSource;
@@ -61,7 +64,7 @@ export function DeviceDuoViewport(props: {
     if (!canvas || !host) return;
     return mountDeviceViewer(canvas, host, {
       load: () =>
-        loadDuoViewer().then(({ createDuoViewer }) => () => {
+        loadDuoViewer().then((createDuoViewer) => () => {
           const sources = {
             1: document.createElement("canvas"),
             3: document.createElement("canvas"),

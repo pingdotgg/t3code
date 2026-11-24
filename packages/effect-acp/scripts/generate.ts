@@ -531,7 +531,7 @@ const generateV1 = Effect.fn("generateV1")(function* (paths: GeneratedPaths) {
 
 // The generations are pinned independently, so `--only` lets one be regenerated without
 // rewriting the other's committed bindings.
-export const generateSchemas = Effect.fn("generateSchemas")(function* (
+const generateSchemas = Effect.fn("generateSchemas")(function* (
   skipDownload: boolean,
   only: "all" | "v1" | "v2",
 ) {

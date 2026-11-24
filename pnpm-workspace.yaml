@@ -322,9 +322,6 @@ patchedDependencies:
   nitro-ui-navigation@0.4.0: patches/nitro-ui-navigation@0.4.0.patch
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.4.0: patches/nitro-ui-dev@0.4.0.patch
-  # knip --cache reuses a config file's result while the config is unchanged, even after a file it
-  # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
-  knip@6.53.0: patches/knip@6.53.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -351,6 +348,8 @@ permissions:
   drizzle-kit:
     skills: false
   expo-sqlite:
+    skills: false
+  fallow:
     skills: false
   nitro-ui-cli:
     skills: false
@@ -439,4 +438,3 @@ minimumReleaseAgeExclude:
   - nitro-ui-navigation@0.4.0
   - nitro-ui-renderer@0.4.0
   - nitro-ui-runtime@0.4.0
-  - knip@6.53.0
