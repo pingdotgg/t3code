@@ -48,6 +48,7 @@ const reactTests = [
   "src/native/createV5StackNavigator.ios.test.tsx",
   "src/native/useRetryingImageSource.test.tsx",
   "src/state/queries.debounce.test.tsx",
+  "src/state/queries.pullRequest.test.tsx",
   "src/state/use-vcs-action-state.test.tsx",
   "src/features/terminal/useTerminalExitNavigation.test.tsx",
   "src/features/threads/use-composer-command-menu.select.test.tsx",

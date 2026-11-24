@@ -6,6 +6,7 @@ import type {
   EnvironmentId,
   PullRequestListEntry,
   PullRequestListProjectError,
+  PullRequestListRepository,
   PullRequestListResult,
   ProjectId,
   RepositoryIdentity,
@@ -624,7 +625,7 @@ export interface MergedPullRequestList {
   readonly viewers: PullRequestViewers;
   readonly providers: PullRequestListResult["providers"];
   readonly refinedProjectKeys: ReadonlySet<string>;
-  readonly repositories: ReadonlyArray<string>;
+  readonly repositories: ReadonlyArray<PullRequestListRepository>;
   readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
   readonly errors: ReadonlyArray<EnvironmentPullRequestError>;
   readonly truncated: boolean;
@@ -640,7 +641,7 @@ export function mergePullRequestLists(
   const truncatedEnvironments = new Set<string>();
   const providers = new Map<string, PullRequestListResult["providers"][number]>();
   const refinedProjectKeys = new Set<string>();
-  const repositories = new Map<string, string>();
+  const repositories = new Map<string, PullRequestListRepository>();
   const entries = new Map<string, EnvironmentPullRequestEntry>();
   const errors: EnvironmentPullRequestError[] = [];
   const nextCursors: Record<string, PullRequestListCursors> = {};
@@ -665,10 +666,12 @@ export function mergePullRequestLists(
             },
       );
     }
-    for (const repository of answer.repositories ?? []) {
-      const key = repository.trim().toLowerCase();
-      if (key.length > 0 && !repositories.has(key)) {
-        repositories.set(key, repository.trim());
+    for (const item of answer.repositories ?? []) {
+      const host = item.host.trim();
+      const repository = item.repository.trim();
+      const key = `${host.toLowerCase()}\0${repository.toLowerCase()}`;
+      if (host.length > 0 && repository.length > 0 && !repositories.has(key)) {
+        repositories.set(key, { host, repository });
       }
     }
     for (const entry of answer.entries) {
