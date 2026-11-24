@@ -73,7 +73,7 @@ import {
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
@@ -250,12 +250,15 @@ function ListRow(props: {
   readonly icon: ReactNode;
   readonly disabled?: boolean;
   readonly selected?: boolean;
-  readonly checked?: boolean;
-  readonly accessibilityRole?: ComponentProps<typeof Pressable>["accessibilityRole"];
+  readonly switchOn?: boolean;
   readonly isFirst?: boolean;
   readonly right?: ReactNode;
   readonly onPress?: () => void;
 }) {
+  const accessibilityRole =
+    props.switchOn !== undefined ? "switch" : props.selected !== undefined ? "radio" : "button";
+  const checked = props.switchOn ?? props.selected;
+  const accessibilityState = checked !== undefined ? { checked } : undefined;
   if (Platform.OS === "android") {
     return (
       <NavigationRow
@@ -266,16 +269,8 @@ function ListRow(props: {
         trailing={props.right}
         disabled={props.disabled}
         onPress={props.onPress}
-        accessibilityRole={
-          props.accessibilityRole ?? (props.selected !== undefined ? "radio" : "button")
-        }
-        accessibilityState={
-          props.checked !== undefined
-            ? { checked: props.checked }
-            : props.selected !== undefined
-              ? { checked: props.selected }
-              : undefined
-        }
+        accessibilityRole={accessibilityRole}
+        accessibilityState={accessibilityState}
       />
     );
   }
@@ -283,16 +278,8 @@ function ListRow(props: {
     <Pressable
       disabled={props.disabled}
       onPress={props.onPress}
-      accessibilityRole={
-        props.accessibilityRole ?? (props.selected !== undefined ? "radio" : "button")
-      }
-      accessibilityState={
-        props.checked !== undefined
-          ? { checked: props.checked }
-          : props.selected !== undefined
-            ? { checked: props.selected }
-            : undefined
-      }
+      accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
       className={cn(
         "bg-grouped-card px-3.5 py-2.5 active:opacity-70",
         !props.isFirst && "border-t border-border-subtle",
@@ -1423,8 +1410,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                   />
                 }
                 isFirst
-                accessibilityRole="switch"
-                checked={publishes}
+                switchOn={publishes}
                 right={
                   <ThemedSwitch
                     accessibilityLabel={gt`Create private repository on ${{ provider: publishTarget.definition.label }}`}
