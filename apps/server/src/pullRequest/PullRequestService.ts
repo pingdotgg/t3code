@@ -1091,6 +1091,10 @@ export const make = Effect.gen(function* () {
     return true;
   });
 
+  const hasRootRepository = (project: OrchestrationProjectShell) =>
+    project.repositoryIdentity != null &&
+    sourceControlDefinitions.repositorySelector(project.repositoryIdentity) !== null;
+
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
@@ -1124,15 +1128,10 @@ export const make = Effect.gen(function* () {
     );
     // A multi-repository project's folder is usually not a repository itself: each tracked
     // repository stands in as the project, checked out at its own folder.
-    const candidates = (yield* Effect.forEach(
+    const candidatesByProject = yield* Effect.forEach(
       withIdentities,
       (project): Effect.Effect<ReadonlyArray<OrchestrationProjectShell>> => {
-        if (
-          project.repositoryIdentity != null &&
-          sourceControlDefinitions.repositorySelector(project.repositoryIdentity) !== null
-        ) {
-          return Effect.succeed([project]);
-        }
+        if (hasRootRepository(project)) return Effect.succeed([project]);
         const trackedFolders = project.trackedFolders ?? [];
         if (trackedFolders.length === 0) return Effect.succeed([]);
         return Effect.forEach(
@@ -1152,7 +1151,15 @@ export const make = Effect.gen(function* () {
         ).pipe(Effect.map((resolved) => resolved.flat()));
       },
       { concurrency: REPOSITORY_CONCURRENCY },
-    )).flat();
+    );
+    // Roots first: the host+repository dedupe below is first-wins, and a parent folder
+    // tracking a checkout must not take that repository from the project rooted in it.
+    const candidates = [
+      ...candidatesByProject.filter((_, index) => hasRootRepository(withIdentities[index]!)).flat(),
+      ...candidatesByProject
+        .filter((_, index) => !hasRootRepository(withIdentities[index]!))
+        .flat(),
+    ];
     const remoteHosts = yield* resolveRemoteHosts(candidates, filter);
     const supported: SupportedProject[] = [];
     const unimplemented = new Map<
