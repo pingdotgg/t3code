@@ -4456,6 +4456,10 @@ export default function ChatView(props: ChatViewProps) {
                                 pullRequestRepository={
                                   supportsPullRequests ? activeProjectRepository : null
                                 }
+                                pullRequestHasTrackedFolders={
+                                  supportsPullRequests &&
+                                  (activeProject?.trackedFolders?.length ?? 0) > 0
+                                }
                                 threadPullRequests={
                                   (activeThreadShell ?? activeThread)?.pullRequests
                                 }
