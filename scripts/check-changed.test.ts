@@ -498,7 +498,7 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: lint");
 });
 
-it("lints an Astro component and runs knip when only it changed", () => {
+it("lints an Astro component and runs fallow when only it changed", () => {
   using project = launcherFixture();
   const page = "packages/example/Page.astro";
   project.write(page, "---\nconst title = 1;\n---\n<h1>{title}</h1>\n");
@@ -510,7 +510,8 @@ it("lints an Astro component and runs knip when only it changed", () => {
     "--no-error-on-unmatched-pattern",
     page,
   ]);
-  expect(calls.map(({ args }) => args)).toContainEqual(["run", "knip:check"]);
+  const commands = calls.map(({ args }) => args);
+  expect(commands).toContainEqual(["run", "fallow:check"]);
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {
