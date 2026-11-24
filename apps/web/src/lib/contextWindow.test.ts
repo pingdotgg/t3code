@@ -178,6 +178,29 @@ describe("latestProviderTurnTokenUsage", () => {
       }),
     ).toBe(true);
   });
+
+  it("keeps percentage-only provider context usage without inventing tokens", () => {
+    const providerThread = {
+      id: ProviderThreadId.make("kiro-thread"),
+      contextUsage: {
+        usedPercentage: 9.38,
+      },
+      updatedAt: DateTime.makeUnsafe("2026-10-19T12:10:00.000Z"),
+    };
+
+    expect(
+      deriveLatestContextWindowSnapshot(
+        [],
+        latestProviderTurnTokenUsage([], null, providerThread),
+        providerThread,
+      ),
+    ).toMatchObject({
+      usedTokens: null,
+      maxTokens: null,
+      usedPercentage: 9.38,
+      remainingPercentage: 90.62,
+    });
+  });
 });
 
 describe("formatContextWindowTokens", () => {
