@@ -234,7 +234,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                   ? gt`Context: ${{ used }}% used`
                   : usedTokens !== null
                     ? gt`Context: ${{ usedTokens }} tokens used`
-                    : gt`Context: Unavailable`}
+                    : gt`Unavailable`}
               </span>
               {maxTokens !== null ? (
                 <span className="text-muted-foreground">
