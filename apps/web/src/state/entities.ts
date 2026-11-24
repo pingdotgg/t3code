@@ -42,7 +42,7 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import { threadEnvironment, environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";
@@ -477,7 +477,10 @@ export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentI
 }
 
 export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId): boolean {
-  return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId) ||
+    !appAtomRegistry.get(threadEnvironment.readyAtom(environmentId))
+  );
 }
 
 export function readEnvironmentSupportsAutoSettleOptOut(environmentId: EnvironmentId): boolean {

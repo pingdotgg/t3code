@@ -166,6 +166,7 @@ export interface AtomCommandReporter {
 }
 
 export interface AtomCommand<W, A, E> {
+  readonly offlinePermissionAtom?: (environmentId: EnvironmentIdType) => Atom.Atom<boolean>;
   readonly label: string;
   /**
    * Runs on the calling fiber, so interrupting the caller stops the command. Code outside

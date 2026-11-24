@@ -115,10 +115,8 @@ vi.mock("../../state/atom-registry", async () => {
                             threadPinReorder: true,
                             threadTitleRegeneration: true,
                           },
-                        },
-                      },
-                    ]),
-                  ),
+                        ]),
+                      ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {

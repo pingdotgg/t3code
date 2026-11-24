@@ -5,6 +5,7 @@ import {
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
@@ -30,6 +31,7 @@ import {
   canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
+  isThreadOrganizationAction,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
 } from "../components/threadActionMenu.logic";

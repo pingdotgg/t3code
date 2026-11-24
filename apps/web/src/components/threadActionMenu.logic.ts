@@ -105,6 +105,7 @@ export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
+  readonly canOrganize?: boolean;
   readonly canFind?: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
@@ -142,6 +143,13 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
+}
+
+export function isThreadOrganizationAction(action: string): boolean {
+  return (
+    ["pin", "unpin", "settle", "unsettle", "snooze", "unsnooze"].includes(action) ||
+    action.startsWith("snooze:")
+  );
 }
 
 /**

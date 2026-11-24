@@ -1,3 +1,4 @@
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import type {
   AtomCommand,
   AtomCommandOptions,

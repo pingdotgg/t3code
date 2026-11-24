@@ -9,6 +9,8 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
 } from "@t3tools/contracts";
 
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
@@ -369,6 +371,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: rowAction(sent.unpin),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
+  const sessions = createEnvironmentSessionAtoms(runtime);
+  const readyAtom = Atom.family((environmentId: EnvironmentId) => Atom.make((get) => {
+    const connection = AsyncResult.getOrElse(get(environmentConnectionAtom(runtime, environmentId)), () => null);
+    return connection !== null && connectionProjectionPhase(connection[0]) === "ready";
+  }));
+  const canOrganizeAtom = Atom.family((environmentId: EnvironmentId) => Atom.make((get) =>
+    !sessionDeniesScope(get(sessions.sessionStateAtom(environmentId)), AuthOrchestrationOperateScope),
+  ));
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
@@ -409,6 +419,8 @@ export function createThreadEnvironmentAtoms<R, E>(
   return {
     ...commands,
     regenerateTitle,
+    readyAtom,
+    canOrganizeAtom,
     rowActionsAtom,
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
