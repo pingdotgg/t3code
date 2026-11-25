@@ -142,6 +142,8 @@ import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRout
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
+import { AppLockGate } from "./features/app-lock/AppLockGate";
+import { installAppLockRuntime } from "./features/app-lock/appLockRuntime";
 
 import "../global.css";
 
@@ -295,6 +297,7 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
+  installAppLockRuntime(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -457,6 +460,7 @@ function AppContent() {
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
             {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}
+            <AppLockGate />
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>

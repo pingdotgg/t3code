@@ -30,6 +30,7 @@ import {
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
+import { isAppLockGracePeriodMs, type AppLockGracePeriodMs } from "../lib/appLock";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
@@ -146,6 +147,9 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
+  readonly appLockEnabled?: boolean;
+  /** How long T3 Code may stay in the background before it asks to unlock again. */
+  readonly appLockGracePeriodMs?: AppLockGracePeriodMs;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -275,6 +279,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
+    appLockEnabled?: boolean;
+    appLockGracePeriodMs?: AppLockGracePeriodMs;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -372,6 +378,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
+  }
+  if (typeof parsed.appLockEnabled === "boolean") {
+    preferences.appLockEnabled = parsed.appLockEnabled;
+  }
+  if (isAppLockGracePeriodMs(parsed.appLockGracePeriodMs)) {
+    preferences.appLockGracePeriodMs = parsed.appLockGracePeriodMs;
   }
   if (
     typeof parsed.themeId === "string" &&
