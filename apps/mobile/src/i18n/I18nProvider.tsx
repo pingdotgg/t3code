@@ -2,13 +2,15 @@ import { localeDirection, resolveLocaleSelection } from "@t3tools/client-runtime
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
-import { createContext, use, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
+import { InterfaceDirectionContext, useInterfaceDirection } from "./direction";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
+export { useInterfaceDirection };
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
 // Required on demand: Metro runs every statically imported module at startup, and only one
 // locale's catalog is ever used.
@@ -31,12 +33,6 @@ initializeGT({
   locales: [...SUPPORTED_LOCALES],
   loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
 });
-
-const InterfaceDirectionContext = createContext<"ltr" | "rtl">("ltr");
-
-export function useInterfaceDirection() {
-  return use(InterfaceDirectionContext);
-}
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
