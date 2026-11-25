@@ -115,6 +115,8 @@ import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { perfProbe } from "./features/development/perf-probe-hooks";
+import { AppLockGate } from "./features/app-lock/AppLockGate";
+import { installAppLockRuntime } from "./features/app-lock/appLockRuntime";
 
 import "../global.css";
 
@@ -244,6 +246,7 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
+  installAppLockRuntime(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -385,6 +388,7 @@ function AppContent() {
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
+            <AppLockGate />
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>
