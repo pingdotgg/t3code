@@ -440,21 +440,21 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "file_change" && filePaths ? (
         <div className="space-y-1">
           {filePaths.lines.length > 0 ? (
-            <ul className={cn("space-y-1 text-foreground", monoClassName)}>
+            <ul dir="ltr" className={cn("space-y-1 text-foreground", monoClassName)}>
               {filePaths.lines.map(({ key, text }) => (
                 <li key={key}>{text}</li>
               ))}
             </ul>
           ) : null}
           {filePaths.filePath ? (
-            <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
+            <div dir="ltr" className={cn("wrap-anywhere text-foreground", monoClassName)}>
               {filePaths.filePath}
             </div>
           ) : null}
           {showFileChangeCounts || props.onOpenToolDiff ? (
             <div className="flex items-center gap-2">
               {showFileChangeCounts ? (
-                <span>
+                <span dir="ltr">
                   <span className="text-diff-addition">
                     +{formatDiffCount(item.additions ?? 0)}
                   </span>{" "}
