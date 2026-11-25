@@ -249,6 +249,11 @@ async function releaseOwnedFiles(
   }
 }
 
+/** Android share sources can report an empty MIME type or display name; treat it as missing. */
+function nonBlank(value: string | null | undefined): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
 function fallbackName(uri: string, index: number, mimeType: string): string {
   try {
     const pathName = new URL(uri).pathname.split("/").findLast((segment) => segment.length > 0);
@@ -319,15 +324,14 @@ export async function buildIncomingShareDraft(input: {
     }
 
     const mimeType = (
-      resolved?.contentMimeType ??
-      payload.mimeType ??
+      nonBlank(resolved?.contentMimeType) ??
+      nonBlank(payload.mimeType) ??
       (payload.shareType === "image" ? "image/png" : "application/octet-stream")
     ).toLowerCase();
-    const sharedName =
-      typeof payload.originalName === "string" && payload.originalName.trim().length > 0
-        ? payload.originalName
-        : undefined;
-    const name = resolved?.originalName ?? sharedName ?? fallbackName(uri, index, mimeType);
+    const name =
+      nonBlank(resolved?.originalName) ??
+      nonBlank(payload.originalName) ??
+      fallbackName(uri, index, mimeType);
     if (payload.shareType !== "image") {
       if (!uri) {
         warnings.push(m(msg("One shared file could not be read.")));

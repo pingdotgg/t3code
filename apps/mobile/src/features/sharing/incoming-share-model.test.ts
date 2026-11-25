@@ -326,6 +326,47 @@ describe("incoming native shares", () => {
     expect(result.warnings).toEqual(["'empty.txt' is empty or could not be read."]);
   });
 
+  it("treats an empty MIME type and file name from the share source as missing", async () => {
+    const file: SharePayload = {
+      shareType: "file",
+      value: "content://com.example.provider/attachments/report.docx",
+      mimeType: "",
+      originalName: "",
+    };
+
+    const result = await buildIncomingShareDraft({
+      id: "share-blank",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [file],
+      resolvedPayloads: [
+        {
+          ...file,
+          contentUri: file.value,
+          contentType: "file",
+          contentMimeType: "",
+          contentSize: 42,
+          originalName: "",
+        },
+      ],
+      fileReader: {
+        readBase64: async () => "unused",
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.attachments).toEqual([
+      {
+        id: "share-blank-file-0",
+        type: "file",
+        name: "report.docx",
+        mimeType: "application/octet-stream",
+        sizeBytes: 42,
+        fileUri: file.value,
+      },
+    ]);
+  });
+
   it("reads an Android content URI's size after copying it into app-owned storage", async () => {
     const file: SharePayload = {
       shareType: "file",
