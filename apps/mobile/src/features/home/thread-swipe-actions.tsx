@@ -45,6 +45,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useInterfaceDirection } from "../../i18n/direction";
 import type { MessageResolver } from "../../i18n/messages";
 import { setListScrolling } from "../../lib/list-scroll-activity";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
@@ -520,6 +521,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     props.compactActions === true ||
     (measuredRowHeight > 0 && measuredRowHeight < fullActionsHeight);
   const { secondaryAction, threadTitle } = props;
+  const interfaceDirection = useInterfaceDirection();
   const actionSlotStyle = useMemo(
     () => ({ width: actionsWidth, height: "100%" as const }),
     [actionsWidth],
@@ -561,9 +563,14 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       </View>
     );
   };
-  const childrenContainerStyle = useMemo(() => ({ backgroundColor }), [backgroundColor]);
+  const childrenContainerStyle = useMemo(
+    () => ({ backgroundColor, direction: interfaceDirection }),
+    [backgroundColor, interfaceDirection],
+  );
+  // RNGH places right actions by I18nManager.isRTL, which a `direction` style leaves false,
+  // so the swipeable itself stays LTR and only the row content follows the interface.
   const swipeableContainerStyle = useMemo(
-    () => [{ backgroundColor }, containerStyle],
+    () => [{ backgroundColor, direction: "ltr" as const }, containerStyle],
     [backgroundColor, containerStyle],
   );
 

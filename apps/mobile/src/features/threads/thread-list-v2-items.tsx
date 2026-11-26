@@ -733,7 +733,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         ) : null}
       </View>
       {!isDraft ? (
-        <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
+        <View className="mt-1" style={{ paddingStart: titleTextInset }}>
           <Text
             className={cn(
               "text-xs",
@@ -747,7 +747,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         </View>
       ) : null}
       {branch || props.environmentLabel ? (
-        <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: titleTextInset }}>
+        <View className="mt-1 flex-row items-center gap-1" style={{ paddingStart: titleTextInset }}>
           {props.environmentLabel && props.environmentMachine ? (
             <EnvironmentMachineSymbol
               kind={props.environmentMachine}
@@ -2388,7 +2388,7 @@ export function ThreadRowLines(props: {
               style={{
                 // A kept line holds its height even when it has nothing to show.
                 minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
-                paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
+                paddingStart: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >
               {line === errorLine && props.error ? (
@@ -2406,7 +2406,7 @@ export function ThreadRowLines(props: {
               )}
               {line === "top" && showsTopTrailing ? (
                 <View
-                  className="ml-auto flex-row items-center gap-1.5"
+                  className="ms-auto flex-row items-center gap-1.5"
                   style={{
                     minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
                   }}
@@ -2417,7 +2417,7 @@ export function ThreadRowLines(props: {
               ) : null}
             </View>
             {isTitleLine && props.belowTitle ? (
-              <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
+              <View className="mt-1" style={{ paddingStart: titleTextInset }}>
                 {props.belowTitle}
               </View>
             ) : null}
