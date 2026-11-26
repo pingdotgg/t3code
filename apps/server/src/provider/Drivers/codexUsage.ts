@@ -1,5 +1,6 @@
 import type { CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -463,6 +464,8 @@ function codexRequestRecord(
     reasoningTokens: usage.reasoning_output_tokens,
   };
 
+  const needsHistoryTier = !sawThreadSettings && state.modelProvider === "openai";
+  const hasNativeTurn = state.sessionId.length > 0 && turnId.length > 0;
   return {
     provider: "codex",
     timestampMs,
@@ -471,11 +474,10 @@ function codexRequestRecord(
     totals,
     reportedCostUsd: null,
     speed,
-    ...(!sawThreadSettings &&
-    state.modelProvider === "openai" &&
-    state.sessionId.length > 0 &&
-    turnId.length > 0
-      ? { unresolvedServiceTierTurnId: turnId }
+    ...(hasNativeTurn
+      ? needsHistoryTier
+        ? { unresolvedServiceTierTurnId: turnId }
+        : { nativeTurnId: turnId }
       : {}),
     dedupeKey: null,
   };
@@ -523,6 +525,10 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
   sharedSessionsAcrossFiles: true,
 };
 
+const encodeTurnLookupKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
+);
+
 export const codexUsageReader: ProviderUsageReader<
   CodexSettings,
   Path.Path | CodexUsageHistory.CodexUsageHistory
@@ -530,32 +536,52 @@ export const codexUsageReader: ProviderUsageReader<
   kind: "transcripts",
   provider: "codex",
   format: codexUsageFormat,
-  resolveServiceTiers: Effect.fn("codexUsageReader.resolveServiceTiers")(function* (records) {
+  resolveRecords: Effect.fn("codexUsageReader.resolveRecords")(function* (records) {
     const history = yield* CodexUsageHistory.CodexUsageHistory;
-    const requests = new Map<CodexUsageHistory.CodexUsageHistoryRequest, UsageRecord>();
+    const turns = new Map<
+      string,
+      { request: CodexUsageHistory.CodexUsageHistoryRequest; records: UsageRecord[] }
+    >();
     for (const record of records) {
-      if (record.unresolvedServiceTierTurnId === undefined) continue;
-      requests.set(
-        {
-          sessionId: record.sessionId,
-          nativeTurnId: record.unresolvedServiceTierTurnId,
-          model: record.model,
-        },
-        record,
-      );
+      const nativeTurnId = record.nativeTurnId ?? record.unresolvedServiceTierTurnId;
+      if (nativeTurnId === undefined) continue;
+      const key = encodeTurnLookupKey([record.sessionId, nativeTurnId, record.model]);
+      const turn = turns.get(key);
+      if (turn === undefined) {
+        turns.set(key, {
+          request: { sessionId: record.sessionId, nativeTurnId, model: record.model },
+          records: [record],
+        });
+      } else {
+        turn.records.push(record);
+      }
     }
-    const resolved = yield* history.resolve([...requests.keys()]).pipe(
-      Effect.catchTags({
-        CodexUsageHistoryReadError: () =>
-          Effect.succeed(new Map<CodexUsageHistory.CodexUsageHistoryRequest, UsageSpeed>()),
-      }),
-    );
-    const speeds = new Map<UsageRecord, UsageSpeed>();
-    for (const [request, speed] of resolved) {
-      const record = requests.get(request);
-      if (record !== undefined) speeds.set(record, speed);
+    const groups = [...turns.values()];
+    const resolved = yield* Effect.option(history.resolve(groups.map(({ request }) => request)));
+    const enriched = new Map<UsageRecord, UsageRecord>();
+    if (Option.isNone(resolved)) return enriched;
+    for (const { request, records } of groups) {
+      const attribution = resolved.value.get(request);
+      if (attribution === undefined) continue;
+      const { instanceId, speed } = attribution;
+      for (const record of records) {
+        const resolveSpeed =
+          record.unresolvedServiceTierTurnId !== undefined && speed !== undefined;
+        if (!resolveSpeed && (instanceId === undefined || instanceId === record.providerInstanceId))
+          continue;
+        const { unresolvedServiceTierTurnId, ...rest } = record;
+        enriched.set(record, {
+          ...rest,
+          nativeTurnId: request.nativeTurnId,
+          ...(instanceId === undefined ? {} : { providerInstanceId: instanceId }),
+          ...(resolveSpeed ? { speed } : {}),
+          ...(!resolveSpeed && unresolvedServiceTierTurnId !== undefined
+            ? { unresolvedServiceTierTurnId }
+            : {}),
+        });
+      }
     }
-    return speeds;
+    return enriched;
   }),
   directories: Effect.fn("codexUsageReader.directories")(function* ({ config, environment }) {
     if (config === undefined) return [];

@@ -1,5 +1,6 @@
 import {
   ContextHandoffId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   type OrchestrationV2ThreadProjection,
@@ -8,6 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveHandoffEndpoints,
+  resolveCodexHandoffTargets,
   resolveModelSwitchChange,
   resolvePendingHandoff,
   type HandoffTimelineRun,
@@ -30,6 +32,63 @@ const run = (
   ordinal,
   providerInstanceId: instanceId,
   modelSelection: { instanceId, model },
+});
+
+it("offers working Codex accounts and prefers the current model where available", () => {
+  const account = (
+    instanceId: string,
+    overrides: Partial<ServerProvider> = {},
+  ): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    version: null,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00Z",
+    models: [{ slug: "source", name: "Current model", capabilities: null, isCustom: false }],
+    slashCommands: [],
+    skills: [],
+    ...overrides,
+  });
+  const candidates = [
+    account("codex"),
+    account("codex-work", { displayName: "Work" }),
+    account("codex-personal", {
+      displayName: "Personal",
+      models: [
+        {
+          slug: "fallback",
+          name: "Fallback model",
+          isDefault: true,
+          capabilities: null,
+          isCustom: false,
+        },
+      ],
+    }),
+    account("codex-disabled", { enabled: false }),
+    account("codex-signed-out", { auth: { status: "unauthenticated" } }),
+    account("codex-unavailable", { availability: "unavailable" }),
+    account("other-driver", { driver: ProviderDriverKind.make("claudeAgent") }),
+  ];
+  expect(
+    resolveCodexHandoffTargets(
+      { instanceId: ProviderInstanceId.make("codex"), model: "source" },
+      candidates,
+    ),
+  ).toEqual([
+    {
+      selection: { instanceId: "codex-work", model: "source" },
+      accountName: "Work",
+      modelName: "Current model",
+    },
+    {
+      selection: { instanceId: "codex-personal", model: "fallback" },
+      accountName: "Personal",
+      modelName: "Fallback model",
+    },
+  ]);
 });
 
 describe("handoff endpoints shared by web and mobile", () => {

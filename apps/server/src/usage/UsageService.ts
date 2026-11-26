@@ -1031,7 +1031,7 @@ export const make = Effect.gen(function* () {
 
     let resolvedAny = false;
     for (const { reader } of transcriptReaders) {
-      if (reader.resolveServiceTiers === undefined || fromMemory) continue;
+      if (reader.resolveRecords === undefined || fromMemory) continue;
       const pending = new Set<UsageRecord>();
       for (const [index, files] of filesByDir.entries()) {
         if (scannedDirs[index]?.provider !== reader.provider) continue;
@@ -1040,7 +1040,8 @@ export const make = Effect.gen(function* () {
             const record = correctedRecord(raw);
             if (
               record.provider === reader.provider &&
-              record.unresolvedServiceTierTurnId !== undefined &&
+              (record.unresolvedServiceTierTurnId !== undefined ||
+                (record.nativeTurnId !== undefined && record.providerInstanceId === undefined)) &&
               record.timestampMs >= windowStartMs &&
               record.timestampMs < windowEndMs
             ) {
@@ -1051,11 +1052,10 @@ export const make = Effect.gen(function* () {
       }
       if (pending.size === 0) continue;
       const resolved = yield* reader
-        .resolveServiceTiers([...pending])
+        .resolveRecords([...pending])
         .pipe(Effect.provideContext(readerContext));
-      for (const [record, speed] of resolved) {
-        const { unresolvedServiceTierTurnId: _turnId, ...rest } = record;
-        resolvedRecords.set(record, { ...rest, speed });
+      for (const [record, enriched] of resolved) {
+        resolvedRecords.set(record, enriched);
         resolvedAny = true;
       }
     }

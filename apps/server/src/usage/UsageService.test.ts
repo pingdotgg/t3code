@@ -344,6 +344,7 @@ const seedCodexHistory = (input: {
   nativeTurnId?: string;
   sessionId?: string;
   model?: string;
+  instanceId?: string;
   options?: readonly { id: string; value: string | boolean }[];
 }) =>
   Effect.gen(function* () {
@@ -370,7 +371,10 @@ const seedCodexHistory = (input: {
       provider_thread_id: `provider-thread-${id}`,
       provider_turn_id: `turn-${id}`,
       status: "completed",
-      payload_json: encodeUnknownJsonString({ nativeThreadId: input.sessionId ?? "session" }),
+      payload_json: encodeUnknownJsonString({
+        nativeThreadId: input.sessionId ?? "session",
+        ...(input.instanceId === undefined ? {} : { providerInstanceId: input.instanceId }),
+      }),
     })}`;
     yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
       provider_turn_id: `turn-${id}`,
@@ -446,7 +450,7 @@ describe("Codex usage history", () => {
       const resolved = yield* history.resolve(requests);
       assert.strictEqual(resolved.size, requests.length);
       assert.deepStrictEqual(
-        requests.map((item) => resolved.get(item)),
+        requests.map((item) => resolved.get(item)?.speed),
         ["fast", "ultrafast", "fast", "standard", "fast"],
       );
     }).pipe(Effect.provide(historyLayer)),
@@ -503,7 +507,13 @@ describe("Codex usage history", () => {
       ].map(request);
       const history = yield* CodexUsageHistory.CodexUsageHistory;
       const resolved = yield* history.resolve(requests);
-      assert.deepStrictEqual([...resolved], [[requests[0], "fast"]]);
+      assert.deepStrictEqual(
+        [...resolved],
+        [
+          [requests[0], { instanceId: "codex", speed: "fast" }],
+          [requests[3], { instanceId: "codex" }],
+        ],
+      );
     }).pipe(Effect.provide(historyLayer)),
   );
 
@@ -520,7 +530,7 @@ describe("Codex usage history", () => {
         assert.instanceOf(error, CodexUsageHistory.CodexUsageHistoryReadError);
         assert.strictEqual(error.requestedTurnCount, 1);
         yield* sql`ALTER TABLE unavailable_events RENAME TO orchestration_events`;
-        assert.strictEqual((yield* history.resolve([input])).get(input), "fast");
+        assert.strictEqual((yield* history.resolve([input])).get(input)?.speed, "fast");
       }).pipe(Effect.provide(historyLayer)),
   );
 });
@@ -1787,22 +1797,32 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("reads shared managed default and disabled extra account history once", () =>
+  it.effect("attributes each turn of a shared Codex rollout to the account that ran it", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
       const summary = yield* Effect.gen(function* () {
-        for (const [id, output] of [
+        const turns = [
           ["codex", 17],
           ["codex-personal", 23],
-        ] as const) {
-          const sessions = NodePath.join(home, "shared-codex", "sessions");
-          yield* Effect.promise(async () => {
-            await NodeFSP.mkdir(sessions, { recursive: true });
-            await NodeFSP.writeFile(
-              NodePath.join(sessions, `${id}-rollout.jsonl`),
-              [
-                { type: "session_meta", payload: { id } },
-                { type: "turn_context", payload: { model: "gpt-5.6-sol" } },
+          ["unknown-account", 7],
+        ] as const;
+        const sessionId = "shared-rollout";
+        for (const [id] of turns.slice(0, 2)) {
+          yield* seedCodexHistory({ id, sessionId, instanceId: id });
+        }
+        const sessions = NodePath.join(home, "shared-codex", "sessions");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "rollout.jsonl"),
+            [
+              { type: "session_meta", payload: { id: sessionId, model_provider: "openai" } },
+              {
+                type: "event_msg",
+                payload: { type: "thread_settings_applied", thread_settings: {} },
+              },
+              ...turns.flatMap(([id, output]) => [
+                { type: "turn_context", payload: { model: "gpt-5.6-sol", turn_id: id } },
                 {
                   type: "event_msg",
                   timestamp: "2026-08-01T10:00:00Z",
@@ -1811,14 +1831,18 @@ describe("UsageService", () => {
                     info: { last_token_usage: { input_tokens: 10, output_tokens: output } },
                   },
                 },
-              ]
-                .map((line) => encodeUnknownJsonString(line))
-                .join("\n") + "\n",
-            );
-          });
-        }
+              ]),
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
         const service = yield* UsageService.make;
-        return yield* service.readSummary(WINDOW);
+        const first = yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, first.buckets);
+        return first;
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -1857,7 +1881,20 @@ describe("UsageService", () => {
           }),
         ),
       );
-      assert.strictEqual(totalOutputTokens(summary), 40);
+      assert.strictEqual(totalOutputTokens(summary), 47);
+      assert.deepStrictEqual(
+        summary.buckets.flatMap((bucket) =>
+          (bucket.codexAccounts ?? []).map(({ instanceId, totalTokens }) => [
+            instanceId,
+            totalTokens,
+          ]),
+        ),
+        [
+          [ProviderInstanceId.make("codex"), 27],
+          [ProviderInstanceId.make("codex-personal"), 33],
+          [null, 17],
+        ],
+      );
       assert.strictEqual(
         summary.sources.filter(
           (source) => source.fingerprint.provider === "codex" && source.status === "ok",
@@ -3527,7 +3564,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each([4, 5, 6, 7, 8, 10, 11, 12, 13, 14])(
+  it.effect.each([4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 17])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>
       Effect.gen(function* () {
@@ -3629,7 +3666,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v17.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))

@@ -1,5 +1,7 @@
 // @effect-diagnostics globalDate:off
 import type {
+  CodexAccountUsage,
+  ProviderInstanceId,
   UsageBucket,
   UsageCategoryCost,
   UsageDay,
@@ -9,7 +11,7 @@ import type {
   UsageTokenTotals,
 } from "@t3tools/contracts";
 
-import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
@@ -49,6 +51,7 @@ const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
 interface MutableBucket {
+  codexAccounts?: Map<ProviderInstanceId | null, Omit<Mutable<CodexAccountUsage>, "instanceId">>;
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   cacheSavingsUsd: number;
@@ -62,6 +65,8 @@ interface MutableBucket {
   providerReportedRecords: number;
   sessions: Set<string>;
 }
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export interface AggregateOptions {
   readonly timeZone: string;
@@ -169,6 +174,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     held.reportedCostUsd === null || copy.reportedCostUsd === null
       ? (held.reportedCostUsd ?? copy.reportedCostUsd)
       : Math.max(held.reportedCostUsd, copy.reportedCostUsd);
+  const instanceId = held.providerInstanceId ?? copy.providerInstanceId;
   if (
     b.uncachedInputTokens <= a.uncachedInputTokens &&
     b.cachedInputTokens <= a.cachedInputTokens &&
@@ -176,7 +182,8 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     b.outputTokens <= a.outputTokens &&
     b.reasoningTokens <= a.reasoningTokens &&
     (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0) &&
-    reportedCostUsd === held.reportedCostUsd
+    reportedCostUsd === held.reportedCostUsd &&
+    instanceId === held.providerInstanceId
   ) {
     return held;
   }
@@ -186,6 +193,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
   );
   return {
     ...held,
+    ...(instanceId === undefined ? {} : { providerInstanceId: instanceId }),
     ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
     totals: {
       uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
@@ -318,6 +326,22 @@ export class UsageAggregator {
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
 
+    if (record.provider === "codex") {
+      const accounts = (bucket.codexAccounts ??= new Map());
+      const instanceId = record.providerInstanceId ?? null;
+      const account = accounts.get(instanceId) ?? {
+        totalTokens: 0,
+        costUsd: 0,
+        records: 0,
+        unpricedRecords: 0,
+      };
+      account.totalTokens += totalTokens(record.totals);
+      account.costUsd += priced.costUsd;
+      account.records += 1;
+      if (priced.costSource === "unpriced") account.unpricedRecords += 1;
+      accounts.set(instanceId, account);
+    }
+
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
     totals.cachedInputTokens += record.totals.cachedInputTokens;
@@ -428,12 +452,18 @@ export class UsageAggregator {
       const fastCostUsd = roundUsd(bucket.fastCostUsd);
       const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
       const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
+      const accounts = bucket.codexAccounts;
+      const codexAccounts =
+        accounts === undefined || (accounts.size === 1 && accounts.has(null))
+          ? undefined
+          : [...accounts].map(([instanceId, usage]) => ({ instanceId, ...usage }));
       buckets.push({
         day: day as UsageDay,
         ...(hourStart === "" ? {} : { hourStart }),
         provider: provider as UsageBucket["provider"],
         model,
         ...(sourcePath === "" ? {} : { sourcePath }),
+        ...(codexAccounts === undefined ? {} : { codexAccounts }),
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,

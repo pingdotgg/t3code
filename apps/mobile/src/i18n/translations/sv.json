@@ -5706,5 +5706,9 @@
   "99451a5d2d40440f": "Återkallad av {by}.",
   "3ee30a50b70fffab": "Återkallad av {by}: {reason}",
   "201490988858b511": "återkallad av {by}",
-  "46d614fa7b4bf1e5": "Arbetsflödeskörningar"
+  "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
+  "77f4d9d19a46d0e4": "Användning per Codex-konto",
+  "5034d6cc112496ea": "Ej tilldelad användning",
+  "68e3d1df2c83b364": "Återuppta med ett annat konto",
+  "fce17caaa0d1a45b": "Utan pris"
 }

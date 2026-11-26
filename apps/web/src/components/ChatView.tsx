@@ -114,7 +114,7 @@ import {
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { resolveCodexHandoffTargets, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -2754,6 +2754,51 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const { onResume, resumeWithModel, isResuming } = useComposerResume({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    activeThread,
+    resumableRunId,
+    hasHeldQueuedRuns,
+    canResume,
+    isSendBusy,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    composerRef,
+    persistThreadSettingsForNextTurn,
+    clearUsageLimitsFor,
+    scrollToEnd,
+    setThreadError,
+  });
+  const limitedRunSelection = serverProjection?.runs.find(
+    (run) => run.id === limitRecoveryRun?.runId,
+  )?.modelSelection;
+  const accountHandoffTargets =
+    canOperateThread &&
+    canResume &&
+    resumableRunId !== null &&
+    resumableRunId === limitRecoveryRun?.runId &&
+    supportsProviderSwitchingViaHandoff &&
+    !queuedRunEdit.isEditing
+      ? resolveCodexHandoffTargets(limitedRunSelection, providerStatuses)
+      : [];
+  const resumeOnAccount = useStableCallback((selection: ModelSelection) => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    void resumeWithModel(selection, () => {
+      const store = useComposerDraftStore.getState();
+      const latest = store.getComposerDraft(composerDraftTarget);
+      if (
+        latest?.activeProvider === draft?.activeProvider &&
+        latest?.modelSelectionByProvider === draft?.modelSelectionByProvider
+      ) {
+        store.setModelSelection(composerDraftTarget, selection, { replaceOptions: true });
+      }
+    });
+  });
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -2766,6 +2811,9 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          accountHandoffTargets,
+          accountHandoffPending: isResuming || isSendBusy || isRevertingCheckpoint,
+          onAccountHandoff: resumeOnAccount,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3112,26 +3160,6 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
-  });
-  const { onResume, isResuming } = useComposerResume({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    activeThread,
-    resumableRunId,
-    hasHeldQueuedRuns,
-    canResume,
-    isSendBusy,
-    isRevertingCheckpoint,
-    threadDetailLoading,
-    activeEnvironmentUnavailable,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    composerRef,
-    persistThreadSettingsForNextTurn,
-    clearUsageLimitsFor,
-    scrollToEnd,
-    setThreadError,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,

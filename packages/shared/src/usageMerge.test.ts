@@ -1,6 +1,7 @@
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
+  ProviderInstanceId,
   type EnvironmentId,
   type UsageBucket,
   type UsageDay,
@@ -82,6 +83,36 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("counts Codex account subtotals once across shared sources", () => {
+    const source = { provider: "codex" as const, hostId: "host", homePath: "/codex" };
+    const usageBucket = bucket({
+      provider: "codex",
+      sourcePath: source.homePath,
+      codexAccounts: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          totalTokens: 725,
+          costUsd: 6,
+          records: 3,
+          unpricedRecords: 0,
+        },
+        { instanceId: null, totalTokens: 435, costUsd: 4, records: 2, unpricedRecords: 0 },
+      ],
+    });
+    const shared = summary([usageBucket], [source]);
+    const merged = mergeUsage(
+      [environment("one", shared), environment("two", summary([usageBucket], [source]))],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(merged.totalTokens).toBe(1160);
+    expect(
+      merged.codexAccounts.map(({ instanceId, totalTokens }) => [instanceId, totalTokens]),
+    ).toEqual([
+      ["codex", 725],
+      [null, 435],
+    ]);
+  });
+
   it("counts a Cursor account once across servers while retaining each server's other providers", () => {
     const account = {
       provider: "cursor" as const,

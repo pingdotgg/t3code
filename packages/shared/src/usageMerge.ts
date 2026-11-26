@@ -1,5 +1,6 @@
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
+  type CodexAccountUsage,
   type EnvironmentId,
   type UsageBucket,
   type UsageProviderKind,
@@ -97,6 +98,7 @@ export interface MergedUsage {
   readonly records: number;
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
+  readonly codexAccounts: readonly CodexAccountTotals[];
   readonly models: readonly ModelTotals[];
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
@@ -106,6 +108,11 @@ export interface MergedUsage {
   readonly duplicateSources: readonly string[];
   readonly contributingEnvironments: readonly EnvironmentId[];
   readonly contractMismatches: readonly UsageContractMismatch[];
+}
+
+interface CodexAccountTotals extends CodexAccountUsage {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
 }
 
 // volumeId distinguishes machines sharing a hostname and home path.
@@ -310,6 +317,7 @@ const EMPTY_MERGED: MergedUsage = {
   records: 0,
   sessions: 0,
   providers: [],
+  codexAccounts: [],
   models: [],
   daily: [],
   hourly: [],
@@ -381,6 +389,7 @@ export function mergeUsage(
     UsageProviderKind,
     { costUsd: number; totalTokens: number; records: number; sessions: number }
   >();
+  const codexAccounts = new Map<string, CodexAccountTotals>();
   const modelAccumulator = new Map<
     string,
     {
@@ -438,6 +447,31 @@ export function mergeUsage(
 
     for (const bucket of buckets) {
       const tokens = bucketTokens(bucket);
+
+      if (bucket.provider === "codex") {
+        const accounts = bucket.codexAccounts ?? [
+          {
+            instanceId: null,
+            totalTokens: tokens,
+            costUsd: bucket.costUsd,
+            records: bucket.records,
+            unpricedRecords: bucket.unpricedRecords,
+          },
+        ];
+        for (const account of accounts) {
+          const key = JSON.stringify([environment.environmentId, account.instanceId]);
+          const previous = codexAccounts.get(key);
+          codexAccounts.set(key, {
+            environmentId: environment.environmentId,
+            environmentLabel: environment.label,
+            instanceId: account.instanceId,
+            totalTokens: (previous?.totalTokens ?? 0) + account.totalTokens,
+            costUsd: (previous?.costUsd ?? 0) + account.costUsd,
+            records: (previous?.records ?? 0) + account.records,
+            unpricedRecords: (previous?.unpricedRecords ?? 0) + account.unpricedRecords,
+          });
+        }
+      }
 
       costUsd += bucket.costUsd;
       cacheSavingsUsd += bucket.cacheSavingsUsd;
@@ -592,6 +626,7 @@ export function mergeUsage(
     records,
     sessions,
     providers,
+    codexAccounts: [...codexAccounts.values()],
     models,
     daily,
     hourly,

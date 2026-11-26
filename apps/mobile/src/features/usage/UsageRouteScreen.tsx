@@ -1,4 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { useAtomValue } from "@effect/atom-react";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
@@ -40,6 +42,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { environmentPresentations } from "../../state/presentation";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageDailyChart } from "./UsageDailyChart";
@@ -389,6 +392,7 @@ function UsageScreen(props: {
                             {providers}
                           </>
                         )}
+                        <CodexAccountUsage accounts={merged.codexAccounts} metric={metric} />
                         <TotalsSection
                           merged={merged}
                           isPast24Hours={isPast24Hours}
@@ -557,6 +561,57 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
             )}
       </Text>
     </View>
+  );
+}
+
+function CodexAccountUsage({
+  accounts,
+  metric,
+}: {
+  readonly accounts: MergedUsage["codexAccounts"];
+  readonly metric: UsageChartMetric;
+}) {
+  const gt = useGT();
+  const providers = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  if (!accounts.some((account) => account.instanceId !== null)) return null;
+  const showEnvironment = new Set(accounts.map((account) => account.environmentId)).size > 1;
+  const ordered = [...accounts].sort((a, b) =>
+    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+  );
+  return (
+    <SettingsSection title={gt("Usage by Codex account")}>
+      {ordered.map((account, index) => {
+        const provider = providers
+          .get(account.environmentId)
+          ?.find((provider) => provider.instanceId === account.instanceId);
+        const label = provider
+          ? resolveProviderInstanceDisplayName(provider)
+          : (account.instanceId ?? gt("Unattributed usage"));
+        return (
+          <View
+            key={JSON.stringify([account.environmentId, account.instanceId])}
+            className={cn(
+              "flex-row items-baseline justify-between gap-3 px-4 py-3",
+              index > 0 && "border-t border-border-subtle",
+            )}
+          >
+            <View className="shrink">
+              <Text className="text-base text-foreground">{label}</Text>
+              {showEnvironment ? (
+                <Text className="text-sm text-foreground-muted">{account.environmentLabel}</Text>
+              ) : null}
+            </View>
+            <Text className="text-base tabular-nums text-foreground">
+              {metric === "tokens"
+                ? formatTokens(account.totalTokens)
+                : account.unpricedRecords === account.records
+                  ? gt("Unpriced")
+                  : formatUsd(account.costUsd)}
+            </Text>
+          </View>
+        );
+      })}
+    </SettingsSection>
   );
 }
 

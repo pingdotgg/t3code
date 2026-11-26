@@ -2,10 +2,12 @@ import { T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
+  type ModelSelection,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
   type RunId,
 } from "@t3tools/contracts";
+import type { resolveCodexHandoffTargets } from "@t3tools/client-runtime/handoff";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
@@ -13,12 +15,13 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
+import { ChevronDownIcon, GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { Button, InlineButton } from "../ui/button";
+import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuTrigger } from "../ui/menu";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -37,6 +40,9 @@ type RecoveryProps = {
   resetPassed?: boolean;
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  accountHandoffTargets?: ReturnType<typeof resolveCodexHandoffTargets>;
+  accountHandoffPending?: boolean;
+  onAccountHandoff?: (selection: ModelSelection) => void;
 };
 
 function parseEpochMs(isoDate: string | null): number | null {
@@ -95,9 +101,34 @@ export function usageLimitRecoveryBannerItem(
   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
-  const recoveryActions = canSchedule ? (
-    <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
-  ) : null;
+  const { accountHandoffTargets, onAccountHandoff } = props;
+  const accountMenu =
+    accountHandoffTargets?.length && onAccountHandoff ? (
+      <Menu>
+        <MenuTrigger
+          render={<Button size="xs" variant="ghost" />}
+          disabled={props.accountHandoffPending}
+        >
+          <T>Resume with another account</T>
+          <ChevronDownIcon />
+        </MenuTrigger>
+        <MenuPopup align="end" side="top">
+          {accountHandoffTargets.map(({ selection, accountName, modelName }) => (
+            <MenuItem key={selection.instanceId} onClick={() => onAccountHandoff(selection)}>
+              {accountName}
+              <MenuItemDetail>{modelName}</MenuItemDetail>
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+    ) : null;
+  const recoveryActions =
+    canSchedule || accountMenu ? (
+      <>
+        {canSchedule ? <RecoveryActions key={`${runId}:${resetAt}`} {...props} /> : null}
+        {accountMenu}
+      </>
+    ) : null;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt

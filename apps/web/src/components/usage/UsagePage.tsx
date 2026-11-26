@@ -57,6 +57,7 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   Menu,
   MenuCheckboxItem,
@@ -806,6 +807,7 @@ function UsageOverview({
               </div>
             );
           })}
+          <CodexAccountUsage accounts={merged.codexAccounts} metric={metric} />
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
@@ -1092,6 +1094,56 @@ function UsageOverview({
         )}
       </section>
     </div>
+  );
+}
+
+function CodexAccountUsage({
+  accounts,
+  metric,
+}: {
+  readonly accounts: MergedUsage["codexAccounts"];
+  readonly metric: "cost" | "tokens";
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const providers = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  if (!accounts.some((account) => account.instanceId !== null)) return null;
+  const showEnvironment = new Set(accounts.map((account) => account.environmentId)).size > 1;
+  const ordered = accounts.toSorted((a, b) =>
+    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+  );
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-medium text-foreground">{gt("Usage by Codex account")}</h2>
+      <dl className="space-y-1.5">
+        {ordered.map((account) => {
+          const provider = providers
+            .get(account.environmentId)
+            ?.find((provider) => provider.instanceId === account.instanceId);
+          const label = provider
+            ? resolveProviderInstanceDisplayName(provider)
+            : (account.instanceId ?? gt("Unattributed usage"));
+          return (
+            <div
+              key={JSON.stringify([account.environmentId, account.instanceId])}
+              className="flex items-baseline justify-between gap-3 text-xs"
+            >
+              <dt className="min-w-0 break-words text-muted-foreground">
+                {label}
+                {showEnvironment ? ` · ${account.environmentLabel}` : null}
+              </dt>
+              <dd className="shrink-0 font-medium text-foreground tabular-nums">
+                {metric === "tokens"
+                  ? formatTokens(account.totalTokens)
+                  : account.unpricedRecords === account.records
+                    ? gt("Unpriced")
+                    : formatUsd(account.costUsd, locale)}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
   );
 }
 

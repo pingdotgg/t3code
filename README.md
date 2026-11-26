@@ -1,27 +1,17 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# K3 Code
 
-<h1 align="center">T3 Code</h1>
+K3 Code is an unofficial source fork of T3 Code, independent of T3 Tools, Inc.
 
-<p align="center">The open-source control plane for coding agents.</p>
+This fork adds [usage by Codex account](./docs/user/usage.md) and lets you [resume a usage-limited thread on another Codex account](./docs/user/providers-codex.md#use-multiple-accounts).
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+Install Vite+, then run these commands from this checkout. [Vite+ setup](https://viteplus.dev/guide/)
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+```sh
+vp i
+vp run dev --home-dir "$PWD/.t3" --no-seed
+```
+
+Open the pairing URL printed by the dev runner. See the [development guide](./docs/operations/00_development.md) for desktop and mobile setup.
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
@@ -37,7 +27,7 @@ It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kir
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
-## Install
+## Official T3 Code downloads
 
 ### Desktop app
 

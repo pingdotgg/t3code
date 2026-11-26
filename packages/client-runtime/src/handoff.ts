@@ -1,20 +1,24 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
+import {
+  isProviderAvailable,
+  type ModelSelection,
+  type OrchestrationV2ModelSwitch,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import {
+  createModelSelection,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
+  resolveSelectableModel,
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 export type HandoffTimelineRun = Pick<
   OrchestrationV2Run,
@@ -22,6 +26,42 @@ export type HandoffTimelineRun = Pick<
 >;
 
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
+
+export function resolveCodexHandoffTargets(
+  source: ModelSelection | null | undefined,
+  providers: readonly ServerProvider[],
+) {
+  if (
+    providers.find((provider) => provider.instanceId === source?.instanceId)?.driver !== "codex"
+  ) {
+    return [];
+  }
+  return providers.flatMap((provider) => {
+    if (
+      provider.driver !== "codex" ||
+      provider.instanceId === source?.instanceId ||
+      !provider.enabled ||
+      !provider.installed ||
+      !isProviderAvailable(provider) ||
+      provider.auth.status === "unauthenticated"
+    ) {
+      return [];
+    }
+    const matched = resolveSelectableModel(provider.driver, source?.model, provider.models);
+    const model =
+      provider.models.find((model) => model.slug === matched) ??
+      provider.models.find((model) => model.isDefault) ??
+      provider.models.find((model) => !model.isLegacy);
+    if (model === undefined) return [];
+    return [
+      {
+        selection: createModelSelection(provider.instanceId, model.slug),
+        accountName: resolveProviderInstanceDisplayName(provider),
+        modelName: model.name,
+      },
+    ];
+  });
+}
 
 export function resolvePendingHandoff(
   projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,

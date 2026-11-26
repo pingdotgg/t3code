@@ -5606,6 +5606,7 @@ describe("orchestration v2 provider switching", () => {
   // regression: #21314 a queued PR update must follow the provider that took over the thread
   it.live.each([
     ["automatic", "Claude"],
+    ["manual continuation", "separate Codex"],
     ["queue.resume", "compatible Codex"],
     ["queue.resume", "broken compatible Codex"],
   ] as const)(
@@ -5616,11 +5617,12 @@ describe("orchestration v2 provider switching", () => {
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const compatible = target !== "Claude";
+        const codex = target !== "Claude";
+        const compatible = codex && target !== "separate Codex";
         const broken = target === "broken compatible Codex";
         const generation = yield* Ref.make(0);
         const selection = {
-          ...(compatible
+          ...(codex
             ? { ...CODEX_MODEL_SELECTION, instanceId: ProviderInstanceId.make("codex-alternate") }
             : CLAUDE_MODEL_SELECTION),
           options: [{ id: "reasoningEffort", value: "low" }],
@@ -5633,7 +5635,9 @@ describe("orchestration v2 provider switching", () => {
                 canConsumeHandoffSummaries: broken,
               },
             }
-          : ClaudeProviderCapabilitiesV2;
+          : codex
+            ? CodexProviderCapabilitiesV2
+            : ClaudeProviderCapabilitiesV2;
         const adapters = [
           makeTestAdapter({
             instanceId: CODEX_MODEL_SELECTION.instanceId,
@@ -5656,11 +5660,12 @@ describe("orchestration v2 provider switching", () => {
           }),
           makeTestAdapter({
             instanceId: selection.instanceId,
-            driver: compatible ? CODEX_DRIVER : CLAUDE_DRIVER,
+            driver: codex ? CODEX_DRIVER : CLAUDE_DRIVER,
             capabilities: targetCapabilities,
             modelSelection: selection,
             responseByRunOrdinal: {},
             capturedTurns,
+            ...(target === "separate Codex" ? { nativeThreadGeneration: generation } : {}),
             ...(broken
               ? { brokenRunOrdinals: new Set<number>(), nativeThreadGeneration: generation }
               : {}),
@@ -5760,6 +5765,20 @@ describe("orchestration v2 provider switching", () => {
 
           if (delivery === "automatic") {
             yield* dispatch("Take over the work", selection);
+          } else if (delivery === "manual continuation") {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("resume-on-another-account"),
+              messageId: MessageId.make("resume-on-another-account"),
+              threadId,
+              text: "",
+              modelSelection: selection,
+              manualContinuationOfRunId: active.id,
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              dispatchMode: { type: "start_immediately" },
+            });
           } else {
             yield* orchestrator.dispatch({
               type: "thread.model-selection.set",
@@ -5785,9 +5804,9 @@ describe("orchestration v2 provider switching", () => {
           yield* worker.drain();
           const after = yield* orchestrator.getThreadProjection(threadId);
           const turns = yield* Ref.get(capturedTurns);
-          assert.lengthOf(turns, delivery === "automatic" ? 3 : 2);
+          assert.lengthOf(turns, delivery === "queue.resume" ? 2 : 3);
           const executed = turns.at(-1)!;
-          assert.equal(executed.driver, compatible ? CODEX_DRIVER : CLAUDE_DRIVER);
+          assert.equal(executed.driver, codex ? CODEX_DRIVER : CLAUDE_DRIVER);
           assert.include(executed.text, "Review the new PR comments");
           assert.deepEqual(executed.modelSelection, selection);
           assert.deepEqual(after.thread.modelSelection, selection);
@@ -5797,9 +5816,17 @@ describe("orchestration v2 provider switching", () => {
           assert.equal(delivered.providerInstanceId, selection.instanceId);
           assert.equal(delivered.providerThreadId, executed.providerThreadId);
           assert.equal(after.thread.activeProviderThreadId, delivered.providerThreadId);
-          if (delivery === "automatic") {
+          if (delivery !== "queue.resume") {
             assert.equal(executed.providerThreadId, turns[1]!.providerThreadId);
             assert.equal(executed.nativeThreadId, turns[1]!.nativeThreadId);
+          }
+          if (delivery === "manual continuation") {
+            assert.notEqual(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+            assert.include(turns[1]!.text, "Original work");
+            assert.equal(
+              after.runs.find((run) => run.manualContinuationOfRunId === active.id)?.status,
+              "completed",
+            );
           }
           if (broken) {
             assert.notEqual(executed.nativeThreadId, turns[0]!.nativeThreadId);

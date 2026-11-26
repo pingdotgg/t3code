@@ -11,7 +11,7 @@ import {
   runStopRequested,
   threadSteersDuringCompaction,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { resolveCodexHandoffTargets, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -437,6 +437,25 @@ export function useThreadComposerState(input: {
   const canResume = selectedThreadProjection
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
+  const accountHandoffTargets =
+    canResume &&
+    canSwitchThreadProvider &&
+    queuedRunEdit === null &&
+    resumableRunId !== null &&
+    selectedThreadRuntime?.lastErrorClass === "usage_limit"
+      ? resolveCodexHandoffTargets(
+          selectedThreadProjection?.projection.runs.find((run) => run.id === resumableRunId)
+            ?.modelSelection,
+          serverConfig?.providers ?? [],
+        ).filter(
+          ({ selection }) =>
+            !isModelSelectionUnavailable(
+              serverConfig,
+              selection,
+              selectedThread?.projectId ?? null,
+            ),
+        )
+      : [];
 
   const runlessWorkStartedAt = selectedThreadProjection
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
@@ -1077,6 +1096,7 @@ export function useThreadComposerState(input: {
     queueHeld,
     resumableRunId,
     canResume,
+    accountHandoffTargets,
     queuedRunEdit,
     isSavingQueuedEdit,
     cancelQueuedRunEdit,

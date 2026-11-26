@@ -35,7 +35,9 @@ CODEX_HOME=~/.codex_personal codex login
 - The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 - Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
 
-To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
+To switch accounts mid-thread, pick another Codex instance from the model picker. Accounts sharing the same **CODEX_HOME path** can resume the native Codex session. With separate homes, the destination continues in its own Codex session with conversation context from the thread.
+
+If a run stops at a usage limit, choose **Resume with another account** and select the account and model to continue the run.
 
 ## Features and options
 

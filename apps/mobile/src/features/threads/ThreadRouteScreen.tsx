@@ -33,6 +33,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   ThreadId,
+  type ModelSelection,
   type ProjectScript,
 } from "@t3tools/contracts";
 import {
@@ -123,6 +124,10 @@ import {
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
+import {
+  getComposerDraftSnapshot,
+  releaseComposerDraftModelSelection,
+} from "../../state/use-composer-drafts";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -704,22 +709,47 @@ function ThreadRouteContent(
     });
   };
 
-  const handleResumeQueue = async () => {
-    if (!selectedThread) return;
+  const resumeInFlight = useRef(false);
+  const handleResumeQueue = async (target?: ModelSelection) => {
+    if (
+      !selectedThread ||
+      !canOperateThread ||
+      !composer.canResume ||
+      resumeInFlight.current ||
+      (target !== undefined && composer.resumableRunId === null)
+    ) {
+      return;
+    }
+    const draftKey = composer.composerDraftKey;
+    const draftSelection =
+      draftKey === null ? null : getComposerDraftSnapshot(draftKey).modelSelection;
+    resumeInFlight.current = true;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
-      modelSelection: composer.modelSelection,
+      modelSelection: target ?? composer.modelSelection,
       messageId: MessageId.make(uuidv4()),
       createdAt: new Date().toISOString(),
       setRuntimeMode: setThreadRuntimeMode,
       setInteractionMode: setThreadInteractionMode,
-      startTurn: continueThreadRun,
+      startTurn: async (request) => {
+        const result = await continueThreadRun(request);
+        if (
+          target !== undefined &&
+          result._tag === "Success" &&
+          draftKey !== null &&
+          draftSelection
+        ) {
+          releaseComposerDraftModelSelection(draftKey, draftSelection);
+        }
+        return result;
+      },
       resumeQueue: resumeThreadQueue,
     });
+    resumeInFlight.current = false;
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -1140,6 +1170,13 @@ function ThreadRouteContent(
         serverConfig={serverConfig}
         onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
         onResumeQueue={composer.canResume ? handleResumeQueue : null}
+        accountHandoff={
+          canOperateThread &&
+          !composer.activeThreadBusy &&
+          composer.accountHandoffTargets.length > 0
+            ? { targets: composer.accountHandoffTargets, onResume: handleResumeQueue }
+            : undefined
+        }
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

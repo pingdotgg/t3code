@@ -22,6 +22,8 @@ export interface UsageRecord {
   readonly cacheCreation1hTokens?: number;
   readonly reportedCostUsd: number | null;
   readonly speed: UsageSpeed;
+  readonly nativeTurnId?: string;
+  readonly providerInstanceId?: ProviderInstanceId;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
 }
@@ -118,9 +120,9 @@ export type ProviderUsageReader<Config, R> =
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
-      readonly resolveServiceTiers?: (
+      readonly resolveRecords?: (
         records: readonly UsageRecord[],
-      ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
+      ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageRecord>, never, R>;
       /** A `refreshing` entry is not scanned; it reports its source as still being located. */
       readonly directories: (
         instance: ProviderUsageInstance<Config>,

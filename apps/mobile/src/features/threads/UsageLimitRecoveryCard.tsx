@@ -3,7 +3,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
+import type { resolveCodexHandoffTargets } from "@t3tools/client-runtime/handoff";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -22,12 +23,19 @@ import { useDeadlinePassed } from "../../lib/clock";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+export interface AccountHandoff {
+  readonly targets: ReturnType<typeof resolveCodexHandoffTargets>;
+  readonly onResume: (selection: ModelSelection) => Promise<void>;
+}
+
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  accountHandoff,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  accountHandoff?: AccountHandoff | undefined;
 }) {
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
@@ -54,6 +62,8 @@ export function UsageLimitRecoveryCard({
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
+  const [choosingAccount, setChoosingAccount] = useState(false);
+  const [resumingAccount, setResumingAccount] = useState(false);
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -185,7 +195,7 @@ export function UsageLimitRecoveryCard({
                     "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
                   )}
         </Text>
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || accountHandoff ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
             {chatGptLimit ? (
@@ -216,8 +226,34 @@ export function UsageLimitRecoveryCard({
                 />
               </>
             ) : null}
+            {accountHandoff ? (
+              <RecoveryAction
+                label={gt("Resume with another account")}
+                disabled={resumingAccount || pending}
+                expanded={choosingAccount}
+                onPress={() => setChoosingAccount((current) => !current)}
+              />
+            ) : null}
           </View>
         ) : null}
+        {choosingAccount && accountHandoff
+          ? accountHandoff.targets.map(({ selection, accountName, modelName }) => (
+              <Pressable
+                key={selection.instanceId}
+                accessibilityRole="button"
+                disabled={resumingAccount || pending}
+                className="min-h-11 justify-center rounded-lg bg-subtle px-3 py-2 active:opacity-70"
+                onPress={() => {
+                  setChoosingAccount(false);
+                  setResumingAccount(true);
+                  void accountHandoff.onResume(selection).finally(() => setResumingAccount(false));
+                }}
+              >
+                <Text className="text-sm text-foreground">{accountName}</Text>
+                <Text className="text-xs text-foreground-muted">{modelName}</Text>
+              </Pressable>
+            ))
+          : null}
         {error ? (
           <Text accessibilityRole="alert" className="text-sm text-destructive">
             {error}
@@ -232,12 +268,13 @@ function RecoveryAction(props: {
   readonly label: string;
   readonly role?: "button" | "link";
   readonly disabled: boolean;
+  readonly expanded?: boolean;
   readonly onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole={props.role ?? "button"}
-      accessibilityState={{ disabled: props.disabled }}
+      accessibilityState={{ disabled: props.disabled, expanded: props.expanded }}
       disabled={props.disabled}
       hitSlop={{ left: 8, right: 8 }}
       onPress={props.onPress}

@@ -1,4 +1,4 @@
-import { ModelSelection } from "@t3tools/contracts";
+import { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
 import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -15,11 +15,12 @@ export class CodexUsageHistoryReadError extends Schema.TaggedError<CodexUsageHis
   { requestedTurnCount: Schema.Number, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not read historical Codex usage tiers.";
+    return "Could not read historical Codex usage attribution.";
   }
 }
 
 const decodeSelection = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
+const decodeInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 const encodeTurnIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 export interface CodexUsageHistoryRequest {
@@ -28,13 +29,18 @@ export interface CodexUsageHistoryRequest {
   readonly model: string;
 }
 
+interface CodexUsageAttribution {
+  readonly instanceId?: ProviderInstanceId;
+  readonly speed?: UsageSpeed;
+}
+
 export class CodexUsageHistory extends Context.Service<
   CodexUsageHistory,
   {
     readonly resolve: (
       requests: readonly CodexUsageHistoryRequest[],
     ) => Effect.Effect<
-      ReadonlyMap<CodexUsageHistoryRequest, UsageSpeed>,
+      ReadonlyMap<CodexUsageHistoryRequest, CodexUsageAttribution>,
       CodexUsageHistoryReadError
     >;
   }
@@ -45,7 +51,7 @@ const make = Effect.gen(function* () {
   const resolve = Effect.fn("CodexUsageHistory.resolve")(function* (
     requests: readonly CodexUsageHistoryRequest[],
   ) {
-    const resolved = new Map<CodexUsageHistoryRequest, UsageSpeed>();
+    const resolved = new Map<CodexUsageHistoryRequest, CodexUsageAttribution>();
     if (requests.length === 0) return resolved;
     const turnIdsJson = encodeTurnIds([
       ...new Set(requests.map((request) => request.nativeTurnId)),
@@ -56,10 +62,12 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<{
       readonly native_thread_id: string | null;
       readonly native_turn_id: string;
+      readonly provider_instance_id: string | null;
       readonly selection_json: string | null;
     }>`
       SELECT json_extract(attempt.payload_json, '$.nativeThreadId') AS native_thread_id,
         json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') AS native_turn_id,
+        json_extract(attempt.payload_json, '$.providerInstanceId') AS provider_instance_id,
         (
           SELECT json_extract(event.payload_json, '$.modelSelection')
           FROM orchestration_events AS event
@@ -97,24 +105,35 @@ const make = Effect.gen(function* () {
     for (const request of requests) {
       const match = byTurn.get(request.nativeTurnId);
       if (!match || match.native_thread_id !== request.sessionId) continue;
-      const selection = decodeSelection(match.selection_json);
-      if (Option.isNone(selection) || selection.value.model !== request.model) continue;
-      if (
-        selection.value.options?.some(
-          (option) => option.id === "serviceTier" && typeof option.value !== "string",
-        )
-      )
-        continue;
-      const tier = getCodexServiceTierOptionValue(selection.value);
-      if (tier === "fast" || tier === "priority") resolved.set(request, "fast");
-      else if (tier === "ultrafast") resolved.set(request, "ultrafast");
-      else if (tier === undefined || tier === "default" || tier === "standard") {
-        resolved.set(request, "standard");
-      }
+      const selection = Option.getOrUndefined(decodeSelection(match.selection_json));
+      const instanceId =
+        Option.getOrUndefined(decodeInstanceId(match.provider_instance_id)) ??
+        selection?.instanceId;
+      const speed = selection?.model === request.model ? readSelectionSpeed(selection) : undefined;
+      if (instanceId === undefined && speed === undefined) continue;
+      resolved.set(request, {
+        ...(instanceId === undefined ? {} : { instanceId }),
+        ...(speed === undefined ? {} : { speed }),
+      });
     }
     return resolved;
   });
   return CodexUsageHistory.of({ resolve });
 });
+
+function readSelectionSpeed(selection: ModelSelection): UsageSpeed | undefined {
+  if (
+    selection.options?.some(
+      (option) => option.id === "serviceTier" && typeof option.value !== "string",
+    )
+  ) {
+    return undefined;
+  }
+  const tier = getCodexServiceTierOptionValue(selection);
+  if (tier === "fast" || tier === "priority") return "fast";
+  if (tier === "ultrafast") return "ultrafast";
+  if (tier === undefined || tier === "default" || tier === "standard") return "standard";
+  return undefined;
+}
 
 export const layer = Layer.effect(CodexUsageHistory, make);
