@@ -238,13 +238,13 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     scrollRef,
     stretchEvents: enabled ? stretchEvents : undefined,
     onFinger: enabled && SCROLL_PULL_SWING_FROM_FEED_TOUCHES ? onFinger : undefined,
-    wheel: enabled ? { actions, distance, armedAt, needle, selected } : null,
+    wheel: enabled ? { actions, defaultIndex, distance, armedAt, needle, selected } : null,
   };
 }
 
-type Wheel = NonNullable<ReturnType<typeof usePullActionWheel>["wheel"]>;
+export type PullActionWheelState = NonNullable<ReturnType<typeof usePullActionWheel>["wheel"]>;
 
-function useToneColors(): Record<PullActionTone, string> {
+export function useToneColors(): Record<PullActionTone, string> {
   return {
     primary: String(useResolveClassNames("text-primary").color),
     success: String(useResolveClassNames("text-adaptive-emerald-600-400").color),
@@ -269,8 +269,42 @@ function wheelGeometry(count: number) {
   };
 }
 
+export function PullActionScrim(props: {
+  readonly distance: SharedValue<number>;
+  readonly bottom: number;
+  readonly screenColor: string;
+  readonly opacity: number;
+}) {
+  const { distance, opacity } = props;
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity:
+      opacity * interpolate(distance.get(), [THRESHOLD * 0.2, THRESHOLD * 0.7], [0, 1], "clamp"),
+  }));
+  return (
+    <Animated.View
+      pointerEvents="none"
+      className="absolute inset-x-0 bottom-0"
+      style={[{ height: props.bottom + SCRIM_SOLID + SCRIM_FADE }, scrimStyle]}
+    >
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="pull-action-wheel-scrim" x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset="0%" stopColor={props.screenColor} stopOpacity={0} />
+            <Stop
+              offset={SCRIM_FADE / (props.bottom + SCRIM_SOLID + SCRIM_FADE)}
+              stopColor={props.screenColor}
+              stopOpacity={1}
+            />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#pull-action-wheel-scrim)" />
+      </Svg>
+    </Animated.View>
+  );
+}
+
 export function PullActionWheel(props: {
-  readonly wheel: Wheel;
+  readonly wheel: PullActionWheelState;
   readonly bottom: number;
   readonly screenColor: string;
 }) {
@@ -291,9 +325,6 @@ export function PullActionWheel(props: {
       ],
     };
   });
-  const scrimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(distance.get(), [THRESHOLD * 0.2, THRESHOLD * 0.7], [0, 1], "clamp"),
-  }));
   const needleStyle = useAnimatedStyle(() => ({
     backgroundColor: colors[selected.get()] ?? mutedColor,
     transform: [{ rotate: `${needle.get()}deg` }],
@@ -309,25 +340,12 @@ export function PullActionWheel(props: {
 
   return (
     <>
-      <Animated.View
-        pointerEvents="none"
-        className="absolute inset-x-0 bottom-0"
-        style={[{ height: props.bottom + SCRIM_SOLID + SCRIM_FADE }, scrimStyle]}
-      >
-        <Svg width="100%" height="100%">
-          <Defs>
-            <LinearGradient id="pull-action-wheel-scrim" x1="0%" x2="0%" y1="0%" y2="100%">
-              <Stop offset="0%" stopColor={props.screenColor} stopOpacity={0} />
-              <Stop
-                offset={SCRIM_FADE / (props.bottom + SCRIM_SOLID + SCRIM_FADE)}
-                stopColor={props.screenColor}
-                stopOpacity={1}
-              />
-            </LinearGradient>
-          </Defs>
-          <Rect width="100%" height="100%" fill="url(#pull-action-wheel-scrim)" />
-        </Svg>
-      </Animated.View>
+      <PullActionScrim
+        distance={distance}
+        bottom={props.bottom}
+        screenColor={props.screenColor}
+        opacity={1}
+      />
       <Animated.View
         pointerEvents="none"
         importantForAccessibility="no-hide-descendants"

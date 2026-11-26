@@ -159,6 +159,7 @@ import {
   View,
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
+import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -197,6 +198,7 @@ import {
   type PullAction,
 } from "../../components/PullActionWheel";
 import { overscrollPastEnd } from "../../components/pull-action-wheel";
+import { PullActionGlassWheel } from "../../components/PullActionGlassWheel";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import { T3ScrollPull } from "../../native/T3ScrollPull";
@@ -367,6 +369,7 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 } as const;
 
 const TURN_FOLD_HEIGHT = 42;
+const GLASS_PULL_WHEEL = Platform.OS === "ios" && isLiquidGlassAvailable();
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
@@ -4486,11 +4489,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ) : null}
         {pullWheel ? (
           <>
-            <PullActionWheel
-              wheel={pullWheel}
-              bottom={bottomContentInset + 12}
-              screenColor={screenColor}
-            />
+            {GLASS_PULL_WHEEL ? (
+              <PullActionGlassWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : (
+              <PullActionWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            )}
             <ThreadFeedUndoNotice bottom={bottomContentInset + 12} />
           </>
         ) : null}
