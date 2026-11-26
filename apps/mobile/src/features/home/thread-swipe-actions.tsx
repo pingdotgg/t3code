@@ -45,7 +45,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { useInterfaceDirection } from "../../i18n/direction";
+import { SWIPEABLE_DIRECTION, useInterfaceDirection } from "../../i18n/direction";
 import type { MessageResolver } from "../../i18n/messages";
 import { setListScrolling } from "../../lib/list-scroll-activity";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
@@ -288,6 +288,8 @@ interface ThreadSwipeableProps {
 }
 
 const COLLAPSED_ROW_STYLE = { height: 0, overflow: "hidden" } as const;
+// The action strip positions and animates its buttons with physical offsets.
+const PHYSICAL_ACTION_STRIP = { direction: "ltr" } as const;
 
 export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const m = useMessages();
@@ -534,7 +536,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     if (dormant) return null;
     // RNGH measures the slot when the pan activates, before JS receives the start-drag event.
     return (
-      <View style={actionSlotStyle}>
+      <View style={[actionSlotStyle, PHYSICAL_ACTION_STRIP]}>
         {actionsFor === content && (
           <SwipeActionSlot
             actionOpacity={actionOpacity}
@@ -567,10 +569,8 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     () => ({ backgroundColor, direction: interfaceDirection }),
     [backgroundColor, interfaceDirection],
   );
-  // RNGH places right actions by I18nManager.isRTL, which a `direction` style leaves false,
-  // so the swipeable itself stays LTR and only the row content follows the interface.
   const swipeableContainerStyle = useMemo(
-    () => [{ backgroundColor, direction: "ltr" as const }, containerStyle],
+    () => [{ backgroundColor, direction: SWIPEABLE_DIRECTION }, containerStyle],
     [backgroundColor, containerStyle],
   );
 
