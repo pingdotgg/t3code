@@ -6,11 +6,9 @@ import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
-import { InterfaceDirectionContext, useInterfaceDirection } from "./direction";
+import { InterfaceDirectionContext } from "./direction";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
-
-export { useInterfaceDirection };
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
 // Required on demand: Metro runs every statically imported module at startup, and only one
 // locale's catalog is ever used.

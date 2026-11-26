@@ -1,6 +1,6 @@
+import { useDirection } from "@base-ui/react/direction-provider";
 import { useId, useState } from "react";
-import { he } from "@daypicker/react/locale/he";
-import { T, useGT, useLocale } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { finishCustomSnooze } from "./customSnoozeDialogStore";
 import {
@@ -46,7 +46,7 @@ function startOfLocalDay(ms: number) {
 export function CustomSnoozeDialog() {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const hebrew = useLocale() === "he";
+  const direction = useDirection();
   const id = useId();
   const navigate = useNavigate();
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
@@ -130,7 +130,7 @@ export function CustomSnoozeDialog() {
                             />
                           }
                         >
-                          {date.toLocaleDateString(hebrew ? "he" : locale, {
+                          {date.toLocaleDateString(locale, {
                             month: "short",
                             day: "numeric",
                             year: "numeric",
@@ -143,11 +143,8 @@ export function CustomSnoozeDialog() {
                             required
                             selected={date}
                             defaultMonth={date}
-                            {...(hebrew
-                              ? { locale: he, dir: "rtl" }
-                              : weekStartsOn === undefined
-                                ? {}
-                                : { weekStartsOn })}
+                            dir={direction}
+                            {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
                             disabled={{ before: today }}
                             onSelect={(selected) => {
                               setDate(selected);
