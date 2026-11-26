@@ -560,6 +560,19 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
+// Offset past a leading BOM, ASCII whitespace, and comments closed as blankNonMarkup closes them (-1 if unclosed).
+export function htmlDocumentStartOffset(html: string): number {
+  const comment = /<!--(?:-?>|[\s\S]*?--!?>)/y;
+  let at = html.startsWith("\uFEFF") ? 1 : 0;
+  for (;;) {
+    while (/[ \t\n\f\r]/.test(html.charAt(at))) at += 1;
+    if (!html.startsWith("<!--", at)) return at;
+    comment.lastIndex = at;
+    if (!comment.test(html)) return -1;
+    at = comment.lastIndex;
+  }
+}
+
 export function injectHtmlRenderBootstrap(html: string): string {
   const scan = blankNonMarkup(html);
   const markup = bootstrapMarkup(scan);
@@ -573,9 +586,13 @@ export function injectHtmlRenderBootstrap(html: string): string {
     const at = htmlOpen.index + htmlOpen[0].length;
     return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
   }
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  const start = htmlDocumentStartOffset(html);
+  // Match `<!doctype html...>` with ASCII whitespace through the first `>`; others fall through.
+  const doctypePattern = /<!doctype[ \t\n\f\r]+html(?:[ \t\n\f\r][^>]*)?>/iy;
+  if (start !== -1) doctypePattern.lastIndex = start;
+  const doctype = start === -1 ? null : doctypePattern.exec(html);
   if (doctype) {
-    const at = doctype[0].length;
+    const at = start + doctype[0].length;
     return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
   }
   return `<!doctype html><head>${markup}</head>${html}`;
