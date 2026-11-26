@@ -2112,7 +2112,7 @@ function ComposerPromptEditorTiptapInner(
     latestValueRef.current = value;
     // A Suspense boundary revealing again re-runs this against an editor `useEditor` already
     // destroyed; the replacement editor reruns it once it exists.
-    if (!editor?.isInitialized) return;
+    if (!editor || editor.isDestroyed) return;
     // Switching threads swaps the draft in this same editor, which is far cheaper than rebuilding
     // it. Caching each draft's EditorState keeps undo isolated per thread while preserving it
     // when returning to a thread.
