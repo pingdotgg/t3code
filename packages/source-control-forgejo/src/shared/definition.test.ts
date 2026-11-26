@@ -76,3 +76,12 @@ describe("Forgejo remotes", () => {
     expect(recognizeRemoteWith(definition, "https://git.example.test/team/repo")).toBeNull();
   });
 });
+
+describe("Forgejo CLI commands", () => {
+  it("recognizes gt commands that print the created pull request URL", () => {
+    expect(definition.changeRequestCreateCommand.test("gt pr create")).toBe(true);
+    expect(definition.changeRequestCreateCommand.test("gt pr new")).toBe(true);
+    expect(definition.changeRequestCreateCommand.test("gt pr view 7")).toBe(false);
+    expect(definition.changeRequestCreateCommand.test("fj pr create")).toBe(false);
+  });
+});
