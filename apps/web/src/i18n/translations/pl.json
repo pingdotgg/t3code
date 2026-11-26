@@ -11326,6 +11326,25 @@
   "2e487089c231536b": "Usługa",
   "c732b08a5fa8c3d7": "Bazowy adres URL",
   "3953d1cccd71ab7e": "Nazwa (opcjonalnie)",
+  "b63146c5b314d4a0": "Limit czasu żądania (sekundy)",
+  "74e3a5e66acb02a9": "Jak długo może trwać jedno generowanie, zanim zostanie przerwane. Zwiększ wartość dla wolnego modelu, na przykład uruchomionego na własnym komputerze.",
+  "7e1e7e99d7bd9156": [
+    "Wpisz liczbę całkowitą z zakresu od",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " do",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "."
+  ],
   "304d6712ac5d3a89": [
     {
       "i": 1,
