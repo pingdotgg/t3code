@@ -5824,5 +5824,10 @@
   "7385ca17ce898a69": "Körande subagenter",
   "f1fe5ff1f4c8bef4": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
   "0d42104c6921fb4a": "En rad",
-  "c799f2ecb8c6429a": "Radbryt till två rader"
+  "c799f2ecb8c6429a": "Radbryt till två rader",
+  "8c6a3ffe43dae6da": "Batterisparande",
+  "d03fe37bf2f2eeb3": "Spara batteri i bakgrunden",
+  "424a9796c9f38ac8": "Stänger telefonens serveranslutningar efter 30 sekunder i bakgrunden och meddelar dina datorer när Batterisparläge är på så att de kan pausa bakgrundsarbete. När du öppnar appen igen återansluts den. Aviseringar kommer fortfarande fram.",
+  "ba0963c7d1a8335b": "batterisparande",
+  "20bfe4d123b19bf0": "bakgrundsanslutningar"
 }

@@ -5824,5 +5824,10 @@
   "7385ca17ce898a69": "Laufende Subagenten",
   "f1fe5ff1f4c8bef4": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern.",
   "0d42104c6921fb4a": "Eine Zeile",
-  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen"
+  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen",
+  "8c6a3ffe43dae6da": "Akku sparen",
+  "d03fe37bf2f2eeb3": "Im Hintergrund Akku sparen",
+  "424a9796c9f38ac8": "Trennt die Serververbindungen dieses Telefons nach 30 Sekunden im Hintergrund und teilt deinen Rechnern mit, wenn der Energiesparmodus an ist, damit sie Hintergrundarbeit pausieren können. Beim erneuten Öffnen der App wird wieder verbunden. Benachrichtigungen kommen weiterhin an.",
+  "ba0963c7d1a8335b": "akku sparen",
+  "20bfe4d123b19bf0": "hintergrundverbindungen"
 }
