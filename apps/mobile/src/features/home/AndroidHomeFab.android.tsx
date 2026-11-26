@@ -15,7 +15,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { FabScrollContext, FabSuppressionContext, FabTopContext } from "./FabScrollContext";
 import { updateFabScroll } from "./fab-scroll";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { useStartSafeAreaInset } from "../../i18n/direction";
+import { useStartSafeAreaInset } from "../../i18n/startSafeAreaInset";
 import {
   WorkspaceTabsContext,
   useWorkspaceTabControls,
