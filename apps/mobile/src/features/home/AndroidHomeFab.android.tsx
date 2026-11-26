@@ -126,7 +126,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           className="absolute"
           style={
             floatingTabsEnabled
-              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
+              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth, endInset)
               : fabPosition
           }
         />
