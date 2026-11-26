@@ -1,6 +1,6 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
-import { initializeGT, setLocale } from "gt-i18n";
+import { getLocale, initializeGT, setLocale } from "gt-i18n";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
 
@@ -36,6 +36,10 @@ void initializeGT({
   locales: SUPPORTED_LOCALES,
   loadTranslations: async (locale) => (await CATALOGS[locale]!()).default,
 });
+
+export function activeUiLocale(): string {
+  return getLocale();
+}
 
 /** Activates the saved `language` client setting; "system" follows the OS language order. */
 export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {
