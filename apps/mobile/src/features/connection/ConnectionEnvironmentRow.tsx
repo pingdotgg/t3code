@@ -27,6 +27,7 @@ import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { environmentStatusText } from "./environmentStatusText";
 import type { MessageResolver } from "../../i18n/messages";
+import { useForwardChevron } from "../../i18n/direction";
 
 function connectionStatusLabel(
   environment: ConnectedEnvironmentSummary,
@@ -66,6 +67,7 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const forwardChevron = useForwardChevron();
   const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
   const url = props.draftUrl ?? localUrl;
   const setUrl = (nextUrl: string) => {
@@ -237,7 +239,7 @@ export function ConnectionEnvironmentRow(props: {
           }}
         >
           <SymbolView
-            name={props.opensDetails ? "chevron.right" : "chevron.down"}
+            name={props.opensDetails ? forwardChevron : "chevron.down"}
             size={12}
             tintColorClassName="accent-icon-subtle"
             type="monochrome"
