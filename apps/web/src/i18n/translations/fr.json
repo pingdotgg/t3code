@@ -17909,7 +17909,7 @@
   "7e8a1d4610743a59": "Réinitialiser l’espace de travail par défaut à la valeur par défaut",
   "8a0d63098b57730b": "Espace de travail par défaut",
   "8c7ad7f810c97e18": "Indisponible",
-  "8ee7d7ae0ae8d019": "Utilisé pour les nouveaux fils quand le fournisseur du modèle par défaut a épuisé son utilisation.",
+  "1409e528da8c0e0d": "Utilisé pour les nouveaux fils, ainsi que pour les fils actifs lorsque le basculement automatique en cas de limite d’utilisation est activé, quand un fournisseur n’a plus de quota.",
   "63e5ae80405f2664": "Réinitialiser le modèle de secours à la valeur par défaut",
   "c190142bc3ddfe92": "Modèle de secours",
   "367731ba52fe87d8": "Aucun",
@@ -23460,5 +23460,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "352c17e125a9f3af": "utilisation quota limite de débit modèle de secours fallback basculer fournisseur agent restaurer automatiquement réinitialisation",
+  "27f57fa672662f22": "Poursuivre automatiquement les fils limités avec votre modèle de secours et revenir au modèle d’origine dès la réinitialisation du quota.",
+  "8b98e8c8fea48ba8": "Basculer vers le modèle de secours en cas de limite d’utilisation",
+  "776883b6ea790b41": "Sélectionnez un modèle de secours ci-dessus pour activer le basculement automatique."
 }

@@ -17608,7 +17608,7 @@
   "7e8a1d4610743a59": "Reset default workspace to default",
   "8a0d63098b57730b": "Default workspace",
   "8c7ad7f810c97e18": "Unavailable",
-  "8ee7d7ae0ae8d019": "Used for new threads when the default model's provider is out of usage.",
+  "1409e528da8c0e0d": "Used for new threads, and for active threads when automatic usage-limit switching is enabled, when a provider is out of usage.",
   "63e5ae80405f2664": "Reset fallback model to default",
   "c190142bc3ddfe92": "Fallback model",
   "367731ba52fe87d8": "None",
@@ -23053,5 +23053,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "352c17e125a9f3af": "usage quota rate limit fallback switch provider agent auto restore reset",
+  "27f57fa672662f22": "Automatically continue limited threads on your fallback model, and switch back once usage resets.",
+  "8b98e8c8fea48ba8": "Switch to fallback model on usage limits",
+  "776883b6ea790b41": "Select a Fallback model above for automatic switching to take effect."
 }

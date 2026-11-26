@@ -17856,7 +17856,7 @@
   "7e8a1d4610743a59": "Redefinir o workspace padrão para o padrão",
   "8a0d63098b57730b": "Workspace padrão",
   "8c7ad7f810c97e18": "Indisponível",
-  "8ee7d7ae0ae8d019": "Usado em novas threads quando o provedor do modelo padrão atinge o limite de uso.",
+  "1409e528da8c0e0d": "Usado em novas conversas, e em conversas ativas quando a troca automática por limite de uso estiver ativada, quando um provedor ficar sem cota.",
   "63e5ae80405f2664": "Redefinir o modelo alternativo para o padrão",
   "c190142bc3ddfe92": "Modelo alternativo",
   "367731ba52fe87d8": "Nenhum",
@@ -23361,5 +23361,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "352c17e125a9f3af": "uso cota limite de taxa modelo alternativo fallback trocar provedor agente restaurar automaticamente redefinir",
+  "27f57fa672662f22": "Continua automaticamente conversas limitadas no modelo alternativo e volta ao original quando o uso for redefinido.",
+  "8b98e8c8fea48ba8": "Trocar para o modelo alternativo em limites de uso",
+  "776883b6ea790b41": "Selecione um modelo alternativo acima para que a troca automática entre em vigor."
 }

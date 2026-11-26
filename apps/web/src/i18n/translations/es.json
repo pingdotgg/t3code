@@ -17819,7 +17819,7 @@
   "7e8a1d4610743a59": "Restablecer el espacio de trabajo predeterminado al valor predeterminado",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "8c7ad7f810c97e18": "No disponible",
-  "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",
+  "1409e528da8c0e0d": "Se usa para hilos nuevos, y para hilos activos cuando el cambio automático por límites de uso está activado, cuando un proveedor se queda sin uso disponible.",
   "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
   "367731ba52fe87d8": "Ninguno",
@@ -23353,5 +23353,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "352c17e125a9f3af": "uso cuota límite de uso respaldo fallback cambiar proveedor agente restaurar automáticamente restablecer",
+  "27f57fa672662f22": "Continúa automáticamente los hilos limitados con tu modelo de respaldo y vuelve al original cuando se restablezca el uso.",
+  "8b98e8c8fea48ba8": "Cambiar al modelo de respaldo ante límites de uso",
+  "776883b6ea790b41": "Selecciona un modelo de respaldo arriba para que el cambio automático surta efecto."
 }

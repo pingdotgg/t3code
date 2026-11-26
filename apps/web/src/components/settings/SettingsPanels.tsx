@@ -577,7 +577,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Resume after usage limits`]
       : []),
     ...(settings.fallbackOnUsageLimit !== DEFAULT_UNIFIED_SETTINGS.fallbackOnUsageLimit
-      ? [gt("Switch to fallback model on usage limits")]
+      ? [gt`Switch to fallback model on usage limits`]
       : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
@@ -2131,12 +2131,10 @@ export function ThreadsSettingsPanel() {
         <SettingsRow
           serverScoped
           {...setting("switch-to-fallback-on-usage-limits")}
-          description={gt(
-            "Automatically continue limited threads on your fallback model, and switch back once usage resets.",
-          )}
+          description={gt`Automatically continue limited threads on your fallback model, and switch back once usage resets.`}
           status={
             settings.fallbackOnUsageLimit && settings.fallbackModelSelection === null
-              ? gt("Select a Fallback model above for automatic switching to take effect.")
+              ? gt`Select a Fallback model above for automatic switching to take effect.`
               : undefined
           }
           settingKeys={["fallbackOnUsageLimit"]}
@@ -2147,7 +2145,7 @@ export function ThreadsSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ fallbackOnUsageLimit: Boolean(checked) })
               }
-              aria-label={gt("Switch to fallback model on usage limits")}
+              aria-label={gt`Switch to fallback model on usage limits`}
             />
           }
         />
