@@ -40,7 +40,7 @@ export function ScrollComposeButton(props: {
     <View
       pointerEvents="box-none"
       className={props.className}
-      style={[{ left: 20 }, props.style, { height: fabSize }]}
+      style={[{ start: 20 }, props.style, { height: fabSize }]}
     >
       <View
         pointerEvents="none"
