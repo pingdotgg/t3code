@@ -1056,7 +1056,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                 <View>
                   <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
                   {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-                    <View className="ml-5 h-px bg-border-subtle" />
+                    <View className="ms-5 h-px bg-border-subtle" />
                   ) : null}
                 </View>
               )}
@@ -2105,7 +2105,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-              <View className="ml-5 h-px bg-border-subtle" />
+              <View className="ms-5 h-px bg-border-subtle" />
             ) : null}
           </View>
         )}
@@ -2610,7 +2610,7 @@ export function threadRowItemNode(
           />
           {agents.nameLabel ? (
             <Text
-              className={cn("ml-1.5 text-xs", tone.text)}
+              className={cn("ms-1.5 text-xs", tone.text)}
               ellipsizeMode="middle"
               numberOfLines={1}
               style={{ maxWidth: 140 }}
