@@ -17114,7 +17114,7 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
-  "1fdf38562bbcf86e": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
+  "1ca5040c611378ea": "Mostra uma previsão da próxima mensagem no campo vazio após um turno concluído. Pressione Tab para usar. Claude e Codex usam sugestões nativas (Codex 0.165+; threads do Claude atualizam ao reiniciar); outros provedores usam seu modelo de geração de texto.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",

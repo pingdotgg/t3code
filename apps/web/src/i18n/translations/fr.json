@@ -17163,7 +17163,7 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
+  "1ca5040c611378ea": "Affiche une suggestion de message suivant dans la zone de saisie vide après un tour terminé. Appuyez sur Tab pour l’utiliser. Claude et Codex utilisent des suggestions natives (Codex 0.165+ ; les fils Claude se mettent à jour au redémarrage) ; les autres fournisseurs utilisent votre modèle de génération de texte.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",

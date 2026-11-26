@@ -16877,7 +16877,7 @@
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
   "bb45f1f3e73b1a88": "Mixed",
-  "1fdf38562bbcf86e": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
+  "1ca5040c611378ea": "Show a predicted next message in the empty composer after a completed turn. Tab uses it. Claude and Codex use native suggestions (Codex 0.165+; Claude threads update on restart); other providers use your text generation model.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "a9a30551ce8c448f": "Simlock device hosts",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",

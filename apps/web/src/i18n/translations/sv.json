@@ -17002,7 +17002,7 @@
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "bb45f1f3e73b1a88": "Blandat",
-  "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
+  "1ca5040c611378ea": "Visar ett förslag på nästa meddelande i det tomma inmatningsfältet efter en avslutad tur. Tryck på Tab för att använda det. Claude och Codex använder inbyggda förslag (Codex 0.165+; Claude-trådar uppdateras vid omstart); övriga leverantörer använder din textgenereringsmodell.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",

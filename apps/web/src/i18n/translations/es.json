@@ -17071,7 +17071,7 @@
   "a8db80235fa5f820": "Restablecer las ejecuciones omitidas conservadas al valor predeterminado",
   "b02798098387a77e": "Ejecuciones omitidas conservadas",
   "bb45f1f3e73b1a88": "Mixto",
-  "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
+  "1ca5040c611378ea": "Muestra una sugerencia del siguiente mensaje en el editor vacío al completar un turno. Pulsa Tab para usarla. Claude y Codex usan sugerencias nativas (Codex 0.165+; los hilos de Claude se actualizan al reiniciar); otros proveedores usan tu modelo de generación de texto.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
