@@ -10078,6 +10078,18 @@
   "5ce2e1997e265e92": "Este enlace apunta a una pull request que T3 Code no puede leer.",
   "7e2a2a42f64ae9aa": "Este enlace no tiene prompt.",
   "a1c2c8fb58478ef7": "Este enlace apunta a un repositorio que T3 Code no puede leer.",
+  "1cd0a32c541d9d2c": [
+    "Cuando dejes de hablar, ",
+    ["environment"],
+    " enviará tu grabación a tu endpoint en ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Cuando dejes de hablar, ",
+    ["environment"],
+    " enviará tu grabación al endpoint personalizado configurado."
+  ],
   "f6dd82054d2c8b75": [
     "Cuando te detengas, ",
     ["environment"],

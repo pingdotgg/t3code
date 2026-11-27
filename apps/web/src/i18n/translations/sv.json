@@ -5695,6 +5695,18 @@
   "5ce2e1997e265e92": "Den här länken pekar på en pull request som T3 Code inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
   "a1c2c8fb58478ef7": "Den här länken pekar på ett repo som T3 Code inte kan läsa.",
+  "1cd0a32c541d9d2c": [
+    "När du slutar spela in skickar ",
+    ["environment"],
+    " din inspelning till din slutpunkt på ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "När du slutar spela in skickar ",
+    ["environment"],
+    " din inspelning till den konfigurerade anpassade slutpunkten."
+  ],
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
@@ -16078,6 +16090,7 @@
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
+  "a51467142b8d048e": "Kunde inte spara slutpunktens URL. Kontrollera anslutningen och försök igen.",
   "5b0a41a3a0a0caba": "Ersätt API-nyckel",
   "e1a304bf7c2b8eb1": "API-nyckel",
   "4c5ece9751576cc4": ["API-nyckel för ", ["company"]],
@@ -16092,6 +16105,7 @@
     " kan debitera den här nyckeln."
   ],
   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
+  "2688388da1e61c69": "Hantera anpassad diktering",
   "e22c03de4e764460": "Hantera diktering med OpenRouter",
   "4be7d75a16e7a2a4": ["Hantera nyckel för ", ["company"]],
   "1802ae99e5708939": ["Använda ", ["name"], " för diktering?"],
@@ -16107,6 +16121,8 @@
     ["environment"],
     " kan använda den här API-nyckeln."
   ],
+  "b70048c7111fdd2c": "Slutpunktens bas-URL",
+  "6104eb7463f04d0b": "Transkriberingsmodell",
   "7f4aa5f6eee7e85e": "Spara och aktivera",
   "55ae05e6ccee9daa": "Spara nyckel",
   "a2f4d7c36423bbe5": "Ingen transkriberingsmodell matchar.",
@@ -16127,15 +16143,22 @@
     " med dikteringsåtkomst för att fortsätta."
   ],
   "1d33877ef8ea3559": "Försök läsa in API-nyckeln igen",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Uppdatera ",
     {
       "i": 1,
       "v": "v"
     },
-    " för att använda diktering med OpenRouter."
+    " för att använda diktering med ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
   ],
   "d7acad5dde4c1d1b": "Söker efter en API-nyckel…",
+  "97162d60f4c3a34e": "Bas-URL för en OpenAI-kompatibel server, inklusive versionssökvägen. Ljud skickas till dess /audio/transcriptions-rutt. Vanlig HTTP tillåts bara för localhost.",
+  "6485c1689d6addd6": "Ange en https-URL, eller vanlig HTTP för localhost.",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
     "Be en administratör på ",
@@ -20655,6 +20678,7 @@
   "170505c0489f4421": "Stäng modelltestet",
   "a836a4f621b15434": "Apple Speech (inte tillgängligt)",
   "b12c91a8ad1a965e": "Hantera OpenRouter",
+  "361b316b31b4a775": "Hantera slutpunkt",
   "f08f50f15e5fb4d4": "Hantera nyckel",
   "84f46bbfb6d142e3": "Inmatning",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",

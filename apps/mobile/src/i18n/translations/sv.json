@@ -10013,6 +10013,18 @@
   "5ce2e1997e265e92": "Den här länken pekar på en pull request som T3 Code inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
   "a1c2c8fb58478ef7": "Den här länken pekar på ett repo som T3 Code inte kan läsa.",
+  "1cd0a32c541d9d2c": [
+    "När du slutar spela in skickar ",
+    ["environment"],
+    " din inspelning till din slutpunkt på ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "När du slutar spela in skickar ",
+    ["environment"],
+    " din inspelning till den konfigurerade anpassade slutpunkten."
+  ],
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
