@@ -78,6 +78,19 @@ const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
 const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
+
+function reportedEndpointsEqual(
+  previous: ReadonlyArray<ReportedEndpoint>,
+  next: ReadonlyArray<ReportedEndpoint>,
+): boolean {
+  return (
+    previous.length === next.length &&
+    previous.every(
+      (endpoint, index) =>
+        endpoint.httpBaseUrl === next[index]?.httpBaseUrl && endpoint.kind === next[index]?.kind,
+    )
+  );
+}
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
 // changes and it may answer again.
@@ -399,9 +412,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.map((reported) => ({ reported, fingerprint: JSON.stringify(reported) })),
-      Stream.runForEach(({ reported, fingerprint }) =>
+      Stream.changesWith(reportedEndpointsEqual),
+      Stream.runForEach((reported) =>
         Effect.gen(function* () {
+          const fingerprint = JSON.stringify(reported);
           if (pendingRetry !== undefined) {
             // Cancel the delay, or let an in-flight save finish before applying the newer report.
             yield* Deferred.succeed(pendingRetry.cancel, undefined);
