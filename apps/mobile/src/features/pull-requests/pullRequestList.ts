@@ -49,7 +49,7 @@ export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry)
 export const pullRequestStatKey = (
   row: Pick<PullRequestDiffStat, "projectId" | "host" | "repository" | "number">,
 ) =>
-  `${row.projectId}:${row.host?.toLowerCase() ?? ""}:${row.repository.toLowerCase()}:${row.number}`;
+  `${row.projectId}:${(row.host ?? "").trim().toLowerCase()}:${row.repository.trim().toLowerCase()}:${row.number}`;
 
 /** Older servers send counts without a host; those stand for the repository on any host. */
 export const readPullRequestStat = <Stat>(
