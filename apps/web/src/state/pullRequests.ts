@@ -28,7 +28,6 @@ import {
   type PullRequestListInput,
   type PullRequestFilterOptionsInput,
   type PullRequestListStatsInput,
-  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
@@ -119,37 +118,58 @@ function projectRepositoryIdentity(
     ?.repositoryIdentity;
 }
 
+function normalizePullRequestHost(host: string | undefined): string | undefined {
+  const normalized = host?.trim().toLowerCase();
+  return normalized ? normalized : undefined;
+}
+
+function pullRequestUrlHost(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return link === undefined ? undefined : normalizePullRequestHost(link.authority ?? link.host);
+}
+
 export function pullRequestObservationReference(
   reference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
+  url?: string,
 ): PullRequestRef {
-  const host = identity?.provider
-    ? sourceControlClients.changeRequestHost(identity, identity.provider)
-    : null;
+  const normalizedHost = normalizePullRequestHost(reference.host);
+  const identityHost = identity?.provider
+    ? normalizePullRequestHost(sourceControlClients.changeRequestHost(identity, identity.provider))
+    : undefined;
   const selector = identity?.provider
     ? sourceControlClients.get(identity.provider).repositorySelector?.(identity)
     : undefined;
   if (selector !== undefined && !reference.repository.includes("/")) {
     if (
-      selector?.toLowerCase() !== reference.repository.toLowerCase() ||
-      (reference.host !== undefined && reference.host.toLowerCase() !== host)
-    )
-      return reference;
+      selector?.toLowerCase() !== reference.repository.trim().toLowerCase() ||
+      (normalizedHost !== undefined && normalizedHost !== identityHost)
+    ) {
+      return normalizedHost === undefined ? reference : { ...reference, host: normalizedHost };
+    }
     const [projectHost, ...path] = identity?.canonicalKey.split("/") ?? [];
     if (projectHost && path.length > 0) {
-      return { ...reference, host: projectHost, repository: path.join("/") };
+      return {
+        ...reference,
+        host: normalizePullRequestHost(projectHost) ?? projectHost,
+        repository: path.join("/"),
+      };
     }
   }
-  return host === null || reference.host !== undefined ? reference : { ...reference, host };
+  const resolvedHost = normalizedHost ?? pullRequestUrlHost(url) ?? identityHost;
+  return resolvedHost === undefined ? reference : { ...reference, host: resolvedHost };
 }
 
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
+  const host = normalizePullRequestHost(reference.host);
+  const repository = reference.repository.trim();
   return JSON.stringify([
     environmentId,
     reference.projectId,
-    reference.host === undefined
-      ? [reference.repository.toLowerCase(), reference.number]
-      : threadPullRequestKeyOf({ ...reference, host: reference.host }),
+    host === undefined
+      ? [repository.toLowerCase(), reference.number]
+      : threadPullRequestKeyOf({ ...reference, host, repository }),
   ]);
 }
 
@@ -157,12 +177,14 @@ function checkoutObservationKey(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   reference: PullRequestRef,
+  url?: string,
 ): string {
   return pullRequestSummaryKey(
     environmentId,
     pullRequestObservationReference(
       reference,
       projectRepositoryIdentity((atom) => registry.get(atom), environmentId, reference),
+      url,
     ),
   );
 }
@@ -508,7 +530,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       for (const entry of answer.entries) {
         observePullRequestSummary(
           registry,
-          checkoutObservationKey(registry, environmentId, entry),
+          checkoutObservationKey(registry, environmentId, entry, entry.url),
           pullRequestListEntryToSummary(entry),
           observedAt,
         );
@@ -522,7 +544,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       }
       observePullRequestSummary(
         registry,
-        checkoutObservationKey(registry, environmentId, input),
+        checkoutObservationKey(registry, environmentId, input, detail.url),
         { ...detail, checksState: pullRequestChecksState(detail.checks) },
         at,
       );
@@ -564,7 +586,7 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
     Effect.map(Clock.currentTimeMillis, (observedAt) =>
       observePullRequestSummary(
         registry,
-        checkoutObservationKey(registry, environmentId, input),
+        checkoutObservationKey(registry, environmentId, input, summary.url),
         summary,
         observedAt,
       ),
