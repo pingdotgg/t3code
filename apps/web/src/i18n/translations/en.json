@@ -15975,7 +15975,6 @@
   "73076e4b1abe7154": "OpenRouter model",
   "3dd684fce2f7fd48": "Search transcription models",
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
-  "a51467142b8d048e": "Couldn’t save the endpoint URL. Check your connection and try again.",
   "e1a304bf7c2b8eb1": "API key",
   "4c5ece9751576cc4": [["company"], " API key"],
   "0dc44541671c825b": [["company"], " API key reference"],
@@ -15983,10 +15982,16 @@
   "715783d9968a9d2d": "Enter an API key, not a URL or secret reference.",
   "8edea18701ee8b41": "Updating the key keeps dictation enabled.",
   "92c8d5032c9246f6": "Leave blank to keep the saved key.",
+  "e80a38cee0a0fa8b": "Remove custom dictation?",
   "822380c2ff0a8309": ["Remove the ", ["company"], " key?"],
   "2688388da1e61c69": "Manage custom dictation",
   "4be7d75a16e7a2a4": ["Manage ", ["company"], " key"],
   "1802ae99e5708939": ["Use ", ["name"], " for dictation?"],
+  "b0cd5717b9df1dfa": [
+    "Removes the endpoint URL and key on ",
+    ["environment"],
+    ". Everyone using it for dictation loses access."
+  ],
   "157d15b1d1012d1b": [
     "Everyone using ",
     ["name"],
@@ -15999,8 +16004,6 @@
     ["environment"],
     " can use this API key."
   ],
-  "b70048c7111fdd2c": "Endpoint base URL",
-  "6104eb7463f04d0b": "Transcription model",
   "7f4aa5f6eee7e85e": "Save and enable",
   "55ae05e6ccee9daa": "Save key",
   "a2f4d7c36423bbe5": "No transcription model matches.",
@@ -16035,8 +16038,8 @@
     " dictation."
   ],
   "d7acad5dde4c1d1b": "Checking for an API key…",
-  "97162d60f4c3a34e": "Base URL of an OpenAI-compatible server, including the version path. Audio is sent to its /audio/transcriptions route. Plain http is only allowed for localhost.",
-  "6485c1689d6addd6": "Enter an https URL, or plain http for localhost.",
+  "e12429ce0cec3dc3": "Base URL of an OpenAI-compatible server, including the version path. Audio is sent to its /audio/transcriptions route. Use https unless the endpoint is on a network you trust.",
+  "242717485ad57422": "Enter an http or https URL.",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
     "Ask an administrator on ",

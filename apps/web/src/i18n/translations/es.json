@@ -16166,7 +16166,6 @@
   "73076e4b1abe7154": "Modelo de OpenRouter",
   "3dd684fce2f7fd48": "Buscar modelos de transcripción",
   "d6a83a50104ff552": "No se pudo guardar este cambio. Comprueba tu conexión y vuelve a intentarlo.",
-  "a51467142b8d048e": "No se pudo guardar la URL del endpoint. Comprueba tu conexión y vuelve a intentarlo.",
   "e1a304bf7c2b8eb1": "Clave de API",
   "4c5ece9751576cc4": ["Clave de API de ", ["company"]],
   "0dc44541671c825b": ["Referencia de la clave de API de ", ["company"]],
@@ -16174,10 +16173,16 @@
   "715783d9968a9d2d": "Introduce una clave de API, no una URL ni una referencia a un secreto.",
   "8edea18701ee8b41": "Actualizar la clave mantiene el dictado activado.",
   "92c8d5032c9246f6": "Déjalo en blanco para conservar la clave guardada.",
+  "e80a38cee0a0fa8b": "¿Eliminar el dictado personalizado?",
   "822380c2ff0a8309": ["¿Quitar la clave de ", ["company"], "?"],
   "2688388da1e61c69": "Gestionar el dictado personalizado",
   "4be7d75a16e7a2a4": ["Gestionar la clave de ", ["company"]],
   "1802ae99e5708939": ["¿Usar ", ["name"], " para el dictado?"],
+  "b0cd5717b9df1dfa": [
+    "Elimina la URL del endpoint y la clave en ",
+    ["environment"],
+    ". Todos los que lo usan para dictado pierden el acceso."
+  ],
   "157d15b1d1012d1b": [
     "Todos los que usan ",
     ["name"],
@@ -16190,8 +16195,6 @@
     ["environment"],
     " puede usar esta clave de API."
   ],
-  "b70048c7111fdd2c": "URL base del endpoint",
-  "6104eb7463f04d0b": "Modelo de transcripción",
   "7f4aa5f6eee7e85e": "Guardar y activar",
   "55ae05e6ccee9daa": "Guardar clave",
   "a2f4d7c36423bbe5": "Ningún modelo de transcripción coincide.",
@@ -16226,8 +16229,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Buscando una clave de API…",
-  "97162d60f4c3a34e": "URL base de un servidor compatible con OpenAI, incluida la ruta de versión. El audio se envía a su ruta /audio/transcriptions. El HTTP simple solo se permite para localhost.",
-  "6485c1689d6addd6": "Introduce una URL https, o HTTP simple para localhost.",
+  "e12429ce0cec3dc3": "URL base de un servidor compatible con OpenAI, incluida la ruta de versión. El audio se envía a su ruta /audio/transcriptions. Usa https salvo que el endpoint esté en una red de confianza.",
+  "242717485ad57422": "Introduce una URL http o https.",
   "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
     "Pide a un administrador de ",

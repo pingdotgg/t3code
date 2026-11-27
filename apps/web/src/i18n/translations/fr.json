@@ -16250,7 +16250,6 @@
   "73076e4b1abe7154": "Modèle OpenRouter",
   "3dd684fce2f7fd48": "Rechercher des modèles de transcription",
   "d6a83a50104ff552": "Impossible d’enregistrer cette modification. Vérifiez votre connexion et réessayez.",
-  "a51467142b8d048e": "Impossible d’enregistrer l’URL du point de terminaison. Vérifiez votre connexion et réessayez.",
   "e1a304bf7c2b8eb1": "Clé API",
   "4c5ece9751576cc4": ["Clé API ", ["company"]],
   "0dc44541671c825b": ["Référence de la clé API ", ["company"]],
@@ -16258,10 +16257,16 @@
   "715783d9968a9d2d": "Saisissez une clé API, pas une URL ni une référence de secret.",
   "8edea18701ee8b41": "Mettre à jour la clé garde la dictée activée.",
   "92c8d5032c9246f6": "Laissez vide pour garder la clé enregistrée.",
+  "e80a38cee0a0fa8b": "Supprimer la dictée personnalisée ?",
   "822380c2ff0a8309": ["Supprimer la clé ", ["company"], " ?"],
   "2688388da1e61c69": "Gérer la dictée personnalisée",
   "4be7d75a16e7a2a4": ["Gérer la clé ", ["company"]],
   "1802ae99e5708939": ["Utiliser ", ["name"], " pour la dictée ?"],
+  "b0cd5717b9df1dfa": [
+    "Supprime l’URL du point de terminaison et la clé sur ",
+    ["environment"],
+    ". Toutes les personnes qui l’utilisent pour la dictée perdent l’accès."
+  ],
   "157d15b1d1012d1b": [
     "Toutes les personnes qui utilisent ",
     ["name"],
@@ -16274,8 +16279,6 @@
     ["environment"],
     " peut utiliser cette clé API."
   ],
-  "b70048c7111fdd2c": "URL de base du point de terminaison",
-  "6104eb7463f04d0b": "Modèle de transcription",
   "7f4aa5f6eee7e85e": "Enregistrer et activer",
   "55ae05e6ccee9daa": "Enregistrer la clé",
   "a2f4d7c36423bbe5": "Aucun modèle de transcription ne correspond.",
@@ -16310,8 +16313,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
-  "97162d60f4c3a34e": "URL de base d’un serveur compatible OpenAI, y compris le chemin de version. L’audio est envoyé à sa route /audio/transcriptions. Le HTTP simple n’est autorisé que pour localhost.",
-  "6485c1689d6addd6": "Saisissez une URL https, ou du HTTP simple pour localhost.",
+  "e12429ce0cec3dc3": "URL de base d’un serveur compatible OpenAI, y compris le chemin de version. L’audio est envoyé à sa route /audio/transcriptions. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "242717485ad57422": "Saisissez une URL http ou https.",
   "8257030da7a4ad4e": "Modèle",
   "e3202f9db28aaf1c": [
     "Demandez à un administrateur de ",
