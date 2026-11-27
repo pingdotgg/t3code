@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2TurnItem,
   type Project,
@@ -774,9 +775,13 @@ function layerTest(input: {
       ),
     ),
   );
+  const layerCommandOutputHub = CommandOutputHub.layer.pipe(
+    Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
+  );
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
+    layerCommandOutputHub,
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
@@ -788,9 +793,7 @@ function layerTest(input: {
       Layer.provide(
         Layer.mergeAll(
           layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
-          CommandOutputHub.layer.pipe(
-            Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
-          ),
+          layerCommandOutputHub,
           layerConfiguredEventSink,
           IdAllocator.layer,
           layerProviderEventIngestorTest,
@@ -4871,6 +4874,122 @@ it.effect(
           layerTest({ state, idleTimeoutMs: 60_000, capabilities: ExclusiveCapabilities }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 streams a settled command while its provider lists it in the background",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const hub = yield* CommandOutputHub.CommandOutputHub;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-background-output",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-background-output",
+          projectId,
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const itemId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "toolu_rows",
+        });
+        const command = {
+          id: itemId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: {
+            driver: CODEX_DRIVER,
+            nativeId: "toolu_rows",
+            strength: "strong" as const,
+          },
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed" as const,
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "command_execution" as const,
+          input: "print rows",
+          output: "Command running in background with ID: rows",
+        };
+        const roster = (tasks: OrchestrationV2ProviderThread["pendingBackgroundTasks"]) => ({
+          type: "provider_thread.updated" as const,
+          driver: CODEX_DRIVER,
+          providerThread: { ...providerThread, pendingBackgroundTasks: tasks },
+          sessionScoped: true,
+        });
+        const adapterEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterEvents);
+        const settled = yield* eventSink
+          .stream({
+            threadId,
+            afterSequence: yield* eventSink.latestSequence({ threadId }),
+            eventType: "turn-item.updated",
+          })
+          .pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped);
+        yield* Queue.offerAll(adapterEvents!, [
+          roster([{ taskId: "rows", kind: "command", itemId, command: "print rows" }]),
+          {
+            type: "command_output.delta",
+            driver: CODEX_DRIVER,
+            threadId,
+            itemId,
+            chunk: "row 1\n",
+          },
+          {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            sessionScoped: true,
+            turnItem: command,
+          },
+        ]);
+        yield* Fiber.join(settled);
+
+        const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame | "ended">();
+        yield* hub.subscribe({ threadId, itemId }).pipe(
+          Stream.runForEach((frame) => Queue.offer(frames, frame)),
+          Effect.andThen(Queue.offer(frames, "ended")),
+          Effect.forkScoped,
+        );
+        assert.deepEqual(yield* Queue.take(frames), {
+          kind: "replace",
+          text: "row 1\n",
+          truncated: false,
+          running: true,
+        });
+
+        yield* TestClock.adjust("1 second");
+        yield* Queue.offer(adapterEvents!, roster([]));
+        const final = yield* Queue.take(frames);
+        assert.isTrue(final !== "ended" && !final.running);
+        assert.equal(yield* Queue.take(frames), "ended");
+      });
+
+      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
     }),
 );
 

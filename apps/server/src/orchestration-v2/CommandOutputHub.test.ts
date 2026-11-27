@@ -333,6 +333,61 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("a command left running in the background streams until it stops running", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ ...target, chunk: "row 1\n" });
+      const frames = yield* subscribeFrames(threadId);
+      assert.deepEqual(yield* takeFrame(frames), {
+        kind: "replace",
+        text: "row 1\n",
+        truncated: false,
+        running: true,
+      });
+
+      yield* hub.setBackgroundCommands({ owner: "provider-thread", targets: [target] });
+      yield* hub.finish(target);
+      yield* TestClock.adjust("1 second");
+      yield* writeCommandItem(threadId, {
+        status: "completed",
+        exitCode: 0,
+        output: "Command running in background with ID: task-1",
+      });
+      assert.deepEqual(yield* takeFrame(frames), {
+        kind: "replace",
+        text: "row 1\n",
+        truncated: false,
+        running: true,
+      });
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ ...target, chunk: "row 2\n" });
+      assert.deepEqual(yield* takeFrame(frames), {
+        kind: "append",
+        text: "row 2\n",
+        truncated: false,
+        running: true,
+      });
+
+      const late = yield* subscribeFrames(threadId);
+      assert.deepEqual(yield* takeFrame(late), {
+        kind: "replace",
+        text: "row 1\nrow 2\n",
+        truncated: false,
+        running: true,
+      });
+
+      yield* TestClock.adjust("1 second");
+      yield* hub.setBackgroundCommands({ owner: "provider-thread", targets: [] });
+      assert.isFalse((yield* takeFrame(frames)).running);
+      assert.equal(yield* Queue.take(frames), "ended");
+      assert.isFalse((yield* takeFrame(late)).running);
+      assert.equal(yield* Queue.take(late), "ended");
+    }),
+  );
+
   it.effect("an interrupted command ends the stream with the output it printed", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

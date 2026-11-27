@@ -44,6 +44,8 @@ it("opens full command details for short labels and keeps pending tasks current"
     description?: string,
     status: "running" | "completed" = "completed",
     explicitItem = true,
+    kind: "command" | "monitor" = "command",
+    loaded = true,
   ) => (
     <ThreadNow
       attention={null}
@@ -56,14 +58,14 @@ it("opens full command details for short labels and keeps pending tasks current"
           {
             taskId: "native-task",
             itemId: explicitItem ? TurnItemId.make("bash-1") : undefined,
-            kind: "command",
+            kind,
             description,
             command,
             awaited: true,
           },
         ],
         turnItems: [
-          commandItem(status),
+          ...(loaded ? [commandItem(status)] : []),
           {
             ...commandItem("running"),
             id: TurnItemId.make("native-match"),
@@ -85,6 +87,10 @@ it("opens full command details for short labels and keeps pending tasks current"
   await using screen = await render(view("Audit"));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await vi.waitFor(() => expect(page.getByRole("dialog").element().textContent).toContain(command));
+  await expect.element(page.getByText("Command output stream")).toBeVisible();
+  await screen.rerender(view("Audit", "completed", true, "command", false));
+  await expect.element(page.getByText("Command output stream")).toBeVisible();
+  await screen.rerender(view("Audit", "completed", true, "monitor"));
   await expect.element(page.getByText("Command output stream")).not.toBeInTheDocument();
 
   await screen.rerender(view(command));

@@ -1050,4 +1050,41 @@ describe("presentPendingBackgroundWork", () => {
     ]);
     expect(presentation?.items[0]?.label).toBe("mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF");
   });
+  it("gives a described command its full script and the output it streams", () => {
+    const presentation = presentPendingBackgroundWork([
+      {
+        taskId: "rows",
+        kind: "command",
+        description: "Print rows",
+        command: 'for i in $(seq 1 120); do echo "row $i"; sleep 2; done',
+        itemId: TurnItemId.make("item-rows"),
+        sourceThreadId: ThreadId.make("thread-child"),
+      },
+      { taskId: "npm", kind: "command", description: "npm test", command: "npm test" },
+      {
+        taskId: "watch",
+        kind: "monitor",
+        description: "Watch CI",
+        command: "gh run watch",
+        itemId: TurnItemId.make("item-watch"),
+      },
+    ]);
+    expect(
+      presentation?.items.map(({ taskId, label, command, output }) => ({
+        taskId,
+        label,
+        command,
+        output,
+      })),
+    ).toEqual([
+      {
+        taskId: "rows",
+        label: "Print rows",
+        command: 'for i in $(seq 1 120); do echo "row $i"; sleep 2; done',
+        output: { threadId: ThreadId.make("thread-child"), itemId: TurnItemId.make("item-rows") },
+      },
+      { taskId: "npm", label: "npm test", command: undefined, output: undefined },
+      { taskId: "watch", label: "Watch CI", command: "gh run watch", output: undefined },
+    ]);
+  });
 });
