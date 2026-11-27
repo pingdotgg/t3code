@@ -1,4 +1,5 @@
 export function compactSessionModel(label: string, showVersion = true): string {
+  if (/\bneon\b/i.test(label)) return "N";
   const family = /\b(opus|fable|sol|astra|terra|luna|sonnet|haiku)\b/i.exec(label);
   if (!family) return label;
   if (!showVersion) return family[0][0]!.toUpperCase();

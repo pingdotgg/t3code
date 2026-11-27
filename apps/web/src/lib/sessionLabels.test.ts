@@ -16,6 +16,8 @@ describe("session labels", () => {
     ["Sonnet", "S"],
     ["Haiku", "H"],
     ["Gemini 3 Pro", "Gemini 3 Pro"],
+    ["4 Neon", "N"],
+    ["gemini-4-neon", "N"],
   ])("formats %s as %s", (label, expected) => {
     expect(compactSessionModel(label)).toBe(expected);
     expect(compactSessionModel(label, false)).toBe(expected.replace(/(?<=[OSFATLH])\d.*$/, ""));
