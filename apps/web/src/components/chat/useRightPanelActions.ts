@@ -96,6 +96,7 @@ export function needsDeviceSetup(
  */
 export function useRightPanelActions(input: RightPanelActionsInput) {
   const {
+    embedded,
     activeThreadRef,
     activeProject,
     activeRightPanelSurface,
