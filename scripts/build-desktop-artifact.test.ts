@@ -12,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
@@ -454,7 +456,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
      2 valid identities found`;
     assert.strictEqual(resolveLocalSigningHash("Example (ABCDEFGHIJ)", identities), hash);
     assert.strictEqual(resolveLocalSigningHash(hash, identities), hash);
-    assert.strictEqual(resolveLocalSigningHash(hash, identities + identities), hash);
+    assert.strictEqual(resolveLocalSigningHash(hash.toLowerCase(), identities), hash);
+    assert.strictEqual(resolveLocalSigningHash(hash, `${identities}\n${identities}`), hash);
     assert.strictEqual(resolveLocalSigningHash("T3 Code Local", identities), otherHash);
     assert.throws(() => resolveLocalSigningHash("T3 Code", identities));
     assert.throws(() => resolveLocalSigningHash("valid identities", identities));
@@ -872,15 +875,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("accepts a macOS app whose packaged server bundle resolves", () =>
+  it.effect("verifies the packaged macOS app against the selected local certificate", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const path = yield* Path.Path;
         const fixture = yield* makePackagedAppFixture({});
-        yield* validateMacPackagedPayload({ stageDistDir: fixture.stageDistDir });
+        const mockProcess = (exitCode: number) => {
+          const code = ChildProcessSpawner.ExitCode(exitCode);
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(code),
+            exitStatus: Effect.succeed({ _tag: "Exited", code }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        };
         yield* verifyLocalMacSignature(fixture.stageDistDir, "A".repeat(40), false).pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() => Effect.succeed(mockProcess(0))),
+            ChildProcessSpawner.make((command) => {
+              assert.strictEqual(command._tag, "StandardCommand");
+              if (command._tag === "StandardCommand") {
+                assert.strictEqual(command.command, "codesign");
+                assert.deepStrictEqual(command.args, [
+                  "--verify",
+                  "--strict",
+                  "-R",
+                  `=certificate leaf = H"${"A".repeat(40)}"`,
+                  path.join(fixture.stageDistDir, "mac-arm64/T3 Code.app"),
+                ]);
+              }
+              return Effect.succeed(mockProcess(0));
+            }),
           ),
         );
         const error = yield* verifyLocalMacSignature(
