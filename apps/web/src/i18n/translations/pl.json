@@ -3238,7 +3238,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3250,7 +3253,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -13177,5 +13183,11 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
-  "c49a17fe2c9e1346": "Odrzuć powiadomienie"
+  "c49a17fe2c9e1346": "Odrzuć powiadomienie",
+  "7ee43363a970faab": "Poniżej Aktywnych",
+  "6726bdf98ba298ce": "Powyżej Aktywnych",
+  "0a973722bb73e9b8": "Pozycja sekcji roboczej",
+  "2b7462827a9f25eb": "Przywróć domyślną pozycję sekcji roboczej",
+  "892bc98db9abf8f2": "Pokazuj sekcję roboczą powyżej lub poniżej aktywnych wątków.",
+  "f314ec74a9be97e8": "sekcja robocza pozycja góra dół powyżej poniżej aktywne kolejność pasek boczny working section shelf top bottom above below active order sidebar"
 }
