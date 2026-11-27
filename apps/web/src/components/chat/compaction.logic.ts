@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { resolveProviderSlashCommandsForCwd } from "@t3tools/client-runtime/providerSkills";
+import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
@@ -7,10 +8,14 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 
-function providerSupportsManualCompaction(
-  provider: ProviderInstanceEntry | null | undefined,
+export function providerSupportsManualCompaction(
+  provider: ServerProvider | null | undefined,
+  cwd?: string | null,
 ): boolean {
-  return provider?.snapshot.slashCommands.some((command) => command.name === "compact") ?? false;
+  return (
+    provider != null &&
+    resolveProviderSlashCommandsForCwd(provider, cwd).some((command) => command.name === "compact")
+  );
 }
 
 export function hasAvailableCompactionProvider(input: {
@@ -33,7 +38,8 @@ export function hasAvailableCompactionProvider(input: {
     : driverProviders;
 
   return providerSupportsManualCompaction(
-    resolveSelectableProviderInstanceEntry(compatibleProviders, input.instanceId ?? undefined),
+    resolveSelectableProviderInstanceEntry(compatibleProviders, input.instanceId ?? undefined)
+      ?.snapshot,
   );
 }
 

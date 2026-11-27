@@ -1347,6 +1347,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           thread={thread}
           driverKind={providerEntry?.driverKind ?? null}
           modelLabel={selectedModel?.name ?? modelLabel}
+          cwd={gitCwd}
         />
       </span>
     );
