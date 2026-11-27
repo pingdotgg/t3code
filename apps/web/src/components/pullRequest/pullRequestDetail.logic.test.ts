@@ -1,3 +1,4 @@
+import { initializeGT } from "gt-react/testing";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   GitCommandError,
@@ -12,7 +13,7 @@ import {
   type RepositoryIdentity,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -64,6 +65,11 @@ import {
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
+
+vi.mock(import("gt-react"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getCurrentMessages: (await import("gt-react/testing")).getCurrentMessages,
+}));
 
 describe("pull request checkout commands", () => {
   it("quotes shell metacharacters in Forgejo repository URLs", () => {
@@ -1192,6 +1198,33 @@ describe("asking about a change rather than working on it", () => {
       expect.stringContaining(otherUrl),
       expect.stringContaining(base.url),
     ]);
+  });
+
+  it("prefills localized drafts while preserving the attached review context", () => {
+    initializeGT({
+      defaultLocale: "en",
+      locale: "de",
+      translations: {
+        de: {
+          "71455ef2c63ff885": [
+            "Erkläre ",
+            ["term", "select", { mr: "diesen MR", cr: "diesen CR", other: "diesen PR" }],
+            ".",
+          ],
+        },
+      },
+    });
+    try {
+      expect(buildExplainPullRequestHandoff(base).prompt).toBe("Erkläre diesen PR.");
+      const mergeRequest = buildExplainPullRequestHandoff({
+        ...base,
+        url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
+      });
+      expect(mergeRequest.prompt).toBe("Erkläre diesen MR.");
+      expect(mergeRequest.reviewComments[0]?.text).toContain("The merge request is #42");
+    } finally {
+      initializeGT();
+    }
   });
 
   it("explains a GitLab merge request in its own term", () => {

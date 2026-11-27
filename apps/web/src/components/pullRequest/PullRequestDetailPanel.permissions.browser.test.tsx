@@ -8,6 +8,8 @@ import {
   ThreadId,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
+import { initializeGT } from "gt-react";
+import { initializeI18n } from "~/i18n/initializeI18n";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import appCss from "~/index.css?inline";
@@ -188,18 +190,44 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
   },
 );
 
-it("can still add conflict resolution to an existing composer without checkout scopes", async () => {
-  setup();
-  permissions.checkout = false;
-  permissions.operate = false;
-  await using screen = await render(panel(true));
-  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
-  await expect.element(resolve).toBeEnabled();
-  await act(() => resolve.click());
-  const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
-  expect(draft?.prompt).toContain("conflicts");
-  expect(draft?.prompt).toContain(detail.url);
-});
+it.each([
+  ["en", "conflicts with its base branch"],
+  ["de", "hat einen Konflikt mit dem Zielbranch"],
+])(
+  "adds a %s conflict draft to an existing composer without checkout scopes",
+  async (locale, expected) => {
+    setup();
+    permissions.checkout = false;
+    permissions.operate = false;
+    initializeGT({
+      defaultLocale: "en",
+      locales: ["en", "de"],
+      loadTranslations: async () => ({
+        "362296a52c2e5e48": [
+          ["label"],
+          " #",
+          ["number"],
+          " (",
+          ["url"],
+          ") hat einen Konflikt mit dem Zielbranch `",
+          ["baseBranch"],
+          "`.",
+        ],
+      }),
+    });
+    try {
+      await using screen = await render(panel(true), { locale });
+      const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+      await expect.element(resolve).toBeEnabled();
+      await act(() => resolve.click());
+      const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
+      expect(draft?.prompt).toContain(expected);
+      expect(draft?.prompt).toContain(detail.url);
+    } finally {
+      initializeI18n();
+    }
+  },
+);
 
 it("keeps a merge and a review on the head the reader was shown until they load new commits", async () => {
   setup();

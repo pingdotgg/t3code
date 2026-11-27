@@ -1,4 +1,42 @@
 {
+  "29c656639b6b7e4f": [
+    "Explain this ",
+    ["term"],
+    ". Read the diff and walk through its purpose, the changes, the risks, and what I should read closely before approving. Do not change any code."
+  ],
+  "131de8ab086ffe77": [
+    "Address the actionable feedback and failing checks on this ",
+    ["term"],
+    ". Fetch the latest review threads and check results, skip resolved feedback, and verify each finding before changing code. First confirm this thread is on the ",
+    ["shortLabel"],
+    "'s branch; if it isn't, prepare the ",
+    ["shortLabel"],
+    " in its own worktree. Keep the fixes focused and run the relevant checks."
+  ],
+  "d2bae5a5b4bfafdf": [
+    "Resolve this ",
+    ["term"],
+    "'s conflicts with its base branch. First confirm this thread is on the ",
+    ["shortLabel"],
+    "'s branch; if it isn't, prepare the ",
+    ["shortLabel"],
+    " in its own worktree. Bring it up to date using this repository's convention, preserve the intent of both sides, and run the relevant checks before pushing."
+  ],
+  "e966396f713f7321": [
+    "Watch this ",
+    ["term"],
+    " for check results, new feedback, and conflicts using T3's pull request watch. End the turn once the watch is armed. When it wakes you, assess what changed and report what needs attention."
+  ],
+  "bf092beda33cfb63": ["Create a document using this ", ["skill"], " about…"],
+  "3123ee21206bd84a": ["Create a presentation using the ", ["skill"], " template about…"],
+  "9f80c096ffdc32ea": ["Create a spreadsheet using this ", ["skill"], " about…"],
+  "75f480d9ce1e9d79": ["Create a Site using this ", ["skill"], " about…"],
+  "c85191034e7e6ee8": ["Create a Google Doc using this ", ["skill"], " about…"],
+  "378883ba6014d1bb": ["Create a Google Slides presentation using this ", ["skill"], " about…"],
+  "ce9c5dc3ece3ecb6": ["Create a Google Sheet using this ", ["skill"], " about…"],
+  "80ab2866b6d4df3e": ["Create an image using this ", ["skill"], " of…"],
+  "1f28047ef04d3903": ["Draft an email using this ", ["skill"], " about…"],
+  "c3910f4278da19e3": ["Draft a Slack message using this ", ["skill"], " about…"],
   "58340a699c9ec941": "Chat lateral",
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
