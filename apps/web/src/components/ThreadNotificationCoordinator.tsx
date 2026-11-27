@@ -837,6 +837,9 @@ export function startThreadNotifications(
       if (serviceWorker) {
         if (window.isSecureContext) {
           void ensureWindowsSwRegistration();
+          if (document.visibilityState === "visible" && document.hasFocus()) {
+            closeWindowsBrowserSwBanners(windowsShowGeneration);
+          }
         }
         serviceWorker.addEventListener("message", onSwMessage);
       }

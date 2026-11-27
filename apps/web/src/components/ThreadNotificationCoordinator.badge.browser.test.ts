@@ -1329,3 +1329,114 @@ it("keeps Open thread enabled on recovery after a transient SW TypeError where r
     }),
   );
 });
+
+it("clears lingering Windows browser SW notifications on focused startup without disturbing unfocused startup or a newer alert", async () => {
+  // Part 1: Starting already visible and focused clears an existing persistent SW notification once registration resolves.
+  {
+    const { registration } = createFakeSwRegistration("activated");
+    const lingeringBanner = { close: vi.fn() };
+    registration.getNotifications.mockImplementation(async () => [lingeringBanner]);
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(async () => registration),
+    });
+
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    focused = true;
+    visibility = "visible";
+    app.start();
+
+    await vi.waitFor(() =>
+      expect(registration.getNotifications).toHaveBeenCalledWith({
+        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+      }),
+    );
+    await vi.waitFor(() => expect(lingeringBanner.close).toHaveBeenCalledTimes(1));
+    expect(state.navigate).not.toHaveBeenCalled();
+  }
+
+  // Part 2: Starting unfocused keeps an existing persistent SW notification until focus arrives.
+  {
+    const { registration } = createFakeSwRegistration("activated");
+    const lingeringBanner = { close: vi.fn() };
+    registration.getNotifications.mockImplementation(async () => [lingeringBanner]);
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(async () => registration),
+    });
+
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    focused = false;
+    visibility = "visible";
+    app.start();
+
+    await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+    await sw.register.mock.results[0]!.value;
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(registration.getNotifications).not.toHaveBeenCalled();
+    expect(lingeringBanner.close).not.toHaveBeenCalled();
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() =>
+      expect(registration.getNotifications).toHaveBeenCalledWith({
+        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+      }),
+    );
+    await vi.waitFor(() => expect(lingeringBanner.close).toHaveBeenCalledTimes(1));
+    expect(state.navigate).not.toHaveBeenCalled();
+  }
+
+  // Part 3: Starting focused while SW registration is pending, then blurring and receiving Alert A before registration resolves, must not close Alert A.
+  {
+    const { registration } = createFakeSwRegistration("activated");
+    const lingeringBanner = { close: vi.fn() };
+    registration.getNotifications.mockImplementation(async () => [lingeringBanner]);
+    const registerDeferred = createDeferred<FakeSwRegistration>();
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(() => registerDeferred.promise),
+    });
+
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    state.shells.set("one", shell({ id: "thread-a", title: "Alpha" }));
+    focused = true;
+    visibility = "visible";
+    app.start();
+
+    await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+
+    focused = false;
+    state.shells.set(
+      "one",
+      shell({ id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" }),
+    );
+    expect(registration.showNotification).not.toHaveBeenCalled();
+
+    registerDeferred.resolve(registration);
+    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+    expect(registration.showNotification).toHaveBeenLastCalledWith(
+      "Approval needed",
+      expect.objectContaining({
+        body: "Alpha",
+        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+        actions: [{ action: "open-thread", title: "Open thread" }],
+      }),
+    );
+    expect(registration.getNotifications).not.toHaveBeenCalled();
+    expect(lingeringBanner.close).not.toHaveBeenCalled();
+  }
+});
