@@ -756,6 +756,75 @@ interface DevRunnerCliInput {
   readonly runArgs: ReadonlyArray<string>;
 }
 
+export const DEV_RUNNER_STATE_FILE = "dev-runner.json";
+
+export interface DevRunnerState {
+  readonly pid: number;
+  readonly mode: DevMode;
+  readonly serverPort: number;
+  readonly webPort: number | null;
+  readonly localUrl: string | null;
+  readonly tailnetUrl: string | null;
+}
+
+export function buildDevRunnerState(input: {
+  readonly mode: DevMode;
+  readonly pid: number;
+  readonly env: NodeJS.ProcessEnv;
+  readonly tailnetUrl: string | undefined;
+  readonly built?: boolean;
+}): DevRunnerState {
+  const serverPort = Number(input.env.T3CODE_PORT);
+  const runsVite = (input.mode === "dev" && input.built !== true) || input.mode === "dev:web";
+  const webPort = runsVite ? Number(input.env.PORT) : null;
+  const localUrl =
+    webPort !== null
+      ? `http://localhost:${String(webPort)}/`
+      : input.mode === "dev" && input.built === true
+        ? `http://localhost:${String(serverPort)}/`
+        : null;
+  const tailnetUrl =
+    input.mode === "dev" || input.mode === "dev:web" ? (input.tailnetUrl ?? null) : null;
+  return {
+    pid: input.pid,
+    mode: input.mode,
+    serverPort,
+    webPort,
+    localUrl,
+    tailnetUrl,
+  };
+}
+
+const encodeDevRunnerState = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Unknown, { space: 2 }),
+);
+
+const writeDevRunnerState = Effect.fn("dev-runner.writeDevRunnerState")(function* (
+  dir: string,
+  state: DevRunnerState,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(dir, DEV_RUNNER_STATE_FILE);
+  const tmpFile = path.join(dir, `${DEV_RUNNER_STATE_FILE}.${String(state.pid)}.tmp`);
+  yield* Effect.acquireRelease(
+    encodeDevRunnerState(state).pipe(
+      Effect.flatMap((json) =>
+        fs.makeDirectory(dir, { recursive: true }).pipe(
+          Effect.andThen(fs.writeFileString(tmpFile, `${json}\n`)),
+          Effect.andThen(fs.rename(tmpFile, file)),
+          Effect.onError(() => fs.remove(tmpFile, { force: true }).pipe(Effect.ignore)),
+        ),
+      ),
+    ),
+    () => fs.remove(file, { force: true }).pipe(Effect.ignore),
+  ).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning(`[dev-runner] could not write ${file}: ${error.message}`),
+    ),
+  );
+});
+
 export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput")(function* (
   input: DevRunnerCliInput,
 ) {
@@ -841,16 +910,20 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   }
 
   // Same state directory as the server's deriveServerPaths, so `dev:web` (no server) skips it.
+  const path = yield* Path.Path;
+  const stateDir = env.T3CODE_HOME
+    ? path.join(env.T3CODE_HOME, "userdata")
+    : path.join(baseDir, "dev");
   if (input.mode !== "dev:web") {
-    const path = yield* Path.Path;
     yield* acquireDevRunnerLock(
-      env.T3CODE_HOME ? path.join(env.T3CODE_HOME, "userdata") : path.join(baseDir, "dev"),
+      stateDir,
       `pid ${String(process.pid)}, ${input.mode}, server port ${String(env.T3CODE_PORT)}, web port ${String(env.PORT)}`,
     );
   }
 
   const sharedWebPort = BASE_WEB_PORT + webOffset;
   let built = false;
+  let tailnetUrl: string | undefined;
   if (input.share) {
     if (input.mode === "dev:server") {
       yield* Effect.logInfo("[dev-runner] --share has no effect for dev:server (no web server).");
@@ -925,6 +998,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           // few chunk requests.
           env.T3CODE_BUNDLED_DEV = "1";
         }
+        tailnetUrl = shared.url;
         yield* Effect.logInfo(`[dev-runner] shared on tailnet: ${shared.url}`);
       } else if (input.built) {
         yield* Effect.logWarning(
@@ -932,6 +1006,20 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         );
       }
     }
+  }
+
+  // Write dev-runner.json inside the locked state directory so two runners never collide.
+  if (input.mode !== "dev:web") {
+    yield* writeDevRunnerState(
+      stateDir,
+      buildDevRunnerState({
+        mode: input.mode,
+        pid: process.pid,
+        env,
+        tailnetUrl,
+        built,
+      }),
+    );
   }
 
   // After sharing, so the warm step sees the same bundled-dev env as Vite.
