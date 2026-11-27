@@ -13,6 +13,7 @@ import Animated, {
   useDerivedValue,
   useEvent,
   useSharedValue,
+  withSpring,
   withTiming,
   type ScrollEvent,
   type SharedValue,
@@ -58,6 +59,7 @@ const TONE_ON_FILL_CLASS = {
 
 const SETTLE = { duration: 180 };
 const CHANGE = { duration: 120 };
+const BOUNCE_BACK = { duration: 450, dampingRatio: 1 };
 
 const HUB = 18;
 const RADIUS = 80;
@@ -110,6 +112,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
 
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const distance = useSharedValue(0);
+  const lift = useSharedValue(0);
   const armedAt = useSharedValue<number | null>(null);
   const drag = useSharedValue<"idle" | "pulling" | "keyboard">("idle");
   const needle = useSharedValue(0);
@@ -193,6 +196,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     armedAt.set(null);
     pullStartX.set(null);
     distance.set(withTiming(0, SETTLE));
+    if (lift.get() !== 0) lift.set(withSpring(0, BOUNCE_BACK));
     if (run) runOnJS(runAction)(index);
   };
 
@@ -211,6 +215,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
         release(event.released, event.velocity);
         return;
       }
+      lift.set(pullFromStretch(event.distance));
       if (drag.get() === "idle") begin();
       aim(event.dx, event.dy);
       update(pullFromStretch(event.distance));
@@ -239,6 +244,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
 
   return {
     scrollRef,
+    lift,
     stretchEvents: enabled ? stretchEvents : undefined,
     onFinger: enabled && SCROLL_PULL_SWING_FROM_FEED_TOUCHES ? onFinger : undefined,
     wheel: enabled ? { actions, defaultIndex, distance, armedAt, needle, selected } : null,

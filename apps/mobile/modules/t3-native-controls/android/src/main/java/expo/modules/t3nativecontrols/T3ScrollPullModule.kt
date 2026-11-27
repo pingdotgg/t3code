@@ -16,6 +16,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import kotlin.math.max
+import kotlin.math.min
 
 class T3ScrollPullModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -122,7 +123,13 @@ class T3ScrollPullView(
         lastY = y
         // A stretch at the end takes the travel ScrollView could not scroll, and gives it back
         // before scrolling again, so the unscrolled travel is the pull.
-        val unscrolled = previous - y - (target.scrollY - scrollYBefore)
+        var scrolled = target.scrollY - scrollYBefore
+        if (pull > 0 && scrolled < 0 && target.overScrollMode == View.OVER_SCROLL_NEVER) {
+          val held = min(pull, -scrolled)
+          target.scrollBy(0, held)
+          scrolled += held
+        }
+        val unscrolled = previous - y - scrolled
         val next = if (target.canScrollVertically(1)) 0 else max(0, pull + unscrolled)
         update(next, event.x, event.y)
       }

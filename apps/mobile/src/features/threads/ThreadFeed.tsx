@@ -3862,6 +3862,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const {
     scrollRef: pullScrollRef,
+    lift: pullLift,
     stretchEvents: pullStretchEvents,
     onFinger: pullFinger,
     wheel: pullWheel,
@@ -4351,6 +4352,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           style={splitLayout && viewportWidth > 0 ? { flex: 1, width: viewportWidth } : { flex: 1 }}
           onPull={pullStretchEvents}
           onFinger={pullFinger}
+          lift={pullLift}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
@@ -4365,6 +4367,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             applyWorkaroundForContentInsetHitTestBug
             {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
             contentInsetAdjustmentBehavior="never"
+            overScrollMode={pullWheel ? "never" : "auto"}
             automaticallyAdjustsScrollIndicatorInsets={usesNativeAutomaticInsets}
             scrollIndicatorInsets={{ top: anchorTopInset, bottom: 0 }}
             {...(anchoredEndSpace ? { anchoredEndSpace } : {})}

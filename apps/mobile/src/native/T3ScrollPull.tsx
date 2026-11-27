@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from "react";
 import { View, type GestureResponderEvent, type StyleProp, type ViewStyle } from "react-native";
+import type { SharedValue } from "react-native-reanimated";
 
 /** Distances in dp, velocity in dp/ms; `released` is false when the touch was cancelled. */
 export type ScrollPullEvent =
@@ -9,6 +10,7 @@ export type ScrollPullEvent =
 export interface T3ScrollPullProps {
   readonly style?: StyleProp<ViewStyle>;
   readonly onPull?: ((event: ScrollPullEvent) => void) | undefined;
+  readonly lift?: SharedValue<number>;
   /** The finger's window position, where the native view does not report the swing itself. */
   readonly onFinger?: ((x: number, y: number) => void) | undefined;
 }

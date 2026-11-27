@@ -1,6 +1,6 @@
 import { requireNativeView } from "expo";
 import type { PropsWithChildren } from "react";
-import Animated from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
 import type { T3ScrollPullProps } from "./T3ScrollPull";
 
@@ -17,9 +17,12 @@ const NativeScrollPull = Animated.createAnimatedComponent(
 );
 
 export function T3ScrollPull(props: PropsWithChildren<T3ScrollPullProps>) {
+  const still = useSharedValue(0);
+  const lift = props.lift ?? still;
+  const liftStyle = useAnimatedStyle(() => ({ transform: [{ translateY: -lift.get() }] }));
   return (
     <NativeScrollPull style={props.style} onPull={props.onPull}>
-      {props.children}
+      <Animated.View style={[{ flex: 1 }, liftStyle]}>{props.children}</Animated.View>
     </NativeScrollPull>
   );
 }
