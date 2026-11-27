@@ -210,7 +210,7 @@ git commit -m "feat(contracts,desktop): add Windows thread notification IPC brid
    - Compute `const forceWindowsForeground = platform === "win32" && (captureRevealWindows.delete(window.id) || options?.forceWindowsForeground === true);`.
    - When `forceWindowsForeground` is true and UIA fallback runs (`shellHostedForeground` or `activateWindowsForeground` failed and window is still not foreground), call `ensureWindowsForegroundFocus().focus(windowsForegroundFocusTarget(window)).catch(() => false)` so UIA fallback works even without a prior `prepareReveal()`.
 
-- [ ] **Step 1: Write the failing behavioral tests**
+- [x] **Step 1: Write the failing behavioral tests**
 
 1. Extend `apps/desktop/src/electron/ElectronWindow.test.ts` with a test proving `reveal(window, { forceWindowsForeground: true })` on `win32` calls `app.focus()`, `window.show()`, `window.moveTop()`, `activateWindowsForeground(...)`, and falls back to `startWindowsForegroundFocusThread().focus(...)` on `ApplicationFrameWindow` / activation failure **without** calling `prepareReveal()` first, while default `reveal(window)` without `prepareReveal()` does not call `activateWindowsForeground`.
 2. Create `apps/desktop/src/ipc/methods/threadNotification.test.ts` covering:
@@ -230,7 +230,7 @@ git commit -m "feat(contracts,desktop): add Windows thread notification IPC brid
      - Focused window during `show` suppresses creation (`"suppressed"`) and clears active; `before-quit` and scope disposal close active and unregister listeners/handlers.
      - Returns `"unsupported"` on `darwin`, `linux`, or `win32` when `Notification.isSupported()` is `false`.
 
-- [ ] **Step 2: Run the tests and verify the intended failures**
+- [x] **Step 2: Run the tests and verify the intended failures**
 
 Run:
 
@@ -241,13 +241,13 @@ vp test run apps/desktop/src/electron/ElectronWindow.test.ts apps/desktop/src/ip
 
 Expected: FAIL because `ElectronWindow.reveal` does not accept `forceWindowsForeground` and `./threadNotification.ts` does not exist yet.
 
-- [ ] **Step 3: Add the minimal production implementation**
+- [x] **Step 3: Add the minimal production implementation**
 
 1. Update `apps/desktop/src/electron/ElectronWindow.ts` to add `options?: { readonly forceWindowsForeground?: boolean }` to `reveal` and invoke `ensureWindowsForegroundFocus()` when UIA fallback runs under `forceWindowsForeground`.
 2. Create `apps/desktop/src/ipc/methods/threadNotification.ts` implementing `buildWindowsThreadToastXml`, `parseWindowsThreadNotificationTag`, and `installThreadNotification()` per the Stage-2-validated and Round-1/Round-2-revised design decisions above.
 3. Wire `yield* installThreadNotification();` right after `yield* installNotificationBadge();` in `apps/desktop/src/ipc/DesktopIpcHandlers.ts`.
 
-- [ ] **Step 4: Run the focused tests**
+- [x] **Step 4: Run the focused tests**
 
 Run:
 
@@ -258,11 +258,11 @@ vp test run apps/desktop/src/electron/ElectronWindow.test.ts apps/desktop/src/ip
 
 Expected: PASS.
 
-- [ ] **Step 5: Refactor while green**
+- [x] **Step 5: Refactor while green**
 
 Check `apps/desktop/src/ipc/methods/threadNotification.ts` and `apps/desktop/src/electron/ElectronWindow.ts` for clean state transitions, structured `Effect.logWarning` messages, `t3code/no-low-value-comments` compliance, and zero unused exports for `knip`. Re-run focused tests if refactored.
 
-- [ ] **Step 6: Run impacted-test verification**
+- [x] **Step 6: Run impacted-test verification**
 
 Impacted surfaces: desktop window and IPC tests (`ElectronWindow.test.ts`, `threadNotification.test.ts`, `notificationBadge.test.ts`, `DesktopIpc.test.ts`, `window.test.ts`, `DesktopApp.test.ts`) and `@t3tools/desktop` typecheck.
 
@@ -275,7 +275,7 @@ vp test run apps/desktop/src/electron/ElectronWindow.test.ts apps/desktop/src/ip
 
 Expected: PASS.
 
-- [ ] **Step 7: Commit the task**
+- [x] **Step 7: Commit the task**
 
 ```bash
 git add apps/desktop/src/electron/ElectronWindow.ts apps/desktop/src/electron/ElectronWindow.test.ts apps/desktop/src/ipc/methods/threadNotification.ts apps/desktop/src/ipc/methods/threadNotification.test.ts apps/desktop/src/ipc/DesktopIpcHandlers.ts
