@@ -259,7 +259,7 @@ export const PULL_STAGE_OPEN = 2;
 const EMERGE_AT = 0.25;
 const OPEN_AT = 0.6;
 
-function pullStage(distance: number) {
+export function pullStage(distance: number) {
   "worklet";
   if (distance < THRESHOLD * EMERGE_AT) return PULL_STAGE_HIDDEN;
   return distance < THRESHOLD * OPEN_AT ? PULL_STAGE_EMERGING : PULL_STAGE_OPEN;
@@ -315,6 +315,19 @@ export function useToneColors(): Record<PullActionTone, string> {
     warning: String(useResolveClassNames("text-warning-foreground").color),
   };
 }
+
+export function useTonePalette(screenColor: string) {
+  const tone = useToneColors();
+  const primaryForeground = String(useResolveClassNames("text-primary-foreground").color);
+  const onFill: Record<PullActionTone, string> = {
+    primary: primaryForeground,
+    success: screenColor,
+    warning: screenColor,
+  };
+  return { tone, onFill };
+}
+
+export type TonePalette = ReturnType<typeof useTonePalette>;
 
 function slot(index: number, count: number) {
   const angle = (pullSlotAngle(index, count) * Math.PI) / 180;

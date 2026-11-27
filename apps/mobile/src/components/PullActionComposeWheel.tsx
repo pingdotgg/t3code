@@ -14,7 +14,6 @@ import {
 } from "@expo/ui/jetpack-compose/modifiers";
 import { processColor, type ImageSourcePropType } from "react-native";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
-import { useResolveClassNames } from "uniwind";
 
 import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
 import {
@@ -23,11 +22,11 @@ import {
   PullActionScrim,
   pullItemState,
   usePullWheelView,
-  useToneColors,
+  useTonePalette,
   type PullAction,
-  type PullActionTone,
   type PullActionWheelState,
   type PullWheelView,
+  type TonePalette,
 } from "./PullActionWheel";
 import { NativeThemeHost } from "./ui/NativeThemeHost.android";
 
@@ -63,19 +62,6 @@ function withAlpha(color: string, value: number) {
   return `rgba(${(argb >> 16) & 255}, ${(argb >> 8) & 255}, ${argb & 255}, ${value})`;
 }
 
-function useComposePalette(screenColor: string) {
-  const tone = useToneColors();
-  const primaryForeground = String(useResolveClassNames("text-primary-foreground").color);
-  const onFill: Record<PullActionTone, string> = {
-    primary: primaryForeground,
-    success: screenColor,
-    warning: screenColor,
-  };
-  return { tone, onFill };
-}
-
-type ComposePalette = ReturnType<typeof useComposePalette>;
-
 export function PullActionComposeWheel(props: {
   readonly wheel: PullActionWheelState;
   readonly bottom: number;
@@ -83,7 +69,7 @@ export function PullActionComposeWheel(props: {
 }) {
   const { distance, actions } = props.wheel;
   const view = usePullWheelView(props.wheel);
-  const palette = useComposePalette(props.screenColor);
+  const palette = useTonePalette(props.screenColor);
   const appearStyle = useAnimatedStyle(() => {
     const value = distance.get();
     return {
@@ -147,7 +133,7 @@ export function PullActionComposeWheel(props: {
 
 function ToolbarItem(props: {
   readonly view: PullWheelView;
-  readonly palette: ComposePalette;
+  readonly palette: TonePalette;
   readonly action: PullAction;
   readonly index: number;
 }) {

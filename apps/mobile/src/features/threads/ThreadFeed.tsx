@@ -200,6 +200,7 @@ import {
 import { overscrollPastEnd } from "../../components/pull-action-wheel";
 import { PullActionComposeWheel } from "../../components/PullActionComposeWheel";
 import { PullActionGlassWheel } from "../../components/PullActionGlassWheel";
+import { PullActionOneUiWheel } from "../../components/PullActionOneUiWheel";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import { T3ScrollPull } from "../../native/T3ScrollPull";
@@ -244,7 +245,10 @@ import {
 } from "../../lib/layout";
 import { uuidv4 } from "../../lib/uuid";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import {
   normalizeNativeMarkdownUrl,
@@ -3867,6 +3871,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onFinger: pullFinger,
     wheel: pullWheel,
   } = usePullActionWheel(props.pullActions ?? NO_PULL_ACTIONS, props.pullDefaultAction ?? 0);
+  const oneUiPullWheel = useAndroidFloatingTabs();
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -4495,6 +4500,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           <>
             {GLASS_PULL_WHEEL ? (
               <PullActionGlassWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : oneUiPullWheel ? (
+              <PullActionOneUiWheel
                 wheel={pullWheel}
                 bottom={bottomContentInset + 12}
                 screenColor={screenColor}
