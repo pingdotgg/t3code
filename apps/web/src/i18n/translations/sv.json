@@ -16090,7 +16090,6 @@
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
-  "a51467142b8d048e": "Kunde inte spara slutpunktens URL. Kontrollera anslutningen och försök igen.",
   "5b0a41a3a0a0caba": "Ersätt API-nyckel",
   "e1a304bf7c2b8eb1": "API-nyckel",
   "4c5ece9751576cc4": ["API-nyckel för ", ["company"]],
@@ -16104,11 +16103,17 @@
     ["environment"],
     " kan debitera den här nyckeln."
   ],
+  "e80a38cee0a0fa8b": "Ta bort anpassad diktering?",
   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
   "2688388da1e61c69": "Hantera anpassad diktering",
   "e22c03de4e764460": "Hantera diktering med OpenRouter",
   "4be7d75a16e7a2a4": ["Hantera nyckel för ", ["company"]],
   "1802ae99e5708939": ["Använda ", ["name"], " för diktering?"],
+  "b0cd5717b9df1dfa": [
+    "Tar bort slutpunktens URL och nyckeln på ",
+    ["environment"],
+    ". Alla som använder den för diktering förlorar åtkomsten."
+  ],
   "157d15b1d1012d1b": [
     "Alla som använder ",
     ["name"],
@@ -16121,8 +16126,6 @@
     ["environment"],
     " kan använda den här API-nyckeln."
   ],
-  "b70048c7111fdd2c": "Slutpunktens bas-URL",
-  "6104eb7463f04d0b": "Transkriberingsmodell",
   "7f4aa5f6eee7e85e": "Spara och aktivera",
   "55ae05e6ccee9daa": "Spara nyckel",
   "a2f4d7c36423bbe5": "Ingen transkriberingsmodell matchar.",
@@ -16157,8 +16160,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Söker efter en API-nyckel…",
-  "97162d60f4c3a34e": "Bas-URL för en OpenAI-kompatibel server, inklusive versionssökvägen. Ljud skickas till dess /audio/transcriptions-rutt. Vanlig HTTP tillåts bara för localhost.",
-  "6485c1689d6addd6": "Ange en https-URL, eller vanlig HTTP för localhost.",
+  "e12429ce0cec3dc3": "Bas-URL för en OpenAI-kompatibel server, inklusive versionssökvägen. Ljud skickas till dess /audio/transcriptions-rutt. Använd https om inte slutpunkten finns i ett nätverk du litar på.",
+  "242717485ad57422": "Ange en http- eller https-URL.",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
     "Be en administratör på ",
