@@ -431,13 +431,20 @@ describe("VcsProcess.run", () => {
     }),
   );
 
-  it.effect.each([false, true])(
-    "leaves interactive forge capacity during background polling (keyed: %s)",
-    (keyed) =>
+  it.effect.each([
+    { command: "glab", keyed: false },
+    { command: "glab", keyed: true },
+    { command: "git", keyed: false },
+    { command: "git", keyed: true },
+  ] as const)(
+    "leaves interactive $command capacity during background polling (keyed: $keyed)",
+    ({ command, keyed }) =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
         const completed = yield* Deferred.make<void>();
         const starts = yield* Queue.unbounded<string>();
+        const active = yield* Ref.make(0);
+        const peak = yield* Ref.make(0);
         const service = yield* VcsProcess.make.pipe(
           Effect.provideService(
             ProcessRunner.ProcessRunner,
@@ -445,7 +452,13 @@ describe("VcsProcess.run", () => {
               run: (input) =>
                 Effect.gen(function* () {
                   yield* Queue.offer(starts, input.args[0]!);
-                  if (input.args[0] === "background") yield* Deferred.await(gate);
+                  if (input.args[0] === "background") {
+                    const count = yield* Ref.updateAndGet(active, (held) => held + 1);
+                    yield* Ref.update(peak, (held) => Math.max(held, count));
+                    yield* Deferred.await(gate).pipe(
+                      Effect.ensuring(Ref.update(active, (held) => held - 1)),
+                    );
+                  }
                   return {
                     stdout: "",
                     stderr: "",
@@ -462,8 +475,8 @@ describe("VcsProcess.run", () => {
         );
         const input = {
           ...baseInput,
-          command: "glab",
-          ...(keyed ? { concurrency: { key: "forge", limit: 4 } } : {}),
+          command,
+          ...(keyed ? { concurrency: { key: "forge", limit: command === "git" ? 8 : 4 } } : {}),
         };
         const background = yield* Effect.forEach(Array.from({ length: 12 }), () =>
           service
@@ -475,6 +488,7 @@ describe("VcsProcess.run", () => {
         );
         yield* Queue.take(starts);
         yield* Queue.take(starts);
+        yield* Effect.yieldNow;
         const interactive = yield* service.run({ ...input, args: ["interactive"] }).pipe(
           Effect.provideService(SourceControlRateLimit.Interactive, true),
           Effect.tap(() => Deferred.succeed(completed, undefined)),
@@ -484,6 +498,7 @@ describe("VcsProcess.run", () => {
         yield* Deferred.succeed(gate, undefined);
         yield* Fiber.joinAll([...background, interactive]);
         expect(finishedBeforePolling).toBe(true);
+        expect(yield* Ref.get(peak)).toBe(command === "git" ? 4 : 2);
       }),
   );
 
