@@ -77,11 +77,15 @@ interface WindowsServiceWorkerNotificationOptions extends WindowsNotificationOpt
   readonly actions?: ReadonlyArray<WindowsNotificationAction>;
 }
 
+function hasActiveServiceWorker(registration: ServiceWorkerRegistration): boolean {
+  return Boolean(registration.active && registration.active.state !== "redundant");
+}
+
 async function waitForActiveServiceWorker(
   registration: ServiceWorkerRegistration,
   readyPromise: Promise<ServiceWorkerRegistration> | undefined,
 ): Promise<ServiceWorkerRegistration | null> {
-  if (registration.active && registration.active.state !== "redundant") {
+  if (hasActiveServiceWorker(registration)) {
     return registration;
   }
   const worker = registration.installing ?? registration.waiting;
@@ -89,14 +93,14 @@ async function waitForActiveServiceWorker(
     if (!readyPromise) return null;
     try {
       const ready = await readyPromise;
-      return ready.active && ready.active.state !== "redundant" ? ready : null;
+      return hasActiveServiceWorker(ready) ? ready : null;
     } catch {
       return null;
     }
   }
   if (worker.state === "activated") return registration;
   if (worker.state === "redundant") {
-    return registration.active && registration.active.state !== "redundant" ? registration : null;
+    return hasActiveServiceWorker(registration) ? registration : null;
   }
   return await new Promise<ServiceWorkerRegistration | null>((resolve) => {
     let settled = false;
@@ -110,16 +114,14 @@ async function waitForActiveServiceWorker(
       if (worker.state === "activated") {
         finish(registration);
       } else if (worker.state === "redundant") {
-        finish(
-          registration.active && registration.active.state !== "redundant" ? registration : null,
-        );
+        finish(hasActiveServiceWorker(registration) ? registration : null);
       }
     };
     worker.addEventListener("statechange", onStateChange);
     if (readyPromise) {
       void readyPromise.then(
         (ready) => {
-          if (ready.active && ready.active.state !== "redundant") {
+          if (hasActiveServiceWorker(ready)) {
             finish(ready);
           }
         },
@@ -170,7 +172,7 @@ export function startThreadNotifications(
     const serviceWorker = getServiceWorkerContainer();
     if (!serviceWorker) return Promise.resolve(null);
     if (windowsSwRegistration) {
-      if (!windowsSwRegistration.active || windowsSwRegistration.active.state !== "redundant") {
+      if (hasActiveServiceWorker(windowsSwRegistration)) {
         return Promise.resolve(windowsSwRegistration);
       }
       windowsSwRegistration = null;
@@ -400,10 +402,10 @@ export function startThreadNotifications(
           return "shown";
         } catch (error) {
           if (!(error instanceof TypeError)) return "failed";
-          windowsSwSupportsActions = false;
           if (!canPresent()) return "aborted";
           try {
             await show(false);
+            windowsSwSupportsActions = false;
             return "shown";
           } catch {
             return "failed";
@@ -451,6 +453,10 @@ export function startThreadNotifications(
           );
           setNotificationBadge(count);
           return;
+        }
+        if (!hasActiveServiceWorker(registration) && windowsSwRegistration === registration) {
+          windowsSwRegistration = null;
+          windowsSwRegistrationPromise = null;
         }
         if (!canPresent()) return;
       }

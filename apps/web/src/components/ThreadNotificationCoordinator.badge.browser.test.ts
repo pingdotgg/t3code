@@ -915,12 +915,31 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
 
   // TypeError on actions retries without actions and remembers not to pass actions next time.
   focused = false;
+  registration.showNotification.mockClear();
   registration.showNotification.mockRejectedValueOnce(new TypeError("actions unsupported"));
   state.shells.set(
     "two",
     shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "r2" }),
   );
   await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  expect(registration.showNotification).toHaveBeenCalledTimes(2);
+  expect(registration.showNotification).toHaveBeenLastCalledWith("Input needed", {
+    body: "Gamma",
+    tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    silent: true,
+    renotify: true,
+    requireInteraction: false,
+    data: { environmentId: "two", threadId: "thread-c", url: "/two/thread-c" },
+  });
+
+  registration.showNotification.mockClear();
+  state.badge.mockClear();
+  state.shells.set(
+    "two",
+    shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "r3" }),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenCalledWith(1));
+  expect(registration.showNotification).toHaveBeenCalledTimes(1);
   expect(registration.showNotification).toHaveBeenLastCalledWith("Input needed", {
     body: "Gamma",
     tag: WINDOWS_THREAD_NOTIFICATION_TAG,
@@ -979,14 +998,13 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
 
   // Stale close from the replaced notification must not clear the active second banner.
   first.dispatchEvent(new Event("close"));
+  window.dispatchEvent(new Event("focus"));
+  expect(second.close).toHaveBeenCalledTimes(1);
+  expect(first.close).not.toHaveBeenCalled();
   expect(state.navigate).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 
-  // Closing the active notification via × dismisses it without navigating.
-  second.dispatchEvent(new Event("close"));
-  expect(state.navigate).not.toHaveBeenCalled();
-  expect(second.close).not.toHaveBeenCalled();
-
-  // A new notification's click navigates and clears the badge.
+  // Closing the active notification via × dismisses it without navigating or double-closing on focus.
   state.shells.set(
     "one",
     shell(
@@ -996,8 +1014,24 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
   const third = TestNotification.sent[2]!;
-  third.dispatchEvent(new Event("click"));
-  expect(third.close).toHaveBeenCalledTimes(1);
+  third.dispatchEvent(new Event("close"));
+  window.dispatchEvent(new Event("focus"));
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(third.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // A new notification's click navigates and clears the badge.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r4" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
+  const fourth = TestNotification.sent[3]!;
+  fourth.dispatchEvent(new Event("click"));
+  expect(fourth.close).toHaveBeenCalledTimes(1);
   expect(state.badge).toHaveBeenLastCalledWith(0);
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
@@ -1144,4 +1178,154 @@ it("guards delayed SW getNotifications cleanup so pruning Alert A cannot close a
   await delayedNotifications.promise;
   await Promise.resolve();
   expect(mockBanner.close).not.toHaveBeenCalled();
+});
+
+it("re-registers a Windows browser SW and preserves Open thread when the cached registration loses its active worker", async () => {
+  const first = createFakeSwRegistration("activated");
+  const second = createFakeSwRegistration("activated");
+  const third = createFakeSwRegistration("activated");
+  const register = vi
+    .fn()
+    .mockResolvedValueOnce(first.registration)
+    .mockResolvedValueOnce(second.registration)
+    .mockResolvedValueOnce(third.registration);
+  const sw = createFakeServiceWorkerContainer({ register });
+
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: true,
+    serviceWorker: sw.container,
+  });
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+  );
+  app.start();
+  await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta" },
+    ),
+  );
+  await vi.waitFor(() => expect(first.registration.showNotification).toHaveBeenCalledTimes(1));
+  expect(first.registration.showNotification).toHaveBeenLastCalledWith(
+    "Approval needed",
+    expect.objectContaining({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+      actions: [{ action: "open-thread", title: "Open thread" }],
+    }),
+  );
+
+  // Cached registration loses its active worker before the next alert.
+  first.registration.active = null;
+  first.registration.showNotification.mockRejectedValue(new TypeError("No active service worker"));
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.waitFor(() => expect(second.registration.showNotification).toHaveBeenCalledTimes(1));
+  expect(register).toHaveBeenCalledTimes(2);
+  expect(TestNotification.sent).toEqual([]);
+  expect(second.registration.showNotification).toHaveBeenLastCalledWith(
+    "Input needed",
+    expect.objectContaining({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+      actions: [{ action: "open-thread", title: "Open thread" }],
+    }),
+  );
+
+  // Mid-flight worker loss clears the dead cached registration before falling back, so the next alert re-registers.
+  second.registration.showNotification.mockImplementation(async () => {
+    second.registration.active = null;
+    throw new TypeError("No active service worker");
+  });
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r3" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const fallback = TestNotification.sent[0]!;
+  expect(second.registration.getNotifications).not.toHaveBeenCalled();
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r3" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r4" },
+    ),
+  );
+  await vi.waitFor(() => expect(third.registration.showNotification).toHaveBeenCalledTimes(1));
+  expect(register).toHaveBeenCalledTimes(3);
+  expect(fallback.close).toHaveBeenCalledTimes(1);
+  expect(third.registration.showNotification).toHaveBeenLastCalledWith(
+    "Input needed",
+    expect.objectContaining({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+      actions: [{ action: "open-thread", title: "Open thread" }],
+    }),
+  );
+});
+
+it("keeps Open thread enabled on recovery after a transient SW TypeError where retrying without actions also fails", async () => {
+  const { registration } = createFakeSwRegistration("activated");
+  const sw = createFakeServiceWorkerContainer({
+    register: vi.fn(async () => registration),
+  });
+
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: true,
+    serviceWorker: sw.container,
+  });
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+  );
+  app.start();
+  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+
+  // Both show(true) and show(false) fail with TypeError -> falls back without disabling actions.
+  registration.showNotification
+    .mockRejectedValueOnce(new TypeError("transient permission race"))
+    .mockRejectedValueOnce(new TypeError("transient permission race"));
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const fallback = TestNotification.sent[0]!;
+  expect(registration.showNotification).toHaveBeenCalledTimes(2);
+
+  // Subsequent alert recovers on SW with Open thread still enabled and closes the fallback banner.
+  registration.showNotification.mockClear();
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+  expect(fallback.close).toHaveBeenCalledTimes(1);
+  expect(registration.showNotification).toHaveBeenLastCalledWith(
+    "Input needed",
+    expect.objectContaining({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+      actions: [{ action: "open-thread", title: "Open thread" }],
+    }),
+  );
 });
