@@ -344,7 +344,7 @@ git commit -m "feat(desktop): manage single Windows background thread notificati
          - Fall back to `new Notification(title, { body: thread.title, tag: WINDOWS_THREAD_NOTIFICATION_TAG, silent: true, renotify: true, requireInteraction: false } as WindowsNotificationOptions)` without calling `previous.close()`, attach `"click"` (close, `clearPending("dismiss")`, `window.focus()`, `router.navigate(...)`) and `"close"` (strict `activeWindowsWebNotification?.notification === notification` guard without navigating), record in `windowsTracker`, and sync badge.
    - Non-Windows (`!isWindowsNotificationClient()`): preserve existing per-thread `threadNotificationTag` Web `Notification` behavior with `requireInteraction: false` unchanged, and never register the Service Worker.
 
-- [ ] **Step 1: Write the failing behavioral tests**
+- [x] **Step 1: Write the failing behavioral tests**
 
 1. Create `apps/web/src/threadNotificationSw.test.ts` testing `apps/web/public/thread-notification-sw.js` in a sandboxed VM/fake worker scope:
    - Registers `install`, `activate`, `notificationclick` (and no `fetch` listener).
@@ -359,7 +359,7 @@ git commit -m "feat(desktop): manage single Windows background thread notificati
    - **Overlapping two-request replacement test (Plan Review Finding 1):** Alert A starts showing (deferred promise); Alert B replaces A before A resolves; Alert A resolves `"replaced"` (and also verified with a stale `"suppressed"` response) -> renderer MUST NOT call `dismissThreadNotification`, Alert B resolves `"shown"`, and badge stays active for Alert B.
    - **Windows standalone browser Service Worker path:** registers `/thread-notification-sw.js` on Windows browser when desktop notifications are enabled, calls `registration.showNotification` with `tag: "t3-thread-alert"`, `silent: true`, `renotify: true`, `requireInteraction: false`, and `actions: [{ action: "open-thread", title: "Open thread" }]` (and does NOT call `previous.close()`), replaces cleanly on a second alert, navigates to the latest thread and clears badge on `serviceWorker` `"message"` (`t3:thread-notification-activate`), closes `"t3-thread-alert"` notifications via `registration.getNotifications` without navigating on `window` `"focus"` and `visibilitychange` (visible + focused) and environment removal, and gracefully falls back to single-tag `new Notification` (with `renotify: true`, `requireInteraction: false`, identity-guarded `"close"`, no `previous.close()`) when `serviceWorker` is absent or `actions` throws `TypeError`.
 
-- [ ] **Step 2: Run the tests and verify the intended failures**
+- [x] **Step 2: Run the tests and verify the intended failures**
 
 Run:
 
@@ -370,7 +370,7 @@ vp test run apps/web/src/threadNotificationSw.test.ts apps/web/src/components/Th
 
 Expected: FAIL because `apps/web/public/thread-notification-sw.js`, `buildDesktopThreadNotification`, `createWindowsThreadNotificationTracker`, `WINDOWS_THREAD_NOTIFICATION_TAG`, `isWindowsNotificationClient`, and the updated Windows Electron/browser coordinator routing are not yet implemented.
 
-- [ ] **Step 3: Add the minimal production implementation**
+- [x] **Step 3: Add the minimal production implementation**
 
 1. Create `apps/web/public/thread-notification-sw.js` (minimal notification-only Service Worker, no `fetch` handler).
 2. Update `apps/web/src/threadNotifications.ts` to export `WINDOWS_THREAD_NOTIFICATION_TAG`, `WINDOWS_THREAD_NOTIFICATION_SW_PATH`, `WINDOWS_THREAD_NOTIFICATION_ACTIVATE_MESSAGE`, and `isWindowsNotificationClient(platform?: string): boolean`.
@@ -378,7 +378,7 @@ Expected: FAIL because `apps/web/public/thread-notification-sw.js`, `buildDeskto
 4. Update `apps/web/src/components/ThreadNotificationCoordinator.tsx` per the Stage-2-validated and Round-1-revised design decisions above, leaving foreground in-app toasts (lines 164–204), foreground OS suppression (line 207), and non-Windows macOS/Linux per-thread Web `Notification` behavior unchanged.
 5. Update `knip.jsonc` if `vp run knip:check` reports `apps/web/public/thread-notification-sw.js`.
 
-- [ ] **Step 4: Run the focused tests**
+- [x] **Step 4: Run the focused tests**
 
 Run:
 
@@ -389,11 +389,11 @@ vp test run apps/web/src/threadNotificationSw.test.ts apps/web/src/components/Th
 
 Expected: PASS.
 
-- [ ] **Step 5: Refactor while green**
+- [x] **Step 5: Refactor while green**
 
 Audit `apps/web/public/thread-notification-sw.js`, `ThreadNotificationCoordinator.tsx`, `ThreadNotificationCoordinator.logic.ts`, and `threadNotifications.ts` for clarity, comment rules (`t3code/no-low-value-comments`), zero unused exports (`knip`), and clean TypeScript types without `any`. Re-run focused tests if refactored.
 
-- [ ] **Step 6: Run impacted-test verification**
+- [x] **Step 6: Run impacted-test verification**
 
 Impacted surfaces: all notification and ElectronWindow tests across `packages/contracts`, `apps/desktop`, and `apps/web`, desktop bundle & preload bundle check, `vp run i18n:check`, and `vp run check:changed` against `f0a2aa10f5165413e863db9f1502dc4bb6fa42e8`.
 
@@ -406,7 +406,7 @@ vp test run packages/contracts/src/ipc.test.ts apps/desktop/src/electron/Electro
 
 Expected: PASS.
 
-- [ ] **Step 7: Commit the task**
+- [x] **Step 7: Commit the task**
 
 ```bash
 git add apps/web/public/thread-notification-sw.js apps/web/src/threadNotificationSw.test.ts apps/web/src/threadNotifications.ts apps/web/src/components/ThreadNotificationCoordinator.logic.ts apps/web/src/components/ThreadNotificationCoordinator.logic.test.ts apps/web/src/components/ThreadNotificationCoordinator.tsx apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
