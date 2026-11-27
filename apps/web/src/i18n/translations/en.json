@@ -15981,6 +15981,7 @@
   "3bb51add3e84fb82": "Enter API key",
   "715783d9968a9d2d": "Enter an API key, not a URL or secret reference.",
   "8edea18701ee8b41": "Updating the key keeps dictation enabled.",
+  "220f6bed6351bfc5": "Enter the key again for the new URL.",
   "92c8d5032c9246f6": "Leave blank to keep the saved key.",
   "e80a38cee0a0fa8b": "Remove custom dictation?",
   "822380c2ff0a8309": ["Remove the ", ["company"], " key?"],

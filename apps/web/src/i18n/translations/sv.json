@@ -16097,6 +16097,7 @@
   "3bb51add3e84fb82": "Ange API-nyckel",
   "715783d9968a9d2d": "Ange en API-nyckel, inte en URL eller en hemlighetsreferens.",
   "8edea18701ee8b41": "Om du uppdaterar nyckeln förblir diktering aktiverad.",
+  "220f6bed6351bfc5": "Ange nyckeln igen för den nya URL:en.",
   "92c8d5032c9246f6": "Lämna tomt för att behålla den sparade nyckeln.",
   "e80a38cee0a0fa8b": "Ta bort anpassad diktering?",
   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],

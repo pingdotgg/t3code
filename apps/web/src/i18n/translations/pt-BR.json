@@ -16211,6 +16211,7 @@
   "3bb51add3e84fb82": "Informe a chave de API",
   "715783d9968a9d2d": "Informe uma chave de API, não uma URL nem uma referência de segredo.",
   "8edea18701ee8b41": "Atualizar a chave mantém o ditado ativado.",
+  "220f6bed6351bfc5": "Insira a chave novamente para a nova URL.",
   "92c8d5032c9246f6": "Deixe em branco para manter a chave salva.",
   "e80a38cee0a0fa8b": "Remover o ditado personalizado?",
   "822380c2ff0a8309": ["Remover a chave da ", ["company"], "?"],
