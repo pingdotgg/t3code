@@ -88,7 +88,7 @@ Implement single-notification Windows background banner behavior in T3 Code: whi
   - `THREAD_NOTIFICATION_ACTIVATE_CHANNEL = "desktop:thread-notification-activate"`
   - Optional `DesktopBridge` methods `showThreadNotification`, `dismissThreadNotification(input?: DesktopThreadNotificationDismiss)`, `onThreadNotificationActivate` implemented in `apps/desktop/src/preload.ts`.
 
-- [ ] **Step 1: Write the failing behavioral test**
+- [x] **Step 1: Write the failing behavioral test**
 
 Create `packages/contracts/src/ipc.test.ts` testing:
 
@@ -96,7 +96,7 @@ Create `packages/contracts/src/ipc.test.ts` testing:
 2. `DesktopThreadNotificationDismissSchema` accepts `undefined`, `{}`, `{ reason: "focus" }`, `{ reason: "dismiss" }`, and rejects unknown `reason` values.
 3. `DesktopThreadNotificationResultSchema` accepts `"shown"`, `"replaced"`, `"suppressed"`, `"unsupported"`, and rejects unknown literals.
 
-- [ ] **Step 2: Run the test and verify the intended failure**
+- [x] **Step 2: Run the test and verify the intended failure**
 
 Run:
 
@@ -107,7 +107,7 @@ vp test run packages/contracts/src/ipc.test.ts
 
 Expected: FAIL because `DesktopThreadNotificationSchema`, `DesktopThreadNotificationDismissSchema`, and `DesktopThreadNotificationResultSchema` are not yet exported from `packages/contracts/src/ipc.ts`.
 
-- [ ] **Step 3: Add the minimal production implementation**
+- [x] **Step 3: Add the minimal production implementation**
 
 1. In `packages/contracts/src/ipc.ts`:
    - Import `ThreadId` alongside `EnvironmentId`, `PortSchema`, `TrimmedNonEmptyString` from `./baseSchemas.ts`.
@@ -116,7 +116,7 @@ Expected: FAIL because `DesktopThreadNotificationSchema`, `DesktopThreadNotifica
 2. In `apps/desktop/src/ipc/channels.ts`, export `SHOW_THREAD_NOTIFICATION_CHANNEL`, `DISMISS_THREAD_NOTIFICATION_CHANNEL`, and `THREAD_NOTIFICATION_ACTIVATE_CHANNEL`.
 3. In `apps/desktop/src/preload.ts`, implement all three methods on `desktopBridge` (`satisfies DesktopBridge`) using `ipcRenderer.invoke`, `ipcRenderer.on`, and `ipcRenderer.removeListener` with runtime validation on `onThreadNotificationActivate` checking `target` is a non-null object with string `environmentId` and `threadId`.
 
-- [ ] **Step 4: Run the focused test**
+- [x] **Step 4: Run the focused test**
 
 Run:
 
@@ -127,11 +127,11 @@ vp test run packages/contracts/src/ipc.test.ts
 
 Expected: PASS.
 
-- [ ] **Step 5: Refactor while green**
+- [x] **Step 5: Refactor while green**
 
 Verify `packages/contracts/src/ipc.ts` exports have zero unused symbols for `knip` (all schemas/types are consumed across Tasks 1–3) and `apps/desktop/src/preload.ts` contains no disallowed imports.
 
-- [ ] **Step 6: Run impacted-test verification**
+- [x] **Step 6: Run impacted-test verification**
 
 Impacted surfaces: `@t3tools/contracts` schema tests and typecheck, `@t3tools/desktop` preload bundle verification and typecheck (because `DesktopBridge`, `channels.ts`, and `preload.ts` changed).
 
@@ -144,7 +144,7 @@ vp test run packages/contracts/src/ipc.test.ts apps/desktop/scripts/verify-prelo
 
 Expected: PASS.
 
-- [ ] **Step 7: Commit the task**
+- [x] **Step 7: Commit the task**
 
 ```bash
 git add packages/contracts/src/ipc.ts packages/contracts/src/ipc.test.ts apps/desktop/src/ipc/channels.ts apps/desktop/src/preload.ts
