@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off - The deferred-close retention test forces garbage collection in Node.
+import * as NodeTimersPromises from "node:timers/promises";
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -186,6 +190,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   const spawns = yield* Queue.unbounded<RecordedSpawn>();
   const reveals = yield* Queue.unbounded<RecordedReveal>();
   const spawnedCommands: Array<RecordedSpawn> = [];
+  const finalizedSpawns: Array<RecordedSpawn> = [];
   const callOrder: Array<string> = [];
   const sendMock = vi.fn((channel: string, payload: unknown) => {
     callOrder.push(`send:${channel}`);
@@ -224,6 +229,11 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
       if (options?.spawnError !== undefined) {
         return yield* Effect.fail(options.spawnError as never);
       }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          finalizedSpawns.push(recorded);
+        }),
+      );
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(42),
         exitCode: options?.spawnExitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -294,6 +304,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
     spawns,
     reveals,
     spawnedCommands,
+    finalizedSpawns,
     callOrder,
     sendMock,
     revealMock,
@@ -356,12 +367,37 @@ describe("buildWindowsThreadToastXml", () => {
     expect(controlOnlyBodyXml.match(/<text>/g)).toHaveLength(1);
   });
 
+  it("preserves valid astral emoji surrogate pairs while stripping unpaired UTF-16 surrogates", () => {
+    const loneHigh = "🚀".slice(0, 1);
+    const loneLow = "🔧".slice(1);
+    const xml = buildWindowsThreadToastXml({
+      id: "t3a-emoji",
+      title: `Ship 🚀${loneHigh}`,
+      body: `${loneLow}Done 🎉 ${loneHigh}🚀 ${loneLow}${loneHigh}`,
+      actionLabel: `Open 🚀${loneHigh}`,
+    });
+
+    expect(xml).toContain(`<text>Ship 🚀</text>`);
+    expect(xml).toContain(`<text>Done 🎉 🚀 </text>`);
+    expect(xml).toContain(`content="Open 🚀"`);
+
+    for (const invalidBody of [loneHigh, loneLow, `${loneLow}${loneHigh}`]) {
+      const surrogateOnlyBodyXml = buildWindowsThreadToastXml({
+        id: "t3a-surrogate-only",
+        title: "Title",
+        body: invalidBody,
+        actionLabel: "Open thread",
+      });
+      expect(surrogateOnlyBodyXml.match(/<text>/g)).toHaveLength(1);
+    }
+  });
+
   it("stays strictly below Windows 5120 UTF-8 byte cap at maximum escaped payload lengths", () => {
     const xml = buildWindowsThreadToastXml({
       id: "t3a-999999999999",
-      title: "&".repeat(200),
-      body: "&".repeat(350),
-      actionLabel: "&".repeat(64),
+      title: '"'.repeat(200),
+      body: '"'.repeat(350),
+      actionLabel: '"'.repeat(64),
     });
 
     expect(Buffer.byteLength(xml, "utf8")).toBeLessThan(5_120);
@@ -580,6 +616,109 @@ describe("installThreadNotification", () => {
   );
 
   it.effect(
+    "retains pre-show deferred-close notifications across GC and releases them on terminal events or disposal",
+    () =>
+      Effect.gen(function* () {
+        NodeV8.setFlagsFromString("--expose-gc");
+        const gc = NodeVM.runInNewContext("gc") as () => void;
+        const collectGarbage = Effect.promise(async () => {
+          // Allow WeakRef creation/deref jobs to end before collecting.
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+          await NodeTimersPromises.setImmediate();
+          gc();
+        });
+        const takeLastNotificationWeakRef = (): WeakRef<MockNotificationInstance> => {
+          const instance = native.notifications.pop();
+          assert.isDefined(instance);
+          return new WeakRef(instance);
+        };
+        const emitOnRef = (
+          ref: WeakRef<MockNotificationInstance>,
+          event: string,
+          ...args: ReadonlyArray<unknown>
+        ): number => {
+          const instance = ref.deref();
+          assert.isDefined(instance);
+          instance.emit(event, ...args);
+          return instance.close.mock.calls.length;
+        };
+
+        const harness = yield* makeHarness();
+        let fifthRef!: WeakRef<MockNotificationInstance>;
+        let sixthRef!: WeakRef<MockNotificationInstance>;
+        let sixthPromise!: Promise<unknown>;
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* installThreadNotification();
+
+            // 1. Pre-show replacement retains the replaced instance across GC until 'show', then releases it.
+            const firstPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-1") }),
+            );
+            const firstRef = takeLastNotificationWeakRef();
+            const secondPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-2") }),
+            );
+            const secondRef = takeLastNotificationWeakRef();
+            expect(yield* Effect.promise(() => firstPromise)).toBe("replaced");
+
+            yield* collectGarbage;
+            expect(emitOnRef(firstRef, "show")).toBe(1);
+            expect((yield* Queue.take(harness.spawns)).env?.T3_TOAST_TAG).toBe("t3a-1");
+
+            yield* collectGarbage;
+            expect(firstRef.deref()).toBeUndefined();
+
+            expect(emitOnRef(secondRef, "show")).toBe(0);
+            expect(yield* Effect.promise(() => secondPromise)).toBe("shown");
+
+            // 2. Pre-show replaced entry is released when 'failed' fires.
+            const thirdPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-3") }),
+            );
+            yield* Queue.take(harness.spawns);
+            const thirdRef = takeLastNotificationWeakRef();
+            const fourthPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-4") }),
+            );
+            const fourthRef = takeLastNotificationWeakRef();
+            expect(yield* Effect.promise(() => thirdPromise)).toBe("replaced");
+
+            yield* collectGarbage;
+            expect(emitOnRef(thirdRef, "failed", {}, "COM failed")).toBe(0);
+            yield* collectGarbage;
+            expect(thirdRef.deref()).toBeUndefined();
+
+            // 3. Pre-show focus-dismissed entry superseded by explicit dismiss stays retained until non-timedOut 'close', then releases.
+            native.appListeners.get("browser-window-focus")!();
+            expect(yield* Effect.promise(() => fourthPromise)).toBe("suppressed");
+            yield* Effect.promise(() => harness.invokeDismiss({ reason: "dismiss" }));
+
+            yield* collectGarbage;
+            expect(emitOnRef(fourthRef, "close", { reason: "userCanceled" })).toBe(0);
+            yield* collectGarbage;
+            expect(fourthRef.deref()).toBeUndefined();
+
+            // 4. Pre-show pending-close entries are released when the scope is disposed.
+            const fifthPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-5") }),
+            );
+            fifthRef = takeLastNotificationWeakRef();
+            sixthPromise = harness.invokeShow(sampleAlert({ threadId: ThreadId.make("thread-6") }));
+            sixthRef = takeLastNotificationWeakRef();
+            expect(yield* Effect.promise(() => fifthPromise)).toBe("replaced");
+          }),
+        ).pipe(Effect.provide(harness.layer));
+
+        expect(yield* Effect.promise(() => sixthPromise)).toBe("suppressed");
+        yield* collectGarbage;
+        expect(fifthRef.deref()).toBeUndefined();
+        expect(sixthRef.deref()).toBeUndefined();
+      }),
+  );
+
+  it.effect(
     "replaces a live shown toast, cleans up only the old tag, and ignores stale events",
     () =>
       Effect.gen(function* () {
@@ -722,6 +861,38 @@ describe("installThreadNotification", () => {
             expect(second.close).toHaveBeenCalledTimes(1);
             expect(secondReveal.options).toEqual({ forceWindowsForeground: true });
             expect(harness.sendMock).toHaveBeenCalledTimes(2);
+            expect(harness.callOrder).toEqual([
+              `send:${THREAD_NOTIFICATION_ACTIVATE_CHANNEL}`,
+              "reveal",
+            ]);
+
+            // 3. Instance 'click' as primary trigger followed by handleActivation deduplicates cleanly.
+            harness.callOrder.length = 0;
+            const thirdPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-3") }),
+            );
+            const third = native.notifications[2]!;
+            third.emit("show");
+            expect(yield* Effect.promise(() => thirdPromise)).toBe("shown");
+
+            third.emit("click");
+            native.getActivationHandler()?.({
+              type: "action",
+              arguments: "type=action&action=0&tag=t3a-3",
+            });
+
+            const thirdReveal = yield* Queue.take(harness.reveals);
+            yield* Queue.take(harness.spawns);
+            expect(third.close).toHaveBeenCalledTimes(1);
+            expect(thirdReveal.options).toEqual({ forceWindowsForeground: true });
+            expect(harness.sendMock).toHaveBeenCalledTimes(3);
+            expect(harness.sendMock).toHaveBeenLastCalledWith(
+              THREAD_NOTIFICATION_ACTIVATE_CHANNEL,
+              {
+                environmentId: EnvironmentId.make("env-1"),
+                threadId: ThreadId.make("thread-3"),
+              },
+            );
             expect(harness.callOrder).toEqual([
               `send:${THREAD_NOTIFICATION_ACTIVATE_CHANNEL}`,
               "reveal",
@@ -915,8 +1086,14 @@ describe("installThreadNotification", () => {
             expect(native.notifications).toHaveLength(1);
             expect(first.close).toHaveBeenCalledTimes(1);
             yield* Queue.take(harness.spawns);
-            // Advance TestClock past the 5s Action Center cleanup timeout to confirm bounded cleanup.
-            yield* TestClock.adjust("5 seconds");
+            // Hung Action Center spawn scope stays open at 4s and finalizes at the 5s timeout.
+            expect(harness.finalizedSpawns).toHaveLength(0);
+            yield* TestClock.adjust("4 seconds");
+            expect(harness.finalizedSpawns).toHaveLength(0);
+            yield* TestClock.adjust("1 second");
+            expect(harness.finalizedSpawns.map((spawn) => spawn.env?.T3_TOAST_TAG)).toEqual([
+              "t3a-1",
+            ]);
 
             // Show toast 3 while unfocused, then before-quit closes it.
             native.getFocusedWindow.mockReturnValue(null);
@@ -944,6 +1121,10 @@ describe("installThreadNotification", () => {
         const fourth = native.notifications[2]!;
         expect(fourth.close).toHaveBeenCalledTimes(1);
         expect(harness.spawnedCommands).toHaveLength(2);
+        expect(harness.finalizedSpawns.map((spawn) => spawn.env?.T3_TOAST_TAG)).toEqual([
+          "t3a-1",
+          "t3a-2",
+        ]);
         expect(native.appListeners.size).toBe(0);
         expect(harness.handlers.size).toBe(0);
 

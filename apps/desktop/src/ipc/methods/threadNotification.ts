@@ -67,11 +67,20 @@ function stripInvalidXmlChars(value: string): string {
   let result = "";
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        result += value[i]! + value[i + 1]!;
+        i += 1;
+      }
+      continue;
+    }
     if (
       code <= 0x08 ||
       code === 0x0b ||
       code === 0x0c ||
       (code >= 0x0e && code <= 0x1f) ||
+      (code >= 0xdc00 && code <= 0xdfff) ||
       code === 0xfffe ||
       code === 0xffff
     ) {
@@ -175,6 +184,7 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
     let disposed = false;
     let active: ActiveThreadNotification | null = null;
     let lastFocusDismissed: ActiveThreadNotification | null = null;
+    const pendingCloseEntries = new Set<ActiveThreadNotification>();
 
     const logWarning = (message: string, details?: Record<string, unknown>): void => {
       runSync(
@@ -305,11 +315,15 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
       if (entry.closed) {
         return;
       }
-      // Electron drops pre-'show' close calls; defer until 'show' fires so close and Action Center cleanup run.
+      // Electron drops pre-'show' close calls and does not self-pin Notification across async Show().
       if (!entry.shown) {
         entry.pendingClose = true;
+        if (!disposed) {
+          pendingCloseEntries.add(entry);
+        }
         return;
       }
+      pendingCloseEntries.delete(entry);
       entry.closed = true;
       closeNotificationSafely(entry);
       if (!entry.timedOut && !disposed) {
@@ -372,6 +386,7 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
       Effect.sync(() => {
         disposed = true;
         dismissCurrent("dismiss", "suppressed");
+        pendingCloseEntries.clear();
         if (platform === "win32") {
           resetActivationHandlerSafely();
         }
@@ -499,6 +514,7 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
 
               notification.on("show", () => {
                 entry.shown = true;
+                pendingCloseEntries.delete(entry);
                 if (entry.pendingClose) {
                   entry.pendingClose = false;
                   closeEntry(entry);
@@ -510,6 +526,8 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
 
               notification.on("failed", (_event, error) => {
                 logWarning("Windows thread notification failed to show", { tag: entry.id, error });
+                entry.pendingClose = false;
+                pendingCloseEntries.delete(entry);
                 clearEntryReferences(entry);
                 entry.closed = true;
                 entry.settleShow("unsupported");
@@ -529,6 +547,8 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
                   entry.timedOut = true;
                   return;
                 }
+                entry.pendingClose = false;
+                pendingCloseEntries.delete(entry);
                 entry.closed = true;
                 entry.settleShow("suppressed");
                 if (active?.token === entry.token) {
@@ -545,6 +565,8 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
                   tag: entry.id,
                   error,
                 });
+                entry.pendingClose = false;
+                pendingCloseEntries.delete(entry);
                 clearEntryReferences(entry);
                 entry.closed = true;
                 entry.settleShow("unsupported");
