@@ -10125,6 +10125,18 @@
   "5ce2e1997e265e92": "Ce lien désigne une pull request que T3 Code ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
   "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que T3 Code ne peut pas lire.",
+  "1cd0a32c541d9d2c": [
+    "Une fois l’enregistrement terminé, ",
+    ["environment"],
+    " envoie votre enregistrement à votre point de terminaison sur ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Une fois l’enregistrement terminé, ",
+    ["environment"],
+    " envoie votre enregistrement au point de terminaison personnalisé configuré."
+  ],
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],

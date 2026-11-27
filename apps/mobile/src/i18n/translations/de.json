@@ -10113,6 +10113,18 @@
   "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
   "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
+  "1cd0a32c541d9d2c": [
+    "Nachdem du aufgehört hast, sendet ",
+    ["environment"],
+    " deine Aufnahme an deinen Endpunkt unter ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Nachdem du aufgehört hast, sendet ",
+    ["environment"],
+    " deine Aufnahme an den dafür konfigurierten benutzerdefinierten Endpunkt."
+  ],
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],

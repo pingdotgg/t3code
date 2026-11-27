@@ -5625,6 +5625,18 @@
   "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
   "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
+  "1cd0a32c541d9d2c": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to your endpoint at ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to the custom endpoint configured on it."
+  ],
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -15963,6 +15975,7 @@
   "73076e4b1abe7154": "OpenRouter model",
   "3dd684fce2f7fd48": "Search transcription models",
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
+  "a51467142b8d048e": "Couldn’t save the endpoint URL. Check your connection and try again.",
   "e1a304bf7c2b8eb1": "API key",
   "4c5ece9751576cc4": [["company"], " API key"],
   "0dc44541671c825b": [["company"], " API key reference"],
@@ -15971,6 +15984,7 @@
   "8edea18701ee8b41": "Updating the key keeps dictation enabled.",
   "92c8d5032c9246f6": "Leave blank to keep the saved key.",
   "822380c2ff0a8309": ["Remove the ", ["company"], " key?"],
+  "2688388da1e61c69": "Manage custom dictation",
   "4be7d75a16e7a2a4": ["Manage ", ["company"], " key"],
   "1802ae99e5708939": ["Use ", ["name"], " for dictation?"],
   "157d15b1d1012d1b": [
@@ -15985,6 +15999,8 @@
     ["environment"],
     " can use this API key."
   ],
+  "b70048c7111fdd2c": "Endpoint base URL",
+  "6104eb7463f04d0b": "Transcription model",
   "7f4aa5f6eee7e85e": "Save and enable",
   "55ae05e6ccee9daa": "Save key",
   "a2f4d7c36423bbe5": "No transcription model matches.",
@@ -16005,15 +16021,22 @@
     " with dictation access to continue."
   ],
   "1d33877ef8ea3559": "Retry loading API key",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Update ",
     {
       "i": 1,
       "v": "v"
     },
-    " to use OpenRouter dictation."
+    " to use ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " dictation."
   ],
   "d7acad5dde4c1d1b": "Checking for an API key…",
+  "97162d60f4c3a34e": "Base URL of an OpenAI-compatible server, including the version path. Audio is sent to its /audio/transcriptions route. Plain http is only allowed for localhost.",
+  "6485c1689d6addd6": "Enter an https URL, or plain http for localhost.",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
     "Ask an administrator on ",
@@ -20503,6 +20526,7 @@
   "8315d9aff8b15b04": "No speech recognized. Try again.",
   "170505c0489f4421": "Close model test",
   "a836a4f621b15434": "Apple Speech (unavailable)",
+  "361b316b31b4a775": "Manage endpoint",
   "f08f50f15e5fb4d4": "Manage key",
   "84f46bbfb6d142e3": "Input",
   "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",

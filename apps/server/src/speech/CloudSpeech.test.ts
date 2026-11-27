@@ -67,6 +67,8 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         xai: provider !== "elevenlabs",
         openrouter: false,
         elevenlabs: provider === "elevenlabs",
+        custom: false,
+        customEndpoint: "",
       });
       yield* Effect.flip(transcribe(new Uint8Array(3)));
       expect(upstream).not.toHaveBeenCalled();
@@ -279,5 +281,87 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+it.effect("sends to a configured custom OpenAI-compatible endpoint as multipart", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+    const stack = (baseUrl: string | undefined) =>
+      CloudSpeech.layer.pipe(
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(
+          ServerSettings.ServerSettingsService.layerTest(
+            baseUrl === undefined ? {} : { cloudSpeechCustomBaseUrl: baseUrl },
+          ),
+        ),
+        Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+      );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(yield* Layer.build(stack("http://localhost:8080/v1"))),
+    );
+    // Builds a separate stack for a different endpoint configuration.
+    const attempt = (baseUrl: string | undefined, model: string | undefined) =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(stack(baseUrl));
+        const scoped = yield* CloudSpeech.CloudSpeech.pipe(Effect.provide(context));
+        yield* scoped.setKey("custom", Redacted.make("custom-key"));
+        return yield* scoped
+          .transcribe(
+            "custom",
+            new Uint8Array(new Float32Array([0, 0.5]).buffer),
+            { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+            model,
+            baseUrl,
+          )
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      });
+    yield* service.setKey("custom", Redacted.make("custom-key"));
+    const pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+    const transcribe = (model: string | undefined, endpoint = "http://localhost:8080/v1") =>
+      service
+        .transcribe(
+          "custom",
+          pcm,
+          { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+          model,
+          endpoint,
+        )
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(yield* Effect.flip(attempt(undefined, "whisper-1"))).toMatchObject({
+      provider: "custom",
+      reason: "model-unavailable",
+    });
+    expect(upstream).not.toHaveBeenCalled();
+    expect(yield* Effect.flip(transcribe(undefined))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    expect(yield* Effect.flip(transcribe("whisper-1", "http://localhost:9090/v1"))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    expect(upstream).not.toHaveBeenCalled();
+    expect(yield* transcribe("whisper-1")).toBe("hello");
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe("http://localhost:8080/v1/audio/transcriptions");
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer custom-key");
+    const form = init?.body as FormData;
+    expect(form.get("model")).toBe("whisper-1");
+    expect(form.get("language")).toBe("en");
+    expect([...form.keys()].at(-1)).toBe("file");
+    expect(yield* Effect.flip(attempt("http://example.com/v1", "whisper-1"))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    expect(yield* Effect.flip(attempt("ftp://localhost/v1", "whisper-1"))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    expect(yield* Effect.flip(attempt(undefined, "whisper-1"))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    expect(upstream).toHaveBeenCalledTimes(1);
+    yield* service.setKey("custom", null);
+    expect((yield* service.configured).custom).toBe(false);
+    expect(yield* Effect.flip(transcribe("whisper-1"))).toMatchObject({ reason: "missing-key" });
+    expect(upstream).toHaveBeenCalledTimes(1);
   }),
 );

@@ -241,6 +241,7 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
             footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
           >
             {CloudSpeechProvider.literals.map((provider, index) => {
+              if (provider === "custom") return null;
               const label = CLOUD_SPEECH_LABELS[provider];
               const routed = provider === "openrouter";
               const key = saved[provider];

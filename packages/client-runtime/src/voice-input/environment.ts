@@ -10,11 +10,11 @@ import {
   SpeechSynthesisError,
 } from "@t3tools/contracts";
 import type {
-  CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechModelDownload,
   SettingsSecretValue,
   SpeechAcceleration,
+  SpeechModelId,
   SpeechModelUnloadTimeout,
   SpeechTranscriptionOptions,
   SpeechPostProcessingOptions,
@@ -183,9 +183,13 @@ export const transcribeCloudPcm = (
   pcm: Uint8Array,
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
-  model?: CloudSpeechModelId,
+  model?: SpeechModelId,
+  endpoint?: string,
 ) => {
-  const query = model === undefined ? {} : { model };
+  const query = {
+    ...(model === undefined ? {} : { model }),
+    ...(endpoint === undefined ? {} : { endpoint }),
+  };
   return request({
     group: "voice",
     prepared,
