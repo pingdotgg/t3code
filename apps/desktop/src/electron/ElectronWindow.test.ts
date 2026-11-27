@@ -148,6 +148,86 @@ describe("ElectronWindow", () => {
     }).pipe(Effect.provide(layerTestFor("win32"))),
   );
 
+  it.effect("forces Windows foreground activation when requested without prior prepareReveal", () =>
+    Effect.gen(function* () {
+      const expectedTarget = {
+        windowId: 41,
+        processId: process.pid,
+        title: "T3 Code (Dev)",
+        bounds: { x: 200, y: 100, width: 2_400, height: 1_600 },
+        contentBounds: { x: 216, y: 100, width: 2_368, height: 1_584 },
+      };
+
+      // Direct forced reveal without prepareReveal uses Windows foreground activation.
+      yield* Effect.gen(function* () {
+        const window = makeWindowsRevealWindow();
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+        yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow, {
+          forceWindowsForeground: true,
+        });
+
+        assert.lengthOf(appFocusMock.mock.calls, 1);
+        assert.lengthOf(window.show.mock.calls, 1);
+        assert.lengthOf(window.moveTop.mock.calls, 1);
+        assert.lengthOf(window.focus.mock.calls, 1);
+        assert.lengthOf(activateWindowsForegroundMock.mock.calls, 1);
+        assert.lengthOf(startWindowsForegroundFocusThreadMock.mock.calls, 0);
+      }).pipe(Effect.provide(layerTestFor("win32")));
+
+      // Shell-hosted foreground lazily starts the UIA worker without prior prepareReveal.
+      shellHostedForegroundMock.mockResolvedValueOnce(true);
+      yield* Effect.gen(function* () {
+        const window = makeWindowsRevealWindow();
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+        yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow, {
+          forceWindowsForeground: true,
+        });
+
+        assert.lengthOf(startWindowsForegroundFocusThreadMock.mock.calls, 1);
+        assert.deepEqual(windowsForegroundFocusMock.mock.calls[0]?.[0], expectedTarget);
+        assert.lengthOf(activateWindowsForegroundMock.mock.calls, 2);
+      }).pipe(Effect.provide(layerTestFor("win32")));
+
+      // Failed foreground activation lazily starts the UIA worker and retries activation.
+      startWindowsForegroundFocusThreadMock.mockClear();
+      windowsForegroundFocusMock.mockClear();
+      activateWindowsForegroundMock.mockClear();
+      activateWindowsForegroundMock.mockRejectedValueOnce(
+        new Error("Windows initially refused foreground activation"),
+      );
+      yield* Effect.gen(function* () {
+        const window = makeWindowsRevealWindow();
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+        yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow, {
+          forceWindowsForeground: true,
+        });
+
+        assert.lengthOf(startWindowsForegroundFocusThreadMock.mock.calls, 1);
+        assert.deepEqual(windowsForegroundFocusMock.mock.calls[0]?.[0], expectedTarget);
+        assert.lengthOf(activateWindowsForegroundMock.mock.calls, 2);
+      }).pipe(Effect.provide(layerTestFor("win32")));
+    }),
+  );
+
+  it.effect(
+    "preserves default Windows reveal behavior when forceWindowsForeground is omitted",
+    () =>
+      Effect.gen(function* () {
+        const window = makeWindowsRevealWindow();
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+
+        yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow);
+
+        assert.lengthOf(window.focus.mock.calls, 1);
+        assert.lengthOf(appFocusMock.mock.calls, 0);
+        assert.lengthOf(window.show.mock.calls, 0);
+        assert.lengthOf(window.moveTop.mock.calls, 0);
+        assert.lengthOf(shellHostedForegroundMock.mock.calls, 0);
+        assert.lengthOf(activateWindowsForegroundMock.mock.calls, 0);
+        assert.lengthOf(startWindowsForegroundFocusThreadMock.mock.calls, 0);
+      }).pipe(Effect.provide(layerTestFor("win32"))),
+  );
+
   it.effect("reports which windows were created with a title bar overlay", () =>
     Effect.gen(function* () {
       const framed = { isDestroyed: () => false };

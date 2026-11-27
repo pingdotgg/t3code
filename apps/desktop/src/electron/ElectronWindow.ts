@@ -121,7 +121,10 @@ export class ElectronWindow extends Context.Service<
     readonly setMain: (window: Electron.BrowserWindow) => Effect.Effect<void>;
     readonly clearMain: (window: Option.Option<Electron.BrowserWindow>) => Effect.Effect<void>;
     readonly prepareReveal: (window: Electron.BrowserWindow) => Effect.Effect<boolean>;
-    readonly reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>;
+    readonly reveal: (
+      window: Electron.BrowserWindow,
+      options?: { readonly forceWindowsForeground?: boolean },
+    ) => Effect.Effect<void>;
     readonly sendAll: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
     readonly destroyAll: Effect.Effect<void>;
     readonly syncAllAppearance: <E, R>(
@@ -281,30 +284,32 @@ export const make = Effect.gen(function* () {
           .catch(() => false);
       });
     }),
-    reveal: Effect.fn("ElectronWindow.reveal")(function (window) {
+    reveal: Effect.fn("ElectronWindow.reveal")(function (window, options) {
       return Effect.tryPromise({
         try: async () => {
           if (window.isDestroyed()) {
             return;
           }
 
-          const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);
+          const forceWindowsForeground =
+            platform === "win32" &&
+            (captureRevealWindows.delete(window.id) || options?.forceWindowsForeground === true);
           const shellHostedForeground =
-            captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
+            forceWindowsForeground && (await isWindowsShellHostedForeground().catch(() => false));
 
           if (window.isMinimized()) {
             window.restore();
           }
 
-          if (captureReveal) {
+          if (forceWindowsForeground) {
             Electron.app.focus();
           }
 
-          if (captureReveal || !window.isVisible()) {
+          if (forceWindowsForeground || !window.isVisible()) {
             window.show();
           }
 
-          if (captureReveal) {
+          if (forceWindowsForeground) {
             window.moveTop();
           }
 
@@ -314,10 +319,10 @@ export const make = Effect.gen(function* () {
 
           window.focus();
 
-          if (captureReveal) {
+          if (forceWindowsForeground) {
             if (shellHostedForeground) {
-              await windowsForegroundFocus
-                ?.focus(windowsForegroundFocusTarget(window))
+              await ensureWindowsForegroundFocus()
+                .focus(windowsForegroundFocusTarget(window))
                 .catch(() => false);
             }
             try {
@@ -325,8 +330,8 @@ export const make = Effect.gen(function* () {
             } catch {
               const needsFocus = !(await isWindowsBrowserWindowForeground(window));
               if (needsFocus && !window.isDestroyed()) {
-                await windowsForegroundFocus
-                  ?.focus(windowsForegroundFocusTarget(window))
+                await ensureWindowsForegroundFocus()
+                  .focus(windowsForegroundFocusTarget(window))
                   .catch(() => false);
               }
               if (!window.isDestroyed()) {
