@@ -16172,6 +16172,7 @@
   "3bb51add3e84fb82": "Introduce la clave de API",
   "715783d9968a9d2d": "Introduce una clave de API, no una URL ni una referencia a un secreto.",
   "8edea18701ee8b41": "Actualizar la clave mantiene el dictado activado.",
+  "220f6bed6351bfc5": "Introduce la clave de nuevo para la nueva URL.",
   "92c8d5032c9246f6": "Déjalo en blanco para conservar la clave guardada.",
   "5b2c6347bde9c5e5": [
     "Cualquiera con acceso al dictado en ",
