@@ -6551,6 +6551,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
   "25c7d7571a5d3ccf": "Don't allow",
+  "96c8e3b38d2fd0c6": [["spent"], " spent"],
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], "% left"],
   "10dd7f02db88e9bd": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], "% left, ", ["timeLeft"], "% of the window left"],
   "94cdb67e3a37baf6": "Show account details",

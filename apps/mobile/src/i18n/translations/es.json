@@ -7039,6 +7039,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "No permitir",
+  "96c8e3b38d2fd0c6": [["spent"], " gastados"],
   "ab1e5c251a7e98be": ["Segmento ", ["index"], ", ", ["account"], ", queda un ", ["remaining"], "%"],
   "10dd7f02db88e9bd": ["Segmento ", ["index"], ", ", ["account"], ", queda un ", ["remaining"], "%, queda un ", ["timeLeft"], "% de la ventana"],
   "94cdb67e3a37baf6": "Mostrar detalles de la cuenta",

@@ -7544,6 +7544,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Zezwól",
   "25c7d7571a5d3ccf": "Nie zezwalaj",
+  "96c8e3b38d2fd0c6": [["spent"], " spent"],
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", pozostało ", ["remaining"], "%"],
   "10dd7f02db88e9bd": ["Segment ", ["index"], ", ", ["account"], ", pozostało ", ["remaining"], "%, pozostało ", ["timeLeft"], "% okna"],
   "94cdb67e3a37baf6": "Pokaż szczegóły konta",

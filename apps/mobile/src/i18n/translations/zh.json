@@ -6102,6 +6102,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "允许",
   "25c7d7571a5d3ccf": "不允许",
+  "96c8e3b38d2fd0c6": ["已花费 ", ["spent"]],
   "ab1e5c251a7e98be": ["分段 ", ["index"], "，", ["account"], "，剩余 ", ["remaining"], "%"],
   "10dd7f02db88e9bd": ["分段 ", ["index"], "，", ["account"], "，剩余 ", ["remaining"], "%，窗口剩余 ", ["timeLeft"], "%"],
   "94cdb67e3a37baf6": "显示账户详情",
