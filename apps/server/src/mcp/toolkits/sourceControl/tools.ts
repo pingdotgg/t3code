@@ -23,7 +23,13 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import { SourceControlMcpService } from "../../SourceControlMcpService.ts";
 
 export const GitActionInput = Schema.Struct(
-  Struct.omit(GitRunStackedActionInput.fields, ["cwd", "threadId", "projectId", "actionId"]),
+  Struct.omit(GitRunStackedActionInput.fields, [
+    "cwd",
+    "threadId",
+    "projectId",
+    "actionId",
+    "expectedBranch",
+  ]),
 );
 export type GitActionInput = typeof GitActionInput.Type;
 export const GitRegenerateInput = Schema.Struct(

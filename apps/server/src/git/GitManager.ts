@@ -6342,6 +6342,12 @@ export const make = Effect.gen(function* () {
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
         const initialStatus = yield* input.forceWithLease ? gitCore.statusDetailsLocal(input.cwd) : gitCore.statusDetails(input.cwd, { includeNumstat: false });
+        if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch)
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: "The branch changed. Refresh source control and try again.",
+          });
         const publishing = ["push", "create_pr", "commit_push", "commit_push_pr"].includes(
           input.action,
         );

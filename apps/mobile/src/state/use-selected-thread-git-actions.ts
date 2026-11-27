@@ -38,6 +38,7 @@ import {
   showGitActionResult,
   type GitActionResultNotification,
 } from "./use-vcs-action-state";
+import { useEnvironmentQuery } from "./query";
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
@@ -99,6 +100,14 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   const threadWorktree = useSelectedThreadWorktree();
   const { selectedThreadWorktreePath } = threadWorktree;
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
+  const gitStatus = useEnvironmentQuery(
+    selectedThread?.environmentId && selectedThreadCwd
+      ? vcsEnvironment.status({
+          environmentId: selectedThread.environmentId,
+          input: { cwd: selectedThreadCwd },
+        })
+      : null,
+  ).data;
   const runStackedAction = useAtomCommand(
     vcsActionManager.runStackedAction({
       environmentId: selectedThread?.environmentId ?? null,
@@ -420,6 +429,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         const result = await runStackedAction({
           actionId,
           action: input.action,
+          ...(gitStatus ? { expectedBranch: gitStatus.refName } : {}),
           ...(input.forceWithLease ? { forceWithLease: true } : {}),
           ...(input.splitCommits !== undefined ? { splitCommits: input.splitCommits } : {}),
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),

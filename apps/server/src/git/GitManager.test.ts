@@ -709,7 +709,7 @@ function runStackedAction(
     instructions?: string;
     splitCommits?: boolean;
     featureBranch?: boolean;
-    expectedBranch?: string;
+    expectedBranch?: string | null;
     projectId?: ProjectId;
     forceWithLease?: boolean;
     filePaths?: readonly string[];
@@ -1046,6 +1046,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         });
         expect(result.commit.status).toBe("skipped_not_requested");
         expect(result.toast.title).toBe("Created jm/feature/detached-change");
+        const refsBeforeRepeat = (yield* runGit(repoDir, ["show-ref", "--heads"])).stdout;
+        const repeated = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "create_branch",
+          featureBranch: true,
+          expectedBranch: detached ? null : "source-change",
+        }).pipe(Effect.flip);
+        expect(repeated.message).toContain("branch changed");
+        expect((yield* runGit(repoDir, ["show-ref", "--heads"])).stdout).toBe(refsBeforeRepeat);
         expect(generatedPatch).toContain("detached change");
         expect(generatedPolicy?.commitInstructions).toContain(instructions);
         expect(generatedPolicy?.commitInstructions).toContain(

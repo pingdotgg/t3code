@@ -151,7 +151,7 @@ export const GitRunStackedActionInput = Schema.Struct({
   splitCommits: Schema.optional(Schema.Boolean),
   featureBranch: Schema.optional(Schema.Boolean),
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
-  expectedBranch: Schema.optional(GitRefName),
+  expectedBranch: Schema.optional(Schema.NullOr(GitRefName)),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),

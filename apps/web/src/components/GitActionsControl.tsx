@@ -1463,6 +1463,7 @@ function CheckoutGitActionsControl({
     if (submittedSelection) setFeatureCommitSelection(submittedSelection);
 
     const result = await runImmediateGitAction.run({
+      ...(actionStatus ? { expectedBranch: actionBranch } : {}),
       ...(splitCommits !== undefined ? { splitCommits } : {}),
       actionId,
       action,
