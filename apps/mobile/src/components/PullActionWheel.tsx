@@ -1,12 +1,13 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
   interpolate,
   runOnJS,
   runOnUI,
   useAnimatedProps,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedStyle,
   useDerivedValue,
@@ -72,12 +73,14 @@ const SCRIM_FADE = 48;
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-const armedHaptic = () => {
-  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-};
-const selectionHaptic = () => {
-  void Haptics.selectionAsync();
-};
+const armedHaptic =
+  Platform.OS === "android"
+    ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm)
+    : () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+const selectionHaptic =
+  Platform.OS === "android"
+    ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Segment_Tick)
+    : () => void Haptics.selectionAsync();
 
 interface RegisteredEventHandler {
   readonly workletEventHandler: {
@@ -243,6 +246,61 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
 }
 
 export type PullActionWheelState = NonNullable<ReturnType<typeof usePullActionWheel>["wheel"]>;
+
+export const PULL_STAGE_HIDDEN = 0;
+export const PULL_STAGE_EMERGING = 1;
+export const PULL_STAGE_OPEN = 2;
+const EMERGE_AT = 0.25;
+const OPEN_AT = 0.6;
+
+function pullStage(distance: number) {
+  "worklet";
+  if (distance < THRESHOLD * EMERGE_AT) return PULL_STAGE_HIDDEN;
+  return distance < THRESHOLD * OPEN_AT ? PULL_STAGE_EMERGING : PULL_STAGE_OPEN;
+}
+
+export function usePullWheelView(wheel: PullActionWheelState) {
+  const { distance, armedAt, selected } = wheel;
+  const [view, setView] = useState({
+    stage: PULL_STAGE_HIDDEN,
+    selected: -1,
+    shown: wheel.defaultIndex,
+    armed: false,
+  });
+  const show = (stage: number, picked: number, armed: boolean) =>
+    setView((previous) => ({
+      stage,
+      selected: picked,
+      shown: picked >= 0 ? picked : previous.shown,
+      armed,
+    }));
+  useAnimatedReaction(
+    () => ({
+      stage: pullStage(distance.get()),
+      selected: selected.get(),
+      armed: armedAt.get() !== null,
+    }),
+    (next, previous) => {
+      if (
+        previous &&
+        next.stage === previous.stage &&
+        next.selected === previous.selected &&
+        next.armed === previous.armed
+      ) {
+        return;
+      }
+      runOnJS(show)(next.stage, next.selected, next.armed);
+    },
+  );
+  return view;
+}
+
+export type PullWheelView = ReturnType<typeof usePullWheelView>;
+
+export function pullItemState(view: PullWheelView, action: PullAction, index: number) {
+  const picked = view.stage === PULL_STAGE_OPEN && view.selected === index;
+  return { picked, armed: picked && view.armed && action.enabled };
+}
 
 export function useToneColors(): Record<PullActionTone, string> {
   return {

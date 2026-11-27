@@ -24,7 +24,7 @@ import {
   scaleEffect,
   symbolEffect,
 } from "@expo/ui/swift-ui/modifiers";
-import { useId, useState, type ComponentProps } from "react";
+import { useId, type ComponentProps } from "react";
 import Animated, {
   interpolate,
   runOnJS,
@@ -35,11 +35,17 @@ import { useResolveClassNames } from "uniwind";
 
 import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
 import {
+  PULL_STAGE_EMERGING,
+  PULL_STAGE_HIDDEN,
+  PULL_STAGE_OPEN,
   PullActionScrim,
+  pullItemState,
+  usePullWheelView,
   useToneColors,
   type PullAction,
   type PullActionTone,
   type PullActionWheelState,
+  type PullWheelView,
 } from "./PullActionWheel";
 import { NativeThemeHost } from "./ui/NativeThemeHost";
 
@@ -47,12 +53,6 @@ export type GlassWheelVariant = "droplets" | "lens";
 
 export const GLASS_WHEEL_VARIANT: GlassWheelVariant = "droplets";
 export const GLASS_WHEEL_SCRIM_OPACITY = 0;
-
-const STAGE_HIDDEN = 0;
-const STAGE_EMERGING = 1;
-const STAGE_OPEN = 2;
-const EMERGE_AT = 0.25;
-const OPEN_AT = 0.6;
 
 const SPRING = Animation.spring({ response: 0.42, dampingFraction: 0.72 });
 
@@ -81,50 +81,6 @@ function systemName(action: PullAction) {
 function slotX(index: number, count: number, step: number) {
   return (index - (count - 1) / 2) * step;
 }
-
-function pullStage(distance: number) {
-  "worklet";
-  if (distance < THRESHOLD * EMERGE_AT) return STAGE_HIDDEN;
-  return distance < THRESHOLD * OPEN_AT ? STAGE_EMERGING : STAGE_OPEN;
-}
-
-function useGlassWheelView(wheel: PullActionWheelState) {
-  const { distance, armedAt, selected } = wheel;
-  const [view, setView] = useState({
-    stage: STAGE_HIDDEN,
-    selected: -1,
-    shown: wheel.defaultIndex,
-    armed: false,
-  });
-  const show = (stage: number, picked: number, armed: boolean) =>
-    setView((previous) => ({
-      stage,
-      selected: picked,
-      shown: picked >= 0 ? picked : previous.shown,
-      armed,
-    }));
-  useAnimatedReaction(
-    () => ({
-      stage: pullStage(distance.get()),
-      selected: selected.get(),
-      armed: armedAt.get() !== null,
-    }),
-    (next, previous) => {
-      if (
-        previous &&
-        next.stage === previous.stage &&
-        next.selected === previous.selected &&
-        next.armed === previous.armed
-      ) {
-        return;
-      }
-      runOnJS(show)(next.stage, next.selected, next.armed);
-    },
-  );
-  return view;
-}
-
-type GlassWheelView = ReturnType<typeof useGlassWheelView>;
 
 function useArmedBounce(wheel: PullActionWheelState, index: number) {
   const { armedAt, selected } = wheel;
@@ -157,18 +113,13 @@ function useGlassPalette(screenColor: string) {
 
 type GlassPalette = ReturnType<typeof useGlassPalette>;
 
-function itemState(view: GlassWheelView, action: PullAction, index: number) {
-  const picked = view.stage === STAGE_OPEN && view.selected === index;
-  return { picked, armed: picked && view.armed && action.enabled };
-}
-
 export function PullActionGlassWheel(props: {
   readonly wheel: PullActionWheelState;
   readonly bottom: number;
   readonly screenColor: string;
 }) {
   const { distance } = props.wheel;
-  const view = useGlassWheelView(props.wheel);
+  const view = usePullWheelView(props.wheel);
   const palette = useGlassPalette(props.screenColor);
   const appearStyle = useAnimatedStyle(() => {
     const value = distance.get();
@@ -213,14 +164,14 @@ export function PullActionGlassWheel(props: {
 
 function DropletWheel(props: {
   readonly wheel: PullActionWheelState;
-  readonly view: GlassWheelView;
+  readonly view: PullWheelView;
   readonly palette: GlassPalette;
 }) {
   const namespaceId = useId();
   const { view, palette } = props;
   const { actions } = props.wheel;
   const shownAction = actions[view.shown];
-  const labelVisible = view.stage === STAGE_OPEN && view.selected >= 0;
+  const labelVisible = view.stage === PULL_STAGE_OPEN && view.selected >= 0;
   const labelColor =
     labelVisible && view.armed && shownAction ? palette.tone[shownAction.tone] : palette.foreground;
   return (
@@ -269,7 +220,7 @@ function DropletWheel(props: {
 
 function Droplet(props: {
   readonly wheel: PullActionWheelState;
-  readonly view: GlassWheelView;
+  readonly view: PullWheelView;
   readonly palette: GlassPalette;
   readonly action: PullAction;
   readonly index: number;
@@ -277,11 +228,17 @@ function Droplet(props: {
 }) {
   const { view, palette, action, index } = props;
   const bounce = useArmedBounce(props.wheel, index);
-  const { picked, armed } = itemState(view, action, index);
-  const open = view.stage === STAGE_OPEN;
+  const { picked, armed } = pullItemState(view, action, index);
+  const open = view.stage === PULL_STAGE_OPEN;
   const tone = palette.tone[action.tone];
   const scale =
-    view.stage === STAGE_HIDDEN ? 0.6 : picked ? 1.15 : view.stage === STAGE_EMERGING ? 0.9 : 1;
+    view.stage === PULL_STAGE_HIDDEN
+      ? 0.6
+      : picked
+        ? 1.15
+        : view.stage === PULL_STAGE_EMERGING
+          ? 0.9
+          : 1;
   const symbolVisible = open || index === props.wheel.defaultIndex;
   const symbolOpacity = symbolVisible ? (action.enabled ? 1 : DISABLED_OPACITY) : 0;
   return (
@@ -312,7 +269,7 @@ function Droplet(props: {
 
 function LensWheel(props: {
   readonly wheel: PullActionWheelState;
-  readonly view: GlassWheelView;
+  readonly view: PullWheelView;
   readonly palette: GlassPalette;
 }) {
   const namespaceId = useId();
@@ -320,10 +277,11 @@ function LensWheel(props: {
   const { actions } = props.wheel;
   const count = actions.length;
   const shownAction = actions[view.shown];
-  const lensVisible = view.stage === STAGE_OPEN && view.selected >= 0;
+  const lensVisible = view.stage === PULL_STAGE_OPEN && view.selected >= 0;
   const lensTint =
     lensVisible && view.armed && shownAction?.enabled ? palette.tone[shownAction.tone] : null;
-  const barScale = view.stage === STAGE_OPEN ? 1 : view.stage === STAGE_EMERGING ? 0.9 : 0.8;
+  const barScale =
+    view.stage === PULL_STAGE_OPEN ? 1 : view.stage === PULL_STAGE_EMERGING ? 0.9 : 0.8;
   return (
     <Namespace id={namespaceId}>
       <ZStack
@@ -376,14 +334,14 @@ function LensWheel(props: {
 
 function LensItem(props: {
   readonly wheel: PullActionWheelState;
-  readonly view: GlassWheelView;
+  readonly view: PullWheelView;
   readonly palette: GlassPalette;
   readonly action: PullAction;
   readonly index: number;
 }) {
   const { view, palette, action, index } = props;
   const bounce = useArmedBounce(props.wheel, index);
-  const { picked, armed } = itemState(view, action, index);
+  const { picked, armed } = pullItemState(view, action, index);
   const tone = palette.tone[action.tone];
   const symbolColor = armed ? palette.onFill[action.tone] : picked ? tone : palette.foreground;
   const labelColor = armed ? palette.onFill[action.tone] : picked ? tone : palette.muted;

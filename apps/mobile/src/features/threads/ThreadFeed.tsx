@@ -198,6 +198,7 @@ import {
   type PullAction,
 } from "../../components/PullActionWheel";
 import { overscrollPastEnd } from "../../components/pull-action-wheel";
+import { PullActionComposeWheel } from "../../components/PullActionComposeWheel";
 import { PullActionGlassWheel } from "../../components/PullActionGlassWheel";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
@@ -4491,6 +4492,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           <>
             {GLASS_PULL_WHEEL ? (
               <PullActionGlassWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : Platform.OS === "android" ? (
+              <PullActionComposeWheel
                 wheel={pullWheel}
                 bottom={bottomContentInset + 12}
                 screenColor={screenColor}
