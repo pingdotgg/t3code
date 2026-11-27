@@ -150,12 +150,8 @@ it.effect("sql: a failed latest run blocks merge settlement until a successful f
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* createThread("failed-after-merge");
-    const failedRunId = yield* createRun(
-      threadId,
-      "failed",
-      1,
-      DateTime.subtract(now, { minutes: 1 }),
-    );
+    const failedAt = DateTime.subtract(now, { minutes: 1 });
+    const failedRunId = yield* createRun(threadId, "failed", 1, failedAt);
     const resolve = Effect.gen(function* () {
       const candidates = yield* store.getSettlementCandidates(threadId);
       assert.equal(candidates.length, 1);
@@ -178,19 +174,13 @@ it.effect("sql: a failed latest run blocks merge settlement until a successful f
     assert.isNull(yield* resolve);
     const queuedRun = yield* store.getRun(threadId, queuedRunId);
     assert.isDefined(queuedRun);
-    const cancelledAt = DateTime.subtract(now, { minutes: 1 });
+    // Cancelling the held message later does not resolve the failure.
     yield* store.apply({
       id: EventId.make("event:failed-after-merge:queued-cancelled"),
       type: "run.updated",
       threadId,
-      occurredAt: cancelledAt,
-      payload: {
-        ...queuedRun!,
-        status: "cancelled",
-        queueHeld: false,
-        requestedAt: DateTime.subtract(cancelledAt, { minutes: 1 }),
-        completedAt: cancelledAt,
-      },
+      occurredAt: now,
+      payload: { ...queuedRun!, status: "cancelled", queuePosition: null, completedAt: now },
     });
     const [cancelledCandidate] = yield* store.getSettlementCandidates(threadId);
     assert.equal(cancelledCandidate?.latestRunId, failedRunId);
