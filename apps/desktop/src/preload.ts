@@ -7,6 +7,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
+  DesktopThreadNotificationActivation,
 } from "@t3tools/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
@@ -28,6 +29,19 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     typeof type === "string" &&
     SNAP_SHOT_EVENT_TYPES.has(type) &&
     (id === undefined || typeof id === "string")
+  );
+}
+
+function isThreadNotificationActivation(
+  value: unknown,
+): value is DesktopThreadNotificationActivation {
+  if (typeof value !== "object" || value === null) return false;
+  const { environmentId, threadId } = value as { environmentId?: unknown; threadId?: unknown };
+  return (
+    typeof environmentId === "string" &&
+    environmentId.trim().length > 0 &&
+    typeof threadId === "string" &&
+    threadId.trim().length > 0
   );
 }
 
@@ -124,6 +138,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  showThreadNotification: (notification) =>
+    ipcRenderer.invoke(IpcChannels.SHOW_THREAD_NOTIFICATION_CHANNEL, notification),
+  dismissThreadNotification: (input) =>
+    ipcRenderer.invoke(IpcChannels.DISMISS_THREAD_NOTIFICATION_CHANNEL, input),
+  onThreadNotificationActivate: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, target: unknown) => {
+      if (!isThreadNotificationActivation(target)) return;
+      listener(target);
+    };
+
+    ipcRenderer.on(IpcChannels.THREAD_NOTIFICATION_ACTIVATE_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.THREAD_NOTIFICATION_ACTIVATE_CHANNEL, wrappedListener);
+    };
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
