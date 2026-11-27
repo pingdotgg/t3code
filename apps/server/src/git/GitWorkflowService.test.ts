@@ -1,4 +1,5 @@
 import * as CiMonitor from "../ci/CiMonitor.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { ProjectId } from "@t3tools/contracts";
 import { assert, expect, it, vi } from "@effect/vitest";
@@ -55,7 +56,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           ),
           Layer.provide(
             Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
+              resolve: () =>
+                SourceControlRateLimit.Interactive.pipe(
+                  Effect.tap((interactive) => Effect.sync(() => expect(interactive).toBe(true))),
+                  Effect.as({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
+                ),
             }),
           ),
           Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
