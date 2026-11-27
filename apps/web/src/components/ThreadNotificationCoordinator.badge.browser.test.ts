@@ -1,11 +1,23 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  type DesktopBridge,
+  type DesktopThreadNotificationActivation,
+  type DesktopThreadNotificationResult,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import {
+  WINDOWS_THREAD_NOTIFICATION_ACTIVATE_MESSAGE,
+  WINDOWS_THREAD_NOTIFICATION_SW_PATH,
+  WINDOWS_THREAD_NOTIFICATION_TAG,
+} from "../threadNotifications";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -63,6 +75,9 @@ vi.mock(import("../state/threads"), async (original) => {
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
+      get hiddenThreadKeysAtom() {
+        return hiddenThreadKeysAtom as never;
+      },
     },
   };
 });
@@ -91,6 +106,7 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+const hiddenThreadKeysAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -188,9 +204,94 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
     }),
   };
 }
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+class FakeServiceWorker extends EventTarget {
+  state: ServiceWorkerState;
+  constructor(initialState: ServiceWorkerState) {
+    super();
+    this.state = initialState;
+  }
+  setState(nextState: ServiceWorkerState) {
+    this.state = nextState;
+    this.dispatchEvent(new Event("statechange"));
+  }
+}
+
+interface FakeSwRegistration {
+  active: FakeServiceWorker | null;
+  installing: FakeServiceWorker | null;
+  waiting: FakeServiceWorker | null;
+  showNotification: ReturnType<typeof vi.fn>;
+  getNotifications: ReturnType<typeof vi.fn>;
+}
+
+function createFakeSwRegistration(initialState: ServiceWorkerState = "activated"): {
+  readonly registration: FakeSwRegistration;
+  readonly worker: FakeServiceWorker;
+} {
+  const worker = new FakeServiceWorker(initialState);
+  const registration: FakeSwRegistration = {
+    active: initialState === "activated" ? worker : null,
+    installing: initialState === "installing" ? worker : null,
+    waiting: initialState === "installed" ? worker : null,
+    showNotification: vi.fn(async () => undefined),
+    getNotifications: vi.fn(async () => []),
+  };
+  return { registration, worker };
+}
+
+function createFakeServiceWorkerContainer(options?: {
+  readonly register?: ReturnType<typeof vi.fn>;
+  readonly ready?: Promise<FakeSwRegistration>;
+}) {
+  const target = new EventTarget();
+  const register = options?.register ?? vi.fn(async () => createFakeSwRegistration().registration);
+  const container = {
+    register,
+    ready: options?.ready ?? new Promise<FakeSwRegistration>(() => {}),
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+    dispatchEvent: target.dispatchEvent.bind(target),
+  };
+  return { container, register };
+}
+
+function stubNavigatorProperty(name: string, value: unknown): Disposable {
+  const original = Object.getOwnPropertyDescriptor(navigator, name);
+  Object.defineProperty(navigator, name, {
+    value,
+    configurable: true,
+    enumerable: true,
+    writable: true,
+  });
+  return {
+    [Symbol.dispose]() {
+      if (original) Object.defineProperty(navigator, name, original);
+      else Reflect.deleteProperty(navigator, name);
+    },
+  };
+}
+
+interface SetupOptions {
+  readonly platform?: string;
+  readonly desktopBridge?: Partial<DesktopBridge>;
+  readonly isSecureContext?: boolean;
+  readonly serviceWorker?: unknown;
+  readonly hasServiceWorker?: boolean;
+}
+
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-function setup() {
+function setup(options: SetupOptions = {}) {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
   registry = AtomRegistry.make();
@@ -200,6 +301,7 @@ function setup() {
   state.inApp = false;
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
+  registry.set(hiddenThreadKeysAtom, new Set());
   state.shells.set("one", shell());
   state.shells.set("two", shell());
   focused = false;
@@ -207,6 +309,20 @@ function setup() {
   TestNotification.permission = "granted";
   TestNotification.sent = [];
   stack.use(stubGlobal("Notification", TestNotification));
+  if (options.platform !== undefined) {
+    stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue(options.platform));
+  }
+  if ("desktopBridge" in options) {
+    stack.use(stubGlobal("desktopBridge", options.desktopBridge));
+  }
+  if (options.isSecureContext !== undefined) {
+    stack.use(stubGlobal("isSecureContext", options.isSecureContext));
+  }
+  if (options.hasServiceWorker === false) {
+    stack.use(stubNavigatorProperty("serviceWorker", undefined));
+  } else if ("serviceWorker" in options) {
+    stack.use(stubNavigatorProperty("serviceWorker", options.serviceWorker));
+  }
   stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
   stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => focused));
   stack.use(
@@ -229,6 +345,8 @@ function setup() {
       stack.defer(startThreadNotifications(testRegistry, router));
     },
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
+    setHiddenThreadKeys: (keys: ReadonlySet<string>) =>
+      testRegistry.set(hiddenThreadKeysAtom, keys),
     openThread: (environmentId: string, threadId: string) => {
       route.params = { environmentId, threadId };
       for (const listener of routeListeners) listener();
@@ -452,4 +570,578 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("uses desktopBridge thread notifications on Windows Electron for background alerts, activation, focus clearing, and pruning while keeping foreground toasts", async () => {
+  const badgeClearListeners = new Set<() => void>();
+  const activateListeners = new Set<(target: DesktopThreadNotificationActivation) => void>();
+  const showThreadNotification = vi.fn(
+    async (): Promise<DesktopThreadNotificationResult> => "shown",
+  );
+  const dismissThreadNotification = vi.fn(async () => undefined);
+
+  await using app = setup({
+    platform: "Win32",
+    desktopBridge: {
+      getClientPlatform: () => "win32",
+      setNotificationBadge: vi.fn(async () => undefined),
+      onNotificationBadgeClear: (listener) => {
+        badgeClearListeners.add(listener);
+        return () => badgeClearListeners.delete(listener);
+      },
+      showThreadNotification,
+      dismissThreadNotification,
+      onThreadNotificationActivate: (listener) => {
+        activateListeners.add(listener);
+        return () => activateListeners.delete(listener);
+      },
+    },
+  });
+  state.inApp = true;
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+  );
+  state.shells.set("two", shell({ id: "thread-c", title: "Gamma" }));
+  app.start();
+  dismissThreadNotification.mockClear();
+
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "thread-a",
+        title: "Alpha",
+        latestTurn: {
+          turnId: "turn-1",
+          state: "completed",
+          completedAt: "2026-09-13T07:01:00.000Z",
+        },
+      },
+      { id: "thread-b", title: "Beta" },
+    ),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  expect(TestNotification.sent).toEqual([]);
+  expect(showThreadNotification).toHaveBeenLastCalledWith({
+    environmentId: EnvironmentId.make("one"),
+    threadId: ThreadId.make("thread-a"),
+    title: "Thread completed",
+    body: "Alpha",
+    actionLabel: "Open thread",
+  });
+
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "thread-a",
+        title: "Alpha",
+        latestTurn: {
+          turnId: "turn-1",
+          state: "completed",
+          completedAt: "2026-09-13T07:01:00.000Z",
+        },
+      },
+      { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "req-1" },
+    ),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(2));
+  expect(showThreadNotification).toHaveBeenLastCalledWith({
+    environmentId: EnvironmentId.make("one"),
+    threadId: ThreadId.make("thread-b"),
+    title: "Approval needed",
+    body: "Beta",
+    actionLabel: "Open thread",
+  });
+
+  // Hiding the earlier replaced thread drops the badge count without dismissing the newer banner.
+  app.setHiddenThreadKeys(
+    new Set([
+      threadKey({ environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-a") }),
+    ]),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  expect(dismissThreadNotification).not.toHaveBeenCalled();
+
+  // Hiding the latest alerted thread dismisses the Windows banner and clears the badge.
+  app.setHiddenThreadKeys(
+    new Set([
+      threadKey({ environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-a") }),
+      threadKey({ environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-b") }),
+    ]),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(dismissThreadNotification).toHaveBeenLastCalledWith({ reason: "dismiss" });
+
+  app.setHiddenThreadKeys(new Set());
+  showThreadNotification.mockResolvedValueOnce("unsupported");
+  state.shells.set("two", shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true }));
+  await vi.waitFor(() => expect(showThreadNotification).toHaveBeenCalledTimes(3));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Removing the environment of the active banner dismisses it.
+  state.shells.set(
+    "two",
+    shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "req-2" }),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  dismissThreadNotification.mockClear();
+  app.setEnvironmentIds(["one"]);
+  expect(dismissThreadNotification).toHaveBeenLastCalledWith({ reason: "dismiss" });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Activation navigates to the target thread and clears pending state.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha" },
+      { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "req-3" },
+    ),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  for (const listener of activateListeners) {
+    listener({ environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-b") });
+  }
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-b") },
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Focus, visible+focused visibilitychange, and onNotificationBadgeClear dismiss without navigating.
+  state.navigate.mockClear();
+  dismissThreadNotification.mockClear();
+  window.dispatchEvent(new Event("focus"));
+  expect(dismissThreadNotification).toHaveBeenLastCalledWith({ reason: "focus" });
+
+  dismissThreadNotification.mockClear();
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(dismissThreadNotification).not.toHaveBeenCalled();
+
+  visibility = "visible";
+  focused = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(dismissThreadNotification).toHaveBeenLastCalledWith({ reason: "focus" });
+
+  dismissThreadNotification.mockClear();
+  for (const listener of badgeClearListeners) listener();
+  expect(dismissThreadNotification).toHaveBeenLastCalledWith({ reason: "focus" });
+  expect(state.navigate).not.toHaveBeenCalled();
+
+  // Foreground focused alerts still use in-app toasts without calling showThreadNotification.
+  const callsBeforeToast = showThreadNotification.mock.calls.length;
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha" },
+      { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "req-4" },
+    ),
+  );
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(showThreadNotification).toHaveBeenCalledTimes(callsBeforeToast);
+});
+
+it("ignores replaced and stale suppressed results from an earlier Windows Electron notification request", async () => {
+  const firstShow = createDeferred<DesktopThreadNotificationResult>();
+  const secondShow = createDeferred<DesktopThreadNotificationResult>();
+  const thirdShow = createDeferred<DesktopThreadNotificationResult>();
+  const fourthShow = createDeferred<DesktopThreadNotificationResult>();
+  const showThreadNotification = vi
+    .fn<() => Promise<DesktopThreadNotificationResult>>()
+    .mockReturnValueOnce(firstShow.promise)
+    .mockReturnValueOnce(secondShow.promise)
+    .mockReturnValueOnce(thirdShow.promise)
+    .mockReturnValueOnce(fourthShow.promise);
+  const dismissThreadNotification = vi.fn(async () => undefined);
+
+  await using app = setup({
+    platform: "Win32",
+    desktopBridge: {
+      getClientPlatform: () => "win32",
+      setNotificationBadge: vi.fn(async () => undefined),
+      onNotificationBadgeClear: () => () => undefined,
+      showThreadNotification,
+      dismissThreadNotification,
+      onThreadNotificationActivate: () => () => undefined,
+    },
+  });
+  state.shells.set("one", shell({ id: "thread-a" }, { id: "thread-b" }, { id: "thread-c" }));
+  app.start();
+  dismissThreadNotification.mockClear();
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b" },
+      { id: "thread-c" },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", hasPendingApprovals: true, pendingRequestId: "r2" },
+      { id: "thread-c" },
+    ),
+  );
+  expect(showThreadNotification).toHaveBeenCalledTimes(2);
+
+  firstShow.resolve("replaced");
+  secondShow.resolve("shown");
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  expect(dismissThreadNotification).not.toHaveBeenCalled();
+
+  // A stale "suppressed" from an older request must also leave the newer successor untouched.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", hasPendingApprovals: true, pendingRequestId: "r3" },
+      { id: "thread-b", hasPendingApprovals: true, pendingRequestId: "r2" },
+      { id: "thread-c" },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", hasPendingApprovals: true, pendingRequestId: "r3" },
+      { id: "thread-b", hasPendingApprovals: true, pendingRequestId: "r2" },
+      { id: "thread-c", hasPendingApprovals: true, pendingRequestId: "r4" },
+    ),
+  );
+  thirdShow.resolve("suppressed");
+  fourthShow.resolve("shown");
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(2));
+  expect(dismissThreadNotification).not.toHaveBeenCalled();
+});
+
+it("uses the Windows browser Service Worker with Open thread action, activation messages, focus/prune cleanup, and TypeError action retry", async () => {
+  const { registration } = createFakeSwRegistration("activated");
+  const mockBanner = { close: vi.fn() };
+  registration.getNotifications.mockImplementation(async () => [mockBanner]);
+  const sw = createFakeServiceWorkerContainer({
+    register: vi.fn(async () => registration),
+  });
+
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: true,
+    serviceWorker: sw.container,
+  });
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+  );
+  state.shells.set("two", shell({ id: "thread-c", title: "Gamma" }));
+  app.start();
+
+  await vi.waitFor(() =>
+    expect(sw.register).toHaveBeenCalledWith(WINDOWS_THREAD_NOTIFICATION_SW_PATH, { scope: "/" }),
+  );
+
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "thread-a",
+        title: "Alpha",
+        latestTurn: { turnId: "t1", state: "completed", completedAt: "2026-09-13T07:01:00.000Z" },
+      },
+      { id: "thread-b", title: "Beta" },
+    ),
+  );
+  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+  expect(TestNotification.sent).toEqual([]);
+  expect(registration.showNotification).toHaveBeenLastCalledWith("Thread completed", {
+    body: "Alpha",
+    tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    silent: true,
+    renotify: true,
+    requireInteraction: false,
+    actions: [{ action: "open-thread", title: "Open thread" }],
+    data: { environmentId: "one", threadId: "thread-a", url: "/one/thread-a" },
+  });
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+
+  // Second alert replaces atomically via shared tag without closing the previous notification first.
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "thread-a",
+        title: "Alpha",
+        latestTurn: { turnId: "t1", state: "completed", completedAt: "2026-09-13T07:01:00.000Z" },
+      },
+      { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "r1" },
+    ),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(2));
+  expect(mockBanner.close).not.toHaveBeenCalled();
+
+  // Invalid SW messages are ignored; valid activation navigates and clears the badge and SW banner.
+  sw.container.dispatchEvent(new MessageEvent("message", { data: { type: "other" } }));
+  expect(state.navigate).not.toHaveBeenCalled();
+
+  sw.container.dispatchEvent(
+    new MessageEvent("message", {
+      data: {
+        type: WINDOWS_THREAD_NOTIFICATION_ACTIVATE_MESSAGE,
+        environmentId: "one",
+        threadId: "thread-b",
+      },
+    }),
+  );
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-b") },
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+
+  // Focus and visible+focused visibilitychange close the SW banner without navigating.
+  state.navigate.mockClear();
+  mockBanner.close.mockClear();
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+
+  mockBanner.close.mockClear();
+  visibility = "visible";
+  focused = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+  expect(state.navigate).not.toHaveBeenCalled();
+
+  // TypeError on actions retries without actions and remembers not to pass actions next time.
+  focused = false;
+  registration.showNotification.mockRejectedValueOnce(new TypeError("actions unsupported"));
+  state.shells.set(
+    "two",
+    shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "r2" }),
+  );
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  expect(registration.showNotification).toHaveBeenLastCalledWith("Input needed", {
+    body: "Gamma",
+    tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    silent: true,
+    renotify: true,
+    requireInteraction: false,
+    data: { environmentId: "two", threadId: "thread-c", url: "/two/thread-c" },
+  });
+
+  // Removing the environment closes the SW banner.
+  mockBanner.close.mockClear();
+  app.setEnvironmentIds(["one"]);
+  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+});
+
+it("falls back to single-tag Notification with identity-guarded close when Windows browser lacks SW or secure context", async () => {
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: false,
+    hasServiceWorker: false,
+  });
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+  );
+  app.start();
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const first = TestNotification.sent[0]!;
+  expect(first.options).toEqual({
+    body: "Alpha",
+    tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    silent: true,
+    renotify: true,
+    requireInteraction: false,
+  });
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  const second = TestNotification.sent[1]!;
+  expect(first.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+
+  // Stale close from the replaced notification must not clear the active second banner.
+  first.dispatchEvent(new Event("close"));
+  expect(state.navigate).not.toHaveBeenCalled();
+
+  // Closing the active notification via × dismisses it without navigating.
+  second.dispatchEvent(new Event("close"));
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(second.close).not.toHaveBeenCalled();
+
+  // A new notification's click navigates and clears the badge.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r3" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  const third = TestNotification.sent[2]!;
+  third.dispatchEvent(new Event("click"));
+  expect(third.close).toHaveBeenCalledTimes(1);
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-a") },
+  });
+});
+
+it("awaits first-time SW activation before presenting and closes any prior fallback Notification when transitioning to SW", async () => {
+  // Part 1: Alert A arrives while SW is still installing -> awaits activation and uses SW with Open thread.
+  {
+    const { registration, worker } = createFakeSwRegistration("installing");
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(async () => registration),
+    });
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    state.shells.set(
+      "one",
+      shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+    );
+    app.start();
+
+    state.shells.set(
+      "one",
+      shell(
+        { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+        { id: "thread-b", title: "Beta" },
+      ),
+    );
+    expect(TestNotification.sent).toEqual([]);
+    expect(registration.showNotification).not.toHaveBeenCalled();
+
+    registration.installing = null;
+    registration.active = worker;
+    worker.setState("activated");
+
+    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+    expect(TestNotification.sent).toEqual([]);
+    expect(registration.showNotification).toHaveBeenLastCalledWith(
+      "Approval needed",
+      expect.objectContaining({
+        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+        actions: [{ action: "open-thread", title: "Open thread" }],
+      }),
+    );
+
+    state.shells.set(
+      "one",
+      shell(
+        { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+        { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+      ),
+    );
+    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(2));
+    expect(TestNotification.sent).toEqual([]);
+  }
+
+  // Part 2: Alert A fell back to new Notification on SW registration failure; Alert B recovers SW and closes Alert A first.
+  {
+    const { registration } = createFakeSwRegistration("activated");
+    const register = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("initial register failed"))
+      .mockRejectedValueOnce(new Error("alert A register failed"))
+      .mockResolvedValueOnce(registration);
+    const sw = createFakeServiceWorkerContainer({ register });
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    state.shells.set(
+      "one",
+      shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+    );
+    app.start();
+    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+
+    state.shells.set(
+      "one",
+      shell(
+        { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+        { id: "thread-b", title: "Beta" },
+      ),
+    );
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+    const fallbackNotification = TestNotification.sent[0]!;
+
+    state.shells.set(
+      "one",
+      shell(
+        { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+        { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+      ),
+    );
+    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+    expect(fallbackNotification.close).toHaveBeenCalledTimes(1);
+    expect(TestNotification.sent).toHaveLength(1);
+  }
+});
+
+it("guards delayed SW getNotifications cleanup so pruning Alert A cannot close a newer Alert B", async () => {
+  const { registration } = createFakeSwRegistration("activated");
+  const delayedNotifications =
+    createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
+  const mockBanner = { close: vi.fn() };
+  registration.getNotifications.mockReturnValueOnce(delayedNotifications.promise);
+  const sw = createFakeServiceWorkerContainer({
+    register: vi.fn(async () => registration),
+  });
+
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: true,
+    serviceWorker: sw.container,
+  });
+  state.shells.set("one", shell({ id: "thread-a", title: "Alpha" }));
+  state.shells.set("two", shell({ id: "thread-b", title: "Beta" }));
+  app.start();
+  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" }),
+  );
+  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+
+  // Removing environment "one" starts an async getNotifications cleanup for Alert A.
+  app.setEnvironmentIds(["two"]);
+  await vi.waitFor(() => expect(registration.getNotifications).toHaveBeenCalledTimes(1));
+
+  // Alert B arrives before Alert A's getNotifications resolves.
+  state.shells.set(
+    "two",
+    shell({ id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" }),
+  );
+  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(2));
+
+  // Resolving Alert A's delayed getNotifications must NOT close Alert B's banner.
+  delayedNotifications.resolve([mockBanner]);
+  await delayedNotifications.promise;
+  await Promise.resolve();
+  expect(mockBanner.close).not.toHaveBeenCalled();
 });

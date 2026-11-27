@@ -1,7 +1,11 @@
+import { DesktopThreadNotificationSchema, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  buildDesktopThreadNotification,
   createThreadNotificationGate,
+  createWindowsThreadNotificationTracker,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
@@ -242,5 +246,130 @@ describe("isSnoozedForNotification", () => {
     ],
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
     expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
+  });
+});
+
+describe("buildDesktopThreadNotification", () => {
+  const decode = Schema.decodeUnknownSync(DesktopThreadNotificationSchema);
+  const environmentId = EnvironmentId.make("env-1");
+  const threadId = ThreadId.make("thread-1");
+
+  it("normalizes title, body, and actionLabel within schema limits using slice-before-trim", () => {
+    const built = buildDesktopThreadNotification({
+      environmentId,
+      threadId,
+      title: `  ${"a".repeat(199)} tail  `,
+      body: `  ${"b".repeat(349)} tail  `,
+      actionLabel: `  ${"c".repeat(63)} tail  `,
+    });
+
+    expect(built.title).toBe("a".repeat(199));
+    expect(built.body).toBe("b".repeat(349));
+    expect(built.actionLabel).toBe("c".repeat(63));
+    expect(() => decode(built)).not.toThrow();
+  });
+
+  it("strips a trailing lone high surrogate created when slicing splits an astral emoji", () => {
+    const built = buildDesktopThreadNotification({
+      environmentId,
+      threadId,
+      title: `${"a".repeat(198)} 😀`,
+      body: `${"b".repeat(349)}🚀`,
+      actionLabel: `${"c".repeat(63)}🔥`,
+    });
+
+    expect(built.title).toBe("a".repeat(198));
+    expect(built.body).toBe("b".repeat(349));
+    expect(built.actionLabel).toBe("c".repeat(63));
+    expect(() => decode(built)).not.toThrow();
+  });
+
+  it("falls back for blank title and actionLabel while allowing an empty body", () => {
+    const built = buildDesktopThreadNotification({
+      environmentId,
+      threadId,
+      title: "   ",
+      body: "   ",
+      actionLabel: "\t\n ",
+    });
+
+    expect(built).toEqual({
+      environmentId,
+      threadId,
+      title: "T3 Code",
+      body: "",
+      actionLabel: "Open thread",
+    });
+    expect(() => decode(built)).not.toThrow();
+  });
+});
+
+describe("createWindowsThreadNotificationTracker", () => {
+  const targetA = {
+    environmentId: EnvironmentId.make("env-1"),
+    threadId: ThreadId.make("thread-a"),
+  };
+  const targetB = {
+    environmentId: EnvironmentId.make("env-1"),
+    threadId: ThreadId.make("thread-b"),
+  };
+  const targetC = {
+    environmentId: EnvironmentId.make("env-2"),
+    threadId: ThreadId.make("thread-c"),
+  };
+
+  it("tracks distinct unread threads while keeping only the latest banner target", () => {
+    const tracker = createWindowsThreadNotificationTracker();
+
+    expect(tracker.record(targetA)).toBe(1);
+    expect(tracker.record(targetB)).toBe(2);
+    expect(tracker.record(targetB)).toBe(2);
+    expect(tracker.record(targetC, { updateBanner: false })).toBe(3);
+
+    expect(tracker.clearBanner(targetA)).toBe(false);
+    expect(tracker.clearBanner(targetC)).toBe(false);
+    expect(tracker.clearBanner(targetB)).toBe(true);
+    expect(tracker.clearBanner()).toBe(false);
+    expect(tracker.clear()).toEqual({ hadUnread: true, hadBanner: false });
+    expect(tracker.clear()).toEqual({ hadUnread: false, hadBanner: false });
+  });
+
+  it("prunes unread threads and dismisses the banner only when the latest target matches without resurrecting earlier threads", () => {
+    const tracker = createWindowsThreadNotificationTracker();
+    tracker.record(targetA);
+    tracker.record(targetB);
+
+    expect(tracker.prune((key) => key.endsWith("\u0000thread-a"))).toEqual({
+      unreadCount: 1,
+      countChanged: true,
+      dismissBanner: false,
+    });
+
+    expect(tracker.prune((key) => key.endsWith("\u0000thread-b"))).toEqual({
+      unreadCount: 0,
+      countChanged: true,
+      dismissBanner: true,
+    });
+
+    // A second prune must not resurrect any earlier banner target.
+    expect(tracker.prune(() => true)).toEqual({
+      unreadCount: 0,
+      countChanged: false,
+      dismissBanner: false,
+    });
+  });
+
+  it("dismisses a pruned banner while keeping remaining distinct unread threads counted", () => {
+    const tracker = createWindowsThreadNotificationTracker();
+    tracker.record(targetA);
+    tracker.record(targetB);
+
+    expect(tracker.prune((key) => key.endsWith("\u0000thread-b"))).toEqual({
+      unreadCount: 1,
+      countChanged: true,
+      dismissBanner: true,
+    });
+    expect(tracker.clearBanner(targetA)).toBe(false);
+    expect(tracker.clear()).toEqual({ hadUnread: true, hadBanner: false });
   });
 });
