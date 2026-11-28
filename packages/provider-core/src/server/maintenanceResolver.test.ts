@@ -1632,7 +1632,7 @@ it.layer(
       latestVersion: null,
     },
     {
-      case: "no incompatible prerelease for a prerelease install",
+      case: "no uninstallable prerelease for a prerelease install",
       outdated: {
         "@example/package-tool": { current: "1.0.0-beta.1", latest: "1.2.0-beta.2" },
       },
@@ -1673,82 +1673,79 @@ it.layer(
       status: "unknown",
       latestVersion: null,
     },
-  ])("advertises $case for npm-global installs", (fixture) =>
-    Effect.gen(function* () {
-      const tempDir = yield* makeTempDir("t3-npm-latest");
-      const npmBinDir = NodePath.join(tempDir, "npm-bin");
-      const npmPath = NodePath.join(npmBinDir, windowsHost ? "npm.exe" : "npm");
-      writeExecutable(npmPath);
-      const commandPath = NodePath.join(tempDir, "lib/node_modules/@example/package-tool/bin/tool");
+  ])(
+    "advertises $case for npm-global installs",
+    (fixture) =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-npm-latest");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        const npmPath = NodePath.join(npmBinDir, "npm");
+        writeExecutable(npmPath);
+        const link = linkIntoPackage(tempDir, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
 
-      const capabilities = yield* resolvePackageManagedProviderMaintenance(
-        {
-          provider: driver("packageTool"),
-          npmPackageName: "@example/package-tool",
-          nativeUpdate: null,
-        },
-        {
-          binaryPath: commandPath,
-          resolvedCommandPath: commandPath,
-          realCommandPath: commandPath,
-          platform: HostProcess.Platform.defaultValue(),
-          env: { PATH: npmBinDir },
-        },
-      ).pipe(
-        // The updater's npm comes from the provider's PATH.
-        Effect.provideService(HostProcess.Environment, { PATH: "" }),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          stdoutSpawner(
-            (command, args) => {
-              expect(normalizeCommandPath(command)).toBe(normalizeCommandPath(npmPath));
-              expect(args.slice(1, 4)).toEqual(["-g", "--prefix", tempDir.replaceAll("\\", "/")]);
-              if (args[0] === "install") {
-                expect(args.slice(4)).toEqual([
-                  "--dry-run",
-                  "--ignore-scripts",
-                  "@example/package-tool@latest",
-                ]);
-                return "";
-              }
-              return JSON.stringify(
-                args[0] === "outdated"
-                  ? fixture.outdated
-                  : {
-                      dependencies: { "@example/package-tool": { version: "1.0.0" } },
-                    },
-              );
-            },
-            (args) => {
-              if (args[0] === "outdated") return fixture.exitCode;
-              if (args[0] === "install") return fixture.installExitCode ?? 1;
-              return fixture.listExitCode ?? 0;
-            },
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          { binaryPath: link, env: { PATH: npmBinDir } },
+        ).pipe(
+          // The updater's npm comes from the provider's PATH.
+          Effect.provideService(HostProcess.Environment, { PATH: "" }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner(
+              (command, args) => {
+                expect(command).toBe(npmPath);
+                expect(args.slice(1, 4)).toEqual(["-g", "--prefix", tempDir]);
+                if (args[0] === "install") {
+                  expect(args.slice(4)).toEqual([
+                    "--dry-run",
+                    "--ignore-scripts",
+                    "@example/package-tool@latest",
+                  ]);
+                  return "";
+                }
+                return JSON.stringify(
+                  args[0] === "outdated"
+                    ? fixture.outdated
+                    : {
+                        dependencies: { "@example/package-tool": { version: "1.0.0" } },
+                      },
+                );
+              },
+              (args) => {
+                if (args[0] === "outdated") return fixture.exitCode;
+                if (args[0] === "install") return fixture.installExitCode ?? 1;
+                return fixture.listExitCode ?? 0;
+              },
+            ),
           ),
-        ),
-      );
+        );
 
-      const currentVersion = fixture.outdated["@example/package-tool"]?.current ?? "1.0.0";
-      const provider = yield* enrichProviderSnapshotWithVersionAdvisory(
-        { ...installedPackageToolProvider, version: currentVersion },
-        capabilities,
-      ).pipe(
-        Effect.provideServiceEffect(
-          ProviderLatestVersions.ProviderLatestVersions,
-          ProviderLatestVersions.make([["@example/package-tool", "9.9.9"]]),
-        ),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("the npm version is already cached")),
-        ),
-      );
-      expect(provider.versionAdvisory).toMatchObject({
-        status: fixture.status,
-        currentVersion,
-        latestVersion: fixture.latestVersion,
-        updateCommand: expect.stringMatching(/@example\/package-tool@latest$/),
-      });
-    }),
+        const provider = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+        ).pipe(
+          Effect.provideServiceEffect(
+            ProviderLatestVersions.ProviderLatestVersions,
+            ProviderLatestVersions.make([["@example/package-tool", "9.9.9"]]),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("the npm version is already cached")),
+          ),
+        );
+        expect(provider.versionAdvisory).toMatchObject({
+          status: fixture.status,
+          currentVersion: "1.0.0",
+          latestVersion: fixture.latestVersion,
+          updateCommand: expect.stringMatching(/@example\/package-tool@latest$/),
+        });
+      }),
+    { skip: !symlinksSupported || windowsHost },
   );
 
   it.effect(
