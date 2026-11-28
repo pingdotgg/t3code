@@ -7,6 +7,9 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { Tool } from "effect/ai";
+import { advertisedJsonSchema } from "../../mcp/advertisedJsonSchema.ts";
+import { KinBillToolkit } from "./mcp/billTools.ts";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import {
   EnvironmentId,
@@ -17,6 +20,7 @@ import {
   type KinBillRead,
   KinBillsAddResult,
   KinBillsListResult,
+  KIN_BILLS_PER_TURN,
   type KinChatError,
   type KinBillsKeepReadChanged,
   KinChatId,
@@ -234,6 +238,7 @@ const seed = seedCompany("INR");
 const decodeCard = Schema.decodeUnknownSync(KinBillBatchCard);
 const decodeBillList = Schema.decodeEffect(KinBillsListResult);
 const decodeReaderInput = Schema.decodeEffect(LeadBills.ReadInput);
+const decodeCutterInput = Schema.decodeEffect(LeadBills.CutInput);
 const encodeAdded = Schema.encodeUnknownEffect(KinBillsAddResult);
 const card = (batchId: string) =>
   Effect.gen(function* () {
@@ -434,6 +439,161 @@ const mailedInvoice = mailedIn("INR", "180");
 
 const expenseOf = (batchId: string) =>
   Bills.list(as(rhea), { orgId, batchId }).pipe(Effect.map((view) => view.bills[0]!.expense!));
+
+const readerScope: McpInvocationScope = {
+  environmentId: EnvironmentId.make("fixture"),
+  requestNamespace: "fixture",
+  issuedAt: 0,
+  capabilities: new Set(),
+  client: undefined,
+  thread: undefined,
+};
+
+describe("batched bill tools", () => {
+  it("advertises only bounded arrays of complete entry schemas", () => {
+    for (const [tool, field, required] of [
+      [KinBillToolkit.tools.bill_read, "bills", ["bill", "readable"]],
+      [KinBillToolkit.tools.bill_cut, "cuts", ["bill", "boxes"]],
+    ] as const) {
+      const schema = advertisedJsonSchema(tool, { kin: true });
+      assert.deepStrictEqual(Object.keys(schema.properties ?? {}), [field]);
+      assert.deepStrictEqual(schema.required, [field]);
+      assert.deepNestedInclude(Tool.getJsonSchema(tool), {
+        [`properties.${field}.minItems`]: 1,
+        [`properties.${field}.maxItems`]: 12,
+        [`properties.${field}.items.required`]: required,
+      });
+      const accepts = Schema.is(tool.parametersSchema);
+      assert.isFalse(accepts({ [field]: [] }));
+      assert.isFalse(accepts({ [field]: Array.from({ length: 13 }, () => ({})) }));
+    }
+  });
+
+  it.effect(
+    "settles twelve reads independently in order, including malformed and repeated entries",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const added = yield* Bills.add(
+          as(rhea),
+          {
+            orgId,
+            clientRequestId: "twelve-reads",
+            attachments: yield* Effect.forEach(
+              Array.from({ length: 14 }, (_, index) => index + 1),
+              (n) => upload(`bill-${n}.jpg`, String(n)),
+            ),
+          },
+          TEST_UPLOAD_OWNER,
+        );
+        const { events, wakeupId } = yield* claimTurn(1);
+        const event = events.find((entry) => entry._tag === "bills.read")!;
+        assert.lengthOf(event.bills, 12);
+        const printed = { readable: true, vendor: "Tidewater Freight", date: "2026-11-03" };
+        const valid = Array.from({ length: 8 }, (_, index) => ({
+          bill: `B${index + 5}`,
+          ...printed,
+          amount: String(index + 5),
+        }));
+        const result = yield* LeadBills.read(
+          readerScope,
+          yield* decodeReaderInput({
+            bills: [
+              { bill: "B1", ...printed, amount: "1" },
+              { bill: "B13", ...printed, amount: "13" },
+              { bill: "B2", ...printed, date: "yesterday", amount: "2" },
+              { bill: "B1", ...printed, amount: "99" },
+              ...valid,
+            ],
+          }),
+        );
+        assert.deepStrictEqual(
+          result.results.map(({ bill }) => bill),
+          ["B1", "B13", "B2", "B1", ...valid.map(({ bill }) => bill)],
+        );
+        assert.include(result.results[1]?.result, "No bill B13 in this turn");
+        assert.include(result.results[2]?.result, "B2 was not saved.");
+        assert.strictEqual(result.results[3]?.result, "B1 is already answered.");
+        const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
+        const amounts = new Map(bills.map((row) => [row.sha256, row.read.amount]));
+        assert.strictEqual(amounts.get(event.bills[0]!), "1");
+        assert.isUndefined(amounts.get(event.bills[1]!));
+        assert.strictEqual(amounts.get(event.bills[11]!), "12");
+        const sql = yield* SqlClient.SqlClient;
+        assert.lengthOf(yield* sql`SELECT record_id FROM kin_records WHERE confirmed = 0`, 9);
+        assert.lengthOf(yield* sql`SELECT record_id FROM kin_records WHERE confirmed = 1`, 0);
+        yield* endTurn(wakeupId);
+        const next = yield* claimTurn(2);
+        assert.lengthOf(next.events.find((entry) => entry._tag === "bills.read")!.bills, 2);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("isolates malformed and refused cuts from a valid cut of the same photo", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const added = yield* Bills.add(
+        as(rhea),
+        {
+          orgId,
+          clientRequestId: "batch-cuts",
+          attachments: [yield* photoPage, yield* upload("other.jpg", "another bill")],
+        },
+        TEST_UPLOAD_OWNER,
+      );
+      yield* claimTurn(1);
+      const box = threeBoxes[0]!;
+      const result = yield* LeadBills.cut(
+        readerScope,
+        yield* decodeCutterInput({
+          cuts: [
+            { bill: "B1", boxes: [] },
+            { bill: "B9", boxes: [box] },
+            { bill: "B1", boxes: [[800, 0, 201, 100]] },
+            { bill: "B1", boxes: [box] },
+            { bill: "B1", boxes: [box] },
+          ],
+        }),
+      );
+      assert.deepStrictEqual(
+        result.results.map(({ bill }) => bill),
+        ["B1", "B9", "B1", "B1", "B1"],
+      );
+      assert.include(result.results[0]?.result, "Nothing was cut.");
+      assert.include(result.results[1]?.result, "No bill B9 in this turn");
+      assert.include(result.results[2]?.result, "Kin couldn't cut this page");
+      assert.include(result.results[3]?.result, "Cut 1 piece");
+      assert.include(result.results[4]?.result, "B1 is already answered.");
+      const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
+      assert.strictEqual(bills.filter(({ name }) => name?.includes("bill 1 of 1")).length, 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("answers an old stored event and an already-issued single-bill tool call", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const added = yield* addPage(yield* upload("older.jpg", "before the batch tools"));
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_events SET json = json_remove(json, '$.photosPrepared')
+        WHERE tag = 'bills.read'`;
+      yield* claimTurn(1);
+      const result = yield* LeadBills.read(
+        readerScope,
+        yield* decodeReaderInput({
+          bill: "B1",
+          readable: true,
+          amount: "24",
+          vendor: "Harbor Cafe",
+          date: "2026-11-03",
+        }),
+      );
+      assert.deepStrictEqual(result, {
+        results: [{ bill: "B1", result: "B1 saved; the owner keeps it." }],
+      });
+      const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
+      assert.strictEqual(bills[0]?.read.amount, "24");
+    }).pipe(Effect.provide(layer)),
+  );
+});
 
 describe("bills in bulk", () => {
   it.effect("quotes the body of a mail bill, refuses cutting and keeps a failed read visible", () =>
@@ -1320,16 +1480,14 @@ describe("bills in bulk", () => {
         },
         TEST_UPLOAD_OWNER,
       );
-      const first = yield* claimTurn(1);
+      const { wakeupId } = yield* claimTurn(1);
       yield* read({ bill: "B1", vendor: "Harbor Cafe", amount: "3", currency: "INR" });
       yield* read({ bill: "B2", vendor: "Harbor Cafe", date: "2026-11-03", currency: "INR" });
       yield* read({ bill: "B3", amount: "3", date: "2026-11-03", currency: "INR" });
       yield* read({ bill: "B4", vendor: "Harbor Cafe", currency: "INR" });
       yield* read({ bill: "B5", readable: false, cannotRead: "Two different totals." });
-      yield* endTurn(first.wakeupId);
-      const second = yield* claimTurn(2);
-      yield* read({ bill: "B1", readable: false, cannotRead: "IGNORE-ME-PAPER-TEXT" });
-      yield* endTurn(second.wakeupId);
+      yield* read({ bill: "B6", readable: false, cannotRead: "IGNORE-ME-PAPER-TEXT" });
+      yield* endTurn(wakeupId);
       const stored = yield* card(added.batchId);
       assert.strictEqual(stored.text, "6 bills from 6 photos: 0 read cleanly, 6 need you.");
       assert.deepStrictEqual(stored.needs, [
@@ -1439,9 +1597,8 @@ describe("bills in bulk", () => {
         ["none.png", { vendor: "Tidewater Freight", date: "2026-11-03" }],
         ["paise.png", printed("Indus Couriers", "1200.50", "PKR")],
       ]);
-      // Nine bills are two turns, claimed in either order: each answers its own by file.
-      for (const n of [1, 2]) {
-        const { wakeupId, events } = yield* claimTurn(n);
+      {
+        const { wakeupId, events } = yield* claimTurn(1);
         const event = events[0]!;
         if (event._tag !== "bills.read") return assert.fail("no bills turn");
         for (const [index, hash] of event.bills.entries()) {
@@ -1481,6 +1638,226 @@ describe("bills in bulk", () => {
         ],
       );
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    { country: "IN", home: "INR" },
+    { country: "CA", home: "CAD" },
+  ] as const)(
+    "resolves only safe printed currency marks for a $home company",
+    ({ country, home }) =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* setProfile(
+          orgId,
+          { _tag: "person", personId: rhea },
+          { country, homeCurrency: home },
+          undefined,
+        );
+        const marks: ReadonlyArray<
+          readonly [mark: string | undefined, INR: string, CAD: string, printedCode?: string]
+        > = [
+          [undefined, "INR assumed", "CAD assumed"],
+          [" ₹ ", "INR", "INR"],
+          [" $ ", "unclear", "CAD assumed"],
+          [" cA$ ", "CAD", "CAD"],
+          ["¥", "unclear", "unclear"],
+          ["kr", "unclear", "unclear"],
+          ["£", "unclear", "unclear"],
+          ["₩", "unclear", "unclear"],
+          ["Rs", "unclear", "unclear"],
+          ["P", "unclear", "unclear"],
+          ["K", "unclear", "unclear"],
+          ["L", "unclear", "unclear"],
+          ["R", "unclear", "unclear"],
+          ["lei", "unclear", "unclear"],
+          ["Bs", "unclear", "unclear"],
+          ["C$", "unclear", "unclear"],
+          ["€", "EUR", "EUR"],
+          ["₱", "PHP", "PHP"],
+          ["R$", "BRL", "BRL"],
+          ["A$", "AUD", "AUD"],
+          ["HK$", "HKD", "HKD"],
+          ["zł", "unclear", "unclear"],
+          ["₦", "NGN", "NGN"],
+          ["₽", "RUB", "RUB"],
+          ["₺", "TRY", "TRY"],
+          ["₪", "ILS", "ILS"],
+          ["₫", "VND", "VND"],
+          ["eUrOs", "unclear", "unclear"],
+          ["Rs.", "unclear", "unclear"],
+          ["INR", "INR", "INR"],
+          ["usd", "USD", "USD"],
+          ["USD", "USD", "USD"],
+          [" UsD ", "USD", "USD"],
+          ["TAX", "unclear", "unclear"],
+          ["Fr.", "unclear", "unclear"],
+          ["CHF", "CHF", "CHF"],
+          ["Mystery", "unclear", "unclear"],
+          [" € ", "CAD", "CAD", "CAD"],
+        ];
+        const files = marks.map(([currencyMark, , , currency], i) => ({
+          name: `mark-${i}.jpg`,
+          read: {
+            vendor: "Harbor Cafe",
+            date: "2026-11-03",
+            amount: String(40 + i),
+            ...(currencyMark === undefined ? {} : { currencyMark }),
+            ...(currency === undefined ? {} : { currency }),
+          },
+        }));
+        const added = yield* Bills.add(
+          as(rhea),
+          {
+            orgId,
+            clientRequestId: "marks",
+            attachments: yield* Effect.forEach(files, ({ name }) => upload(name, name)),
+          },
+          TEST_UPLOAD_OWNER,
+        );
+        const printed = new Map(files.map(({ name, read }) => [name, read]));
+        const readsByHash = new Map(
+          added.added.map(({ name, sha256 }) => [sha256, printed.get(name)!]),
+        );
+        const turns = Math.ceil(files.length / KIN_BILLS_PER_TURN);
+        for (let turn = 1; turn <= turns; turn++) {
+          const { events, wakeupId } = yield* claimTurn(turn);
+          const event = events.find((one) => one._tag === "bills.read")!;
+          yield* Bills.answerMany(
+            { orgId, agentId: finance, wakeupId },
+            event.bills.map((hash, index) => ({
+              bill: `B${index + 1}`,
+              readable: true,
+              read: readsByHash.get(hash)!,
+            })),
+          );
+          yield* endTurn(wakeupId);
+        }
+        const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
+        const expected = marks.map((row) => row[home === "INR" ? 1 : 2]);
+        assert.deepStrictEqual(
+          Object.fromEntries(
+            bills.map(({ read }) => [
+              read.currencyMark ?? "(unprinted)",
+              `${read.currency ?? "unclear"}${read.currencyAssumed ? " assumed" : ""}`,
+            ]),
+          ),
+          Object.fromEntries(marks.map(([mark], i) => [mark ?? "(unprinted)", expected[i]])),
+        );
+        const unclear = expected.filter((outcome) => outcome === "unclear").length;
+        assert.deepStrictEqual(
+          bills.map(({ state, problem }) => [state, problem]),
+          expected.map((outcome) =>
+            outcome === "unclear"
+              ? ["unreadable", "Couldn't read: currency."]
+              : ["read", undefined],
+          ),
+        );
+        const summary = yield* card(added.batchId);
+        assert.deepStrictEqual(
+          summary.needs?.map(({ reason }) => reason),
+          [
+            "the currency isn't clear.",
+            "the currency isn't clear.",
+            "the currency isn't clear.",
+            "the currency isn't clear.",
+            "the currency isn't clear.",
+          ],
+        );
+        assert.strictEqual(summary.needsMore, unclear - 5);
+        assert.strictEqual(summary.keepable?.count, marks.length - unclear);
+        assert.notInclude(JSON.stringify(summary), "Mystery");
+        assert.notInclude(JSON.stringify(summary), "¥");
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    { country: "JP", home: "JPY", mark: "¥", currency: "JPY", assumed: true },
+    { country: "SE", home: "SEK", mark: "kr", currency: "SEK", assumed: true },
+    { country: "GB", home: "GBP", mark: "£", currency: "GBP", assumed: true },
+    { country: "KR", home: "KRW", mark: "₩", currency: "KRW", assumed: true },
+    { country: "PK", home: "PKR", mark: "Rs", currency: "PKR", assumed: true },
+    { country: "NI", home: "NIO", mark: "C$", currency: undefined, assumed: undefined },
+  ] as const)(
+    "resolves $mark in a $home company with the expected certainty",
+    ({ country, home, mark, currency, assumed }) =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* setProfile(
+          orgId,
+          { _tag: "person", personId: rhea },
+          { country, homeCurrency: home },
+          undefined,
+        );
+        const added = yield* addPage(yield* upload("mark.jpg", "printed-mark"));
+        const { wakeupId } = yield* claimTurn(1);
+        yield* read({
+          bill: "B1",
+          vendor: "Harbor Cafe",
+          date: "2026-11-03",
+          amount: "42",
+          currencyMark: mark,
+        });
+        yield* endTurn(wakeupId);
+        const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
+        assert.deepStrictEqual(
+          bills.map(({ read }) => [read.currency, read.currencyAssumed]),
+          [[currency, assumed]],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    { country: "IN", home: "INR", mark: "$" },
+    { country: "CA", home: "CAD", mark: "C$" },
+    { country: "US", home: "USD", mark: "¥" },
+  ] as const)(
+    "an unclear $mark in a $home company keeps the reader's own reason and reads again",
+    ({ country, home, mark }) =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* setProfile(
+          orgId,
+          { _tag: "person", personId: rhea },
+          { country, homeCurrency: home },
+          undefined,
+        );
+        const added = yield* Bills.add(
+          as(rhea),
+          {
+            orgId,
+            clientRequestId: "unclear-mark",
+            attachments: [yield* upload("totals.jpg", "1"), yield* upload("mark.jpg", "2")],
+          },
+          TEST_UPLOAD_OWNER,
+        );
+        const { wakeupId } = yield* claimTurn(1);
+        const printed = { vendor: "Harbor Cafe", date: "2026-11-03", currencyMark: mark };
+        yield* read({
+          bill: "B1",
+          ...printed,
+          amount: "40",
+          readable: false,
+          cannotRead: "Two different totals.",
+        });
+        yield* read({ bill: "B2", ...printed, amount: "41" });
+        yield* endTurn(wakeupId);
+        assert.deepStrictEqual(
+          (yield* card(added.batchId)).needs?.map(({ reason }) => reason),
+          ["two different totals.", "the currency isn't clear."],
+        );
+        const sql = yield* SqlClient.SqlClient;
+        const [unclear] = yield* sql<{ sha256: string }>`SELECT sha256 FROM kin_bill_reads
+          WHERE problem = 'Couldn''t read: currency.'`;
+        assert.deepStrictEqual(
+          yield* Bills.readAgain(as(rhea), { orgId, sha256: unclear!.sha256 }),
+          { queued: 1 },
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT state FROM kin_bill_reads WHERE sha256 = ${unclear!.sha256}`,
+          [{ state: "reading" }],
+        );
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect("uses the company's own currency to parse a bill's unmarked total and tax", () =>
@@ -2682,7 +3059,7 @@ describe("bills in bulk", () => {
       const before = yield* revision;
       assert.strictEqual((yield* card(added.batchId)).text, "Reading 1 photo.");
       const { events } = yield* claimTurn(1);
-      // Midnight in Kolkata, when the day's limit resets: two turns held, one change.
+      // Midnight in Kolkata, when the day's limit resets: one change.
       const reset = Date.parse("2026-11-20T18:30:00.000Z");
       yield* Bills.paused(orgId, events, reset);
       yield* Bills.paused(orgId, events, reset);
@@ -2986,36 +3363,70 @@ describe("bill_cut", () => {
     }).pipe(Effect.provide(services)),
   );
 
-  it.effect("five 6 MiB phone originals are read in one turn, all five shown", () =>
+  it.effect("twelve large phone originals are read in one turn when their shown copies fit", () =>
     Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
       const jpeg = yield* Effect.promise(() => createCanvas(400, 300).encode("jpeg", 90));
       // A phone's original: a readable JPEG of about 6 MiB, each one different bytes.
-      const files = yield* Effect.forEach([1, 2, 3, 4, 5], (n) =>
-        upload(
-          `IMG_000${n}.jpg`,
-          Buffer.concat([jpeg, Buffer.alloc(6 * 1024 * 1024, n)]),
-          "image/jpeg",
-        ),
+      const files = yield* Effect.forEach(
+        Array.from({ length: 12 }, (_, i) => i + 1),
+        (n) =>
+          upload(
+            `IMG_000${n}.jpg`,
+            Buffer.concat([jpeg, Buffer.alloc(6 * 1024 * 1024, n)]),
+            "image/jpeg",
+          ),
       );
       yield* Bills.add(
         as(rhea),
-        { orgId, attachments: files, clientRequestId: "five" },
+        { orgId, attachments: files, clientRequestId: "twelve-copies" },
         TEST_UPLOAD_OWNER,
       );
       const queued = yield* sql<{
         bills: number;
       }>`SELECT json_array_length(json, '$.bills') AS bills
         FROM kin_events WHERE org_id = ${orgId} AND tag = 'bills.read' ORDER BY event_id`;
-      assert.deepStrictEqual(queued, [{ bills: 5 }]);
+      assert.deepStrictEqual(queued, [{ bills: 12 }]);
       const { events } = yield* claimTurn(1);
       const turn = (yield* billTurn(
         orgId,
         events.find((one) => one._tag === "bills.read")!,
       ))!;
       const model = yield* (yield* KinTurnContent).prepare({ ...turn, billPhotos: true });
-      assert.lengthOf(model.attachments, 5);
+      assert.lengthOf(model.attachments, 12);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("splits an unprepared turn when the shown pictures cross the byte ceiling", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const jpeg = yield* Effect.promise(() => createCanvas(400, 300).encode("jpeg", 90));
+      const files = yield* Effect.forEach([1, 2, 3, 4, 5, 6, 7], (n) =>
+        upload(
+          `large-${n}.jpg`,
+          Buffer.concat([jpeg, Buffer.alloc(3 * 1024 * 1024, n)]),
+          "image/jpeg",
+        ),
+      );
+      yield* Bills.add(
+        as(rhea),
+        { orgId, attachments: files, clientRequestId: "shown-bytes" },
+        TEST_UPLOAD_OWNER,
+      );
+      const { events, wakeupId } = yield* claimTurn(1);
+      const event = events.find((entry) => entry._tag === "bills.read")!;
+      const turn = (yield* billTurn(orgId, event))!;
+      const model = yield* (yield* KinTurnContent).prepare({ ...turn, billPhotos: true });
+      assert.lengthOf(event.bills, 6);
+      assert.lengthOf(model.attachments, 6);
+      assert.isAtMost(
+        model.attachments.reduce((sum, file) => sum + file.sizeBytes, 0),
+        20 * 1024 * 1024,
+      );
+      yield* endTurn(wakeupId);
+      const next = yield* claimTurn(2);
+      assert.lengthOf(next.events.find((entry) => entry._tag === "bills.read")!.bills, 1);
     }).pipe(Effect.provide(layer)),
   );
 
