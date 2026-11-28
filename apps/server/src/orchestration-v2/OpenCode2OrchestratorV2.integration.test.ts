@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -69,17 +70,15 @@ const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 
 const t3Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];
 
+// OpenCode's agent paths stay only under the real home's OpenCode directories.
+const OPENCODE_DATA = `${NodeOS.homedir()}/.local/share/opencode`;
 const BUILD_PATHS = [
-  {
-    action: "external_directory",
-    resource: "/home/.local/share/opencode/tool-output/*",
-    effect: "allow",
-  },
+  { action: "external_directory", resource: `${OPENCODE_DATA}/tool-output/*`, effect: "allow" },
 ];
 const PLAN_PATHS = [
   ...BUILD_PATHS,
-  { action: "edit", resource: "/home/.opencode/plan/*", effect: "allow" },
-  { action: "external_directory", resource: "/home/.opencode/plan/*", effect: "allow" },
+  { action: "edit", resource: `${OPENCODE_DATA}/plans/*`, effect: "allow" },
+  { action: "external_directory", resource: `${OPENCODE_DATA}/plans/*`, effect: "allow" },
 ];
 const agentInfo = (id: string, description: string, permissions: ReadonlyArray<unknown>) => ({
   id,

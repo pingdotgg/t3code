@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -271,7 +272,8 @@ const turnInput = (
 const buildPaths = [
   {
     action: "external_directory",
-    resource: "/home/.local/share/opencode/tool-output/*",
+    // OpenCode's agent paths stay only under the real home directory.
+    resource: NodeOS.homedir() + "/.local/share/opencode/tool-output/*",
     effect: "allow",
   },
 ];
