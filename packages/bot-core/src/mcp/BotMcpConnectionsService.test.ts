@@ -151,6 +151,31 @@ const dependencies = Layer.mergeAll(
 const testLayer = connectionsLayer({ redirectUri }).pipe(Layer.provideMerge(dependencies));
 
 it.layer(testLayer)("BotMcpConnectionsService", (it) => {
+  it.effect("names the rejected input in the add error message", () =>
+    Effect.gen(function* () {
+      const service = yield* BotMcpConnectionsService;
+      const badKey = yield* Effect.flip(
+        service.addConnection({
+          serviceKey: "not a key!",
+          name: "Broken",
+          serverUrl,
+          enabledBotIds: [botId],
+        }),
+      );
+      assert.strictEqual(badKey._tag, "BotMcpConnectionInputError");
+      assert.strictEqual(badKey.message, "Invalid service key.");
+      const badUrl = yield* Effect.flip(
+        service.addConnection({
+          serviceKey: "broken",
+          name: "Broken",
+          serverUrl: "ftp://service.example.com/mcp",
+          enabledBotIds: [botId],
+        }),
+      );
+      assert.strictEqual(badUrl.message, "URL is not allowed.");
+    }),
+  );
+
   it.effect("completes OAuth 2.1 PKCE sign-in without persisting secrets to SQLite", () =>
     Effect.gen(function* () {
       const service = yield* BotMcpConnectionsService;

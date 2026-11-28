@@ -131,6 +131,8 @@ import {
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
+// LILBOT-HOOK: hide-bot-projects
+import { excludeBotProjects } from "../bots/bot-thread-filter";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 
@@ -399,6 +401,14 @@ function AdaptiveWorkspaceLayoutContent(
       }),
     [fileInspectorPreferredWidth, layout, width],
   );
+  // BEGIN LILBOT-HOOK: bot-inspector-sheet
+  // A single-page tab (Bots) draws no inspector column even where one fits, so its inspector is a sheet.
+  const hasInspectorColumn =
+    fileInspector.supported &&
+    (!nativeWorkspace ||
+      workspace == null ||
+      workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen));
+  // END LILBOT-HOOK
   const setInspectorWidth = (preferredWidth: number) =>
     setFileInspectorPreferredWidth(
       constrainAuxiliaryPaneWidth({ preferredWidth, viewportWidth: width }),
@@ -412,8 +422,9 @@ function AdaptiveWorkspaceLayoutContent(
   // shown again when that route returns to the top.
   const [inspectorSheetRoute, setInspectorSheetRoute] = useState<string | null>(null);
   const inspectorSheetOpen =
-    !fileInspector.supported &&
-    !workspacePage &&
+    // LILBOT-HOOK: bot-inspector-sheet
+    !hasInspectorColumn &&
+    (!workspacePage || workspace?.state.selectedTab === "bots") &&
     inspectorSheetRoute !== null &&
     workspaceInspector?.active === true &&
     workspaceInspector.routeKey === inspectorSheetRoute;
@@ -429,7 +440,8 @@ function AdaptiveWorkspaceLayoutContent(
         primarySidebarPreferredVisible: showPrimarySidebar,
         // Only a column a screen fills makes room, so a stale preference can't hide the sidebar.
         auxiliaryPanePreferredVisible:
-          !workspacePage && inspectorActive && fileInspectorPreferredVisible,
+          // LILBOT-HOOK: bot-inspector-sheet
+          hasInspectorColumn && !workspacePage && inspectorActive && fileInspectorPreferredVisible,
         auxiliaryPanePreferredWidth: fileInspectorPreferredWidth ?? undefined,
         nativeInspectorWidth,
       }),
@@ -438,6 +450,7 @@ function AdaptiveWorkspaceLayoutContent(
       horizontalSafeArea,
       fileInspectorPreferredVisible,
       fileInspectorPreferredWidth,
+      hasInspectorColumn,
       inspectorActive,
       layout,
       nativeWorkspace,
@@ -521,7 +534,8 @@ function AdaptiveWorkspaceLayoutContent(
   };
   const showInspector = () => {
     setFileInspectorPreferredVisible(true);
-    if (fileInspector.supported) {
+    // LILBOT-HOOK: bot-inspector-sheet
+    if (hasInspectorColumn) {
       setInspectorSheetRoute(null);
       return;
     }
@@ -531,7 +545,8 @@ function AdaptiveWorkspaceLayoutContent(
   };
   const handleOpenFilesCommand = () => {
     const activeThread = parseActiveThreadPath(pathname);
-    if (!layout.usesSplitView || !fileInspector.supported || activeThread === null) {
+    // LILBOT-HOOK: bot-inspector-sheet
+    if (!layout.usesSplitView || !hasInspectorColumn || activeThread === null) {
       return false;
     }
     showInspector();
@@ -543,7 +558,8 @@ function AdaptiveWorkspaceLayoutContent(
   };
   useHardwareKeyboardCommand("files", handleOpenFilesCommand);
   const toggleAuxiliaryPane = () => {
-    if (fileInspector.supported) {
+    // LILBOT-HOOK: bot-inspector-sheet
+    if (hasInspectorColumn) {
       setFileInspectorPreferredVisible((current) => !current);
       setInspectorSheetRoute(null);
     } else if (inspectorSheetOpen) dismissInspectorSheet();
@@ -595,7 +611,8 @@ function AdaptiveWorkspaceLayoutContent(
   const handleSelectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     handleSelectDetail({ name: "Thread", params });
 
-  const projects = useProjects();
+  // LILBOT-HOOK: hide-bot-projects
+  const projects = excludeBotProjects(useProjects());
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
@@ -1001,8 +1018,9 @@ function AdaptiveWorkspaceLayoutContent(
             <NativeWorkspaceInspectorContext
               value={{
                 // Without a column the sheet shows it; the hidden native column must not mount it too.
-                content: fileInspector.supported ? workspaceInspector?.content : undefined,
-                visible: inspectorColumnTargetWidth > 0,
+                // LILBOT-HOOK: bot-inspector-sheet
+                content: hasInspectorColumn ? workspaceInspector?.content : undefined,
+                visible: hasInspectorColumn && inspectorColumnTargetWidth > 0,
               }}
             >
               {props.children}

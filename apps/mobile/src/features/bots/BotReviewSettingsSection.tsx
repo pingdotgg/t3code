@@ -1,6 +1,6 @@
 import type { BotId, EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -11,6 +11,16 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { botCommandError } from "./use-bot-platform";
+
+// NumberField's label is for accessibility only, so each row names its value beside it.
+function ReviewNumberRow(props: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <View className="flex-row items-center gap-4 border-t border-border-subtle px-4 py-4 android:min-h-14 android:py-3">
+      <Text className="flex-1 text-foreground text-lg android:text-base">{props.label}</Text>
+      {props.children}
+    </View>
+  );
+}
 
 /** When a bot looks back over a chat to keep what's worth remembering. */
 export function BotReviewSettingsSection(props: {
@@ -57,7 +67,7 @@ export function BotReviewSettingsSection(props: {
         />
         {settings?.enabled ? (
           <>
-            <View className="border-t border-border-subtle">
+            <ReviewNumberRow label={gt("Review every")}>
               <NumberField
                 label={gt("Review every")}
                 min={1}
@@ -68,8 +78,8 @@ export function BotReviewSettingsSection(props: {
                 }
                 onValueChange={(turnThreshold) => void write({ turnThreshold })}
               />
-            </View>
-            <View className="border-t border-border-subtle">
+            </ReviewNumberRow>
+            <ReviewNumberRow label={gt("Wait for quiet turns")}>
               <NumberField
                 label={gt("Wait for quiet turns")}
                 min={0}
@@ -77,7 +87,7 @@ export function BotReviewSettingsSection(props: {
                 value={settings.quietTurns}
                 onValueChange={(quietTurns) => void write({ quietTurns })}
               />
-            </View>
+            </ReviewNumberRow>
           </>
         ) : null}
       </SettingsSection>

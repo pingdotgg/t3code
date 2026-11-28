@@ -119,6 +119,8 @@ import {
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
+// LILBOT-HOOK: hide-bot-projects
+import { excludeBotProjects } from "../bots/bot-thread-filter";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -256,7 +258,8 @@ export function NewTaskFlowProvider(
   const projectScopes = sortHomeProjectScopes({
     scopes: buildHomeProjectScopes(
       {
-        projects,
+        // LILBOT-HOOK: hide-bot-projects
+        projects: excludeBotProjects(projects),
         environmentId: null,
         projectGroupingMode: groupingSettings.sidebarProjectGroupingMode,
       },

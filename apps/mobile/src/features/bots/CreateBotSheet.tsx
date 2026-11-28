@@ -14,7 +14,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { BotAvatar } from "./BotAvatar";
 import { BotColorPicker, BotFacePicker } from "./BotAvatarPickers";
 import { DEFAULT_BOT_AVATAR } from "./bot-avatar.logic";
-import { BOT_ENGINE_OPTIONS, botEngineSelection, type BotEngine } from "./bot-engines";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { BOT_ENGINE_OPTIONS, type BotEngine } from "./bot-engines";
+import { botModelOptions, defaultBotModelOption } from "./bot-engines.logic";
 import { botCommandError } from "./use-bot-platform";
 
 function FieldLabel(props: { readonly children: string }) {
@@ -45,9 +47,18 @@ export function CreateBotSheet(props: {
   const [instructions, setInstructions] = useState("");
   const [avatar, setAvatar] = useState(DEFAULT_BOT_AVATAR);
   const [engine, setEngine] = useState<BotEngine>("default");
+  const [modelKey, setModelKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
+  const modelOptions = botModelOptions(useEnvironmentServerConfig(environmentId)?.providers);
+  const engineModels =
+    engine === "default" ? [] : modelOptions.filter((option) => option.engine === engine);
+  const model =
+    engine === "default"
+      ? undefined
+      : (engineModels.find((option) => option.key === modelKey) ??
+        defaultBotModelOption(modelOptions, engine));
   const submit = async () => {
     if (environmentId === null || trimmedName.length === 0) return;
     setBusy(true);
@@ -59,7 +70,7 @@ export function CreateBotSheet(props: {
         description: description.trim(),
         instructions: instructions.trim(),
         avatar,
-        modelSelection: botEngineSelection(engine),
+        modelSelection: model?.selection ?? null,
       },
     });
     setBusy(false);
@@ -91,7 +102,12 @@ export function CreateBotSheet(props: {
                   key={target.environmentId}
                   label={target.label}
                   selected={target.environmentId === environmentId}
-                  onPress={() => setEnvironmentId(target.environmentId)}
+                  onPress={() => {
+                    setEnvironmentId(target.environmentId);
+                    // Engines and models differ per environment.
+                    setEngine("default");
+                    setModelKey(null);
+                  }}
                 />
               ))}
             </View>
@@ -142,14 +158,41 @@ export function CreateBotSheet(props: {
         <View className="gap-2">
           <FieldLabel>{gt("Engine", { $context: "the agent a bot runs on" })}</FieldLabel>
           <SegmentedControl
-            options={BOT_ENGINE_OPTIONS.map((option) => ({
+            options={BOT_ENGINE_OPTIONS.filter(
+              (option) =>
+                option.value === "default" ||
+                modelOptions.some((model) => model.engine === option.value),
+            ).map((option) => ({
               value: option.value,
               label: option.translated ? m(option.label) : option.label,
             }))}
             selected={engine}
-            onSelect={setEngine}
+            onSelect={(next) => {
+              setEngine(next);
+              setModelKey(null);
+            }}
           />
+          {engine === "default" ? (
+            <Text className="px-1 text-xs text-foreground-muted">
+              {gt("Runs on Claude Haiku.")}
+            </Text>
+          ) : null}
         </View>
+        {engineModels.length > 1 ? (
+          <View className="gap-2">
+            <FieldLabel>{gt("Model")}</FieldLabel>
+            <View className="flex-row flex-wrap gap-2">
+              {engineModels.map((option) => (
+                <Chip
+                  key={option.key}
+                  label={option.label}
+                  selected={option.key === model?.key}
+                  onPress={() => setModelKey(option.key)}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
         {error === null ? null : (
           <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
             {error}

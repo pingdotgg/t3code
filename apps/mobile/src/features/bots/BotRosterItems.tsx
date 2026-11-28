@@ -34,7 +34,7 @@ function BotTile(props: {
       accessibilityState={{ busy: props.busy }}
       disabled={props.busy}
       onPress={props.onPress}
-      className="w-22 items-center gap-2 rounded-2xl border-continuous bg-grouped-card px-2 pb-2.5 pt-3 active:opacity-70"
+      className="w-26 items-center gap-2 rounded-2xl border-continuous bg-grouped-card px-2 pb-2.5 pt-3 active:opacity-70"
     >
       <View>
         <BotAvatar avatar={props.bot.avatar} size={48} primary={props.bot.isPrimary} />
@@ -44,7 +44,7 @@ function BotTile(props: {
           </View>
         ) : null}
       </View>
-      <Text className="font-t3-medium text-xs text-foreground" numberOfLines={1}>
+      <Text className="text-center font-t3-medium text-xs text-foreground" numberOfLines={2}>
         {props.bot.name}
       </Text>
     </Pressable>

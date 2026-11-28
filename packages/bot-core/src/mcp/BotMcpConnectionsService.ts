@@ -60,7 +60,12 @@ export class BotMcpConnectionInputError extends Schema.TaggedError<BotMcpConnect
   },
 ) {
   override get message(): string {
-    return `Invalid bot MCP connection input for ${this.operation}.`;
+    const reason = this.reason.trim();
+    if (reason.length === 0) {
+      return `Invalid bot MCP connection input for ${this.operation}.`;
+    }
+    const capitalized = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
+    return capitalized.endsWith(".") ? capitalized : `${capitalized}.`;
   }
 }
 

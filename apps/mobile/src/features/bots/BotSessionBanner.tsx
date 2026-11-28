@@ -7,7 +7,7 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -35,7 +35,7 @@ export function BotSessionBanner(props: {
       <Text className="text-xs text-foreground-muted">·</Text>
       <Pressable
         accessibilityRole="button"
-        hitSlop={8}
+        accessibilityLabel={gt("Open previous session")}
         onPress={() =>
           navigation.dispatch(
             StackActions.push("Thread", {
@@ -44,11 +44,61 @@ export function BotSessionBanner(props: {
             }),
           )
         }
-        className="active:opacity-70"
+        className="min-h-11 justify-center px-3 active:opacity-70"
       >
         <Text className="font-t3-medium text-xs text-foreground">{gt("Previous session")}</Text>
       </Pressable>
     </ThreadContextDivider>
+  );
+}
+
+/**
+ * An empty bot session: the "New session" divider and a calm invitation to chat, in place of the
+ * coding thread's placeholder. Only the centered block takes touches, so sign-in cards below work.
+ */
+export function BotFeedPlaceholder(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly insets: {
+    readonly top: number;
+    readonly bottom: number;
+    readonly left: number;
+    readonly right: number;
+    readonly horizontal: number;
+  };
+}) {
+  const gt = useGT();
+  const context = useBotThread(props.environmentId, props.threadId);
+  if (context === null) return null;
+  const { insets } = props;
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          left: insets.left,
+          right: insets.right,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+          paddingHorizontal: insets.horizontal + 24,
+        },
+      ]}
+    >
+      <View className="w-full max-w-[320px] items-center gap-2">
+        <View className="w-full">
+          <BotSessionBanner environmentId={props.environmentId} threadId={props.threadId} />
+        </View>
+        <Text className="text-center font-t3-bold text-lg text-foreground">
+          {gt("Chat with {name}", { name: context.bot.name })}
+        </Text>
+        <Text className="text-center text-sm leading-normal text-foreground-secondary">
+          {context.bot.description.trim() || gt("Send a message to get started.")}
+        </Text>
+      </View>
+    </View>
   );
 }
 

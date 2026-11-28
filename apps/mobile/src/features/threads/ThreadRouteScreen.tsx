@@ -1070,15 +1070,19 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadHeader
-              title={selectedThread.title}
-              subtitle={threadStatusLabel ?? headerSubtitle}
+              // LILBOT-HOOK: bot-thread
+              title={botChrome?.title ?? selectedThread.title}
+              subtitle={threadStatusLabel ?? botChrome?.subtitle ?? headerSubtitle}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
-              // LILBOT-HOOK: bot-thread
+              // BEGIN LILBOT-HOOK: bot-thread
               extraMenus={botChrome ? [botChrome.headerMenu] : undefined}
+              botMode={botChrome !== null}
+              onBackToBots={botChrome?.backToBots}
+              // END LILBOT-HOOK
             />
           )
         }

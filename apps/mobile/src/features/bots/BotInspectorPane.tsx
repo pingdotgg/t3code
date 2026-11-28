@@ -2,7 +2,7 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import type { BotSession } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { use, type ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -10,8 +10,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { openSettings } from "../settings/settings-navigation";
+import { BotDeleteButton } from "./BotDeleteButton";
 import { BotIdentitySection } from "./BotIdentitySection";
 import { BotMemoryPanel } from "./BotMemoryPanel";
 import { BotServicesPanel } from "./BotServicesPanel";
@@ -61,17 +63,15 @@ export function BotInspectorPane(props: {
     <SheetPane surface="screen">
       <AppBar title={context.bot.name} subtitle={gt("Bot details")} />
       <ScreenContent insetHorizontal>
-        <ScrollView
+        <NativeScrollView
+          // Starts the content below the translucent AppBar, in a sheet and in a column alike.
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerClassName="gap-7 py-4"
+          contentContainerClassName="gap-7 px-4 py-4"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         >
-          <BotIdentitySection
-            environmentId={context.environmentId}
-            bot={context.bot}
-            onDeleted={() => afterSheet(() => navigation.goBack())}
-          />
+          <BotIdentitySection environmentId={context.environmentId} bot={context.bot} />
           <PaneSection
             title={gt("Memory")}
             footer={
@@ -111,7 +111,12 @@ export function BotInspectorPane(props: {
               onNewSession={() => afterSheet(props.onNewSession)}
             />
           </PaneSection>
-        </ScrollView>
+          <BotDeleteButton
+            environmentId={context.environmentId}
+            bot={context.bot}
+            onDeleted={() => afterSheet(() => navigation.goBack())}
+          />
+        </NativeScrollView>
       </ScreenContent>
     </SheetPane>
   );
