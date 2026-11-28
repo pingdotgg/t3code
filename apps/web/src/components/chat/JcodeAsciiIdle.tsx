@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useEffectEvent, useRef } from "react";
 import { textmode, type Textmodifier } from "textmode.js";
 
 import { observeResize } from "~/lib/observeResize";
@@ -101,8 +101,7 @@ function paintBlob(
 export const JcodeAsciiIdle = memo(function JcodeAsciiIdle(props: { className?: string }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const animation = useClientSettings((settings) => settings.jcodeAsciiAnimation);
-  const animationRef = useRef(animation);
-  animationRef.current = animation;
+  const readAnimation = useEffectEvent(() => animation);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts and tears down the textmodifier canvas plus its DOM, resize, and visibility listeners
   useEffect(() => {
@@ -157,7 +156,7 @@ export const JcodeAsciiIdle = memo(function JcodeAsciiIdle(props: { className?: 
       tm.draw(() => {
         if (!tm) return;
         const started = showPerf ? performance.now() : 0;
-        if (animationRef.current === "logo") paintJcodeAsciiLogo(tm, theme);
+        if (readAnimation() === "logo") paintJcodeAsciiLogo(tm, theme);
         else paintBlob(tm, activeRamp, theme);
         if (showPerf && perfEl) {
           const ms = performance.now() - started;

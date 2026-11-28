@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useEffectEvent, useRef } from "react";
 import { textmode, type Textmodifier } from "textmode.js";
 
 import {
@@ -102,8 +102,7 @@ function paintPet(
 /** Small circular ASCII blob for the floating companion pet. */
 export const PetAscii = memo(function PetAscii(props: { mood: PetMood; size: number }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const moodRef = useRef(props.mood);
-  moodRef.current = props.mood;
+  const readMood = useEffectEvent(() => props.mood);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts and tears down the textmodifier canvas plus its theme and visibility listeners
   useEffect(() => {
@@ -139,7 +138,7 @@ export const PetAscii = memo(function PetAscii(props: { mood: PetMood; size: num
 
     tm.draw(() => {
       if (!tm) return;
-      paintPet(tm, activeRamp, theme, moodRef.current);
+      paintPet(tm, activeRamp, theme, readMood());
     });
 
     if (reduced) {
@@ -172,8 +171,7 @@ export const PetAscii = memo(function PetAscii(props: { mood: PetMood; size: num
     };
   }, [props.size]);
 
-  // Mood only changes paint params via moodRef each frame — remounting on
-  // mood would churn the textmode canvas.
+  // Mood is read each frame through readMood; remounting on mood would churn the textmode canvas.
 
   return <div ref={wrapRef} aria-hidden className="size-full overflow-hidden" />;
 });

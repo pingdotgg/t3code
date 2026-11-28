@@ -65,34 +65,35 @@ export function TandemDelegationQueue() {
   });
   const delegations = [...byProject.values()].flat().slice(0, 5);
 
-  const launch = async (delegation: PreparedDelegation) => {
-    if (launchingId) return;
+  const startDelegation = async (delegation: PreparedDelegation) => {
+    const created = await handleNewThread(
+      scopeProjectRef(delegation.environmentId, delegation.projectId),
+      { envMode: "worktree", startFromOrigin: false },
+    );
+    if (!created) return;
+    useComposerDraftStore
+      .getState()
+      .setPrompt(created.draftId, buildTandemDelegationPrompt(delegation.item));
+    await upsert({
+      environmentId: delegation.environmentId,
+      input: {
+        projectId: delegation.projectId,
+        itemId: delegation.item.id,
+        title: delegation.item.title,
+        status: "inProgress",
+        ...(delegation.item.notes !== undefined ? { notes: delegation.item.notes } : {}),
+        ...(delegation.item.source !== undefined ? { source: delegation.item.source } : {}),
+        sourceThreadId: created.threadId,
+      },
+    });
+    markBoardItemAwaitingTurnLink(created.threadId, delegation.item.id);
+  };
+
+  // React Compiler does not support try/finally, so the reset rides on the promise.
+  const launch = (delegation: PreparedDelegation) => {
+    if (launchingId) return Promise.resolve();
     setLaunchingId(delegation.item.id);
-    try {
-      const created = await handleNewThread(
-        scopeProjectRef(delegation.environmentId, delegation.projectId),
-        { envMode: "worktree", startFromOrigin: false },
-      );
-      if (!created) return;
-      useComposerDraftStore
-        .getState()
-        .setPrompt(created.draftId, buildTandemDelegationPrompt(delegation.item));
-      await upsert({
-        environmentId: delegation.environmentId,
-        input: {
-          projectId: delegation.projectId,
-          itemId: delegation.item.id,
-          title: delegation.item.title,
-          status: "inProgress",
-          ...(delegation.item.notes !== undefined ? { notes: delegation.item.notes } : {}),
-          ...(delegation.item.source !== undefined ? { source: delegation.item.source } : {}),
-          sourceThreadId: created.threadId,
-        },
-      });
-      markBoardItemAwaitingTurnLink(created.threadId, delegation.item.id);
-    } finally {
-      setLaunchingId(null);
-    }
+    return startDelegation(delegation).finally(() => setLaunchingId(null));
   };
 
   return (
