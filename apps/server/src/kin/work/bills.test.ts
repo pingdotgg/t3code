@@ -961,6 +961,38 @@ describe("Fix bills by talking", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps the figures typed in for a bill a person's words made unreadable", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const added = yield* addPage(yield* upload("harbor.jpg", "typed after talk"));
+      const turn = yield* claimTurn(1);
+      yield* read({ bill: "B1", vendor: "Harbor Cafe", date: "2026-11-03", amount: "110" });
+      yield* endTurn(turn.wakeupId);
+      const { sourceEventId } = yield* billAsk("Photo 1 is dated 25 November 2026.");
+      const changed = yield* LeadBills.set(readerScope, {
+        sourceEventId,
+        bills: ["P1"],
+        fields: { date: "2026-11-25" },
+      });
+      assert.include(changed.results[0]?.result, "which is after today: check it.");
+      const [bill] = (yield* Bills.list(as(rhea), { orgId, batchId: added.batchId })).bills;
+      assert.strictEqual(bill!.state, "unreadable");
+      const kept = yield* Bills.keepEntered(as(rhea), {
+        orgId,
+        sha256: bill!.sha256,
+        clientRequestId: "typed-after-talk",
+        entered: { vendor: "Harbor Cafe", date: "2026-11-04", amount: "125", currency: "INR" },
+      });
+      assert.isDefined(kept.expense);
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(
+        yield* sql`SELECT key, amount_minor AS minor, state, confirmed FROM kin_records
+          WHERE org_id = ${orgId} AND register_id = 'expenses' AND confirmed = 1`,
+        [{ key: kept.expense, minor: 12_500, state: "done", confirmed: 1 }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("replaces a cut with a confined turn carrying the person's own words", () =>
     Effect.gen(function* () {
       yield* seed;

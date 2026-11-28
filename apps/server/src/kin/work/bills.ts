@@ -2523,6 +2523,13 @@ const makeExpense = Effect.fn("KinBills.makeExpense")(function* (
       return updated.recordId;
     }
   }
+  if (how !== "auto") {
+    const [withdrawn] = yield* sql<{ key: string }>`SELECT key FROM kin_records
+      WHERE org_id = ${orgId} AND register_id = 'expenses' AND origin_key = ${origin}
+        AND confirmed = 0 AND state = 'dropped'`;
+    // A suggestion a person's chat words withdrew stays in its history; their own entry is new.
+    if (withdrawn !== undefined) originKey = `${origin}:${how.requestHash.slice(0, 24)}`;
+  }
   const { row: made } = yield* records.create(orgId, writer, {
     list: "expenses",
     originKey,
