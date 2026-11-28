@@ -1,49 +1,20 @@
-import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
-import * as NodePath from "node:path";
-import * as NodeVM from "node:vm";
-
 import { describe, expect, it } from "vite-plus/test";
 
+import { loadPatchedListInternals } from "./legendListInternals.test-support";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
-
-const require = NodeModule.createRequire(import.meta.url);
 
 interface ListInternals {
   readonly checkAtBottom: (ctx: unknown) => void;
   readonly settleUserScroll: (ctx: unknown) => void;
 }
 
-// The end checks are internal to the patched bundle; expose them from the native build as seen on iOS.
-function loadPatchedListInternals(): ListInternals {
-  const webBundlePath = require.resolve("@legendapp/list/react-native");
-  const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
-  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
-  const inert: object = new Proxy(function () {}, {
-    get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
-    apply: () => inert,
-    construct: () => inert,
-  });
-  const withInertFallback = (target: object) =>
-    new Proxy(target, {
-      get: (object, key) => (key in object ? Reflect.get(object, key) : inert),
-    });
-  const reactNative = withInertFallback({ Platform: withInertFallback({ OS: "ios" }) });
-  const module = { exports: {} as { internals?: ListInternals } };
-  NodeVM.compileFunction(source, ["exports", "require", "module"], { filename: bundlePath })(
-    module.exports,
-    (id: string) => (id === "react-native" ? reactNative : inert),
-    module,
-  );
-  const internals = module.exports.internals;
-  if (!internals) throw new Error(`list internals not found in ${bundlePath}`);
-  return internals;
-}
-
-const { checkAtBottom, settleUserScroll } = loadPatchedListInternals();
+const { checkAtBottom, settleUserScroll } = loadPatchedListInternals<ListInternals>([
+  "checkAtBottom",
+  "settleUserScroll",
+]);
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.

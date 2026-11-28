@@ -4393,6 +4393,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
+            // Rewrapping at a new width or text size keeps the middle of the reading area on the same content.
+            reflowKey={contentWidth > 0 ? `${contentWidth}:${textSizeKey}` : undefined}
+            reflowAnchorOffset={anchorTopInset}
+            reflowAnchorPosition={0.5}
             data={groupedFeed}
             extraData={listAppearanceData}
             renderItem={renderItem}

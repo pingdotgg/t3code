@@ -1,5 +1,28 @@
+diff --git a/react-native.d.ts b/react-native.d.ts
+index 4c3bc016daca018a1334bf42996254249bb66b15..053b8b53a54579a3e4855b8bd5dcbbee4753a48e 100644
+--- a/react-native.d.ts
++++ b/react-native.d.ts
+@@ -154,6 +154,18 @@ interface ChildrenModeProps {
+     renderItem?: never;
+ }
+ interface LegendListSpecificProps<ItemT, TItemType extends string | undefined> {
++    /**
++     * T3 patch: a change of this value (such as the content width) keeps the line at
++     * `reflowAnchorPosition` of the visible area on the same content while rows rewrap.
++     * Nullish values never anchor, so pass undefined until the geometry is known.
++     */
++    reflowKey?: unknown;
++    /** Distance from the top of the list covered by chrome, excluded from the visible area. */
++    reflowAnchorOffset?: number;
++    /** Distance from the bottom covered by chrome. Defaults to the list's end content inset. */
++    reflowAnchorBottomOffset?: number;
++    /** 0 anchors the top of the visible area, 0.5 its middle and 1 its bottom. */
++    reflowAnchorPosition?: number;
+     /**
+      * If true, aligns items at the end of the list.
+      * @default false
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f6598f230 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506de411174 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -12,7 +35,303 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8288,7 +8289,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -1836,6 +1837,183 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// T3 patch: a cross-axis change (reflowKey) rewraps every row at once. Anchoring the top of the
++// first visible row moves the line being read by however much the rows above it in the viewport
++// grew or shrank, so anchor that line instead, and keep a feed resting on its start or end there.
++var REFLOW_EDGE_EPSILON = 2;
++function getReflowInsetEnd(ctx) {
++  var _a3, _b;
++  const state = ctx.state;
++  const baseInset = Platform.OS === "ios" && state.props.contentInset ? state.props.contentInset : state.nativeContentInset;
++  const bottom = (_b = (_a3 = state.contentInsetOverride) == null ? void 0 : _a3.bottom) != null ? _b : baseInset == null ? void 0 : baseInset.bottom;
++  return Math.max(0, bottom || 0) + getContentInsetEndAdjustmentEnd(state.props.contentInsetEndAdjustment);
++}
++function getReflowRowSize(ctx, index) {
++  const state = ctx.state;
++  return Math.max(0, getItemSize(ctx, getId(state, index), index, state.props.data[index], true, true) - ctx.scrollAxisGap);
++}
++function findReflowAnchorIndex(state, line) {
++  const { positions } = state;
++  let low = 0;
++  let high = state.props.data.length - 1;
++  let match = 0;
++  while (low <= high) {
++    const mid = Math.floor((low + high) / 2);
++    const top = positions[mid];
++    if (top !== void 0 && top <= line) {
++      match = mid;
++      low = mid + 1;
++    } else {
++      high = mid - 1;
++    }
++  }
++  return positions[match] === void 0 ? void 0 : match;
++}
++// The composer and keyboard cover the end of the reading area. Blank space below the last row
++// extends the scroll range without covering anything, so prefer the reported viewability inset.
++function getReflowReadingInsetEnd(ctx) {
++  const { viewabilityInsetEnd } = ctx.state;
++  return viewabilityInsetEnd !== void 0 ? viewabilityInsetEnd : getReflowInsetEnd(ctx);
++}
++// Read from the current viewport and insets, so a rotation, fold or composer resize while the
++// anchor is held moves the reading line with them.
++function getReflowViewportOffset(ctx, { topOffset = 0, bottomOffset, position = 0 }) {
++  const insetEnd = bottomOffset != null ? bottomOffset : getReflowReadingInsetEnd(ctx);
++  const visibleLength = Math.max(0, ctx.state.scrollLength - topOffset - insetEnd);
++  return topOffset + visibleLength * Math.min(1, Math.max(0, position));
++}
++// The anchored row reported its size after the anchor was taken, so it has rewrapped.
++function noteReflowRowMeasured(state, itemKey) {
++  const anchor = state.visibleContentAnchor;
++  if ((anchor == null ? void 0 : anchor.reflow) && anchor.key === itemKey) anchor.reflow.measured = true;
++}
++// Same-list data updates (a streaming turn renders new row objects under the same keys) keep the
++// anchor while its row is still there; a new dataKey or a removed row ends it. Once the row has
++// rewrapped, its place is held in dp, so the row growing below the line being read moves nothing.
++// An edge anchor only carries the rewrap: new or growing end rows are not followed unless the
++// list follows the end itself.
++function keepReflowAnchorThroughData(ctx, anchor) {
++  const state = ctx.state;
++  const { data } = state.props;
++  const { reflow } = anchor;
++  const index = state.indexByKey.get(anchor.key);
++  if (!reflow || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || index === void 0) {
++    return false;
++  }
++  if (reflow.edge) return !reflow.measured && index === (reflow.edge === "start" ? 0 : data.length - 1);
++  if (reflow.measured && reflow.fixedOffset === void 0) reflow.fixedOffset = reflow.fraction * getReflowRowSize(ctx, index);
++  return true;
++}
++// Native echoes of a reflow adjustment (sub-dp rounding, the Android clamp to the new end, a
++// geometry event settling toward the target) are not the user leaving the line being read.
++function isReflowScrollSettlement(ctx, newScroll, prevScroll, nativeGeometryChanged) {
++  const state = ctx.state;
++  const anchor = state.visibleContentAnchor;
++  if (!(anchor == null ? void 0 : anchor.reflow) || state.isDragging || state.isMomentumScrolling) return false;
++  const target = getReflowScrollTarget(ctx, anchor);
++  if (target === void 0) return false;
++  if (Math.abs(newScroll - target) <= REFLOW_EDGE_EPSILON) return true;
++  if (!nativeGeometryChanged) return false;
++  const isEdgeClamp = Math.abs(newScroll - getScrollRangeEnd(ctx)) <= REFLOW_EDGE_EPSILON || Math.abs(newScroll + getContentInsetTop(ctx)) <= REFLOW_EDGE_EPSILON;
++  return isEdgeClamp || newScroll >= Math.min(prevScroll, target) - REFLOW_EDGE_EPSILON && newScroll <= Math.max(prevScroll, target) + REFLOW_EDGE_EPSILON;
++}
++// Reflow adjustments are not MVCP echoes to filter, so they adjust as item-size passes.
++function getReflowAdjustmentSource(state, source) {
++  var _a3;
++  return ((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.reflow) ? "item-size" : source;
++}
++// Late viewport, header and inset changes move the reading line; put the anchored words back on it.
++// A full pass, so the cached visible range cannot skip the adjustment.
++function recenterReflowAnchor(ctx) {
++  var _a3, _b;
++  const state = ctx.state;
++  if (!((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.reflow) || state.isDragging || state.isMomentumScrolling) return;
++  state.scrollForNextCalculateItemsInView = void 0;
++  (_b = state.triggerCalculateItemsInView) == null ? void 0 : _b.call(state, { doMVCP: true, forceFullItemPositions: true, mvcpAdjustmentSource: "item-size" });
++}
++// Nullish keys (geometry not known yet, e.g. mid fold) neither anchor nor replace the last known
++// key, so width -> undefined -> new width still anchors on the new width. Keys are scoped to the
++// shown list: another dataKey starts over from its own key instead of reflowing.
++function advanceReflowKey(previousRef, reflowKey, dataKey) {
++  const previous = previousRef.current;
++  if (previous.dataKey !== dataKey) {
++    previousRef.current = { dataKey, reflowKey };
++    return false;
++  }
++  if (reflowKey == null) return false;
++  previousRef.current = { dataKey, reflowKey };
++  return previous.reflowKey != null && previous.reflowKey !== reflowKey;
++}
++// A new reading area (app bar, composer or position) moves the line the held words belong on.
++function setReflowAnchorArea(ctx, area) {
++  var _a3;
++  const reflow = (_a3 = ctx.state.visibleContentAnchor) == null ? void 0 : _a3.reflow;
++  if (!reflow || reflow.edge || reflow.bottomOffset === area.bottomOffset && reflow.position === area.position && reflow.topOffset === area.topOffset) {
++    return;
++  }
++  Object.assign(reflow, area);
++  recenterReflowAnchor(ctx);
++}
++// A drag is never an MVCP echo: its first events must not be dropped, and the filter's timeout
++// must not snap back to the offset held before the drag.
++function stopIgnoringScrollFromMVCP(state) {
++  state.ignoreScrollFromMVCP = void 0;
++  state.ignoreScrollFromMVCPIgnored = false;
++  state.scheduledWork.cancel("ignoreScrollFromMVCP");
++}
++// The fraction is read from the area on screen before the change; the anchor then holds those
++// words on the line of the new area (both are { topOffset, bottomOffset, position }).
++function captureReflowAnchor(ctx, readingArea = {}, targetArea = readingArea) {
++  var _a3;
++  const state = ctx.state;
++  const { data } = state.props;
++  if (!state.didFinishInitialScroll || state.isDragging || state.isMomentumScrolling || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || state.scrollingTo || ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) || state.props.horizontal || !data.length || peek$(ctx, "isFollowingEnd")) {
++    return;
++  }
++  const scroll = state.scroll;
++  const minScroll = -getContentInsetTop(ctx);
++  const overflows = getScrollRangeEnd(ctx) > minScroll + EDGE_POSITION_EPSILON;
++  let index;
++  let reflow;
++  if (overflows && scroll <= minScroll + REFLOW_EDGE_EPSILON) {
++    index = 0;
++    reflow = { edge: "start" };
++  } else if (peek$(ctx, "isAtEnd")) {
++    index = data.length - 1;
++    reflow = { edge: "end" };
++  } else {
++    const line = scroll - getStartOffsetAdjustment(ctx) + getReflowViewportOffset(ctx, readingArea);
++    index = findReflowAnchorIndex(state, line);
++    if (index === void 0) return;
++    const size = getReflowRowSize(ctx, index);
++    const fraction = size > 0 ? Math.min(1, Math.max(0, (line - state.positions[index]) / size)) : 0;
++    const { bottomOffset, position = 0, topOffset = 0 } = targetArea;
++    reflow = { bottomOffset, fraction, position, topOffset };
++  }
++  const anchorPosition = state.positions[index];
++  state.visibleContentAnchor = {
++    key: getId(state, index),
++    offset: scroll - (anchorPosition != null ? anchorPosition : 0),
++    reflow,
++    sizeOnly: true
++  };
++}
++// Stateless in the current geometry, so the fixed-size pass, each re-measure and late media
++// measurements all resolve to the same offset instead of compounding.
++function getReflowScrollTarget(ctx, anchor) {
++  const state = ctx.state;
++  const { reflow } = anchor;
++  const minScroll = -getContentInsetTop(ctx);
++  if (reflow.edge === "start") return minScroll;
++  if (reflow.edge === "end") return getScrollRangeEnd(ctx);
++  const index = state.indexByKey.get(anchor.key);
++  const position = index !== void 0 ? state.positions[index] : void 0;
++  if (position === void 0) return void 0;
++  const size = getReflowRowSize(ctx, index);
++  const inRowOffset = reflow.fixedOffset !== void 0 ? Math.min(reflow.fixedOffset, size) : reflow.fraction * size;
++  const target = position + getStartOffsetAdjustment(ctx) + inRowOffset - getReflowViewportOffset(ctx, reflow);
++  return Math.max(minScroll, Math.min(target, getScrollRangeEnd(ctx)));
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+@@ -1867,7 +2045,7 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   const scrollTarget = scrollingTo == null ? void 0 : scrollingTo.index;
+   const scrollingToViewPosition = scrollingTo == null ? void 0 : scrollingTo.viewPosition;
+   const isEndAnchoredScrollTarget = scrollTarget !== void 0 && state.props.data.length > 0 && scrollTarget >= state.props.data.length - 1 && (scrollingToViewPosition != null ? scrollingToViewPosition : 0) > 0;
+-  if (dataChanged && ((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.sizeOnly)) {
++  if (dataChanged && ((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.sizeOnly) && !keepReflowAnchorThroughData(ctx, state.visibleContentAnchor)) {
+     state.visibleContentAnchor = void 0;
+   }
+   const explicitAnchor = state.visibleContentAnchor;
+@@ -1960,6 +2138,14 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+           }
+         }
+       }
++      if ((explicitAnchor == null ? void 0 : explicitAnchor.reflow) && scrollTarget === void 0 && targetId === explicitAnchor.key) {
++        const reflowTarget = getReflowScrollTarget(ctx, explicitAnchor);
++        const reflowIndex = indexByKey.get(targetId);
++        const reflowPosition = reflowIndex !== void 0 ? positions[reflowIndex] : void 0;
++        if (reflowTarget !== void 0 && reflowPosition !== void 0) {
++          prevPosition = reflowPosition - (reflowTarget - state.scroll);
++        }
++      }
+       if (!skipTargetAnchor && targetId !== void 0 && prevPosition !== void 0) {
+         const targetIndex = indexByKey.get(targetId);
+         const newPosition = targetIndex !== void 0 ? positions[targetIndex] : void 0;
+@@ -2125,7 +2311,7 @@ function isWebScrollAwayFromEnd(ctx, newScroll, previousComparableScroll, previo
+   return Platform.OS === "web" && newScroll < previousComparableScroll - 1 && !state.pendingNativeMVCPAdjust && (!scrollingTo || (scrollingTo.isInitialScroll || scrollingTo.isScrollToEnd) && newScroll < ((_a3 = scrollingTo.targetOffset) != null ? _a3 : scrollingTo.offset) - 1) && (!hasActiveInitialScroll(state) && !scrollingTo || newScroll < (previousNativeScroll != null ? previousNativeScroll : newScroll) - 1);
+ }
+ function updateScroll(ctx, newScroll, forceUpdate, options) {
+-  var _a3, _b, _c, _d, _e;
++  var _a3, _b, _c, _d, _e, _f;
+   const state = ctx.state;
+   const { ignoreScrollFromMVCP, lastScrollAdjustForHistory, scrollAdjustHandler, scrollHistory, scrollingTo } = state;
+   const prevScroll = state.scroll;
+@@ -2180,7 +2366,11 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
+     }
+   }
+   if (isUserScrollEvent) {
+-    state.visibleContentAnchor = void 0;
++    // T3 patch: a reflow anchor waits for late measurements through native settlements.
++    if (!isReflowScrollSettlement(ctx, newScroll, prevScroll, options == null ? void 0 : options.nativeGeometryChanged)) {
++      if ((_f = state.visibleContentAnchor) == null ? void 0 : _f.reflow) stopIgnoringScrollFromMVCP(state);
++      state.visibleContentAnchor = void 0;
++    }
+     if (!state.isDragging && !state.isMomentumScrolling && state.userScrollContentSize === void 0 && newScroll > prevScroll && getContentSize(ctx) - newScroll - state.scrollLength <= 1) {
+       state.endFollowInterrupted = false;
+       if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+@@ -5677,6 +5867,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+     props: { data, horizontal, getItemType, getFixedItemSize }
+   } = state;
+   if (!data) return 0;
++  noteReflowRowMeasured(state, itemKey);
+   const index = indexByKey.get(itemKey);
+   const itemData = data[index];
+   let itemType = resolvedMeasurementItem == null ? void 0 : resolvedMeasurementItem.itemType;
+@@ -6892,6 +7083,7 @@ function setHeaderSize(ctx, size) {
+     if (hasMeasuredOrEstimatedHeaderBaseline && shouldAdjustForHeaderSizeChange(ctx, previousHeaderSize, size)) {
+       requestAdjust(ctx, size - previousHeaderSize);
+     }
++    recenterReflowAnchor(ctx);
+   }
+   state.didMeasureHeader = true;
+   if (didChange) checkThresholds(ctx);
+@@ -7465,12 +7657,15 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+     state.lastBatchingAction = Date.now();
+     state.scrollForNextCalculateItemsInView = void 0;
+     const didAllocate = scrollLength > 0 && doInitialAllocateContainers(ctx);
+-    if (needsCalculate && (!didAllocate || state.initialScroll)) {
++    const didCalculate = needsCalculate && (!didAllocate || state.initialScroll);
++    if (didCalculate) {
+       calculateItemsInView(ctx, {
+         didMeasureEstimatedLayout: hadEstimatedInitialLayout,
+         doMVCP: true,
+-        mvcpAdjustmentSource: "layout"
++        mvcpAdjustmentSource: getReflowAdjustmentSource(state, "layout")
+       });
++    } else if (scrollLength !== previousLength) {
++      recenterReflowAnchor(ctx);
+     }
+     const scrollTarget = state.scrollingTo;
+     if (scrollLength !== previousLength && (scrollTarget == null ? void 0 : scrollTarget.viewPositionFallback) && !scrollTarget.isInitialScroll && scrollTarget.index !== void 0) {
+@@ -8209,9 +8404,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+   };
+   const refScroller = state.refScroller;
+   const clearCaches = (options) => {
+-    var _a3, _b;
++    var _a3, _b, _c;
+     const mode = (_a3 = options == null ? void 0 : options.mode) != null ? _a3 : "sizes";
+-    if (mode === "sizes" && state.didContainersLayout && !peek$(ctx, "isFollowingEnd") && !state.scrollingTo && !scrollRequestTracker.isWaitingToRun()) {
++    // T3 patch: a reflow anchor already holds the line being read through this size pass.
++    const hasReflowAnchor = !!((_c = state.visibleContentAnchor) == null ? void 0 : _c.reflow);
++    if (mode === "sizes" && !hasReflowAnchor && state.didContainersLayout && !peek$(ctx, "isFollowingEnd") && !state.scrollingTo && !scrollRequestTracker.isWaitingToRun()) {
+       const viewportStart = state.scroll - getStartOffsetAdjustment(ctx);
+       const index = findVisibleItemIndex(ctx, viewportStart, viewportStart + state.scrollLength);
+       if (index !== void 0) {
+@@ -8243,11 +8440,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       state.columnSpans.length = 0;
+     }
+     triggerMountedContainerLayouts(ctx);
+-    (_b = state.triggerCalculateItemsInView) == null ? void 0 : _b.call(state, { doMVCP: mode === "sizes", forceFullItemPositions: true });
++    (_b = state.triggerCalculateItemsInView) == null ? void 0 : _b.call(state, {
++      doMVCP: mode === "sizes",
++      forceFullItemPositions: true,
++      mvcpAdjustmentSource: getReflowAdjustmentSource(state)
++    });
+   };
+   const reportContentInset = (inset, follow = true) => {
+     const didChange = setContentInsetOverride(ctx, inset);
+     updateScroll(ctx, state.scroll, true, { markHasScrolled: false });
++    if (didChange) recenterReflowAnchor(ctx);
+     if (didChange && follow) {
+       const didRetargetInitial = retargetActiveInitialScrollAtEnd(ctx);
+       if (!didRetargetInitial) doMaintainScrollAtEnd(ctx);
+@@ -8288,7 +8490,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -24,8 +343,79 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8325,10 +8530,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+     reportViewabilityInsetEndInternal: (inset) => {
+       var _a3;
+       const next = Number.isFinite(inset) ? Math.max(0, inset) : 0;
+-      if (next === ((_a3 = state.viewabilityInsetEnd) != null ? _a3 : 0)) {
++      // T3 patch: record a first report of 0 too; the reflow reading area treats undefined as unreported.
++      if (next === state.viewabilityInsetEnd) {
+         return;
+       }
+       state.viewabilityInsetEnd = next;
++      recenterReflowAnchor(ctx);
+       if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
+       if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
+         updateViewableItems(
+@@ -8723,6 +8930,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     scrollElement,
+     viewabilityConfig,
+     viewabilityConfigCallbackPairs,
++    reflowKey,
++    reflowAnchorBottomOffset,
++    reflowAnchorOffset = 0,
++    reflowAnchorPosition = 0,
+     ...rest
+   } = props;
+   const animatedPropsInternal = props.animatedPropsInternal;
+@@ -9280,6 +9491,24 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     state.didDataChange = false;
+     state.isFirst = false;
+   }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
++  // T3 patch: declared before the fixed-size pass below and runs before rows re-measure, so the
++  // anchor is read from the geometry and reading area that were on screen when the cross-axis
++  // size changed, and held on the line of the new reading area.
++  const reflowArea = {
++    bottomOffset: reflowAnchorBottomOffset,
++    position: reflowAnchorPosition,
++    topOffset: reflowAnchorOffset
++  };
++  const previousReflowArea = React2.useRef(reflowArea);
++  const previousReflowKey = React2.useRef({ dataKey, reflowKey });
++  React2.useLayoutEffect(() => {
++    if (!advanceReflowKey(previousReflowKey, reflowKey, dataKey) || isFirstLocal) return;
++    captureReflowAnchor(ctx, previousReflowArea.current, reflowArea);
++  }, [reflowKey, dataKey]);
++  React2.useLayoutEffect(() => {
++    previousReflowArea.current = reflowArea;
++    setReflowAnchorArea(ctx, reflowArea);
++  }, [reflowAnchorBottomOffset, reflowAnchorOffset, reflowAnchorPosition]);
+   const previousGetFixedItemSize = React2.useRef(getFixedItemSize);
+   React2.useLayoutEffect(() => {
+     var _a4, _b2;
+@@ -9290,7 +9519,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+       state.positionsAreCurrent = false;
+       state.positionRecalculationStartIndex = 0;
+       state.scrollForNextCalculateItemsInView = void 0;
+-      (_a4 = state.triggerCalculateItemsInView) == null ? void 0 : _a4.call(state, { doMVCP: true, forceFullItemPositions: true });
++      (_a4 = state.triggerCalculateItemsInView) == null ? void 0 : _a4.call(state, {
++        doMVCP: true,
++        forceFullItemPositions: true,
++        mvcpAdjustmentSource: getReflowAdjustmentSource(state)
++      });
+       if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
+     }
+   }, [!!getFixedItemSize, extraData]);
+@@ -9378,6 +9611,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         state.userScrollContentSize = void 0;
+         state.scheduledWork.cancel("endFollowRearm");
+         state.isDragging = true;
++        stopIgnoringScrollFromMVCP(state);
+         interruptUserScroll(ctx);
+         (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
+         prepareReachedEdgeForNextUserScroll(ctx);
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6002863e6 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada03461b24a 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -38,7 +428,303 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8267,7 +8268,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -1815,6 +1816,183 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// T3 patch: a cross-axis change (reflowKey) rewraps every row at once. Anchoring the top of the
++// first visible row moves the line being read by however much the rows above it in the viewport
++// grew or shrank, so anchor that line instead, and keep a feed resting on its start or end there.
++var REFLOW_EDGE_EPSILON = 2;
++function getReflowInsetEnd(ctx) {
++  var _a3, _b;
++  const state = ctx.state;
++  const baseInset = Platform.OS === "ios" && state.props.contentInset ? state.props.contentInset : state.nativeContentInset;
++  const bottom = (_b = (_a3 = state.contentInsetOverride) == null ? void 0 : _a3.bottom) != null ? _b : baseInset == null ? void 0 : baseInset.bottom;
++  return Math.max(0, bottom || 0) + getContentInsetEndAdjustmentEnd(state.props.contentInsetEndAdjustment);
++}
++function getReflowRowSize(ctx, index) {
++  const state = ctx.state;
++  return Math.max(0, getItemSize(ctx, getId(state, index), index, state.props.data[index], true, true) - ctx.scrollAxisGap);
++}
++function findReflowAnchorIndex(state, line) {
++  const { positions } = state;
++  let low = 0;
++  let high = state.props.data.length - 1;
++  let match = 0;
++  while (low <= high) {
++    const mid = Math.floor((low + high) / 2);
++    const top = positions[mid];
++    if (top !== void 0 && top <= line) {
++      match = mid;
++      low = mid + 1;
++    } else {
++      high = mid - 1;
++    }
++  }
++  return positions[match] === void 0 ? void 0 : match;
++}
++// The composer and keyboard cover the end of the reading area. Blank space below the last row
++// extends the scroll range without covering anything, so prefer the reported viewability inset.
++function getReflowReadingInsetEnd(ctx) {
++  const { viewabilityInsetEnd } = ctx.state;
++  return viewabilityInsetEnd !== void 0 ? viewabilityInsetEnd : getReflowInsetEnd(ctx);
++}
++// Read from the current viewport and insets, so a rotation, fold or composer resize while the
++// anchor is held moves the reading line with them.
++function getReflowViewportOffset(ctx, { topOffset = 0, bottomOffset, position = 0 }) {
++  const insetEnd = bottomOffset != null ? bottomOffset : getReflowReadingInsetEnd(ctx);
++  const visibleLength = Math.max(0, ctx.state.scrollLength - topOffset - insetEnd);
++  return topOffset + visibleLength * Math.min(1, Math.max(0, position));
++}
++// The anchored row reported its size after the anchor was taken, so it has rewrapped.
++function noteReflowRowMeasured(state, itemKey) {
++  const anchor = state.visibleContentAnchor;
++  if ((anchor == null ? void 0 : anchor.reflow) && anchor.key === itemKey) anchor.reflow.measured = true;
++}
++// Same-list data updates (a streaming turn renders new row objects under the same keys) keep the
++// anchor while its row is still there; a new dataKey or a removed row ends it. Once the row has
++// rewrapped, its place is held in dp, so the row growing below the line being read moves nothing.
++// An edge anchor only carries the rewrap: new or growing end rows are not followed unless the
++// list follows the end itself.
++function keepReflowAnchorThroughData(ctx, anchor) {
++  const state = ctx.state;
++  const { data } = state.props;
++  const { reflow } = anchor;
++  const index = state.indexByKey.get(anchor.key);
++  if (!reflow || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || index === void 0) {
++    return false;
++  }
++  if (reflow.edge) return !reflow.measured && index === (reflow.edge === "start" ? 0 : data.length - 1);
++  if (reflow.measured && reflow.fixedOffset === void 0) reflow.fixedOffset = reflow.fraction * getReflowRowSize(ctx, index);
++  return true;
++}
++// Native echoes of a reflow adjustment (sub-dp rounding, the Android clamp to the new end, a
++// geometry event settling toward the target) are not the user leaving the line being read.
++function isReflowScrollSettlement(ctx, newScroll, prevScroll, nativeGeometryChanged) {
++  const state = ctx.state;
++  const anchor = state.visibleContentAnchor;
++  if (!(anchor == null ? void 0 : anchor.reflow) || state.isDragging || state.isMomentumScrolling) return false;
++  const target = getReflowScrollTarget(ctx, anchor);
++  if (target === void 0) return false;
++  if (Math.abs(newScroll - target) <= REFLOW_EDGE_EPSILON) return true;
++  if (!nativeGeometryChanged) return false;
++  const isEdgeClamp = Math.abs(newScroll - getScrollRangeEnd(ctx)) <= REFLOW_EDGE_EPSILON || Math.abs(newScroll + getContentInsetTop(ctx)) <= REFLOW_EDGE_EPSILON;
++  return isEdgeClamp || newScroll >= Math.min(prevScroll, target) - REFLOW_EDGE_EPSILON && newScroll <= Math.max(prevScroll, target) + REFLOW_EDGE_EPSILON;
++}
++// Reflow adjustments are not MVCP echoes to filter, so they adjust as item-size passes.
++function getReflowAdjustmentSource(state, source) {
++  var _a3;
++  return ((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.reflow) ? "item-size" : source;
++}
++// Late viewport, header and inset changes move the reading line; put the anchored words back on it.
++// A full pass, so the cached visible range cannot skip the adjustment.
++function recenterReflowAnchor(ctx) {
++  var _a3, _b;
++  const state = ctx.state;
++  if (!((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.reflow) || state.isDragging || state.isMomentumScrolling) return;
++  state.scrollForNextCalculateItemsInView = void 0;
++  (_b = state.triggerCalculateItemsInView) == null ? void 0 : _b.call(state, { doMVCP: true, forceFullItemPositions: true, mvcpAdjustmentSource: "item-size" });
++}
++// Nullish keys (geometry not known yet, e.g. mid fold) neither anchor nor replace the last known
++// key, so width -> undefined -> new width still anchors on the new width. Keys are scoped to the
++// shown list: another dataKey starts over from its own key instead of reflowing.
++function advanceReflowKey(previousRef, reflowKey, dataKey) {
++  const previous = previousRef.current;
++  if (previous.dataKey !== dataKey) {
++    previousRef.current = { dataKey, reflowKey };
++    return false;
++  }
++  if (reflowKey == null) return false;
++  previousRef.current = { dataKey, reflowKey };
++  return previous.reflowKey != null && previous.reflowKey !== reflowKey;
++}
++// A new reading area (app bar, composer or position) moves the line the held words belong on.
++function setReflowAnchorArea(ctx, area) {
++  var _a3;
++  const reflow = (_a3 = ctx.state.visibleContentAnchor) == null ? void 0 : _a3.reflow;
++  if (!reflow || reflow.edge || reflow.bottomOffset === area.bottomOffset && reflow.position === area.position && reflow.topOffset === area.topOffset) {
++    return;
++  }
++  Object.assign(reflow, area);
++  recenterReflowAnchor(ctx);
++}
++// A drag is never an MVCP echo: its first events must not be dropped, and the filter's timeout
++// must not snap back to the offset held before the drag.
++function stopIgnoringScrollFromMVCP(state) {
++  state.ignoreScrollFromMVCP = void 0;
++  state.ignoreScrollFromMVCPIgnored = false;
++  state.scheduledWork.cancel("ignoreScrollFromMVCP");
++}
++// The fraction is read from the area on screen before the change; the anchor then holds those
++// words on the line of the new area (both are { topOffset, bottomOffset, position }).
++function captureReflowAnchor(ctx, readingArea = {}, targetArea = readingArea) {
++  var _a3;
++  const state = ctx.state;
++  const { data } = state.props;
++  if (!state.didFinishInitialScroll || state.isDragging || state.isMomentumScrolling || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || state.scrollingTo || ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) || state.props.horizontal || !data.length || peek$(ctx, "isFollowingEnd")) {
++    return;
++  }
++  const scroll = state.scroll;
++  const minScroll = -getContentInsetTop(ctx);
++  const overflows = getScrollRangeEnd(ctx) > minScroll + EDGE_POSITION_EPSILON;
++  let index;
++  let reflow;
++  if (overflows && scroll <= minScroll + REFLOW_EDGE_EPSILON) {
++    index = 0;
++    reflow = { edge: "start" };
++  } else if (peek$(ctx, "isAtEnd")) {
++    index = data.length - 1;
++    reflow = { edge: "end" };
++  } else {
++    const line = scroll - getStartOffsetAdjustment(ctx) + getReflowViewportOffset(ctx, readingArea);
++    index = findReflowAnchorIndex(state, line);
++    if (index === void 0) return;
++    const size = getReflowRowSize(ctx, index);
++    const fraction = size > 0 ? Math.min(1, Math.max(0, (line - state.positions[index]) / size)) : 0;
++    const { bottomOffset, position = 0, topOffset = 0 } = targetArea;
++    reflow = { bottomOffset, fraction, position, topOffset };
++  }
++  const anchorPosition = state.positions[index];
++  state.visibleContentAnchor = {
++    key: getId(state, index),
++    offset: scroll - (anchorPosition != null ? anchorPosition : 0),
++    reflow,
++    sizeOnly: true
++  };
++}
++// Stateless in the current geometry, so the fixed-size pass, each re-measure and late media
++// measurements all resolve to the same offset instead of compounding.
++function getReflowScrollTarget(ctx, anchor) {
++  const state = ctx.state;
++  const { reflow } = anchor;
++  const minScroll = -getContentInsetTop(ctx);
++  if (reflow.edge === "start") return minScroll;
++  if (reflow.edge === "end") return getScrollRangeEnd(ctx);
++  const index = state.indexByKey.get(anchor.key);
++  const position = index !== void 0 ? state.positions[index] : void 0;
++  if (position === void 0) return void 0;
++  const size = getReflowRowSize(ctx, index);
++  const inRowOffset = reflow.fixedOffset !== void 0 ? Math.min(reflow.fixedOffset, size) : reflow.fraction * size;
++  const target = position + getStartOffsetAdjustment(ctx) + inRowOffset - getReflowViewportOffset(ctx, reflow);
++  return Math.max(minScroll, Math.min(target, getScrollRangeEnd(ctx)));
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+@@ -1846,7 +2024,7 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   const scrollTarget = scrollingTo == null ? void 0 : scrollingTo.index;
+   const scrollingToViewPosition = scrollingTo == null ? void 0 : scrollingTo.viewPosition;
+   const isEndAnchoredScrollTarget = scrollTarget !== void 0 && state.props.data.length > 0 && scrollTarget >= state.props.data.length - 1 && (scrollingToViewPosition != null ? scrollingToViewPosition : 0) > 0;
+-  if (dataChanged && ((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.sizeOnly)) {
++  if (dataChanged && ((_a3 = state.visibleContentAnchor) == null ? void 0 : _a3.sizeOnly) && !keepReflowAnchorThroughData(ctx, state.visibleContentAnchor)) {
+     state.visibleContentAnchor = void 0;
+   }
+   const explicitAnchor = state.visibleContentAnchor;
+@@ -1939,6 +2117,14 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+           }
+         }
+       }
++      if ((explicitAnchor == null ? void 0 : explicitAnchor.reflow) && scrollTarget === void 0 && targetId === explicitAnchor.key) {
++        const reflowTarget = getReflowScrollTarget(ctx, explicitAnchor);
++        const reflowIndex = indexByKey.get(targetId);
++        const reflowPosition = reflowIndex !== void 0 ? positions[reflowIndex] : void 0;
++        if (reflowTarget !== void 0 && reflowPosition !== void 0) {
++          prevPosition = reflowPosition - (reflowTarget - state.scroll);
++        }
++      }
+       if (!skipTargetAnchor && targetId !== void 0 && prevPosition !== void 0) {
+         const targetIndex = indexByKey.get(targetId);
+         const newPosition = targetIndex !== void 0 ? positions[targetIndex] : void 0;
+@@ -2104,7 +2290,7 @@ function isWebScrollAwayFromEnd(ctx, newScroll, previousComparableScroll, previo
+   return Platform.OS === "web" && newScroll < previousComparableScroll - 1 && !state.pendingNativeMVCPAdjust && (!scrollingTo || (scrollingTo.isInitialScroll || scrollingTo.isScrollToEnd) && newScroll < ((_a3 = scrollingTo.targetOffset) != null ? _a3 : scrollingTo.offset) - 1) && (!hasActiveInitialScroll(state) && !scrollingTo || newScroll < (previousNativeScroll != null ? previousNativeScroll : newScroll) - 1);
+ }
+ function updateScroll(ctx, newScroll, forceUpdate, options) {
+-  var _a3, _b, _c, _d, _e;
++  var _a3, _b, _c, _d, _e, _f;
+   const state = ctx.state;
+   const { ignoreScrollFromMVCP, lastScrollAdjustForHistory, scrollAdjustHandler, scrollHistory, scrollingTo } = state;
+   const prevScroll = state.scroll;
+@@ -2159,7 +2345,11 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
+     }
+   }
+   if (isUserScrollEvent) {
+-    state.visibleContentAnchor = void 0;
++    // T3 patch: a reflow anchor waits for late measurements through native settlements.
++    if (!isReflowScrollSettlement(ctx, newScroll, prevScroll, options == null ? void 0 : options.nativeGeometryChanged)) {
++      if ((_f = state.visibleContentAnchor) == null ? void 0 : _f.reflow) stopIgnoringScrollFromMVCP(state);
++      state.visibleContentAnchor = void 0;
++    }
+     if (!state.isDragging && !state.isMomentumScrolling && state.userScrollContentSize === void 0 && newScroll > prevScroll && getContentSize(ctx) - newScroll - state.scrollLength <= 1) {
+       state.endFollowInterrupted = false;
+       if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+@@ -5656,6 +5846,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+     props: { data, horizontal, getItemType, getFixedItemSize }
+   } = state;
+   if (!data) return 0;
++  noteReflowRowMeasured(state, itemKey);
+   const index = indexByKey.get(itemKey);
+   const itemData = data[index];
+   let itemType = resolvedMeasurementItem == null ? void 0 : resolvedMeasurementItem.itemType;
+@@ -6871,6 +7062,7 @@ function setHeaderSize(ctx, size) {
+     if (hasMeasuredOrEstimatedHeaderBaseline && shouldAdjustForHeaderSizeChange(ctx, previousHeaderSize, size)) {
+       requestAdjust(ctx, size - previousHeaderSize);
+     }
++    recenterReflowAnchor(ctx);
+   }
+   state.didMeasureHeader = true;
+   if (didChange) checkThresholds(ctx);
+@@ -7444,12 +7636,15 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+     state.lastBatchingAction = Date.now();
+     state.scrollForNextCalculateItemsInView = void 0;
+     const didAllocate = scrollLength > 0 && doInitialAllocateContainers(ctx);
+-    if (needsCalculate && (!didAllocate || state.initialScroll)) {
++    const didCalculate = needsCalculate && (!didAllocate || state.initialScroll);
++    if (didCalculate) {
+       calculateItemsInView(ctx, {
+         didMeasureEstimatedLayout: hadEstimatedInitialLayout,
+         doMVCP: true,
+-        mvcpAdjustmentSource: "layout"
++        mvcpAdjustmentSource: getReflowAdjustmentSource(state, "layout")
+       });
++    } else if (scrollLength !== previousLength) {
++      recenterReflowAnchor(ctx);
+     }
+     const scrollTarget = state.scrollingTo;
+     if (scrollLength !== previousLength && (scrollTarget == null ? void 0 : scrollTarget.viewPositionFallback) && !scrollTarget.isInitialScroll && scrollTarget.index !== void 0) {
+@@ -8188,9 +8383,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+   };
+   const refScroller = state.refScroller;
+   const clearCaches = (options) => {
+-    var _a3, _b;
++    var _a3, _b, _c;
+     const mode = (_a3 = options == null ? void 0 : options.mode) != null ? _a3 : "sizes";
+-    if (mode === "sizes" && state.didContainersLayout && !peek$(ctx, "isFollowingEnd") && !state.scrollingTo && !scrollRequestTracker.isWaitingToRun()) {
++    // T3 patch: a reflow anchor already holds the line being read through this size pass.
++    const hasReflowAnchor = !!((_c = state.visibleContentAnchor) == null ? void 0 : _c.reflow);
++    if (mode === "sizes" && !hasReflowAnchor && state.didContainersLayout && !peek$(ctx, "isFollowingEnd") && !state.scrollingTo && !scrollRequestTracker.isWaitingToRun()) {
+       const viewportStart = state.scroll - getStartOffsetAdjustment(ctx);
+       const index = findVisibleItemIndex(ctx, viewportStart, viewportStart + state.scrollLength);
+       if (index !== void 0) {
+@@ -8222,11 +8419,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       state.columnSpans.length = 0;
+     }
+     triggerMountedContainerLayouts(ctx);
+-    (_b = state.triggerCalculateItemsInView) == null ? void 0 : _b.call(state, { doMVCP: mode === "sizes", forceFullItemPositions: true });
++    (_b = state.triggerCalculateItemsInView) == null ? void 0 : _b.call(state, {
++      doMVCP: mode === "sizes",
++      forceFullItemPositions: true,
++      mvcpAdjustmentSource: getReflowAdjustmentSource(state)
++    });
+   };
+   const reportContentInset = (inset, follow = true) => {
+     const didChange = setContentInsetOverride(ctx, inset);
+     updateScroll(ctx, state.scroll, true, { markHasScrolled: false });
++    if (didChange) recenterReflowAnchor(ctx);
+     if (didChange && follow) {
+       const didRetargetInitial = retargetActiveInitialScrollAtEnd(ctx);
+       if (!didRetargetInitial) doMaintainScrollAtEnd(ctx);
+@@ -8267,7 +8469,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -50,6 +736,77 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8304,10 +8509,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+     reportViewabilityInsetEndInternal: (inset) => {
+       var _a3;
+       const next = Number.isFinite(inset) ? Math.max(0, inset) : 0;
+-      if (next === ((_a3 = state.viewabilityInsetEnd) != null ? _a3 : 0)) {
++      // T3 patch: record a first report of 0 too; the reflow reading area treats undefined as unreported.
++      if (next === state.viewabilityInsetEnd) {
+         return;
+       }
+       state.viewabilityInsetEnd = next;
++      recenterReflowAnchor(ctx);
+       if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
+       if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
+         updateViewableItems(
+@@ -8702,6 +8909,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     scrollElement,
+     viewabilityConfig,
+     viewabilityConfigCallbackPairs,
++    reflowKey,
++    reflowAnchorBottomOffset,
++    reflowAnchorOffset = 0,
++    reflowAnchorPosition = 0,
+     ...rest
+   } = props;
+   const animatedPropsInternal = props.animatedPropsInternal;
+@@ -9259,6 +9470,24 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     state.didDataChange = false;
+     state.isFirst = false;
+   }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
++  // T3 patch: declared before the fixed-size pass below and runs before rows re-measure, so the
++  // anchor is read from the geometry and reading area that were on screen when the cross-axis
++  // size changed, and held on the line of the new reading area.
++  const reflowArea = {
++    bottomOffset: reflowAnchorBottomOffset,
++    position: reflowAnchorPosition,
++    topOffset: reflowAnchorOffset
++  };
++  const previousReflowArea = useRef(reflowArea);
++  const previousReflowKey = useRef({ dataKey, reflowKey });
++  useLayoutEffect(() => {
++    if (!advanceReflowKey(previousReflowKey, reflowKey, dataKey) || isFirstLocal) return;
++    captureReflowAnchor(ctx, previousReflowArea.current, reflowArea);
++  }, [reflowKey, dataKey]);
++  useLayoutEffect(() => {
++    previousReflowArea.current = reflowArea;
++    setReflowAnchorArea(ctx, reflowArea);
++  }, [reflowAnchorBottomOffset, reflowAnchorOffset, reflowAnchorPosition]);
+   const previousGetFixedItemSize = useRef(getFixedItemSize);
+   useLayoutEffect(() => {
+     var _a4, _b2;
+@@ -9269,7 +9498,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+       state.positionsAreCurrent = false;
+       state.positionRecalculationStartIndex = 0;
+       state.scrollForNextCalculateItemsInView = void 0;
+-      (_a4 = state.triggerCalculateItemsInView) == null ? void 0 : _a4.call(state, { doMVCP: true, forceFullItemPositions: true });
++      (_a4 = state.triggerCalculateItemsInView) == null ? void 0 : _a4.call(state, {
++        doMVCP: true,
++        forceFullItemPositions: true,
++        mvcpAdjustmentSource: getReflowAdjustmentSource(state)
++      });
+       if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
+     }
+   }, [!!getFixedItemSize, extraData]);
+@@ -9357,6 +9590,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         state.userScrollContentSize = void 0;
+         state.scheduledWork.cancel("endFollowRearm");
+         state.isDragging = true;
++        stopIgnoringScrollFromMVCP(state);
+         interruptUserScroll(ctx);
+         (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
+         prepareReachedEdgeForNextUserScroll(ctx);
 diff --git a/react-native.web.js b/react-native.web.js
 index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
 --- a/react-native.web.js
@@ -340,3 +1097,26 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+diff --git a/reanimated.d.ts b/reanimated.d.ts
+index 2b2cde9993b19a0c2d407284274957d70f9f388c..5f911efbdadc997690c9d4226d0f0678cd615636 100644
+--- a/reanimated.d.ts
++++ b/reanimated.d.ts
+@@ -155,6 +155,18 @@ interface ChildrenModeProps {
+     renderItem?: never;
+ }
+ interface LegendListSpecificProps<ItemT, TItemType extends string | undefined> {
++    /**
++     * T3 patch: a change of this value (such as the content width) keeps the line at
++     * `reflowAnchorPosition` of the visible area on the same content while rows rewrap.
++     * Nullish values never anchor, so pass undefined until the geometry is known.
++     */
++    reflowKey?: unknown;
++    /** Distance from the top of the list covered by chrome, excluded from the visible area. */
++    reflowAnchorOffset?: number;
++    /** Distance from the bottom covered by chrome. Defaults to the list's end content inset. */
++    reflowAnchorBottomOffset?: number;
++    /** 0 anchors the top of the visible area, 0.5 its middle and 1 its bottom. */
++    reflowAnchorPosition?: number;
+     /**
+      * If true, aligns items at the end of the list.
+      * @default false
