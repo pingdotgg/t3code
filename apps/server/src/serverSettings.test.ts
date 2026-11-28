@@ -278,7 +278,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
                 ...retiredInferenceRoute,
                 setupMode: retiredInferenceMode,
                 homePath: "/native/claude",
-                shareProfile: false,
               },
             },
             pi: { driver: "pi", config: { ...retiredInferenceRoute, binaryPath: "/native/pi" } },
@@ -286,7 +285,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               driver: "opencode",
               config: { ...retiredInferenceRoute, launchArgs: "--native" },
             },
-            codex_work: { driver: "codex", config: { ...retiredInferenceRoute, setupMode: "cli" } },
+            codex_work: {
+              driver: "codex",
+              config: { ...retiredInferenceRoute, setupMode: "existing" },
+            },
             codex_traex: traex,
           },
         }),
@@ -299,11 +301,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         claudeAgent: {
           driver: "claudeAgent",
           environment: [{ ...claudeEnvironment[0], value: "saved-secret", valueRedacted: true }],
-          config: { homePath: "/native/claude", shareProfile: false },
+          config: { homePath: "/native/claude" },
         },
         pi: { driver: "pi", config: { binaryPath: "/native/pi" } },
         opencode: { driver: "opencode", config: { launchArgs: "--native" } },
-        codex_work: { driver: "codex", config: { setupMode: "cli" } },
+        codex_work: { driver: "codex", config: { setupMode: "existing" } },
         codex_traex: traex,
       });
       for (const name of grants) assert.isTrue(Option.isNone(yield* secrets.get(name)));
@@ -322,6 +324,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.deepEqual(reloaded, upgraded);
       assert.equal(yield* fs.readFileString(config.settingsPath), clean);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+  it.effect("rewrites retired CLI account settings once without changing clean bytes", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const retiredCliConfig = { setupMode: "cli" };
+      const retiredCliProfile = { shareProfile: false };
+      const providerInstances = {
+        codex_work: {
+          driver: "codex",
+          config: { homePath: "/native/codex", launchArgs: "--native" },
+        },
+        claude_work: { driver: "claudeAgent", config: { homePath: "/native/claude" } },
+        claude_other: { driver: "claudeAgent", config: { binaryPath: "/native/bin/claude" } },
+      };
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          projectSettingsFolded: true,
+          providerInstances: {
+            codex_work: {
+              ...providerInstances.codex_work,
+              config: { ...providerInstances.codex_work.config, ...retiredCliConfig },
+            },
+            claude_work: {
+              ...providerInstances.claude_work,
+              config: {
+                ...providerInstances.claude_work.config,
+                ...retiredCliConfig,
+                ...retiredCliProfile,
+              },
+            },
+            claude_other: {
+              ...providerInstances.claude_other,
+              config: { ...providerInstances.claude_other.config, ...retiredCliProfile },
+            },
+          },
+        }),
+      );
+      const upgraded = yield* service.getSettings;
+      assert.deepEqual(upgraded.providerInstances, providerInstances);
+      const written = yield* fs.readFileString(settingsPath);
+      assert.deepEqual(JSON.parse(written).providerInstances, providerInstances);
+      const clean = JSON.stringify(JSON.parse(written), null, 4) + "\n";
+      yield* fs.writeFileString(settingsPath, clean);
+      const reloaded = yield* Effect.gen(function* () {
+        return yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(ServerSettingsModule.layer).pipe(Layer.provide(ManagedPolicy.layerTest())),
+        ),
+      );
+      assert.deepEqual(reloaded, upgraded);
+      assert.equal(yield* fs.readFileString(settingsPath), clean);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
@@ -2498,7 +2556,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const environment = yield* resolveProviderInstanceTerminalEnvironment({
         deriveProviderInstanceConfigMap,
-        stateDir: "/state",
         serverSettings,
         path,
         rawProviderInstanceId: instanceId,

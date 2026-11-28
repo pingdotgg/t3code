@@ -85,8 +85,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
-import { resolveClaudeRuntime } from "../../provider/Drivers/ClaudeHome.ts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
@@ -544,24 +542,6 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       OTHER: "kept",
       ENABLE_TOOL_SEARCH: "true",
     });
-  });
-
-  it("keeps the tool-search override when isolating CLI account credentials", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-      platform: "linux",
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-cli-tool-search",
-      resume: false,
-      cwd: "/workspace",
-      settings: { ...DEFAULT_CLAUDE_SETTINGS, setupMode: "cli", homePath: "/account" },
-      sdkSettings: { env: { OTHER: "kept", ANTHROPIC_API_KEY: "must-be-cleared" } },
-      toolSearchOverride: "true",
-    });
-    const settings = options.settings as ClaudeSdk.Settings;
-    assert.equal(settings.env?.ENABLE_TOOL_SEARCH, "true");
-    assert.equal(settings.env?.OTHER, "kept");
-    assert.equal(settings.env?.ANTHROPIC_API_KEY, "");
-    assert.equal(settings.env?.CLAUDE_CONFIG_DIR, "/account");
   });
 
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
@@ -2149,20 +2129,16 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
 ) {
   const executablePaths: Array<string | undefined> = [];
   const taskToolEnvironment: Array<string | undefined> = [];
-  const adapter = yield* Effect.gen(function* () {
-    const instanceId = ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID;
-    const { stateDir } = yield* ServerConfig.ServerConfig;
-    const runtime = yield* resolveClaudeRuntime({
-      instanceId,
+  const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
+    {
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      displayName: undefined,
+      environment,
+      enabled: true,
       config: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath },
-      environment: yield* mergeProviderInstanceEnvironment(
-        environment,
-        yield* HostProcess.Environment,
-      ),
-      stateDir,
-    });
-    return yield* ClaudeAdapterV2.createClaudeAdapterV2({ instanceId }, runtime, {});
-  }).pipe(
+    },
+    {},
+  ).pipe(
     Effect.provide(
       ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-claude-binary-path-",

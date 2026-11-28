@@ -144,8 +144,8 @@ import {
 import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
+  resolveCodexHomeLayout,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
-import { resolveCodexRuntime } from "../../provider/Drivers/CodexRuntime.ts";
 import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
@@ -1915,7 +1915,6 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
   readonly args: ReadonlyArray<string>;
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
-  readonly extendEnv?: boolean | undefined;
   readonly threadId?: string | undefined;
 }) {
   const launch = yield* (yield* AgentScope).wrap({
@@ -1926,14 +1925,14 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
     env: input.env,
     shared: true,
   });
-  const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, {
-    ...(input.env === undefined ? {} : { env: input.env }),
-    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
-  });
+  const spawnCommand = yield* resolveSpawnCommand(
+    launch.command,
+    launch.args,
+    input.env === undefined ? {} : { env: input.env },
+  );
   return ChildProcess.make(spawnCommand.command, spawnCommand.args, {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     ...(input.env === undefined ? {} : { env: input.env }),
-    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
     shell: spawnCommand.shell,
     forceKillAfter: CODEX_APP_SERVER_FORCE_KILL_AFTER,
   });
@@ -2202,13 +2201,8 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
-  const runtime = yield* resolveCodexRuntime({
-    instanceId,
-    config,
-    environment: yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
-    stateDir: serverConfig.stateDir,
-  });
-  const { homeLayout } = runtime;
+  const processEnv = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
     Effect.mapError(
@@ -2223,7 +2217,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   );
 
   const settings = {
-    ...runtime.config,
+    ...config,
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
@@ -2233,7 +2227,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
-    environment: runtime.environment,
+    environment: processEnv,
     clientFactory,
     digest,
     fileSystem,

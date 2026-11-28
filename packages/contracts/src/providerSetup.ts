@@ -38,7 +38,6 @@ export const ProviderAuthInteraction = Schema.Union([
     url: SignInUrl,
     requiresConsent: Schema.Boolean,
     acceptsCallback: Schema.optionalKey(Schema.Boolean),
-    callbackInputKind: Schema.optionalKey(Schema.Literals(["url", "code"])),
   }),
   Schema.Struct({
     type: Schema.Literal("deviceCode"),

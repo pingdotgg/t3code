@@ -497,13 +497,10 @@ export const make = Effect.gen(function* () {
       yield* materializeHomeOverlay({
         sharedRoot: current.libraryPath,
         accountDir: rootScan.directory,
-        active: true,
         policy: {
-          shared: () =>
-            names.map((name) => ({ name, adopt: { _tag: "Move", kind: "directory" } as const })),
+          shared: () => names.map((name) => ({ name, adopt: { _tag: "Move" } as const })),
           mustBeReal: [],
           healIfLinked: [],
-          retired: [],
         },
       }).pipe(Effect.mapError(fail("apply", rootScan.directory)));
     }

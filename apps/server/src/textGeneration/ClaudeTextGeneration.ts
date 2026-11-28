@@ -34,9 +34,7 @@ import {
   scopeClaudeModelCatalog,
 } from "../provider/ClaudeModelCatalog.ts";
 import {
-  claudeAccountSettings,
   claudePrivateSettings,
-  parseClaudeAccountDir,
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
@@ -300,11 +298,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
       ),
     );
-    const accountSettings = claudeAccountSettings(
-      claudeSettings.setupMode === "cli"
-        ? parseClaudeAccountDir(claudeSettings.homePath)
-        : undefined,
-    );
     const invocationSettings = investigate
       ? investigationSettings(
           yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
@@ -320,17 +313,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(typeof ultracode === "boolean" ? { ultracode } : {}),
-      ...accountSettings,
-      env: {
-        ...(Predicate.isObject(invocationSettings?.env)
-          ? Object.fromEntries(
-              Object.entries(invocationSettings.env).filter(
-                (entry): entry is [string, string] => typeof entry[1] === "string",
-              ),
-            )
-          : {}),
-        ...accountSettings?.env,
-      },
+      env: Predicate.isObject(invocationSettings?.env)
+        ? Object.fromEntries(
+            Object.entries(invocationSettings.env).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          )
+        : {},
     });
     const settingsJson = yield* encodeJsonForOperation(
       operation,
@@ -411,7 +400,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env: claudeEnvironment,
-        extendEnv: false,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {

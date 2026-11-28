@@ -12,7 +12,7 @@ import {
   type ClaudeFields,
   type DecodedTranscriptRecord,
 } from "./agentTranscripts.ts";
-import { resolveClaudeRuntime } from "../provider/Drivers/ClaudeHome.ts";
+import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
@@ -1772,12 +1772,9 @@ export const make = Effect.gen(function* () {
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          homePath = (yield* resolveClaudeRuntime({
-            instanceId,
-            config: config.value,
-            environment,
-            stateDir: serverConfig.stateDir,
-          }).pipe(Effect.provideService(Path.Path, path))).configDir;
+          homePath = yield* resolveClaudeHomePath(config.value, environment).pipe(
+            Effect.provideService(Path.Path, path),
+          );
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;

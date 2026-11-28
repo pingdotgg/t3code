@@ -1,6 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -11,8 +10,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { makeCodexCliAuth } from "../CodexCliAuth.ts";
-import type { CodexEffectiveRuntime } from "../CodexManagedRuntime.ts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -61,8 +58,8 @@ import {
   codexContinuationIdentity,
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
+  resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
-import { resolveCodexRuntime } from "./CodexRuntime.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
@@ -212,25 +209,11 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const instanceEnvironment = yield* mergeProviderInstanceEnvironment(
+    const processEnv = yield* mergeProviderInstanceEnvironment(
       environment,
       yield* HostProcess.Environment,
     );
-    const cliAccount = config.setupMode === "cli";
-    const binaryPath =
-      expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory) || "codex";
-    const runtime = yield* resolveCodexRuntime({
-      instanceId,
-      config,
-      environment: instanceEnvironment,
-      stateDir: (yield* ServerConfig.ServerConfig).stateDir,
-    });
-    const { homeLayout, environment: processEnv } = runtime;
-    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-    const runtimePaths = {
-      homePath: homeLayout.sharedHomePath,
-      shadowHomePath: accountKey,
-    };
+    const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampIdentity = withInstanceIdentity({
       instanceId,
@@ -251,72 +234,21 @@ export const CodexDriver: ProviderDriver<
       ),
     );
     const effectiveConfig = {
-      ...runtime.config,
+      ...config,
       enabled,
-      binaryPath,
-      launchArgs: codexHomeLaunchArgs(pathService, homeLayout, runtime.config.launchArgs),
+      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+      homePath: homeLayout.effectiveHomePath ?? "",
+      launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
-    const resolveRuntime = Effect.gen(function* () {
-      const resolvedBinaryPath =
-        enabled && (cliAccount || binaryPath === "codex")
-          ? yield* resolveCommandPath(binaryPath, { env: processEnv })
-          : undefined;
-      const executablePath =
-        enabled && binaryPath === "codex" && !resolvedBinaryPath
-          ? yield* installation.acquire({ managedOnly: true }).pipe(
-              Effect.map((executable) => executable.executablePath),
-              Effect.catchTags({ CodexInstallationError: () => Effect.succeed(binaryPath) }),
-            )
-          : cliAccount
-            ? (resolvedBinaryPath ?? binaryPath)
-            : binaryPath;
-      return {
-        config: { ...effectiveConfig, binaryPath: executablePath },
-        environment: processEnv,
-        revision: executablePath,
-      } satisfies CodexEffectiveRuntime;
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, pathService),
-    );
-    const auth = cliAccount
-      ? yield* makeCodexCliAuth({ instanceId, homePath: accountKey, resolveRuntime })
-      : undefined;
-    const withAccess = <A, E, R>(task: Effect.Effect<A, E, R>) =>
-      auth?.withAccess ? auth.withAccess(task) : task;
-    const stampSnapshot = (draft: Parameters<typeof stampIdentity>[0]) =>
-      stampIdentity({
-        ...draft,
-        ...(cliAccount
-          ? {
-              setup: {
-                ...draft.setup,
-                canAuthenticate: true,
-                canInstall: binaryPath === "codex",
-              },
-              ...(draft.auth.status === "unauthenticated"
-                ? { message: "Sign in with Codex CLI in provider settings." }
-                : {}),
-              runtimePaths: {
-                ...draft.runtimePaths,
-                ...runtimePaths,
-              },
-            }
-          : {}),
-      });
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
-      resolveRuntime.pipe(
-        Effect.flatMap((runtime) =>
-          resolveProviderMaintenanceCapabilitiesEffect(
-            makeCodexMaintenanceResolver(homeLayout.sharedHomePath, installation.managedDirectory),
-            {
-              binaryPath: runtime.config.binaryPath,
-              env: runtime.environment,
-              npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
-            },
-          ),
-        ),
-        Effect.scoped,
+      resolveProviderMaintenanceCapabilitiesEffect(
+        makeCodexMaintenanceResolver(homeLayout.sharedHomePath, installation.managedDirectory),
+        {
+          binaryPath: effectiveConfig.binaryPath,
+          env: processEnv,
+          npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
+        },
+      ).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, pathService),
@@ -343,7 +275,6 @@ export const CodexDriver: ProviderDriver<
           Effect.map((value) => value.models),
         ),
         compatibility: installation.compatibility,
-        resolveRuntime,
       },
     ).pipe(
       Effect.mapError(
@@ -362,36 +293,12 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          withAccess(
-            resolveRuntime.pipe(
-              Effect.flatMap((runtime) =>
-                checkCodexProviderStatus(runtime.config, undefined, runtime.environment).pipe(
-                  Effect.map((draft) =>
-                    cliAccount && pathService.isAbsolute(runtime.config.binaryPath)
-                      ? {
-                          ...draft,
-                          runtimePaths: {
-                            ...runtimePaths,
-                            binaryPath: runtime.config.binaryPath,
-                          },
-                        }
-                      : draft,
-                  ),
-                ),
-              ),
-            ),
-          ).pipe(
-            Effect.scoped,
-            Effect.catchTags({
-              ProviderSetupError: () => makePendingCodexProvider(effectiveConfig),
-            }),
-          ),
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
           currentCatalog,
-          (draft, catalog) => stampSnapshot(applyCodexModelCatalog(draft, catalog)),
+          (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
         ),
       ),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
@@ -414,7 +321,7 @@ export const CodexDriver: ProviderDriver<
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),
           currentCatalog,
-          (draft, catalog) => stampSnapshot(applyCodexModelCatalog(draft, catalog)),
+          (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
         ),
       checkProvider,
       checkUsageLimits,
@@ -445,68 +352,11 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
-    if (auth) {
-      yield* auth.subscribe("codex-cli-snapshot").pipe(
-        Stream.filter(
-          (state) =>
-            ["succeeded", "failed", "cancelled"].includes(state.phase) ||
-            (state.phase === "idle" && state.message !== null),
-        ),
-        Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause)),
-        Effect.forkScoped,
-      );
-    }
-    const nativeGeneration = yield* makeCodexTextGeneration(
+    const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
       snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
-      resolveRuntime,
     );
-    const protect = <A>(operation: string, task: Effect.Effect<A, TextGenerationError>) =>
-      withAccess(task).pipe(
-        Effect.scoped,
-        Effect.mapError((cause) =>
-          cause._tag === "TextGenerationError"
-            ? cause
-            : new TextGenerationError({ operation, detail: cause.detail }),
-        ),
-      );
-    const textGeneration: ProviderInstance["textGeneration"] = auth
-      ? {
-          supportedOperations: nativeGeneration.supportedOperations,
-          generateCommitMessage: (input) =>
-            protect("generateCommitMessage", nativeGeneration.generateCommitMessage(input)),
-          generatePrContent: (input) =>
-            protect("generatePrContent", nativeGeneration.generatePrContent(input)),
-          generateBranchName: (input) =>
-            protect("generateBranchName", nativeGeneration.generateBranchName(input)),
-          generateThreadTitle: (input) =>
-            protect("generateThreadTitle", nativeGeneration.generateThreadTitle(input)),
-          generateModelEvaluation: (input) =>
-            protect("generateModelEvaluation", nativeGeneration.generateModelEvaluation(input)),
-          generateReviewGuide: (input) =>
-            protect("generateReviewGuide", nativeGeneration.generateReviewGuide(input)),
-          generateTranscriptionPostProcessing: (input) =>
-            protect(
-              "generateTranscriptionPostProcessing",
-              nativeGeneration.generateTranscriptionPostProcessing(input),
-            ),
-          generateKnowledgeCandidates: (input) =>
-            protect(
-              "generateKnowledgeCandidates",
-              nativeGeneration.generateKnowledgeCandidates(input),
-            ),
-          generateConversationSummary: (input) =>
-            protect(
-              "generateConversationSummary",
-              nativeGeneration.generateConversationSummary(input),
-            ),
-          checkFactStanding: (input) =>
-            protect("checkFactStanding", nativeGeneration.checkFactStanding(input)),
-          curateProjectMemory: (input) =>
-            protect("curateProjectMemory", nativeGeneration.curateProjectMemory(input)),
-        }
-      : nativeGeneration;
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
@@ -515,26 +365,13 @@ export const CodexDriver: ProviderDriver<
         ? snapshot.getSnapshot
         : Effect.all([
             snapshot.getSnapshot,
-            withAccess(
-              resolveRuntime.pipe(
-                Effect.flatMap((runtime) =>
-                  probeSkills({
-                    binaryPath: runtime.config.binaryPath,
-                    homePath: runtime.config.homePath,
-                    launchArgs: resolveCodexLaunchArgs(
-                      runtime.config.launchArgs,
-                      runtime.environment,
-                    ),
-                    cwd,
-                    environment: runtime.environment,
-                    ...(cliAccount ? { extendEnv: false } : {}),
-                  }),
-                ),
-              ),
-            ).pipe(
-              Effect.scoped,
-              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
-            ),
+            probeSkills({
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              cwd,
+              environment: processEnv,
+            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
             Effect.mapError(
@@ -548,28 +385,26 @@ export const CodexDriver: ProviderDriver<
             ),
           );
 
-    // Redemption spends credit: serialize by auth.json directory, preserve the idempotency key,
-    // and bound the wait. Auth overlays have their own account; continuation keys conflate them.
+    // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
+    // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
+    // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
+    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
-          withAccess(
-            Effect.gen(function* () {
-              const runtime = yield* resolveRuntime;
-              const { client } = yield* withCodexAppServerClient({
-                binaryPath: runtime.config.binaryPath,
-                homePath: runtime.config.homePath,
-                launchArgs: resolveCodexLaunchArgs(runtime.config.launchArgs, runtime.environment),
-                cwd: process.cwd(),
-                environment: runtime.environment,
-                ...(cliAccount ? { extendEnv: false } : {}),
-              });
-              const response = yield* client.request("account/rateLimitResetCredit/consume", {
-                idempotencyKey,
-              });
-              return response.outcome;
-            }),
-          ).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+          Effect.gen(function* () {
+            const { client } = yield* withCodexAppServerClient({
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              cwd: process.cwd(),
+              environment: processEnv,
+            });
+            const response = yield* client.request("account/rateLimitResetCredit/consume", {
+              idempotencyKey,
+            });
+            return response.outcome;
+          }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
         )
         .pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -607,32 +442,21 @@ export const CodexDriver: ProviderDriver<
       homePath: homeLayout.sharedHomePath,
       identity: continuationIdentity,
       withClient: (cwd, use) =>
-        withAccess(
-          resolveRuntime.pipe(
-            Effect.flatMap((effective) =>
-              withCodexAppServerClient({
-                binaryPath: effective.config.binaryPath,
-                // External history belongs to the shared store, not T3's isolated auth runtime.
-                homePath: homeLayout.sharedHomePath,
-                launchArgs: resolveCodexLaunchArgs(
-                  effective.config.launchArgs,
-                  effective.environment,
-                ),
-                environment: { ...effective.environment, CODEX_HOME: homeLayout.sharedHomePath },
-                cwd,
-                ...(cliAccount ? { extendEnv: false } : {}),
-              }),
-            ),
-            Effect.flatMap(({ client, initialize }) =>
-              use({
-                homePath: initialize.codexHome,
-                list: (params) => client.request("thread/list", params),
-                read: (params) => client.request("thread/read", params),
-                items: (params) => client.request("thread/items/list", params),
-              }),
-            ),
+        withCodexAppServerClient({
+          binaryPath: effectiveConfig.binaryPath,
+          homePath: homeLayout.sharedHomePath,
+          launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+          environment: { ...processEnv, CODEX_HOME: homeLayout.sharedHomePath },
+          cwd,
+        }).pipe(
+          Effect.flatMap(({ client, initialize }) =>
+            use({
+              homePath: initialize.codexHome,
+              list: (params) => client.request("thread/list", params),
+              read: (params) => client.request("thread/read", params),
+              items: (params) => client.request("thread/items/list", params),
+            }),
           ),
-        ).pipe(
           Effect.scoped,
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -679,7 +503,6 @@ export const CodexDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       nativeHistory,
-      ...(auth ? { auth } : {}),
     } satisfies ProviderInstance;
   }),
 };

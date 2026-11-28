@@ -458,33 +458,45 @@ const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Sche
 
 const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 
-function retireInferenceProviderConfig(raw: unknown) {
+function retireProviderConfig(raw: unknown) {
   const secretNames: string[] = [];
   if (!isSettingsRecord(raw) || !isSettingsRecord(raw.providerInstances)) {
-    return { settings: raw, secretNames };
+    return { settings: raw, secretNames, retiredCliConfig: false };
   }
+  let retiredCliConfig = false;
   const instances = Object.entries(raw.providerInstances).map(([id, instance]) => {
-    if (
-      !isSettingsRecord(instance) ||
-      !isSettingsRecord(instance.config) ||
-      !["codex", "claudeAgent", "pi", "opencode"].includes(String(instance.driver))
-    ) {
+    if (!isSettingsRecord(instance) || !isSettingsRecord(instance.config)) {
       return [id, instance];
     }
     const { config } = instance;
-    const retiredInferenceMode = config.setupMode === "inference";
+    const supportsRetiredInference = ["codex", "claudeAgent", "pi", "opencode"].includes(
+      String(instance.driver),
+    );
+    const retiredInferenceMode = supportsRetiredInference && config.setupMode === "inference";
     const keys = Object.keys(config);
-    if (!retiredInferenceMode && !keys.some((key) => key.startsWith("inference"))) {
+    const retiredInferenceConfig =
+      retiredInferenceMode ||
+      (supportsRetiredInference && keys.some((key) => key.startsWith("inference")));
+    const retiredCliProfile = Object.hasOwn(config, "shareProfile");
+    const retiredCliDriver = instance.driver === "codex" || instance.driver === "claudeAgent";
+    const retiredCliMode = retiredCliDriver && config.setupMode === "cli";
+    if (!retiredInferenceConfig && !retiredCliMode && !retiredCliProfile) {
       return [id, instance];
     }
-    const retiredInferenceKey = "inferenceKey";
-    const encoded = [id, String(instance.driver), retiredInferenceKey]
-      .map((part) => Buffer.from(part).toString("base64url"))
-      .join("-");
-    secretNames.push(`provider-config-${encoded}`);
-    const nativeConfig = Object.fromEntries(
-      keys.filter((key) => !key.startsWith("inference")).map((key) => [key, config[key]]),
-    );
+    if (retiredInferenceConfig) {
+      const retiredInferenceKey = "inferenceKey";
+      const encoded = [id, String(instance.driver), retiredInferenceKey]
+        .map((part) => Buffer.from(part).toString("base64url"))
+        .join("-");
+      secretNames.push(`provider-config-${encoded}`);
+    }
+    retiredCliConfig ||= retiredCliMode || retiredCliProfile;
+    const nativeConfig = { ...config };
+    if (retiredInferenceConfig) {
+      for (const key of keys) if (key.startsWith("inference")) delete nativeConfig[key];
+    }
+    if (retiredCliMode) delete nativeConfig.setupMode;
+    if (retiredCliProfile) delete nativeConfig.shareProfile;
     // Current routing kept the native settings. Older materialized routes did not record a mode.
     if (retiredInferenceMode) {
       delete nativeConfig.setupMode;
@@ -505,8 +517,11 @@ function retireInferenceProviderConfig(raw: unknown) {
   });
   return {
     settings:
-      secretNames.length === 0 ? raw : { ...raw, providerInstances: Object.fromEntries(instances) },
+      secretNames.length === 0 && !retiredCliConfig
+        ? raw
+        : { ...raw, providerInstances: Object.fromEntries(instances) },
     secretNames,
+    retiredCliConfig,
   };
 }
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
@@ -544,9 +559,7 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
-  const retiredInference = Exit.isSuccess(parsed)
-    ? retireInferenceProviderConfig(parsed.value)
-    : undefined;
+  const retiredInference = Exit.isSuccess(parsed) ? retireProviderConfig(parsed.value) : undefined;
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(managed.withDefaults(retiredInference?.settings));
@@ -573,6 +586,7 @@ function decodeSettingsFile(
     settings,
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
     retiredInferenceSecrets: retiredInference?.secretNames ?? [],
+    retiredCliConfig: retiredInference?.retiredCliConfig ?? false,
     failure,
   };
 }
@@ -965,6 +979,7 @@ const make = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let hasRetiredPoolKeys = false;
+    let retiredCliConfig = false;
     let retiredInferenceSecrets: ReadonlyArray<string> = [];
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
@@ -979,6 +994,7 @@ const make = Effect.gen(function* () {
       }
       settings = file.settings;
       retiredInferenceSecrets = file.retiredInferenceSecrets;
+      retiredCliConfig = file.retiredCliConfig;
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
@@ -1087,6 +1103,7 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted &&
         (legacyProviders !== undefined ||
           hasRetiredPoolKeys ||
+          retiredCliConfig ||
           retiredInferenceSecrets.length > 0)) ||
       hasLegacySourceControl
     ) {

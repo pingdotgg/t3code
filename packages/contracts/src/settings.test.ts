@@ -589,13 +589,7 @@ describe("machine-local provider settings", () => {
   });
 
   it("marks home and binary paths on Claude", () => {
-    expect(machineLocalSettingsFields(ClaudeSettings)).toEqual([
-      "binaryPath",
-      "homePath",
-      "shareProfile",
-    ]);
-    expect(decodeClaudeSettings({ setupMode: "cli" }).shareProfile).toBe(true);
-    expect(decodeClaudeSettings({ shareProfile: false }).shareProfile).toBe(false);
+    expect(machineLocalSettingsFields(ClaudeSettings)).toEqual(["binaryPath", "homePath"]);
   });
 
   it("distinguishes machine-local paths from secrets", () => {

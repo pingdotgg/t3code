@@ -2,6 +2,7 @@ import type { ClaudeSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   parseTimestampMs,
   tokenCount,
@@ -9,8 +10,7 @@ import {
   type TranscriptUsageFormat,
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
-import * as ServerConfig from "../../config.ts";
-import { resolveClaudeRuntime } from "./ClaudeHome.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
@@ -132,27 +132,18 @@ export const claudeUsageFormat: TranscriptUsageFormat<void> = {
   parseProjected: (projected) => parseClaudeRecord(projected),
 };
 
-export const claudeUsageReader: ProviderUsageReader<
-  ClaudeSettings,
-  Path.Path | ServerConfig.ServerConfig
-> = {
+export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> = {
   kind: "transcripts",
   provider: "claude",
   format: claudeUsageFormat,
-  directories: Effect.fn("claudeUsageReader.directories")(function* ({
-    instanceId,
-    config,
-    environment,
-  }) {
+  directories: Effect.fn("claudeUsageReader.directories")(function* ({ config, environment }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;
-    const { stateDir } = yield* ServerConfig.ServerConfig;
-    const { configDir } = yield* resolveClaudeRuntime({
-      instanceId,
-      config,
-      environment,
-      stateDir,
-    });
-    return [{ dir: path.join(configDir, "projects") }];
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const configured = config.homePath.trim();
+    const home = configured
+      ? expandHomePath(configured, homeDirectory)
+      : environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
+    return [{ dir: path.resolve(home, "projects") }];
   }),
 };

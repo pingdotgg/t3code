@@ -428,7 +428,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
               [route]: {
                 driver: claudeProvider.driver,
                 enabled: true,
-                config: { setupMode: "cli" },
+                config: { setupMode: "existing" },
               },
             },
             projectSettingsOverrides: {
