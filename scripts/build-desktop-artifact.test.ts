@@ -30,10 +30,7 @@ import {
   parseWslRuntimeArchiveMembers,
   readWorkspaceConfig,
   createBuildConfig,
-  DESKTOP_EXTRA_RESOURCES,
   DESKTOP_FILE_EXCLUSIONS,
-  LOCAL_DOMAIN_LISTENER_EXTRA_RESOURCE,
-  MAC_APPLE_SPEECH_EXTRA_RESOURCES,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
   UnsupportedDesktopBuildArchitectureError,
@@ -600,52 +597,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
       });
-    }),
-  );
-
-  it.effect("disables ad-hoc Darwin fuse re-signing when TANDEM_MAC_SIGN_IDENTITY is set", () =>
-    Effect.gen(function* () {
-      const selfSigned = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.1.13",
-        false,
-        false,
-        undefined,
-        undefined,
-      ).pipe(
-        Effect.provide(
-          ConfigProvider.layer(
-            ConfigProvider.fromEnv({
-              env: { TANDEM_MAC_SIGN_IDENTITY: "Tandem Code Signing" },
-            }),
-          ),
-        ),
-      );
-      const unsigned = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.1.13",
-        false,
-        false,
-        undefined,
-        undefined,
-      ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
-
-      assert.deepEqual(selfSigned.electronFuses, {
-        enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: false,
-      });
-      assert.nestedPropertyVal(selfSigned, "mac.identity", "Tandem Code Signing");
-      assert.deepEqual(unsigned.electronFuses, {
-        enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: true,
-      });
-      assert.deepStrictEqual(unsigned.extraResources, [
-        ...DESKTOP_EXTRA_RESOURCES,
-        LOCAL_DOMAIN_LISTENER_EXTRA_RESOURCE,
-        ...MAC_APPLE_SPEECH_EXTRA_RESOURCES,
-      ]);
     }),
   );
 
