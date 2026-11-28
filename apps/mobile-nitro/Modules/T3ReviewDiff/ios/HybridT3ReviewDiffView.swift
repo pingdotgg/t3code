@@ -108,12 +108,35 @@ final class HybridT3ReviewDiffView: HybridT3ReviewDiffViewSpec {
     view.setRefreshEnabled(listener != nil)
   }
 
-  // Draw and scroll diagnostics fire every frame; only failures cross to JS.
+  // Draw and scroll diagnostics fire every frame; only failures and visible ranges cross to JS.
+  private var debugListener: (any Callback<(String, String), Void>)?
+  private var visibleRowRangeListener: (any Callback<(Double, Double), Void>)?
+
   func setOnDebug(listener: (any Callback<(String, String), Void>)?) throws {
-    view.onDebug.handler = listener.map { listener in
-      { payload in
-        guard let message = payload["message"] as? String, message.hasSuffix("-failed") else { return }
-        listener.callAndForget((message, payload["error"] as? String ?? ""))
+    debugListener = listener
+    updateDebugHandler()
+  }
+
+  func setOnVisibleRowRange(listener: (any Callback<(Double, Double), Void>)?) throws {
+    visibleRowRangeListener = listener
+    updateDebugHandler()
+  }
+
+  private func updateDebugHandler() {
+    let debugListener = debugListener
+    let visibleRowRangeListener = visibleRowRangeListener
+    guard debugListener != nil || visibleRowRangeListener != nil else {
+      view.onDebug.handler = nil
+      return
+    }
+    view.onDebug.handler = { payload in
+      guard let message = payload["message"] as? String else { return }
+      if message == "visible-range", let visibleRowRangeListener,
+        let first = payload["firstRowIndex"] as? Int, let last = payload["lastRowIndex"] as? Int
+      {
+        visibleRowRangeListener.callAndForget((Double(first), Double(last)))
+      } else if message.hasSuffix("-failed"), let debugListener {
+        debugListener.callAndForget((message, payload["error"] as? String ?? ""))
       }
     }
   }

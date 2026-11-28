@@ -48,6 +48,8 @@ export declare class T3ReviewDiffView extends View {
   setOnPressNotice(listener?: (rowId: string, fileId: string) => void): void;
   /** Setting a listener turns pull to refresh on. */
   setOnPullToRefresh(listener?: () => void): void;
+  /** The rows on screen, for highlighting what is visible first. */
+  setOnVisibleRowRange(listener?: (firstRowIndex: number, lastRowIndex: number) => void): void;
   /** Failures such as `rows-decode-failed`, with their error message. */
   setOnDebug(listener?: (message: string, error: string) => void): void;
 }

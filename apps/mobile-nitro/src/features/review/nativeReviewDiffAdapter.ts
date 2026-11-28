@@ -15,6 +15,7 @@ import {
   type ReviewRenderableLineRow,
 } from "./reviewModel.ts";
 import { m, msg } from "./messages.ts";
+import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 
 /** apps/mobile's draft review comment, reduced to what the rows show. */
 export interface ReviewInlineComment {
@@ -550,7 +551,7 @@ function prepareNativeReviewDiffData(parsedDiff: ReviewParsedDiff): PreparedNati
   const files = parsedDiff.files.map<NativeReviewDiffFile>((file) => ({
     id: file.id,
     path: file.path,
-    language: file.languageHint ?? "text",
+    language: resolveHighlightLanguage({ language: file.languageHint, path: file.path }),
     additions: file.additions,
     deletions: file.deletions,
   }));

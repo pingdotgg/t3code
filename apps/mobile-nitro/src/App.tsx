@@ -8,12 +8,12 @@ import {
 
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
-import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
+import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
 import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestFilesScreen } from "./features/pull-requests/PullRequestFilesScreen.tsx";
 import { PullRequestScreen } from "./features/pull-requests/PullRequestScreen.tsx";
 import { ThreadReviewScreen } from "./features/review/ThreadReviewScreen.tsx";
-import { PullRequestsScreen } from "./features/pull-requests/PullRequestsScreen.tsx";
+import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
@@ -29,7 +29,6 @@ const UsageStack = createStackNavigator<UsageRoutes>();
 // Tab roots sit in stacks so they get a native navigation bar (inline title, search, filters).
 const ChatsStack = createStackNavigator<{ Chats: undefined }>();
 const PullRequestsStack = createStackNavigator<{ PullRequestList: undefined }>();
-const IssuesStack = createStackNavigator<{ IssueList: undefined }>();
 
 function ChatsTab() {
   return (
@@ -44,18 +43,10 @@ function PullRequestsTab() {
     <PullRequestsStack.Navigator initialRouteName="PullRequestList">
       <PullRequestsStack.Screen
         name="PullRequestList"
-        component={PullRequestsScreen}
+        component={ForgeListScreen}
         options={{ title: "Pull requests" }}
       />
     </PullRequestsStack.Navigator>
-  );
-}
-
-function IssuesTab() {
-  return (
-    <IssuesStack.Navigator initialRouteName="IssueList">
-      <IssuesStack.Screen name="IssueList" component={IssuesScreen} options={{ title: "Issues" }} />
-    </IssuesStack.Navigator>
   );
 }
 
@@ -84,6 +75,11 @@ export function App() {
       <NavigationContainer>
         <RootStack.Navigator initialRouteName="Tabs">
           <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
+          <RootStack.Screen
+            name="NewChat"
+            component={NewChatScreen}
+            options={{ title: "New thread" }}
+          />
           <RootStack.Screen
             name="Thread"
             component={ThreadScreen}
@@ -137,14 +133,6 @@ function TabsScreen() {
         options={{
           title: "PRs",
           tabBarIcon: { sfSymbol: "arrow.triangle.pull" },
-        }}
-      />
-      <Tabs.Screen
-        name="Issues"
-        component={IssuesTab}
-        options={{
-          title: "Issues",
-          tabBarIcon: { sfSymbol: "smallcircle.circle" },
         }}
       />
       <Tabs.Screen

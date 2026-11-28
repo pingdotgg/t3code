@@ -30,7 +30,7 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
 );
 
 const threadFamilies = createThreadFamilyAtoms(connectionAtomRuntime, environmentShell.stateAtom);
-const threadEnvironment = createThreadEnvironmentAtoms(
+export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,

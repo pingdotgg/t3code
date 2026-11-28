@@ -221,7 +221,10 @@ export function SettingsScreen() {
 
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationBar search={{ placeholder: "Search settings", onChange: setQuery }} />
+      <NavigationBar
+        title={{ text: "Settings" }}
+        search={{ placeholder: "Search settings", onChange: setQuery }}
+      />
       <ScrollPage gap={28} paddingTop={8} paddingBottom={24} background={theme.screen}>
         {sections.length === 0 ? (
           <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>

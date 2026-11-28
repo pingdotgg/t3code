@@ -51,7 +51,7 @@ function RowBody(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 14,
-        minHeight: 56,
+        minHeight: 48,
         paddingLeft: 18,
         paddingRight: 18,
         paddingTop: 10,
@@ -164,7 +164,7 @@ export function ConfirmRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 14,
-        minHeight: 56,
+        minHeight: 48,
         paddingLeft: 18,
         paddingRight: 18,
       }}
@@ -217,7 +217,7 @@ export function ActionRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 14,
-        minHeight: 56,
+        minHeight: 48,
         paddingLeft: 18,
         paddingRight: 18,
       }}

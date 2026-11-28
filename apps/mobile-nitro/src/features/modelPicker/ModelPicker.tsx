@@ -16,10 +16,16 @@ import { Atom } from "effect/reactivity";
 import { renderRoot, Text, useSafeAreaInsets, View, ViewController } from "react-nitro-renderer";
 
 import { appAtomRegistry } from "../../state/registry.ts";
+import {
+  defaultNewThreadModel,
+  defaultNewThreadRuntimeMode,
+  newChatDraftAtom,
+} from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   type ComposerSettings,
   composerSettingsAtom,
+  environmentProjects,
   environmentThreadShells,
   selectThreadModel,
   setComposerRuntimeMode,
@@ -62,8 +68,24 @@ function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
-  const selection: ModelSelection | null = settings.modelSelection ?? shell?.modelSelection ?? null;
-  const options = buildModelOptions(config, selection, shell?.projectId ?? null);
+  // A new-thread draft has no shell yet: its project and defaults stand in.
+  const draft = useAtomValue(newChatDraftAtom);
+  const draftProjectId =
+    shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
+  const draftProject = useAtomValue(
+    ref && draftProjectId
+      ? environmentProjects.projectAtom({
+          environmentId: ref.environmentId,
+          projectId: draftProjectId,
+        })
+      : NO_PROJECT,
+  );
+  const projectId = shell?.projectId ?? draftProjectId;
+  const selection: ModelSelection | null =
+    settings.modelSelection ??
+    shell?.modelSelection ??
+    (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
+  const options = buildModelOptions(config, selection, projectId);
   const current =
     options.find(
       (option) =>
@@ -75,10 +97,14 @@ function useThreadPicks(ref: ThreadRef | null) {
     options,
     selection,
     current,
-    runtimeMode: settings.runtimeMode ?? shell?.runtimeMode ?? "full-access",
+    runtimeMode:
+      settings.runtimeMode ??
+      shell?.runtimeMode ??
+      (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
   };
 }
 const NO_SHELL = Atom.make(null);
+const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
 function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: string) {

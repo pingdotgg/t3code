@@ -13,8 +13,13 @@ import {
 } from "react-nitro-renderer";
 
 import type { RootRoutes } from "../../routes.ts";
-import { environmentThreadDetails, visitThread } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  visitThread,
+} from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
@@ -159,10 +164,15 @@ export function ThreadScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
-  const { environmentId, threadId } = useRoute().params as RootRoutes["Thread"];
+  const params = useRoute().params as RootRoutes["Thread"];
+  const { environmentId, threadId } = params;
+  const target = useAtomValue(settingsTargetsAtom).find(
+    (entry) => entry.environmentId === environmentId,
+  );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const runs = thread?.projection.runs;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -214,6 +224,10 @@ export function ThreadScreen() {
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
+          title={{
+            text: shell?.title ?? params.title,
+            subtitle: target ? `${params.subtitle} · ${target.label}` : params.subtitle,
+          }}
           actions={{
             items: [{ id: "review", title: "Review changes", systemImage: "plusminus" }],
             onSelect: () => navigation.push("ThreadReview", { environmentId, threadId }),

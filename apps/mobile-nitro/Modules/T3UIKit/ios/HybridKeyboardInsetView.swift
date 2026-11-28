@@ -72,6 +72,12 @@ final class KeyboardInsetHostView: UIView {
       appliedInset = 0
     }
     guard let scrollView = insetScrollView else { return }
+    // iOS 26's scroll edge effect blurs a flipped list end to end. Hiding it here, on every
+    // layout, covers lists that reach the window after the screen's mount.
+    if #available(iOS 26.0, *), isFlipped(scrollView), !scrollView.topEdgeEffect.isHidden {
+      scrollView.topEdgeEffect.isHidden = true
+      scrollView.bottomEdgeEffect.isHidden = true
+    }
     let delta = total - appliedInset
     guard delta != 0 else { return }
     appliedInset = total

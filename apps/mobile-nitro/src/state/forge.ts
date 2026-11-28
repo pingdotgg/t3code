@@ -12,7 +12,7 @@ import {
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
 import type { EnvironmentId, PullRequestListInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
@@ -82,5 +82,20 @@ export const pullRequestListsAtom = Atom.family((key: string) => {
   const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(key);
   return Atom.make((get) =>
     targets.map((target) => ({ target, result: get(pullRequests.list(target)) })),
+  );
+});
+
+type PullRequestStatsTarget = Parameters<typeof pullRequests.listStats>[0];
+
+/** apps/mobile's diff-stat backfill: the list answer has no +/- counts, so ask for the shown rows. */
+export const pullRequestStatsAtom = Atom.family((key: string) => {
+  const targets: ReadonlyArray<PullRequestStatsTarget> = JSON.parse(key);
+  return Atom.make((get) =>
+    targets.flatMap(
+      (target) =>
+        AsyncResult.getOrElse(get(pullRequests.listStats(target)), () => null)?.stats.map(
+          (stat) => ({ environmentId: target.environmentId, stat }),
+        ) ?? [],
+    ),
   );
 });

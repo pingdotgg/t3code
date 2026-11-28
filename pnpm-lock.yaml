@@ -435,6 +435,7 @@ patchedDependencies:
   react-native-svg@15.16.1: 97176e038999aa0812084a77d377c1608f734b186a50529b6b7abec74eff49d8
   react-native-webview@14.0.1: 71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae
   react-nitro-cli@0.0.1-alpha.17: 4344062c58e4687f6203b1ed2165710a247e6ff914221c7c8971e1cced98b535
+  react-nitro-navigation@0.0.1-alpha.17: d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc
   react-nitro-renderer@0.0.1-alpha.17: 634bef1298a600728089fae10d3ba0a0853f7aea923691ff8d1afc8803d0c2de
 
 importers:
@@ -909,6 +910,9 @@ importers:
       app-t3clerk:
         specifier: workspace:*
         version: link:Modules/T3Clerk
+      app-t3highlights:
+        specifier: workspace:*
+        version: link:Modules/T3Highlights
       app-t3markdown:
         specifier: workspace:*
         version: link:Modules/T3Markdown
@@ -941,7 +945,7 @@ importers:
         version: 0.0.1-alpha.17(@types/react@19.3.0)
       react-nitro-navigation:
         specifier: 0.0.1-alpha.17
-        version: 0.0.1-alpha.17(@types/react@19.3.0)
+        version: 0.0.1-alpha.17(patch_hash=d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc)(@types/react@19.3.0)
       react-nitro-networking:
         specifier: 0.0.1-alpha.17
         version: 0.0.1-alpha.17
@@ -963,6 +967,12 @@ importers:
         version: 1.8.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
 
   apps/mobile-nitro/Modules/T3Clerk:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile-nitro/Modules/T3Highlights:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -23637,7 +23647,7 @@ snapshots:
       react-nitro-hermes: 0.0.1-alpha.17
       react-nitro-layout: 0.0.1-alpha.17
       react-nitro-layout-starlight: 0.0.1-alpha.17
-      react-nitro-navigation: 0.0.1-alpha.17(@types/react@19.3.0)
+      react-nitro-navigation: 0.0.1-alpha.17(patch_hash=d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc)(@types/react@19.3.0)
       react-nitro-networking: 0.0.1-alpha.17
       react-nitro-renderer: 0.0.1-alpha.17(patch_hash=634bef1298a600728089fae10d3ba0a0853f7aea923691ff8d1afc8803d0c2de)(@types/react@19.3.0)
       react-nitro-runtime: 0.0.1-alpha.17
@@ -23687,7 +23697,7 @@ snapshots:
 
   react-nitro-layout@0.0.1-alpha.17: {}
 
-  react-nitro-navigation@0.0.1-alpha.17(@types/react@19.3.0):
+  react-nitro-navigation@0.0.1-alpha.17(patch_hash=d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5

@@ -306,6 +306,7 @@ patchedDependencies:
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
   react-nitro-cli@0.0.1-alpha.17: patches/react-nitro-cli@0.0.1-alpha.17.patch
   react-nitro-renderer@0.0.1-alpha.17: patches/react-nitro-renderer@0.0.1-alpha.17.patch
+  react-nitro-navigation@0.0.1-alpha.17: patches/react-nitro-navigation@0.0.1-alpha.17.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

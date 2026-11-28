@@ -107,6 +107,11 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 export function Composer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
+  /** Sends somewhere other than the thread (a new-thread draft); resolves an error or null. */
+  readonly onSend?: (text: string) => Promise<string | null>;
+  readonly placeholder?: string;
+  /** Shown above the draft, like apps/mobile's new-task context controls. */
+  readonly accessory?: React.ReactNode;
 }) {
   const theme = useTheme();
   const input = useRef<TextInputRef>(null);
@@ -144,6 +149,14 @@ export function Composer(props: {
     replaceDraft("");
     setError(null);
     input.current?.blur();
+    if (props.onSend) {
+      void props.onSend(text).then((failure) => {
+        if (failure === null) return;
+        setError(failure);
+        replaceDraft(text);
+      });
+      return;
+    }
     void sendMessage({ ...props.threadRef, text }).then((result) => {
       if (result === null) setError("This thread is still loading.");
       else if (result._tag === "Failure")
@@ -156,6 +169,7 @@ export function Composer(props: {
     <View
       layout={{ position: "absolute", left: 12, right: 12, bottom: props.bottomInset + 8, gap: 6 }}
     >
+      {props.accessory}
       {message === null ? null : (
         <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
           {message}
@@ -198,7 +212,7 @@ export function Composer(props: {
             ref={input}
             multiline
             defaultValue={draft}
-            placeholder={transcribing ? "Transcribing…" : "Ask anything"}
+            placeholder={transcribing ? "Transcribing…" : (props.placeholder ?? "Ask anything")}
             onTextChanged={(change) => {
               draftRef.current = change.text;
               setDraft(change.text);
@@ -230,7 +244,7 @@ export function Composer(props: {
           </>
         ) : (
           <>
-            <ModelChip threadRef={props.threadRef} compact={draft.trim() !== ""} />
+            <ModelChip threadRef={props.threadRef} compact />
             <RoundButton icon="mic" onPress={dictation.start} filled={false} />
             <RoundButton icon="arrow.up" onPress={send} filled enabled={canSend} />
           </>

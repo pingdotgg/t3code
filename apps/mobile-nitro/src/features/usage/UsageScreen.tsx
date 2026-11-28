@@ -271,33 +271,32 @@ export function UsageScreen() {
     );
   });
 
+  const environmentFilter = {
+    items: [
+      {
+        id: "all",
+        title: "All environments",
+        group: "Environments",
+        on: selectedEnvironmentIds === null,
+      },
+      ...environments.map((environment) => ({
+        id: environment.environmentId,
+        title: environment.label,
+        group: "Environments",
+        on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
+      })),
+    ],
+    onSelect: (id: string) =>
+      selectEnvironment(
+        environments.find((environment) => environment.environmentId === id)?.environmentId ?? null,
+      ),
+  };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      {showEnvironmentFilter ? (
-        <NavigationBar
-          filters={{
-            items: [
-              {
-                id: "all",
-                title: "All environments",
-                group: "Environments",
-                on: selectedEnvironmentIds === null,
-              },
-              ...environments.map((environment) => ({
-                id: environment.environmentId,
-                title: environment.label,
-                group: "Environments",
-                on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
-              })),
-            ],
-            onSelect: (id) =>
-              selectEnvironment(
-                environments.find((environment) => environment.environmentId === id)
-                  ?.environmentId ?? null,
-              ),
-          }}
-        />
-      ) : null}
+      <NavigationBar
+        title={{ text: "Usage" }}
+        {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
+      />
       <List
         dataSource={rows}
         renderers={renderers}

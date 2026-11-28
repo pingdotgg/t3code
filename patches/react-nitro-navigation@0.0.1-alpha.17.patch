@@ -1,0 +1,32 @@
+diff --git a/Sources/ReactNitroNavigation/HybridNavigationStack.swift b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
+index c2d34a3..0aed0b1 100644
+--- a/Sources/ReactNitroNavigation/HybridNavigationStack.swift
++++ b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
+@@ -84,11 +84,23 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+     return ListenerSubscription(remove: remove)
+   }
+ 
++  private var updateScheduled = false
++
++  // One React commit can remove and add screens (a replace). Applying each change as its own
++  // animated setViewControllers overlaps the transitions, and didShow then reports a pop that
++  // removes the new screen. Coalesce the commit's changes into one update.
+   private func updateControllers() {
+-    let controllers = screens.map { $0.viewController.viewController }
+-    expectedCount = controllers.count
+-    let animated = navigationController.view.window != nil
+-    navigationController.setViewControllers(controllers, animated: animated)
++    expectedCount = screens.count
++    guard !updateScheduled else { return }
++    updateScheduled = true
++    DispatchQueue.main.async { [weak self] in
++      guard let self else { return }
++      self.updateScheduled = false
++      let controllers = self.screens.map { $0.viewController.viewController }
++      self.expectedCount = controllers.count
++      let animated = self.navigationController.view.window != nil
++      self.navigationController.setViewControllers(controllers, animated: animated)
++    }
+   }
+ 
+   private func didShow() {

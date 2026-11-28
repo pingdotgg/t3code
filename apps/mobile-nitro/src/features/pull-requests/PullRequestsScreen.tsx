@@ -24,13 +24,16 @@ import {
   formatQueryError,
   type PullRequestListTarget,
   pullRequestListsAtom,
+  pullRequestStatsAtom,
   pullRequests,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Badge, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import {
@@ -83,30 +86,48 @@ function PullRequestRow(props: Rows["pullRequest"]) {
       layout={{ paddingLeft: 16, paddingRight: 16 }}
       style={{ background: theme.screen }}
     >
-      <View layout={{ flexDirection: "row", gap: 12, paddingTop: 12, paddingBottom: 12 }}>
+      <View layout={{ flexDirection: "row", gap: 12, paddingTop: 10, paddingBottom: 10 }}>
         <View layout={{ paddingTop: 2 }}>
-          <Icon name={status.icon} size={18} color={toneColor(theme, status.tone)} />
+          <Icon name={status.icon} size={20} color={toneColor(theme, status.tone)} />
         </View>
         <View layout={{ flex: 1, gap: 4 }}>
-          <Text fontSize={16} fontWeight="semibold" color={theme.foreground} numberOfLines={2}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {entry.author?.avatarUrl ? (
+              <RemoteImage url={entry.author.avatarUrl} size={16} />
+            ) : null}
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
+              {`${entry.repository} #${entry.number}`}
+            </Text>
+            <Text fontSize={11} color={theme.tertiary}>
+              {relativeTime(entry.updatedAt, props.nowMs)}
+            </Text>
+          </View>
+          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
             {entry.title}
           </Text>
-          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
-            {`${entry.repository} #${entry.number}${entry.author ? ` · ${entry.author.login}` : ""} · ${relativeTime(entry.updatedAt, props.nowMs)}`}
-          </Text>
-          {badges.length > 0 ? (
-            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 2 }}>
-              {badges.map((badge) => (
-                <Badge
-                  key={badge.label}
-                  icon={badge.icon}
-                  label={badge.label}
-                  color={toneColor(theme, badge.tone)}
-                />
-              ))}
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View layout={{ flex: 1 }}>
+              <LabelPills labels={entry.labels} limit={2} />
             </View>
-          ) : null}
-          <LabelPills labels={entry.labels} limit={3} />
+            {badges.map((badge) => (
+              <Icon
+                key={badge.label}
+                name={badge.icon}
+                size={13}
+                color={toneColor(theme, badge.tone)}
+              />
+            ))}
+            {entry.additions || entry.deletions ? (
+              <View layout={{ flexDirection: "row", gap: 3 }}>
+                <Text fontSize={12} fontWeight="medium" color={toneColor(theme, "success")}>
+                  {`+${(entry.additions ?? 0).toLocaleString()}`}
+                </Text>
+                <Text fontSize={12} fontWeight="medium" color={toneColor(theme, "danger")}>
+                  {`−${(entry.deletions ?? 0).toLocaleString()}`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       </View>
       <View layout={{ height: 1, marginLeft: 30 }} style={{ background: theme.separator }} />
@@ -233,6 +254,41 @@ export function PullRequestsScreen() {
     [environments, limit, lists, query],
   );
 
+  // Stats for loaded rows the list answer left at zero, like apps/mobile's visible-row backfill.
+  const statsKey = JSON.stringify(
+    serving.flatMap(({ environmentId }) => {
+      const refs = model.entries
+        .filter(
+          (entry) =>
+            entry.environmentId === environmentId && entry.additions + entry.deletions === 0,
+        )
+        .slice(0, 100)
+        .map(({ projectId, host, repository, number }) => ({
+          projectId,
+          host,
+          repository,
+          number,
+        }));
+      return refs.length > 0 ? [{ environmentId, input: { refs } }] : [];
+    }),
+  );
+  const stats = useAtomValue(pullRequestStatsAtom(statsKey));
+  const entries = useMemo(() => {
+    if (stats.length === 0) return model.entries;
+    const byKey = new Map(
+      stats.map(({ environmentId, stat }) => [
+        `${environmentId}:${stat.repository}#${stat.number}`,
+        stat,
+      ]),
+    );
+    return model.entries.map((entry) => {
+      const stat = byKey.get(`${entry.environmentId}:${entry.repository}#${entry.number}`);
+      return stat && entry.additions + entry.deletions === 0
+        ? { ...entry, additions: stat.additions, deletions: stat.deletions }
+        : entry;
+    });
+  }, [model.entries, stats]);
+
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
@@ -252,9 +308,9 @@ export function PullRequestsScreen() {
         key: `notice:${message}`,
         data: { message },
       })),
-      ...(model.entries.length === 0
+      ...(entries.length === 0
         ? [{ type: "message" as const, key: "message", data: model.emptyMessage }]
-        : model.entries.map((entry) => ({
+        : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: { entry, nowMs },
@@ -263,7 +319,7 @@ export function PullRequestsScreen() {
         ? [{ type: "more" as const, key: "more", data: { loading: model.loadingMore } }]
         : []),
     ]);
-  }, [model, rows]);
+  }, [entries, model, rows]);
 
   const refresh = () => {
     if (refreshing) return;
@@ -281,10 +337,12 @@ export function PullRequestsScreen() {
     ).finally(() => setRefreshing(false));
   };
 
+  const forgeTitle = useForgeListTitle("pulls");
   return (
     <LoadMoreContext.Provider value={() => setLimit(nextPullRequestListLimit)}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
+          title={forgeTitle}
           search={{
             debounceMs: 300,
             placeholder: "Search, or author:me label:bug",

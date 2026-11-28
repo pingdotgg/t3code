@@ -16,10 +16,12 @@ import {
   NATIVE_REVIEW_DIFF_ROW_HEIGHT,
   type NativeReviewDiffData,
 } from "./nativeReviewDiffAdapter.ts";
+import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting.ts";
 
 interface NativeProps extends SharedViewProps {
   contentInsetTop?: number;
   contentInsetBottom?: number;
+  tokensResetKey?: string;
   collapsedFileIdsJson?: string;
   viewedFileIdsJson?: string;
   appearanceScheme?: string;
@@ -44,6 +46,9 @@ const NativeReviewDiff = registerView("T3ReviewDiffView", () => new T3ReviewDiff
   },
   contentInsetBottom: (view, value) => {
     view.contentInsetBottom = value ?? 0;
+  },
+  tokensResetKey: (view, value) => {
+    view.tokensResetKey = value ?? "";
   },
   collapsedFileIdsJson: (view, value) => {
     view.collapsedFileIdsJson = value ?? "[]";
@@ -123,6 +128,26 @@ export function ReviewDiffView(
     [props.wordWrap],
   );
   const refreshable = props.onPullToRefresh !== undefined;
+  const scheme = dark ? "dark" : "light";
+  const collapsedFileIdsKey = props.collapsedFileIds.join("\n");
+  const collapsedFileIds = useMemo(
+    () => new Set(collapsedFileIdsKey === "" ? [] : collapsedFileIdsKey.split("\n")),
+    [collapsedFileIdsKey],
+  );
+  // Like apps/mobile's, tokens follow the content, the color scheme and the row set.
+  const tokensResetKey = `${props.contentResetKey}:${scheme}:${props.data.files.length}:${props.data.rows.length}`;
+  const highlighting = useNativeReviewDiffHighlighting({
+    files: props.data.files,
+    rows: props.data.rows,
+    collapsedFileIds,
+    scheme,
+    resetKey: tokensResetKey,
+    enabled: true,
+  });
+  const highlightingEvents = useRef(highlighting);
+  useEffect(() => {
+    highlightingEvents.current = highlighting;
+  });
   // Stable, so a re-render does not detach and re-attach the view's listeners.
   const [attach] = useState(() => (native: T3ReviewDiffView | null) => {
     if (native === null) return;
@@ -136,6 +161,9 @@ export function ReviewDiffView(
       events.current.onPressLine?.(rowId, gesture === "longPress" ? "longPress" : "tap"),
     );
     native.setOnPressNotice((_rowId, fileId) => events.current.onPressNotice?.(fileId));
+    native.setOnVisibleRowRange((firstRowIndex, lastRowIndex) =>
+      highlightingEvents.current.updateVisibleRange({ firstRowIndex, lastRowIndex }),
+    );
     native.setOnDebug((message, error) => console.error(`[review-diff] ${message}`, error));
     return () => {
       setView(null);
@@ -145,6 +173,7 @@ export function ReviewDiffView(
       native.setOnPressLine(undefined);
       native.setOnPressNotice(undefined);
       native.setOnPullToRefresh(undefined);
+      native.setOnVisibleRowRange(undefined);
       native.setOnDebug(undefined);
     };
   });
@@ -153,6 +182,17 @@ export function ReviewDiffView(
   useEffect(() => {
     view?.setRowsJson(rowsJson, props.contentResetKey);
   }, [view, rowsJson, props.contentResetKey]);
+
+  // The view takes one patch at a time; its promise says whether it applied, and the next follows.
+  const { tokensPatch } = highlighting;
+  useEffect(() => {
+    if (view === null) return;
+    void view.setTokensPatchJson(tokensPatch.json).then((accepted) => {
+      const { acknowledgeTokenPatch, rejectTokenPatch } = highlightingEvents.current;
+      if (accepted) acknowledgeTokenPatch(tokensPatch);
+      else rejectTokenPatch(tokensPatch);
+    });
+  }, [view, tokensPatch]);
 
   // Pull to refresh is on while a listener is set.
   useEffect(() => {
@@ -171,6 +211,7 @@ export function ReviewDiffView(
       layout={{ flex: 1 }}
       contentInsetTop={insets.top}
       contentInsetBottom={insets.bottom}
+      tokensResetKey={tokensResetKey}
       collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
       viewedFileIdsJson={JSON.stringify(props.viewedFileIds)}
       appearanceScheme={dark ? "dark" : "light"}

@@ -1,0 +1,39 @@
+import { Image } from "react-nitro-renderer";
+import { ImageLoader } from "react-nitro-renderer/hybrids";
+
+// Nitro's Image takes no URL, only bytes or bundled images, so remote images are fetched here.
+// One loader per URL: rows that scroll back in reuse it, and native code caches its decode.
+const loaders = new Map<string, ImageLoader>();
+const MAX_LOADERS = 300;
+
+function loaderFor(url: string): ImageLoader {
+  const cached = loaders.get(url);
+  if (cached !== undefined) return cached;
+  if (loaders.size >= MAX_LOADERS) loaders.delete(loaders.keys().next().value!);
+  const loader = new ImageLoader(
+    async () => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+      return response.arrayBuffer();
+    },
+    { allowCaching: true },
+  );
+  loaders.set(url, loader);
+  return loader;
+}
+
+/** A remote image, e.g. an avatar, as a round square of `size`. */
+export function RemoteImage(props: {
+  readonly url: string;
+  readonly size: number;
+  readonly cornerRadius?: number;
+}) {
+  return (
+    <Image
+      image={loaderFor(props.url)}
+      resizeMode="cover"
+      layout={{ width: props.size, height: props.size }}
+      style={{ cornerRadius: props.cornerRadius ?? props.size / 2 }}
+    />
+  );
+}

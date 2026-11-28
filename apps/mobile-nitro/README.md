@@ -45,8 +45,12 @@ Native modules in `Modules/`:
   drawing code copied unchanged behind a HybridView. It scrolls itself, so screens give it
   `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
   PR "Files changed" screens and a thread's Review screen use it with `apps/mobile`'s row building
-  (`src/features/review`). Syntax tokens are not ported: `apps/mobile` lexes with its native
-  `T3Highlights` module, so diffs draw without highlighting. Android is a stub.
+  (`src/features/review`), and its visible-range highlighting (`useNativeReviewDiffHighlighting`),
+  fed by `setOnVisibleRowRange`. Android is a stub.
+- `T3Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject. `lexer/` links
+  `apps/mobile/modules/t3-highlights`' C sources instead of copying them, and builds them with its
+  podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS only; on
+  Android code renders as plain text.
 
 ## Building
 

@@ -41,6 +41,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
@@ -317,10 +318,12 @@ export function IssuesScreen() {
     mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
   };
 
+  const forgeTitle = useForgeListTitle("issues");
   return (
     <LoadMoreContext.Provider value={loadMore}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
+          title={forgeTitle}
           search={{
             debounceMs: 300,
             placeholder: "Search issues",

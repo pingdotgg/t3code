@@ -6,6 +6,10 @@ interface NativeProps extends SharedViewProps {
   searchPlaceholder?: string;
   filters?: NavigationFilter[];
   actions?: NavigationAction[];
+  leadingTitle?: string;
+  leadingTitleBrand?: boolean;
+  leadingSubtitle?: string;
+  titleMenu?: NavigationFilter[];
 }
 
 declare module "react-nitro-renderer" {
@@ -24,6 +28,18 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   actions: (view, value) => {
     view.actions = value ?? [];
+  },
+  leadingTitle: (view, value) => {
+    view.leadingTitle = value;
+  },
+  leadingTitleBrand: (view, value) => {
+    view.leadingTitleBrand = value ?? false;
+  },
+  leadingSubtitle: (view, value) => {
+    view.leadingSubtitle = value;
+  },
+  titleMenu: (view, value) => {
+    view.titleMenu = value ?? [];
   },
 });
 
@@ -44,13 +60,26 @@ export function NavigationBar(props: {
     readonly items: ReadonlyArray<NavigationFilter>;
     readonly onSelect: (id: string) => void;
   };
+  /**
+   * A leading-aligned title, like apps/mobile's tab roots; `brand` draws the wordmark, and a
+   * `menu` makes it a dropdown (one exclusive group).
+   */
+  readonly title?: {
+    readonly text: string;
+    readonly subtitle?: string;
+    readonly brand?: boolean;
+    readonly menu?: {
+      readonly items: ReadonlyArray<NavigationFilter>;
+      readonly onSelect: (id: string) => void;
+    };
+  };
   /** Header buttons, left to right. */
   readonly actions?: {
     readonly items: ReadonlyArray<NavigationAction>;
     readonly onSelect: (id: string) => void;
   };
 }) {
-  const { search, filters, actions } = props;
+  const { search, filters, actions, title } = props;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drops a pending search when the screen leaves.
   useEffect(
@@ -73,15 +102,21 @@ export function NavigationBar(props: {
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
       actions={actions === undefined ? [] : [...actions.items]}
+      {...(title === undefined ? {} : { leadingTitle: title.text })}
+      {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
+      leadingTitleBrand={title?.brand ?? false}
+      titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);
         view.setOnFilterSelected(filters?.onSelect);
         view.setOnActionSelected(actions?.onSelect);
+        view.setOnTitleMenuSelected(title?.menu?.onSelect);
         return () => {
           view.setOnSearchTextChanged(undefined);
           view.setOnFilterSelected(undefined);
           view.setOnActionSelected(undefined);
+          view.setOnTitleMenuSelected(undefined);
         };
       }}
     />

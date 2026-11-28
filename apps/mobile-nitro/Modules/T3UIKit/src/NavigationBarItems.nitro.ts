@@ -31,6 +31,15 @@ export declare class NavigationBarItems extends View {
   searchPlaceholder: string | undefined;
   filters: NavigationFilter[];
   actions: NavigationAction[];
+  /** A leading-aligned title in place of the centred one, like apps/mobile's tab roots. */
+  leadingTitle: string | undefined;
+  /** Draws `leadingTitle` as the T3 Code wordmark: the first word bold, the rest secondary. */
+  leadingTitleBrand: boolean;
+  /** A second line under `leadingTitle`, e.g. a thread's project and machine. */
+  leadingSubtitle: string | undefined;
+  /** When non-empty, the leading title is a button with a chevron that opens these choices. */
+  titleMenu: NavigationFilter[];
+  setOnTitleMenuSelected(listener: ((id: string) => void) | undefined): void;
   setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
   setOnActionSelected(listener: ((id: string) => void) | undefined): void;

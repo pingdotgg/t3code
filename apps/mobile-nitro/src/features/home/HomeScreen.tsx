@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
@@ -14,11 +18,14 @@ import {
 
 import type { RootRoutes } from "../../routes.ts";
 import { environmentCatalog } from "../../state/environments.ts";
+import { beginNewChat } from "../../state/newChat.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { type Theme, useChipColors, useTheme } from "../../ui/theme.ts";
+import { projectChipColors, type Theme, useTheme } from "../../ui/theme.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { relativeTime, threadRowStatus, type ThreadRowTone } from "./threadRowStatus.ts";
 
 type Rows = {
@@ -44,22 +51,32 @@ function toneColor(theme: Theme, tone: ThreadRowTone): string {
   }
 }
 
-function initials(title: string): string {
-  const words = title.split(/[\s_\-./]+/).filter((word) => word.length > 0);
-  const letters =
-    words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : (words[0]?.slice(0, 2) ?? "?");
-  return letters.toUpperCase();
-}
-
-function ProjectChip(props: { readonly title: string }) {
-  const colors = useChipColors(props.title);
+/** apps/mobile's project chip: the project's own emoji or monogram, else an automatic monogram. */
+function ProjectChip(props: {
+  readonly title: string;
+  readonly icon: EnvironmentProject["projectIcon"] | undefined;
+}) {
+  const icon = props.icon ?? null;
+  const colors = projectChipColors(
+    props.title,
+    icon !== null && "color" in icon ? icon.color : undefined,
+  );
+  const text =
+    icon?.kind === "emoji"
+      ? icon.emoji
+      : icon?.kind === "monogram"
+        ? icon.text
+        : projectMonogram(props.title);
   return (
     <View
       layout={{ width: 22, height: 22, justifyContent: "center", alignItems: "center" }}
-      style={{ background: colors.background, cornerRadius: 6 }}
+      style={{
+        background: icon?.kind === "emoji" ? "transparent" : colors.background,
+        cornerRadius: 6,
+      }}
     >
-      <Text fontSize={10} fontWeight="bold" color={colors.foreground}>
-        {initials(props.title)}
+      <Text fontSize={icon?.kind === "emoji" ? 15 : 10} fontWeight="bold" color={colors.foreground}>
+        {text}
       </Text>
     </View>
   );
@@ -77,6 +94,10 @@ function ThreadRow(props: Rows["thread"]) {
   );
   const status = threadRowStatus(thread);
   const projectTitle = project?.title ?? "Project";
+  const config = useAtomValue(serverEnvironment.configValueAtom(thread.environmentId));
+  const driver =
+    config?.providers.find((provider) => provider.instanceId === thread.modelSelection?.instanceId)
+      ?.driver ?? null;
   const releaseWarm = useRef<(() => void) | null>(null);
   const release = () => {
     releaseWarm.current?.();
@@ -114,7 +135,7 @@ function ThreadRow(props: Rows["thread"]) {
           paddingBottom: 14,
         }}
       >
-        <ProjectChip title={projectTitle} />
+        <ProjectChip title={projectTitle} icon={project?.projectIcon} />
         <Text
           fontSize={16}
           color={theme.foreground}
@@ -124,20 +145,23 @@ function ThreadRow(props: Rows["thread"]) {
         >
           {thread.title}
         </Text>
-        {status === null ? (
-          <Text fontSize={14} color={theme.secondary}>
-            {relativeTime(thread.updatedAt, props.nowMs)}
-          </Text>
-        ) : (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Icon name={status.icon} size={15} color={toneColor(theme, status.tone)} />
-            {status.label === null ? null : (
-              <Text fontSize={14} fontWeight="semibold" color={toneColor(theme, status.tone)}>
-                {status.label}
-              </Text>
-            )}
-          </View>
-        )}
+        <View layout={{ alignItems: "flex-end", gap: 5 }}>
+          {status === null ? (
+            <Text fontSize={14} color={theme.secondary}>
+              {relativeTime(thread.updatedAt, props.nowMs)}
+            </Text>
+          ) : (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Icon name={status.icon} size={15} color={toneColor(theme, status.tone)} />
+              {status.label === null ? null : (
+                <Text fontSize={14} fontWeight="semibold" color={toneColor(theme, status.tone)}>
+                  {status.label}
+                </Text>
+              )}
+            </View>
+          )}
+          {driver === null ? null : <ProviderIcon driver={driver} size={13} />}
+        </View>
       </View>
       <View layout={{ height: 1, marginLeft: 32 }} style={{ background: theme.separator }} />
     </Pressable>
@@ -171,6 +195,7 @@ const renderers: ListRenderers<Rows> = {
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [query, setQuery] = useState("");
@@ -208,7 +233,17 @@ export function HomeScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar search={{ placeholder: "Search chats", onChange: setQuery }} />
+      <NavigationBar
+        title={{ text: "T3 Code", brand: true }}
+        search={{ placeholder: "Search chats", onChange: setQuery }}
+        actions={{
+          items: [{ id: "new", title: "New thread", systemImage: "square.and.pencil" }],
+          onSelect: () => {
+            beginNewChat();
+            navigation.push("NewChat");
+          },
+        }}
+      />
       <List
         dataSource={rows}
         renderers={renderers}

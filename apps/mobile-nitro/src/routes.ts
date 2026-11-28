@@ -3,6 +3,8 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 /** The root stack: tabs, plus screens pushed over the tab bar. */
 export type RootRoutes = {
   Tabs: undefined;
+  /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
+  NewChat: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -74,7 +76,6 @@ export type UsageRoutes = {
 export type TabRoutes = {
   Chats: undefined;
   PullRequests: undefined;
-  Issues: undefined;
   UsageTab: undefined;
   SettingsTab: undefined;
 };
