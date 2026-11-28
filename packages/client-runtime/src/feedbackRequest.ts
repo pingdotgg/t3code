@@ -3,7 +3,7 @@ import type { MFunctionType } from "gt-i18n/types";
 import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
 
 const FEEDBACK_PROMPT =
-  "Help me prepare feedback for the T3 team about this thread. Use t3_feedback with userRequested: true to show the scrubbed preview for my approval. Ask what I want to report if it is unclear. Do not send feedback another way.";
+  "Help me prepare feedback for the T3 team about this thread. Ask what I want to report if it is unclear, then show the feedback approval card so I can review the scrubbed preview before sending.";
 
 export function appendT3FeedbackPrompt(draft: string): string {
   if (draft.includes(FEEDBACK_PROMPT)) return draft;
