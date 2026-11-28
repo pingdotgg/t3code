@@ -98,6 +98,8 @@ import {
   serverProviderDeltas,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  FilesystemCreateDirectoryError,
+  type FilesystemCreateDirectoryFailure,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -688,6 +690,31 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
       };
     default:
       return unexpectedCompatibilityError(error);
+  }
+}
+
+function filesystemCreateDirectoryFailureContext(
+  error: WorkspaceEntries.WorkspaceEntriesCreateDirectoryError,
+): {
+  readonly failure: FilesystemCreateDirectoryFailure;
+  readonly message: string;
+  readonly parentPath?: string;
+  readonly platform?: string;
+} {
+  switch (error._tag) {
+    case "WorkspaceEntriesWindowsPathUnsupportedError":
+      return {
+        failure: "windows_path_unsupported",
+        message: error.message,
+        platform: error.platform,
+      };
+    case "WorkspaceEntriesCurrentProjectRequiredError":
+      return {
+        failure: "current_project_required",
+        message: "Choose a current project to create a folder at a relative path.",
+      };
+    case "WorkspaceEntriesCreateDirectoryFailedError":
+      return { failure: error.failure, parentPath: error.parentPath, message: error.message };
   }
 }
 
@@ -3212,6 +3239,17 @@ export const layerWsRpc = (
                 new FilesystemBrowseError({
                   ...input,
                   ...filesystemBrowseFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.filesystemCreateDirectory]: (input) =>
+          workspaceEntries.createDirectory(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new FilesystemCreateDirectoryError({
+                  ...input,
+                  ...filesystemCreateDirectoryFailureContext(cause),
                   cause,
                 }),
             ),

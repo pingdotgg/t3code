@@ -5,15 +5,19 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 
 import type {
   FilesystemBrowseInput,
   FilesystemBrowseResult,
+  FilesystemCreateDirectoryInput,
+  FilesystemCreateDirectoryResult,
   ProjectEntry,
   ProjectListEntriesInput,
   ProjectListEntriesResult,
@@ -25,11 +29,17 @@ import type {
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import {
+  isExplicitRelativePath,
+  isHostPath,
+  isNetworkPath,
+  isWindowsAbsolutePath,
+} from "@t3tools/shared/path";
 import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { resolveLocalDirectory } from "./resolveLocalDirectory.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
@@ -84,6 +94,38 @@ export const WorkspaceEntriesBrowseError = Schema.Union([
 ]);
 export type WorkspaceEntriesBrowseError = typeof WorkspaceEntriesBrowseError.Type;
 
+class WorkspaceEntriesCreateDirectoryFailedError extends Schema.TaggedError<WorkspaceEntriesCreateDirectoryFailedError>()(
+  "WorkspaceEntriesCreateDirectoryFailedError",
+  {
+    parentPath: Schema.String,
+    failure: Schema.Literals([
+      "invalid_directory_name",
+      "already_exists",
+      "parent_missing",
+      "create_directory_failed",
+    ]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.failure) {
+      case "invalid_directory_name":
+        return "Enter a valid folder name.";
+      case "already_exists":
+        return "A file or folder with that name already exists.";
+      case "parent_missing":
+        return "The parent folder does not exist or is not a directory.";
+      case "create_directory_failed":
+        return "Failed to create the folder.";
+    }
+  }
+}
+
+export type WorkspaceEntriesCreateDirectoryError =
+  | WorkspaceEntriesWindowsPathUnsupportedError
+  | WorkspaceEntriesCurrentProjectRequiredError
+  | WorkspaceEntriesCreateDirectoryFailedError;
+
 export const WorkspaceEntriesError = Schema.Union([
   WorkspaceEntriesReadDirectoryError,
   WorkspacePaths.WorkspaceRootNotExistsError,
@@ -102,6 +144,9 @@ export class WorkspaceEntries extends Context.Service<
     readonly browse: (
       input: FilesystemBrowseInput,
     ) => Effect.Effect<FilesystemBrowseResult, WorkspaceEntriesBrowseError>;
+    readonly createDirectory: (
+      input: FilesystemCreateDirectoryInput,
+    ) => Effect.Effect<FilesystemCreateDirectoryResult, WorkspaceEntriesCreateDirectoryError>;
     readonly list: (
       input: ProjectListEntriesInput,
     ) => Effect.Effect<ProjectListEntriesResult, WorkspaceEntriesError>;
@@ -130,7 +175,10 @@ const SYMLINK_RESOLVE_BATCH_SIZE = 64;
 const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(function* (
   input: FilesystemBrowseInput,
   path: Path.Path,
-): Effect.fn.Return<string, WorkspaceEntriesBrowseError> {
+): Effect.fn.Return<
+  string,
+  WorkspaceEntriesWindowsPathUnsupportedError | WorkspaceEntriesCurrentProjectRequiredError
+> {
   const platform = yield* HostProcess.Platform;
   if (platform !== "win32" && isWindowsAbsolutePath(input.partialPath)) {
     return yield* new WorkspaceEntriesWindowsPathUnsupportedError({
@@ -155,6 +203,33 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
   );
 });
 
+const WINDOWS_RESERVED_DIRECTORY_NAME = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i;
+
+function isValidDirectoryName(name: string, platform: NodeJS.Platform): boolean {
+  const trimmed = name.trim();
+  if (
+    trimmed === "" ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    /[\\/]/.test(trimmed) ||
+    trimmed.includes("\0")
+  ) {
+    return false;
+  }
+  return (
+    platform !== "win32" ||
+    (!/[<>:"|?*]/.test(name) &&
+      !name.endsWith(" ") &&
+      !trimmed.endsWith(".") &&
+      !WINDOWS_RESERVED_DIRECTORY_NAME.test(trimmed))
+  );
+}
+
+const nodeErrorCode = (cause: unknown) =>
+  Predicate.hasProperty(cause, "code") ? cause.code : undefined;
+
+const isMissingDirectory = (code: unknown) => code === "ENOENT" || code === "ENOTDIR";
+
 // A link to an unresponsive network share must not hold up the local entries beside it.
 const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 // A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
@@ -164,6 +239,7 @@ const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
   let pendingSymlinkTargetStats = 0;
@@ -312,6 +388,101 @@ export const make = Effect.gen(function* () {
       };
     },
   );
+
+  const createDirectory: WorkspaceEntries["Service"]["createDirectory"] = Effect.fn(
+    "WorkspaceEntries.createDirectory",
+  )(function* (input) {
+    const platform = yield* HostProcess.Platform;
+    if (!isValidDirectoryName(input.name, platform)) {
+      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
+        parentPath: input.parentPath,
+        failure: "invalid_directory_name",
+      });
+    }
+    const relative = isExplicitRelativePath(input.parentPath);
+    const anchor = relative ? (input.cwd ?? "") : input.parentPath;
+    if (relative && !anchor) {
+      return yield* new WorkspaceEntriesCurrentProjectRequiredError({
+        partialPath: input.parentPath,
+      });
+    }
+    const expandedAnchor = expandHomePath(anchor, yield* HostProcess.HomeDirectory);
+    if (platform !== "win32" && isWindowsAbsolutePath(expandedAnchor)) {
+      return yield* new WorkspaceEntriesWindowsPathUnsupportedError({
+        cwd: input.cwd,
+        partialPath: input.parentPath,
+        platform,
+      });
+    }
+    if (
+      (anchor !== "~" && !isHostPath(anchor)) ||
+      !path.isAbsolute(expandedAnchor) ||
+      isNetworkPath(anchor) ||
+      isNetworkPath(expandedAnchor)
+    ) {
+      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
+        parentPath: input.parentPath,
+        failure: "create_directory_failed",
+      });
+    }
+
+    const name = input.name.trim();
+    const parentPath = relative
+      ? path.resolve(expandedAnchor, input.parentPath)
+      : path.resolve(expandedAnchor);
+    const localParent = yield* resolveLocalDirectory(parentPath, path, fileSystem).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorkspaceEntriesCreateDirectoryFailedError({
+            parentPath,
+            failure:
+              cause.reason._tag === "NotFound" ? "parent_missing" : "create_directory_failed",
+            cause,
+          }),
+      ),
+    );
+    if (localParent.kind !== "local") {
+      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
+        parentPath,
+        failure: localParent.kind === "network" ? "create_directory_failed" : "parent_missing",
+      });
+    }
+    const canonicalParent = yield* Effect.tryPromise({
+      try: () => NodeFSP.realpath(localParent.path),
+      catch: (cause) =>
+        new WorkspaceEntriesCreateDirectoryFailedError({
+          parentPath,
+          failure: isMissingDirectory(nodeErrorCode(cause))
+            ? "parent_missing"
+            : "create_directory_failed",
+          cause,
+        }),
+    });
+    if (isNetworkPath(canonicalParent)) {
+      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
+        parentPath,
+        failure: "create_directory_failed",
+      });
+    }
+
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.mkdir(path.join(canonicalParent, name), { recursive: false }),
+      catch: (cause) => {
+        const code = nodeErrorCode(cause);
+        return new WorkspaceEntriesCreateDirectoryFailedError({
+          parentPath,
+          failure:
+            code === "EEXIST"
+              ? "already_exists"
+              : isMissingDirectory(code)
+                ? "parent_missing"
+                : "create_directory_failed",
+          cause,
+        });
+      },
+    });
+    return { path: path.join(parentPath, name), name };
+  });
 
   const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
     function* (input) {
@@ -652,7 +823,15 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return WorkspaceEntries.of({ browse, list, listIgnoredFiles, refresh, search, searchContents });
+  return WorkspaceEntries.of({
+    browse,
+    createDirectory,
+    list,
+    listIgnoredFiles,
+    refresh,
+    search,
+    searchContents,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceEntries, make).pipe(

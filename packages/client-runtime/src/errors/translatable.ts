@@ -1,4 +1,4 @@
-import { decodeMsg, decodeOptions, mFallback } from "gt-i18n";
+import { decodeMsg, decodeOptions, mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import * as Schema from "effect/Schema";
 
@@ -38,11 +38,34 @@ export function translatableMessage(...text: MarkedText): {
 }
 
 export function errorI18nMessage(error: unknown): MarkedText | undefined {
-  if (typeof error !== "object" || error === null || !("i18nMessage" in error)) return undefined;
-  const text = error.i18nMessage;
-  return Array.isArray(text) && text.every((sentence) => typeof sentence === "string")
-    ? text
-    : undefined;
+  if (typeof error !== "object" || error === null) return undefined;
+  if ("i18nMessage" in error) {
+    const text = error.i18nMessage;
+    if (Array.isArray(text) && text.every((sentence) => typeof sentence === "string")) return text;
+  }
+  if (
+    !("_tag" in error) ||
+    error._tag !== "FilesystemCreateDirectoryError" ||
+    !("failure" in error)
+  ) {
+    return undefined;
+  }
+  switch (error.failure) {
+    case "windows_path_unsupported":
+      return [msg("Windows-style paths are not supported on this host.")];
+    case "current_project_required":
+      return [msg("Choose a current project to create a folder at a relative path.")];
+    case "invalid_directory_name":
+      return [msg("Enter a valid folder name.")];
+    case "already_exists":
+      return [msg("A file or folder with that name already exists.")];
+    case "parent_missing":
+      return [msg("The parent folder does not exist or is not a directory.")];
+    case "create_directory_failed":
+      return [msg("Failed to create the folder.")];
+    default:
+      return undefined;
+  }
 }
 
 /**

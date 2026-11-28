@@ -8,8 +8,11 @@ import { workspaceDetailRouter } from "../layout/workspace/workspace-detail-sele
 import type { NavigationState } from "@react-navigation/native";
 import {
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  FilesystemBrowseError,
+  FilesystemCreateDirectoryError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -31,6 +34,14 @@ const state = vi.hoisted(() => ({
   cloneDestinations: [] as string[],
   createResult: null as Promise<unknown> | null,
   createNewResult: null as Promise<unknown> | null,
+  createNewCalls: [] as unknown[],
+  /** Folder names listed under a browsed directory, or the error browsing it fails with. */
+  browse: {} as Record<string, readonly string[] | Error>,
+  browseLoad: null as Promise<unknown> | null,
+  createDirectory: vi.fn(),
+  prompt: vi.fn(),
+  /** New-project roots of hosts other than "environment". */
+  otherNewProjectsRoots: {} as Record<string, string>,
   startCloneResult: null as Promise<unknown> | null,
   lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
@@ -40,6 +51,31 @@ const state = vi.hoisted(() => ({
   alert: vi.fn(),
   navigationState: undefined as NavigationState | undefined,
   environments: [{ environmentId: "environment", environmentLabel: "Environment" }],
+  /** Capabilities every mocked host advertises. */
+  capabilities: { filesystemCreateDirectory: true, newProjectParentPath: true } as Record<
+    string,
+    boolean
+  >,
+  /** The OS every mocked host reports. */
+  os: "linux",
+}));
+
+// Mocked UI primitives render a DOM node that keeps their props, so a mounted screen's rows,
+// buttons and inputs can be read and pressed without a native renderer.
+const hosts = vi.hoisted(() => ({
+  component:
+    (react: typeof import("react"), name: string) =>
+    (props: { readonly children?: import("react").ReactNode }) =>
+      react.createElement(
+        "div",
+        {
+          "data-host": name,
+          ref: (node: HTMLElement | null) => {
+            if (node) Object.assign(node, { hostProps: props });
+          },
+        },
+        props.children,
+      ),
 }));
 
 function loadRouters() {
@@ -63,19 +99,32 @@ vi.mock("../layout/workspace/useSelectWorkspaceDetail", async () => {
 vi.mock("../../native/StackHeader", () => ({
   nativeHeaderScrollEdgeEffects: () => undefined,
 }));
-vi.mock("../../components/ui/NavigationRow", () => ({ NavigationRow: "NavigationRow" }));
-vi.mock("../../components/ui/Button", () => ({ Button: "Button" }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: "ScrollView" }));
-vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: "SettingsScreen" }));
-vi.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: "Switch" }));
-vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
-  ActivityIndicator: "ActivityIndicator",
-  Alert: { alert: state.alert },
-  Pressable: "Pressable",
-  ScrollView: "ScrollView",
-  View: "View",
+vi.mock("../../components/ui/NavigationRow", async () => ({
+  NavigationRow: hosts.component(await import("react"), "NavigationRow"),
 }));
+vi.mock("../../components/ui/Button", async () => ({
+  Button: hosts.component(await import("react"), "Button"),
+}));
+vi.mock("../../components/ui/ScreenScrollView", async () => ({
+  ScreenScrollView: hosts.component(await import("react"), "ScrollView"),
+}));
+vi.mock("../settings/components/SettingsScreen", async () => ({
+  SettingsScreen: hosts.component(await import("react"), "SettingsScreen"),
+}));
+vi.mock("../../components/ui/ThemedSwitch", async () => ({
+  ThemedSwitch: hosts.component(await import("react"), "Switch"),
+}));
+vi.mock("react-native", async () => {
+  const react = await import("react");
+  return {
+    Platform: { OS: "ios" },
+    ActivityIndicator: hosts.component(react, "ActivityIndicator"),
+    Alert: { alert: state.alert, prompt: state.prompt },
+    Pressable: hosts.component(react, "Pressable"),
+    ScrollView: hosts.component(react, "ScrollView"),
+    View: hosts.component(react, "View"),
+  };
+});
 vi.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
@@ -100,17 +149,32 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ bottom: 0 }),
 }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: "SymbolView" }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: "Text", AppTextInput: "TextInput" }));
-vi.mock("../../components/EnvironmentMachineSymbol", () => ({
-  EnvironmentMachineSymbol: "EnvironmentMachineSymbol",
+vi.mock("../../components/ui/AppSymbol", async () => ({
+  SymbolView: hosts.component(await import("react"), "SymbolView"),
 }));
-vi.mock("../../components/ui/ErrorBanner", () => ({ ErrorBanner: "ErrorBanner" }));
-vi.mock("./SourceControlIcon", () => ({ SourceControlIcon: "SourceControlIcon" }));
+vi.mock("../../components/ui/AppText", async () => {
+  const react = await import("react");
+  return {
+    AppText: hosts.component(react, "Text"),
+    AppTextInput: hosts.component(react, "TextInput"),
+  };
+});
+vi.mock("../../components/EnvironmentMachineSymbol", async () => ({
+  EnvironmentMachineSymbol: hosts.component(await import("react"), "EnvironmentMachineSymbol"),
+}));
+vi.mock("../../components/ui/ErrorBanner", async () => ({
+  ErrorBanner: hosts.component(await import("react"), "ErrorBanner"),
+}));
+vi.mock("./SourceControlIcon", async () => ({
+  SourceControlIcon: hosts.component(await import("react"), "SourceControlIcon"),
+}));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "project" }));
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
   readEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
+  environmentSession: {
+    sessionStateAtom: (environmentId: string) => ({ kind: "session", environmentId }),
+  },
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => state.existingProjects,
@@ -120,11 +184,22 @@ vi.mock("../../state/entities", () => ({
       [
         "environment",
         {
-          environment: { platform: { os: "linux" }, capabilities: {} },
+          environment: { platform: { os: state.os }, capabilities: state.capabilities },
           newProjectsRoot: state.newProjectsRoot,
           settings: { addProjectBaseDirectory: state.baseDirectory },
         },
       ],
+      ...Object.entries(state.otherNewProjectsRoots).map(
+        ([environmentId, newProjectsRoot]) =>
+          [
+            environmentId,
+            {
+              environment: { platform: { os: state.os }, capabilities: state.capabilities },
+              newProjectsRoot,
+              settings: { addProjectBaseDirectory: "" },
+            },
+          ] as const,
+      ),
     ]),
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
@@ -149,17 +224,43 @@ vi.mock("../../state/use-atom-query-runner", () => ({
     ({ input }: { input?: { partialPath?: string; repository?: string } }) =>
       input?.repository
         ? state.lookupRepository(input.repository)
-        : Promise.resolve(
+        : (state.browseLoad ?? Promise.resolve()).then(() =>
             input?.partialPath === "~"
               ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
               : undefined,
           ),
 }));
-vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+// The session grants exactly `state.scopes`, and a browsed directory lists `state.browse`.
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: (
+    atom: { kind?: string; input?: { partialPath: string } } | null,
+  ): { data: unknown; error: string | null; failure: unknown; isPending: boolean } => {
+    const idle = { data: null, error: null, failure: null, isPending: false };
+    if (atom?.kind === "session") {
+      return { ...idle, data: { authenticated: true, permissions: [...state.scopes] } };
+    }
+    if (atom?.kind !== "browse" || !atom.input) return idle;
+    const { partialPath } = atom.input;
+    const listing = state.browse[partialPath] ?? [];
+    if (listing instanceof Error) return { ...idle, error: listing.message, failure: listing };
+    return {
+      ...idle,
+      data: {
+        parentPath: partialPath,
+        entries: listing.map((name) => ({ name, fullPath: `${partialPath}${name}` })),
+      },
+    };
+  },
+}));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
-vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
+vi.mock("../../state/filesystem", () => ({
+  filesystemEnvironment: {
+    browse: (request: object) => ({ kind: "browse", ...request }),
+    createDirectory: state.createDirectory,
+  },
+}));
 vi.mock("../../state/sourceControl", () => ({
   sourceControlEnvironment: {
     discovery: (input: unknown) => input,
@@ -173,7 +274,10 @@ vi.mock("../../state/sourceControl", () => ({
 }));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
-    createNew: () => state.createNewResult,
+    createNew: (request: unknown) => {
+      state.createNewCalls.push(request);
+      return state.createNewResult;
+    },
     create: ({ input }: { input: { workspaceRoot: string } }) => {
       if (!state.scopes.has(AuthOrchestrationOperateScope)) {
         return Promise.resolve(
@@ -941,5 +1045,633 @@ describe("local folder path", () => {
     state.connectionStates = {};
     await screen.render();
     expect(screen.path).toBe("~/code/app");
+  });
+});
+
+type HostNode = HTMLElement & { readonly hostProps: Record<string, unknown> };
+
+/** Mounts a screen for real, so nested components run and their rendered hosts can be used. */
+async function mountScreen(element: ReactNode) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  mountedRoots.push(root);
+  await act(async () => root.render(element));
+  const nodes = (name: string) =>
+    Array.from(container.querySelectorAll<HostNode>(`[data-host="${name}"]`));
+  const row = (title: string) =>
+    nodes("Pressable").find((node) =>
+      Array.from(node.querySelectorAll('[data-host="Text"]')).some(
+        (text) => text.textContent === title,
+      ),
+    );
+  return {
+    render: (next: ReactNode) => act(async () => root.render(next)),
+    unmount: () => act(async () => root.unmount()),
+    text: () => container.textContent ?? "",
+    errors: () => nodes("ErrorBanner").map((node) => node.hostProps.message),
+    button: (label: string) =>
+      nodes("Button").find((node) => node.hostProps.label === label)?.hostProps as
+        | { disabled?: boolean; loading?: boolean; onPress: () => void }
+        | undefined,
+    row,
+    pressRow: (title: string) => act(async () => (row(title)!.hostProps.onPress as () => void)()),
+    input: (placeholder: string) =>
+      nodes("TextInput").find((node) => node.hostProps.placeholder === placeholder)?.hostProps as
+        | { value: string; onChangeText: (value: string) => void }
+        | undefined,
+  };
+}
+
+function resetFolderState(scopes: readonly string[]) {
+  state.navigationState = undefined;
+  state.scopes = new Set(scopes);
+  state.baseDirectory = "/work";
+  state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
+  state.connectionStates = {};
+  state.capabilities = { filesystemCreateDirectory: true, newProjectParentPath: true };
+  state.os = "linux";
+  state.browse = {};
+  state.browseLoad = null;
+  state.createDirectory.mockReset();
+  state.prompt.mockReset();
+  state.dispatch.mockReset();
+}
+
+/** Answers the open "New folder" prompt as its Create button would. */
+function confirmFolderPrompt(name: string) {
+  const buttons = state.prompt.mock.lastCall![2] as { onPress?: (value?: string) => void }[];
+  return act(async () => buttons[1]!.onPress!(name));
+}
+
+describe("new folder", () => {
+  const browseScopes = [AuthOrchestrationOperateScope, AuthFilesystemReadScope];
+  const localFolder = () =>
+    mountScreen(createElement(AddProjectLocalFolderScreen, { environmentId: "environment" }));
+
+  it.each([
+    {
+      name: "offers New folder with read and write access",
+      scopes: [...browseScopes, AuthFilesystemWriteScope],
+      offered: true,
+    },
+    { name: "hides New folder without filesystem:write", scopes: browseScopes, offered: false },
+    {
+      name: "hides New folder without filesystem:read",
+      scopes: [AuthOrchestrationOperateScope, AuthFilesystemWriteScope],
+      offered: false,
+    },
+  ])("$name", async ({ scopes, offered }) => {
+    resetFolderState(scopes);
+    const screen = await localFolder();
+
+    expect(screen.button("New folder") !== undefined).toBe(offered);
+  });
+
+  it("hides New folder on a host without filesystem.createDirectory", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    state.capabilities = { newProjectParentPath: true };
+    const screen = await localFolder();
+
+    expect(screen.button("New folder")).toBeUndefined();
+  });
+
+  it("creates the named folder in the browsed directory and opens it", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    state.createDirectory.mockResolvedValue(
+      AsyncResult.success({ path: "/work/notes", name: "notes" }),
+    );
+    const screen = await localFolder();
+
+    await act(async () => screen.button("New folder")!.onPress());
+    expect(state.prompt.mock.lastCall?.slice(0, 2)).toEqual([
+      "New folder",
+      "Create a folder in /work/",
+    ]);
+    await confirmFolderPrompt("  notes  ");
+
+    expect(state.createDirectory).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: { parentPath: "/work/", name: "notes" },
+    });
+    expect(screen.input("~/projects/my-app")?.value).toBe("/work/notes/");
+    expect(screen.errors()).toEqual([]);
+  });
+
+  it("ignores a blank name and a second confirmation while the first is creating", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    const creating = Promise.withResolvers<unknown>();
+    state.createDirectory.mockReturnValue(creating.promise);
+    const screen = await localFolder();
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await confirmFolderPrompt("   ");
+    expect(state.createDirectory).not.toHaveBeenCalled();
+
+    await confirmFolderPrompt("notes");
+    expect(screen.button("New folder")?.loading).toBe(true);
+    await confirmFolderPrompt("notes");
+    expect(state.createDirectory).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      creating.resolve(AsyncResult.success({ path: "/work/notes", name: "notes" })),
+    );
+    expect(screen.button("New folder")?.loading).toBe(false);
+  });
+
+  it("holds Add project while a folder is being created", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    state.projects = [];
+    const creating = Promise.withResolvers<unknown>();
+    state.createDirectory.mockReturnValue(creating.promise);
+    const screen = await localFolder();
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await confirmFolderPrompt("notes");
+    expect(screen.button("Add project")?.disabled).toBe(true);
+    expect(screen.button("New folder")?.disabled).toBe(true);
+    await act(async () => screen.button("Add project")!.onPress());
+    expect(state.projects).toEqual([]);
+
+    await act(async () =>
+      creating.resolve(AsyncResult.success({ path: "/work/notes", name: "notes" })),
+    );
+    expect(screen.button("Add project")?.disabled).toBe(false);
+  });
+
+  it("ignores a confirmation for a folder the path moved away from while the prompt was open", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    const screen = await localFolder();
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText("/elsewhere/"));
+    await confirmFolderPrompt("notes");
+
+    expect(state.createDirectory).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "the path is edited",
+      change: (screen: Awaited<ReturnType<typeof localFolder>>) =>
+        act(async () => screen.input("~/projects/my-app")!.onChangeText("/elsewhere/")),
+      expectedPath: "/elsewhere/",
+    },
+    {
+      name: "another host is chosen",
+      change: (screen: Awaited<ReturnType<typeof localFolder>>) =>
+        screen.render(
+          createElement(AddProjectLocalFolderScreen, { environmentId: "another-environment" }),
+        ),
+      expectedPath: "~/",
+    },
+  ])(
+    "does not navigate when $name while a folder is being created",
+    async ({ change, expectedPath }) => {
+      resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+      state.environments = [
+        { environmentId: "environment", environmentLabel: "Environment" },
+        { environmentId: "another-environment", environmentLabel: "Another environment" },
+      ];
+      const creating = Promise.withResolvers<unknown>();
+      state.createDirectory.mockReturnValue(creating.promise);
+      const screen = await localFolder();
+
+      await act(async () => screen.button("New folder")!.onPress());
+      await confirmFolderPrompt("notes");
+      await change(screen);
+      await act(async () =>
+        creating.resolve(AsyncResult.success({ path: "/work/notes", name: "notes" })),
+      );
+      expect(screen.input("~/projects/my-app")?.value).toBe(expectedPath);
+      expect(screen.button("Add project")?.disabled).toBe(false);
+
+      // The original host keeps the folder it was on, not the one being created.
+      await screen.render(
+        createElement(AddProjectLocalFolderScreen, { environmentId: "environment" }),
+      );
+      expect(screen.input("~/projects/my-app")?.value).not.toBe("/work/notes/");
+    },
+  );
+
+  it("lets a folder tapped while a create is pending open, instead of the created folder", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    state.browse = { "/work/": ["src"] };
+    const creating = Promise.withResolvers<unknown>();
+    state.createDirectory.mockReturnValue(creating.promise);
+    const screen = await localFolder();
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await confirmFolderPrompt("notes");
+    const opening = Promise.withResolvers<void>();
+    state.browseLoad = opening.promise;
+    // The tap is still loading, so the path has not moved off /work/ yet.
+    await screen.pressRow("src");
+    expect(screen.input("~/projects/my-app")?.value).toBe("/work/");
+
+    await act(async () =>
+      creating.resolve(AsyncResult.success({ path: "/work/notes", name: "notes" })),
+    );
+    await act(async () => opening.resolve());
+    expect(screen.input("~/projects/my-app")?.value).toBe("/work/src/");
+  });
+
+  it("holds Clone project while a folder is being created", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope, AuthSourceControlWriteScope]);
+    const creating = Promise.withResolvers<unknown>();
+    state.createDirectory.mockReturnValue(creating.promise);
+    state.cloneDestinations = [];
+    const screen = await mountScreen(
+      createElement(AddProjectDestinationScreen, {
+        environmentId: "environment",
+        remoteUrl: "https://example.com/owner/repo.git",
+        repositoryName: "repo",
+      }),
+    );
+    expect(screen.button("Clone project")?.disabled).toBe(false);
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await confirmFolderPrompt("notes");
+    expect(screen.button("Clone project")?.disabled).toBe(true);
+    await act(async () => screen.button("Clone project")!.onPress());
+    expect(state.cloneDestinations).toEqual([]);
+
+    await act(async () =>
+      creating.resolve(AsyncResult.success({ path: "/work/notes", name: "notes" })),
+    );
+    expect(screen.button("Clone project")?.disabled).toBe(false);
+  });
+
+  it("explains a failed create and drops the message once another folder is browsed", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    state.createDirectory.mockResolvedValue(
+      AsyncResult.failure(
+        Cause.fail(
+          new FilesystemCreateDirectoryError({
+            parentPath: "/work/",
+            name: "notes",
+            failure: "already_exists",
+            message: "Directory already exists: /work/notes",
+          }),
+        ),
+      ),
+    );
+    const screen = await localFolder();
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await confirmFolderPrompt("notes");
+
+    expect(screen.errors()).toEqual(["A file or folder with that name already exists."]);
+    expect(screen.input("~/projects/my-app")?.value).toBe("/work/");
+
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText("/elsewhere/"));
+    expect(screen.errors()).toEqual([]);
+  });
+
+  it("does not offer New folder inside a folder that is not there", async () => {
+    resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
+    state.browse = {
+      "/work/": new FilesystemBrowseError({
+        partialPath: "/work/",
+        failure: "read_directory_failed",
+        pathMissing: true,
+      }),
+    };
+    const screen = await localFolder();
+
+    expect(screen.button("New folder")).toBeUndefined();
+  });
+
+  it("says a folder has no subfolders instead of drawing an empty card", async () => {
+    resetFolderState(browseScopes);
+    state.baseDirectory = "/";
+    const screen = await localFolder();
+
+    expect(screen.text()).toContain("No subfolders");
+  });
+});
+
+describe("local folder that does not exist yet", () => {
+  const hint = "This folder does not exist yet. Adding the project creates it.";
+  const missing = (partialPath: string) =>
+    new FilesystemBrowseError({ partialPath, failure: "read_directory_failed", pathMissing: true });
+
+  async function localFolder(path: string) {
+    resetFolderState([AuthOrchestrationOperateScope, AuthFilesystemReadScope]);
+    state.browse = {
+      "/work/": ["app"],
+      "/work/new-idea/": missing("/work/new-idea/"),
+      "/root/": new FilesystemBrowseError({
+        partialPath: "/root/",
+        failure: "read_directory_failed",
+      }),
+    };
+    const screen = await mountScreen(
+      createElement(AddProjectLocalFolderScreen, { environmentId: "environment" }),
+    );
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText(path));
+    return screen;
+  }
+
+  it.each(["/work/new-idea/", "/work/new-idea"])(
+    "offers to create %s with a calm hint in place of an error",
+    async (path) => {
+      const screen = await localFolder(path);
+
+      expect(screen.button("Create & add project")).toBeDefined();
+      expect(screen.button("Add project")).toBeUndefined();
+      expect(screen.text()).toContain(hint);
+      expect(screen.errors()).toEqual([]);
+    },
+  );
+
+  it.each(["/work/", "/work/app"])("keeps Add project for %s", async (path) => {
+    const screen = await localFolder(path);
+
+    expect(screen.button("Add project")).toBeDefined();
+    expect(screen.text()).not.toContain(hint);
+    expect(screen.errors()).toEqual([]);
+  });
+
+  it.each([
+    { os: "darwin", creates: false },
+    { os: "windows", creates: false },
+    { os: "linux", creates: true },
+  ])("treats a folder typed in another case as new only on $os when $creates", async (input) => {
+    const screen = await localFolder("/work/");
+    await act(async () => {
+      state.os = input.os;
+    });
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText("/work/APP"));
+
+    expect(screen.button("Create & add project") !== undefined).toBe(input.creates);
+  });
+
+  it("still reports a folder that exists but cannot be read", async () => {
+    const screen = await localFolder("/root/");
+
+    expect(screen.button("Add project")).toBeDefined();
+    expect(screen.text()).not.toContain(hint);
+    expect(screen.errors()).toHaveLength(1);
+  });
+});
+
+describe("new project location", () => {
+  const locationScopes = [
+    AuthOrchestrationOperateScope,
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+  ];
+
+  async function newProject(
+    scopes: readonly string[] = locationScopes,
+    capabilities?: Record<string, boolean>,
+  ) {
+    resetFolderState(scopes);
+    if (capabilities) state.capabilities = capabilities;
+    state.newProjectsRoot = "/projects";
+    state.browse = { "/projects/": ["client"], "/srv/projects/": [] };
+    state.createNewCalls = [];
+    state.createNewResult = Promise.resolve(
+      AsyncResult.success({ projectId: "project", workspaceRoot: "/created" }),
+    );
+    state.waitForProject.mockReset().mockResolvedValue(null);
+    const screen = await mountScreen(
+      createElement(AddProjectNewScreen, { environmentId: "environment" }),
+    );
+    return {
+      ...screen,
+      name: (value: string) => act(async () => screen.input("Project name")!.onChangeText(value)),
+      create: () => act(async () => screen.button("Create project")!.onPress()),
+      location: (value: string) => act(async () => screen.input("~/projects")!.onChangeText(value)),
+    };
+  }
+
+  afterEach(() => {
+    state.newProjectsRoot = null;
+    state.otherNewProjectsRoots = {};
+    state.createNewResult = null;
+    state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
+  });
+
+  it("creates in the host's default folder without sending a parent path", async () => {
+    const screen = await newProject();
+    await screen.name("new-project");
+
+    expect(screen.row("Location")?.textContent).toBe("Location/projects");
+    expect(screen.text()).toContain("Creates /projects/new-project");
+    await screen.create();
+
+    expect(state.createNewCalls).toEqual([
+      { environmentId: "environment", input: { name: "new-project" } },
+    ]);
+  });
+
+  it.each([AuthFilesystemReadScope, AuthFilesystemWriteScope])(
+    "keeps default creation and hides Location without %s",
+    async (missingScope) => {
+      const screen = await newProject(locationScopes.filter((scope) => scope !== missingScope));
+      await screen.name("new-project");
+
+      expect(screen.row("Location")).toBeUndefined();
+      await screen.create();
+
+      expect(state.createNewCalls).toEqual([
+        { environmentId: "environment", input: { name: "new-project" } },
+      ]);
+    },
+  );
+
+  it.each<Record<string, boolean>>([{}, { newProjectParentPath: false }])(
+    "hides Location on a host that would ignore a parent path (%j)",
+    async (capabilities) => {
+      const screen = await newProject(locationScopes, {
+        filesystemCreateDirectory: true,
+        ...capabilities,
+      });
+      await screen.name("new-project");
+
+      expect(screen.row("Location")).toBeUndefined();
+      expect(screen.text()).toContain("Creates /projects/new-project");
+      await screen.create();
+
+      expect(state.createNewCalls).toEqual([
+        { environmentId: "environment", input: { name: "new-project" } },
+      ]);
+    },
+  );
+
+  it("hides New folder in Location on a host without filesystem.createDirectory", async () => {
+    const screen = await newProject(locationScopes, { newProjectParentPath: true });
+    await screen.pressRow("Location");
+
+    expect(screen.text()).toContain("Browse folders");
+    expect(screen.button("New folder")).toBeUndefined();
+  });
+
+  it.each([
+    ["./dev/", "Relative paths require an active project in this environment."],
+    ["C:\\dev", "Windows-style paths are only supported on Windows environments."],
+    ["dev", "Enter an absolute folder path."],
+    ["dev/client/", "Enter an absolute folder path."],
+  ])("explains and blocks the invalid Location %j", async (path, message) => {
+    const screen = await newProject();
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+    await screen.location(path);
+
+    expect(screen.errors()).toEqual([message]);
+    expect(screen.button("Create project")?.disabled).toBe(true);
+    await screen.create();
+    expect(state.createNewCalls).toEqual([]);
+
+    await screen.pressRow("Location");
+    expect(screen.errors()).toEqual([message]);
+    expect(screen.button("Create project")?.disabled).toBe(true);
+  });
+
+  it.each([
+    { name: "a new name in a listed folder", path: "/projects/new-parent" },
+    { name: "a folder that is not there", path: "/srv/missing/" },
+  ])("asks for New folder first when Location is $name", async ({ path }) => {
+    const screen = await newProject();
+    await act(async () => {
+      state.browse["/srv/missing/"] = new FilesystemBrowseError({
+        partialPath: "/srv/missing/",
+        failure: "read_directory_failed",
+        pathMissing: true,
+      });
+    });
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+    await screen.location(path);
+
+    expect(screen.text()).toContain(
+      "This folder does not exist yet. Create it with New folder first.",
+    );
+    expect(screen.errors()).toEqual([]);
+    expect(screen.button("Create project")?.disabled).toBe(true);
+    await screen.create();
+    expect(state.createNewCalls).toEqual([]);
+
+    await screen.location("/projects/client");
+    expect(screen.text()).not.toContain("Create it with New folder first.");
+    expect(screen.button("Create project")?.disabled).toBe(false);
+  });
+
+  it("holds Create project while a folder is being created, and releases it when Location closes", async () => {
+    const screen = await newProject();
+    const creating = Promise.withResolvers<unknown>();
+    state.createDirectory.mockReturnValue(creating.promise);
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+
+    await act(async () => screen.button("New folder")!.onPress());
+    await confirmFolderPrompt("fresh");
+    expect(screen.button("Create project")?.disabled).toBe(true);
+    await screen.create();
+    expect(state.createNewCalls).toEqual([]);
+
+    await screen.pressRow("Location");
+    expect(screen.button("Create project")?.disabled).toBe(false);
+    await act(async () =>
+      creating.resolve(AsyncResult.success({ path: "/projects/fresh", name: "fresh" })),
+    );
+    expect(screen.row("Location")?.textContent).toBe("Location/projects");
+    expect(state.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("creates inside a browsed folder, and in the default again after a reset", async () => {
+    const screen = await newProject();
+    await screen.name("new-project");
+    expect(screen.row("client")).toBeUndefined();
+
+    await screen.pressRow("Location");
+    expect(screen.button("New folder")).toBeDefined();
+    expect(screen.row("Reset to default")).toBeUndefined();
+    await screen.pressRow("client");
+
+    expect(screen.row("Location")?.textContent).toBe("Location/projects/client");
+    expect(screen.text()).toContain("Creates /projects/client/new-project");
+    await screen.create();
+    expect(state.createNewCalls).toEqual([
+      {
+        environmentId: "environment",
+        input: { name: "new-project", parentPath: "/projects/client" },
+      },
+    ]);
+
+    await screen.pressRow("Reset to default");
+    expect(screen.row("Location")?.textContent).toBe("Location/projects");
+    expect(screen.row("Reset to default")).toBeUndefined();
+    // The first create cleared the name when its project did not reach this device.
+    await screen.name("second-project");
+    await screen.create();
+    expect(state.createNewCalls[1]).toEqual({
+      environmentId: "environment",
+      input: { name: "second-project" },
+    });
+  });
+
+  it("keeps a browsed folder with its own host when another host is chosen", async () => {
+    state.otherNewProjectsRoots = { "another-environment": "/srv/projects" };
+    const screen = await newProject();
+    await act(async () => {
+      state.environments = [
+        { environmentId: "environment", environmentLabel: "Environment" },
+        { environmentId: "another-environment", environmentLabel: "Another environment" },
+      ];
+    });
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+    await screen.pressRow("client");
+
+    await screen.pressRow("Another environment");
+    expect(screen.row("Location")?.textContent).toBe("Location/srv/projects");
+    await screen.create();
+    expect(state.createNewCalls).toEqual([
+      { environmentId: "another-environment", input: { name: "new-project" } },
+    ]);
+
+    await screen.pressRow("Environment");
+    expect(screen.row("Location")?.textContent).toBe("Location/projects/client");
+  });
+
+  it("lists nothing until Location opens, and stays calm when the default folder is new", async () => {
+    const screen = await newProject();
+    const missingRoot = new FilesystemBrowseError({
+      partialPath: "/projects/",
+      failure: "read_directory_failed",
+      pathMissing: true,
+    });
+    await act(async () => {
+      state.browse = { "/projects/": missingRoot };
+    });
+    expect(screen.text()).not.toContain("Browse folders");
+
+    await screen.pressRow("Location");
+
+    expect(screen.text()).toContain(
+      "This folder does not exist yet. Creating the project creates it.",
+    );
+    expect(screen.errors()).toEqual([]);
+    expect(screen.button("New folder")).toBeUndefined();
+  });
+
+  it("holds Create project while a tapped folder is still opening", async () => {
+    const screen = await newProject();
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+    const opening = Promise.withResolvers<void>();
+    state.browseLoad = opening.promise;
+
+    await screen.pressRow("client");
+    expect(screen.button("Create project")?.disabled).toBe(true);
+    await act(async () => screen.button("Create project")!.onPress());
+    expect(state.createNewCalls).toEqual([]);
+
+    await act(async () => opening.resolve());
+    expect(screen.button("Create project")?.disabled).toBe(false);
+    expect(screen.row("Location")?.textContent).toBe("Location/projects/client");
   });
 });

@@ -230,6 +230,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  /** Answers the filesystem.createDirectory RPC. */
+  filesystemCreateDirectory: Schema.optionalKey(Schema.Boolean),
+  /** Honors parentPath on the projects.createNew RPC. */
+  newProjectParentPath: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

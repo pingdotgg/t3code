@@ -10,6 +10,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthOrchestrationReadScope,
@@ -33,9 +34,10 @@ import * as Layer from "effect/Layer";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
+import { awaitAtomResult, createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
+import { createFilesystemEnvironmentAtoms } from "./filesystem.ts";
 
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
@@ -68,6 +70,68 @@ const setup = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   return registry;
 });
+
+it.effect("refreshes cached parent browse paths after creating a directory", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    registry.set(
+      sessions(env),
+      AsyncResult.success({
+        ...grant(false),
+        scopes: [AuthFilesystemWriteScope],
+        permissions: [AuthFilesystemWriteScope],
+      }),
+    );
+    const parentPath = "/home/user/projects";
+    const entry = { name: "new", fullPath: parentPath + "/new" };
+    let created = false;
+    const client = {
+      [WS_METHODS.filesystemBrowse]: () =>
+        Effect.sync(() => ({ parentPath, entries: created ? [entry] : [] })),
+      [WS_METHODS.filesystemCreateDirectory]: () =>
+        Effect.sync(() => {
+          created = true;
+          return { path: entry.fullPath, name: entry.name };
+        }),
+    };
+    const supervisor = {
+      target: new BearerConnectionTarget({
+        environmentId: env,
+        label: "Test",
+        connectionId: "test",
+      }),
+      session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+      state: yield* SubscriptionRef.make({
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "connected" as const,
+      }),
+    } as EnvironmentSupervisor["Service"];
+    const browseRuntime = Atom.runtime(
+      Layer.succeed(EnvironmentRegistry, {
+        run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+        followStream: (_id, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+      } as EnvironmentRegistry["Service"]),
+    );
+    const filesystem = createFilesystemEnvironmentAtoms(browseRuntime);
+    const atoms = ["~/projects/", parentPath + "/"].map((partialPath) =>
+      filesystem.browse({ environmentId: env, input: { partialPath } }),
+    );
+    for (const atom of atoms) {
+      registry.mount(atom);
+      expect((yield* awaitAtomResult(registry, atom)).entries).toEqual([]);
+    }
+
+    yield* filesystem.createDirectory.run(registry, {
+      environmentId: env,
+      input: { parentPath: "~/projects", name: "new" },
+    });
+
+    for (const atom of atoms) {
+      expect((yield* awaitAtomResult(registry, atom)).entries).toEqual([entry]);
+    }
+  }),
+);
 
 describe("command permissions", () => {
   it.effect("requires the destination read grant to refresh providers", () =>
@@ -157,6 +221,7 @@ describe("command permissions", () => {
     { method: WS_METHODS.serverRunStorageCleanup, scope: AuthSettingsWriteScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
     { method: WS_METHODS.workspaceAddTaskFolderRepository, scope: AuthSourceControlWriteScope },
+    { method: WS_METHODS.filesystemCreateDirectory, scope: AuthFilesystemWriteScope },
     { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
     { method: WS_METHODS.providerMcpSignInComplete, scope: AuthProvidersManageScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>

@@ -220,6 +220,7 @@ function makeHarness(options: HarnessOptions = {}) {
       isGitRepository: options.isGitRepository ?? (() => Effect.succeed(true)),
     }),
     Layer.succeed(ProjectService.ProjectService, {
+      withWorkspaceLock: () => Effect.die("unused"),
       create: () => Effect.die("unused"),
       bootstrap: () => Effect.die("unused"),
       update: () => Effect.die("unused"),

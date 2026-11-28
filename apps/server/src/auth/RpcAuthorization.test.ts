@@ -2,6 +2,8 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  clientRpcRequiredScopes,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -95,6 +97,23 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.workspaceAddTaskFolderRepository)).toBe(
       AuthSourceControlWriteScope,
     );
+    expect(requiredScopeForRpcMethod(WS_METHODS.filesystemBrowse)).toBe(AuthFilesystemReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.filesystemCreateDirectory)).toBe(
+      AuthFilesystemWriteScope,
+    );
+  });
+
+  it("requires filesystem write only when the named project has a custom destination", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.projectsCreateNew)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.projectsCreateNew, { name: "Project" })).toEqual([]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.projectsCreateNew, {
+        name: "Project",
+        parentPath: "~/Code",
+      }),
+    ).toEqual([AuthOrchestrationOperateScope, AuthFilesystemWriteScope]);
   });
 
   it("still lets readers load settings the way installed Swift clients ask", () => {

@@ -1147,6 +1147,212 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     );
   });
 
+  describe("createDirectory", () => {
+    it.effect("creates one folder in the selected relative directory and browses it", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir();
+        const parentPath = path.join(cwd, "parent");
+        yield* fileSystem.makeDirectory(parentPath);
+
+        const created = yield* entries
+          .createDirectory({
+            parentPath: "./parent",
+            cwd: "~",
+            name: " My folder",
+          })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, cwd));
+
+        expect(created).toEqual({ name: "My folder", path: path.join(parentPath, "My folder") });
+        const listing = yield* entries.browse({ partialPath: yield* appendSeparator(parentPath) });
+        expect(listing.entries).toEqual([{ name: created.name, fullPath: created.path }]);
+      }),
+    );
+
+    it.effect("fails if the target is already a file or directory", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parentPath = yield* makeTempDir();
+        yield* fileSystem.makeDirectory(path.join(parentPath, "folder"));
+        yield* writeTextFile(parentPath, "file", "keep");
+
+        for (const name of ["folder", "file"]) {
+          const error = yield* entries.createDirectory({ parentPath, name }).pipe(Effect.flip);
+          expect(error).toMatchObject({ failure: "already_exists" });
+        }
+        expect(yield* fileSystem.readFileString(path.join(parentPath, "file"))).toBe("keep");
+      }),
+    );
+
+    it.effect("requires an existing directory parent without creating missing ancestors", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir();
+        yield* writeTextFile(cwd, "file", "");
+
+        for (const parentPath of ["missing", "file", "file/child"]) {
+          const error = yield* entries
+            .createDirectory({ parentPath: path.join(cwd, parentPath), name: "new" })
+            .pipe(Effect.flip);
+          expect(error).toMatchObject({ failure: "parent_missing" });
+        }
+        expect(yield* fileSystem.exists(path.join(cwd, "missing"))).toBe(false);
+      }),
+    );
+
+    it.effect("uses a directory symlink as a parent and reports a broken link as missing", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir();
+        const target = path.join(root, "target");
+        const parentPath = path.join(root, "link");
+        const brokenLink = path.join(root, "broken");
+        yield* fileSystem.makeDirectory(target);
+        yield* fileSystem.symlink(target, parentPath);
+        yield* fileSystem.symlink(path.join(root, "missing"), brokenLink);
+
+        const created = yield* entries.createDirectory({ parentPath, name: "new" });
+        expect(created.path).toBe(path.join(parentPath, "new"));
+        expect((yield* fileSystem.stat(path.join(target, "new"))).type).toBe("Directory");
+        const error = yield* entries
+          .createDirectory({ parentPath: brokenLink, name: "new" })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ failure: "parent_missing" });
+      }),
+    );
+
+    it.effect("rejects a directory parent whose canonical path is a network share", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const parentPath = yield* makeTempDir();
+        vi.spyOn(NodeFSP, "realpath").mockResolvedValue("//server/share");
+
+        const error = yield* entries.createDirectory({ parentPath, name: "new" }).pipe(Effect.flip);
+
+        expect(error).toMatchObject({ failure: "create_directory_failed" });
+        expect(yield* fileSystem.readDirectory(parentPath)).toEqual([]);
+      }),
+    );
+
+    it.effect("rejects a UNC target behind an ancestor symlink before following it", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir();
+        const link = path.join(root, "link");
+        yield* fileSystem.symlink("network", link);
+        yield* fileSystem.symlink(String.raw`\\server\share`, path.join(root, "network"));
+        const stat = vi.spyOn(NodeFSP, "stat");
+        const realpath = vi.spyOn(NodeFSP, "realpath");
+        const parentPath = path.join(link, "child");
+
+        const error = yield* entries.createDirectory({ parentPath, name: "new" }).pipe(Effect.flip);
+
+        expect(error).toMatchObject({ failure: "create_directory_failed" });
+        expect(stat).not.toHaveBeenCalled();
+        expect(realpath).not.toHaveBeenCalled();
+      }),
+    );
+
+    it.effect("creates in the canonical parent even if its symlink is retargeted", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir();
+        const target = path.join(root, "target");
+        const other = path.join(root, "other");
+        const parentPath = path.join(root, "link");
+        yield* fileSystem.makeDirectory(target);
+        yield* fileSystem.makeDirectory(other);
+        yield* fileSystem.symlink(target, parentPath);
+        const canonicalParent = yield* fileSystem.realPath(parentPath);
+        vi.spyOn(NodeFSP, "realpath").mockImplementationOnce(async () => {
+          await NodeFSP.unlink(parentPath);
+          await NodeFSP.symlink(other, parentPath);
+          return canonicalParent;
+        });
+
+        yield* entries.createDirectory({ parentPath, name: "new" });
+
+        expect(yield* fileSystem.readDirectory(target)).toEqual(["new"]);
+        expect(yield* fileSystem.readDirectory(other)).toEqual([]);
+      }),
+    );
+
+    it.effect("rejects invalid path components and Windows-only reserved names", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const parentPath = yield* makeTempDir();
+        for (const name of [" ", ".", "..", "one/two", "one\\two", "one\0two"]) {
+          const error = yield* entries.createDirectory({ parentPath, name }).pipe(Effect.flip);
+          expect(error).toMatchObject({ failure: "invalid_directory_name" });
+        }
+        for (const name of [
+          "one:two",
+          "trailing.",
+          "trailing ",
+          "CON",
+          "PRN.txt",
+          "Com9.log",
+          "lpt1",
+        ]) {
+          const error = yield* entries
+            .createDirectory({ parentPath, name })
+            .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.flip);
+          expect(error).toMatchObject({ failure: "invalid_directory_name" });
+        }
+      }),
+    );
+
+    it.effect("rejects unsupported path styles and unanchored explicit relative paths", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const windows = yield* entries
+          .createDirectory({ parentPath: "C:\\Code", name: "new" })
+          .pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.flip);
+        const share = yield* entries
+          .createDirectory({ parentPath: "//server/share", name: "new" })
+          .pipe(Effect.flip);
+        const relativeShare = yield* entries
+          .createDirectory({ parentPath: "./Code", name: "new", cwd: "//server/share" })
+          .pipe(Effect.flip);
+        const relative = yield* entries
+          .createDirectory({ parentPath: "./Code", name: "new" })
+          .pipe(Effect.flip);
+        const bare = yield* entries
+          .createDirectory({ parentPath: "dev", name: "new" })
+          .pipe(Effect.flip);
+        const relativeCwd = yield* entries
+          .createDirectory({ parentPath: "./Code", cwd: "dev", name: "new" })
+          .pipe(Effect.flip);
+
+        expect(windows).toMatchObject({
+          _tag: "WorkspaceEntriesWindowsPathUnsupportedError",
+          platform: "darwin",
+        });
+        expect(share).toMatchObject({ failure: "create_directory_failed" });
+        expect(relativeShare).toMatchObject({ failure: "create_directory_failed" });
+        expect(relative).toMatchObject({ _tag: "WorkspaceEntriesCurrentProjectRequiredError" });
+        expect(bare).toMatchObject({ failure: "create_directory_failed" });
+        expect(relativeCwd).toMatchObject({ failure: "create_directory_failed" });
+      }),
+    );
+  });
+
   describe("browse", () => {
     it.effect("shows dot directories in directory mode and hidden-prefix mode", () =>
       Effect.gen(function* () {

@@ -89,3 +89,51 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     } as any);
   }
 }
+
+export const FilesystemCreateDirectoryInput = Schema.Struct({
+  parentPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH)),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  cwd: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH))),
+});
+export type FilesystemCreateDirectoryInput = typeof FilesystemCreateDirectoryInput.Type;
+
+export const FilesystemCreateDirectoryResult = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type FilesystemCreateDirectoryResult = typeof FilesystemCreateDirectoryResult.Type;
+
+export const FilesystemCreateDirectoryFailure = Schema.Literals([
+  "windows_path_unsupported",
+  "current_project_required",
+  "invalid_directory_name",
+  "already_exists",
+  "parent_missing",
+  "create_directory_failed",
+]);
+export type FilesystemCreateDirectoryFailure = typeof FilesystemCreateDirectoryFailure.Type;
+
+export class FilesystemCreateDirectoryError extends Schema.TaggedError<FilesystemCreateDirectoryError>()(
+  "FilesystemCreateDirectoryError",
+  {
+    parentPath: Schema.optional(TrimmedNonEmptyString),
+    // @effect-diagnostics-next-line errorPayloadShadowsName:off -- The RPC field is the requested directory name.
+    name: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    failure: Schema.optional(FilesystemCreateDirectoryFailure),
+    platform: Schema.optional(TrimmedNonEmptyString),
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  // @effect-diagnostics-next-line overriddenSchemaConstructor:off -- An absent directory name must not encode as Error.name.
+  constructor(
+    props: (typeof FilesystemCreateDirectoryError)["~type.make.in"],
+    options?: Schema.MakeOptions,
+  ) {
+    super(props, options);
+    if (!Object.hasOwn(this, "name")) {
+      Object.defineProperty(this, "name", { value: undefined });
+    }
+  }
+}

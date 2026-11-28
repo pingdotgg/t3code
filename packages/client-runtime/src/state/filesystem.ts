@@ -5,7 +5,9 @@ import {
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts";
+import { normalizeProjectPathForDispatch } from "@t3tools/shared/path";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
+import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
@@ -19,6 +21,7 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   canNavigateUp,
+  ensureBrowseDirectoryPath,
   getBrowseDirectoryPath,
   getBrowseLeafPathSegment,
   getBrowseParentPath,
@@ -229,18 +232,41 @@ export function canPreloadBrowsePath(
 export function createFilesystemEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const browse = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:filesystem:browse",
+    tag: WS_METHODS.filesystemBrowse,
+    // A listing mirrors a directory that can change outside the app, so reopening a picker
+    // lists it again. The short TTL only keeps the old listing on screen while it refreshes.
+    idleTtlMs: BROWSE_IDLE_TTL_MS,
+    staleTimeMs: 0,
+  });
+
   return {
     getMetadata: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:get-metadata",
       tag: WS_METHODS.filesystemGetMetadata,
     }),
-    browse: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:filesystem:browse",
-      tag: WS_METHODS.filesystemBrowse,
-      // A listing mirrors a directory that can change outside the app, so reopening a picker
-      // lists it again. The short TTL only keeps the old listing on screen while it refreshes.
-      idleTtlMs: BROWSE_IDLE_TTL_MS,
-      staleTimeMs: 0,
+    browse,
+    createDirectory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:filesystem:create-directory",
+      tag: WS_METHODS.filesystemCreateDirectory,
+      onSuccess: ({ environmentId, input }, registry, result) =>
+        Effect.sync(() => {
+          const absoluteParent = getBrowseDirectoryPath(result.path);
+          const parents = [
+            { path: input.parentPath, cwd: input.cwd },
+            { path: absoluteParent, cwd: input.cwd },
+            { path: absoluteParent, cwd: undefined },
+          ];
+          const cachedListings = new Set(
+            parents.flatMap(({ path, cwd }) =>
+              [path, normalizeProjectPathForDispatch(path), ensureBrowseDirectoryPath(path)].map(
+                (partialPath) => browse({ environmentId, input: { partialPath, cwd } }),
+              ),
+            ),
+          );
+          for (const listing of cachedListings) registry.refresh(listing);
+        }),
     }),
     /** Repositories under a folder and in its `.code-workspace` file, read from disk each time. */
     scanFolders: createEnvironmentRpcQueryAtomFamily(runtime, {

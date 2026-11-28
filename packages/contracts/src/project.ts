@@ -572,6 +572,7 @@ export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  parentPath: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
 
