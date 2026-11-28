@@ -745,7 +745,7 @@ Third}`;
                 },
                 {
                   output_type: "execute_result",
-                  data: { "text/plain": "\u001b[1Gready\u001b[0K" },
+                  data: { "text/plain": "\u001b[1Gready\u001b[2K" },
                 },
               ],
             },

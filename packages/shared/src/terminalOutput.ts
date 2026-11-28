@@ -1117,3 +1117,15 @@ export function terminalOutputCollapseRedraws(text: string): string {
     ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
     : text;
 }
+
+/** Coalesces plain carriage-return redraws between terminal commands on one line. */
+export function terminalOutputBatchLineRedraws(text: string): string {
+  const first = text.indexOf("\r");
+  const last = text.lastIndexOf("\r");
+  if (first === last || /[^\P{Cc}\t\r]/u.test(text)) return text;
+
+  const row = lastFrame(text.slice(first + 1));
+  const rewind = textWidth(row) - textWidth(text.slice(last + 1));
+  // The next command uses the cursor left by the last frame, including when it was empty.
+  return text.slice(0, first + 1) + row + (rewind > 0 ? `${ESC}[${rewind}D` : "");
+}
