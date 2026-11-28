@@ -416,6 +416,7 @@ function interpreterArgs(
         }
         // `-c` makes the first operand the script, so more options may follow it.
         if (interpreter.inline(name)) shellInline = true;
+        // `-s` reads the script from stdin even with operands; zsh and ksh attach `-o` names (`-oshwordsplit`).
         const opts = program === "zsh" || program === "ksh" ? flag.split(/[oO]/u, 1)[0]! : flag;
         if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
         if (value === undefined) index += shellOptionValues(program, flag);
