@@ -1504,11 +1504,12 @@ it.effect.each(["stable", "upstream/release"])(
   (baseRef) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const git = yield* GitVcsDriver.GitVcsDriver;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-remote-base-" });
       const cwd = `${directory}/repo`;
       const remote = `${directory}/remote.git`;
-      const worktreePath = `${directory}/worktree`;
+      const worktreePath = path.join(directory, "worktree");
       yield* fs.makeDirectory(cwd);
       const command = (at: string, args: string[]) =>
         git.execute({ operation: "launch-test", cwd: at, args });
