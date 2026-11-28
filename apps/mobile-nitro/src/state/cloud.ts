@@ -3,7 +3,12 @@ import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { ManagedRelay, setManagedRelaySession } from "@t3tools/client-runtime/relay";
+import {
+  createManagedRelayQueryManager,
+  deregisterManagedRelayEnvironment,
+  ManagedRelay,
+  setManagedRelaySession,
+} from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
 import {
   createRuntimeCommand,
@@ -14,9 +19,10 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
+import type { ViewController } from "react-nitro-renderer";
 
 import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
-import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -47,6 +53,25 @@ export const availableRelayEnvironmentsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:available-relay-environments"));
 
+/** False until Clerk has loaded the stored client, like Clerk's `isLoaded`. */
+export const cloudAccountLoadedAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:cloud-account-loaded"),
+);
+
+/** The account's registered servers, for the T3 Connect profile page. */
+export const managedRelayQueries = createManagedRelayQueryManager(relayAtomRuntime);
+
+export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:cloud:deregister-environment",
+  concurrency: {
+    mode: "serial",
+    key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
+      input.accountId,
+  },
+  execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
+});
+
 let clerk: T3Clerk | undefined;
 const nativeClerk = () => (clerk ??= new T3Clerk());
 
@@ -74,7 +99,10 @@ function deactivate(): void {
 export function startCloudAccount(): Promise<void> {
   started ??= nativeClerk()
     .configure(CLERK_PUBLISHABLE_KEY)
-    .then(activate)
+    .then(() => {
+      activate();
+      appAtomRegistry.set(cloudAccountLoadedAtom, true);
+    })
     .catch((error: unknown) => {
       started = undefined;
       throw error;
@@ -82,10 +110,18 @@ export function startCloudAccount(): Promise<void> {
   return started;
 }
 
-/** Presents Clerk's sheet. Resolves after it closes; `cloudAccountAtom` says whether it worked. */
-export async function signInToConnect(): Promise<void> {
+/**
+ * Presents the T3 Account sheet (Clerk's sign-in, then its profile with `connectPage` as the
+ * "T3 Connect" page). Signing out from the profile drops this device's relay state too.
+ */
+export async function presentCloudAccount(connectPage: ViewController): Promise<void> {
   await startCloudAccount();
-  if (await nativeClerk().presentSignIn()) activate();
+  nativeClerk().presentAccount(
+    connectPage,
+    activate,
+    () => void signOutOfConnect().catch(() => undefined),
+    () => undefined,
+  );
 }
 
 const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {

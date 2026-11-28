@@ -13,6 +13,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
@@ -25,6 +26,7 @@ import * as Option from "effect/Option";
 import { useState } from "react";
 import { Text, View } from "react-nitro-renderer";
 
+import { openUrl } from "../../platform/native.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -163,6 +165,10 @@ export function ServerUpdateSection(props: {
   const [notice, setNotice] = useState<string | null>(null);
   const version = config?.environment.serverVersion ?? check?.fromVersion ?? null;
   const capabilities = config?.environment.capabilities;
+  const managedPolicy = config?.managedPolicy;
+  const supportUrl = managedPolicy?.supportUrl;
+  // The server refuses checks and installs; say so instead of offering them.
+  const updatesDenial = managedUpdatesDenial(managedPolicy);
   const running = state.status === "running";
   const release = check !== null && check.fromVersion === version ? check : null;
   const canUpdate = props.outdated
@@ -235,31 +241,39 @@ export function ServerUpdateSection(props: {
       <TextBlock
         title={version === null ? "Update required" : `Version ${version}`}
         lines={[
-          status,
+          managedPolicy === undefined ? undefined : `Managed by ${managedPolicy.organization}`,
+          updatesDenial,
+          updatesDenial === undefined ? status : undefined,
           notice,
           capabilities?.serverSelfUpdate === "desktop-managed"
             ? "The desktop app on this machine closes and relaunches to update."
             : undefined,
-          !props.outdated && !canMaintain && props.connected
-            ? "This connection does not have permission to manage the environment."
-            : undefined,
         ]}
       />
+      {supportUrl === undefined ? null : (
+        <ActionRow
+          icon="questionmark.bubble"
+          title={`Get help from ${managedPolicy?.organization ?? ""}`}
+          onPress={() => openUrl(supportUrl)}
+        />
+      )}
       {error !== null || state.status === "failed" ? (
         <TextBlock
           lines={[error ?? (state.status === "failed" ? serverUpdateFailureText(state) : null)]}
           tone="danger"
         />
       ) : null}
-      <ActionRow
-        icon="arrow.clockwise"
-        title="Check for updates"
-        busyTitle="Checking…"
-        busy={busy === "check"}
-        disabled={running || (!props.connected && !props.outdated)}
-        onPress={() => void runCheck()}
-      />
-      {release?.targetVersion != null && canUpdate ? (
+      {updatesDenial !== undefined ? null : (
+        <ActionRow
+          icon="arrow.clockwise"
+          title="Check for updates"
+          busyTitle="Checking…"
+          busy={busy === "check"}
+          disabled={running || (!props.connected && !props.outdated)}
+          onPress={() => void runCheck()}
+        />
+      )}
+      {release?.targetVersion != null && canUpdate && updatesDenial === undefined ? (
         <ConfirmRow
           icon="arrow.up.circle"
           title={state.status === "failed" ? "Retry update" : `Update to ${release.targetVersion}`}

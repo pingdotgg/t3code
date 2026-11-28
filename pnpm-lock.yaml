@@ -971,6 +971,9 @@ importers:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      react-nitro-renderer:
+        specifier: 0.0.1-alpha.17
+        version: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Highlights:
     dependencies:

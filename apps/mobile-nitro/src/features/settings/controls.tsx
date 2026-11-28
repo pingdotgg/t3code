@@ -99,7 +99,49 @@ export function ChoiceRow(props: {
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
 }
 
-/** alpha.17 has no UISwitch host, so this draws one. `null` reads as mixed or unknown. */
+/** alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. */
+export function SwitchGlyph(props: { readonly on: boolean; readonly disabled: boolean }) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        width: 51,
+        height: 31,
+        paddingLeft: 2,
+        paddingRight: 2,
+        justifyContent: "center",
+        alignItems: props.on ? "flex-end" : "flex-start",
+      }}
+      style={{
+        background: props.on ? theme.online : theme.border,
+        cornerRadius: 15.5,
+        opacity: props.disabled ? 0.5 : 1,
+      }}
+    >
+      <View
+        layout={{ width: 27, height: 27 }}
+        style={{ background: "#ffffff", cornerRadius: 13.5 }}
+      />
+    </View>
+  );
+}
+
+/** A tappable drawn switch, for rows whose body does something else on tap. */
+export function Switch(props: {
+  readonly value: boolean;
+  readonly disabled?: boolean;
+  readonly onChange: (value: boolean) => void;
+}) {
+  const disabled = props.disabled === true;
+  const glyph = <SwitchGlyph on={props.value} disabled={disabled} />;
+  return disabled ? (
+    glyph
+  ) : (
+    <Pressable onPress={() => props.onChange(!props.value)}>{glyph}</Pressable>
+  );
+}
+
+/** A row with a drawn switch. `null` reads as mixed or unknown. */
 export function ToggleRow(props: {
   readonly title: string;
   readonly description?: string;
@@ -107,7 +149,6 @@ export function ToggleRow(props: {
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
-  const theme = useTheme();
   const on = props.value === true;
   const disabled = props.disabled === true || props.value === null;
   const body = (
@@ -115,28 +156,7 @@ export function ToggleRow(props: {
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
-      trailing={
-        <View
-          layout={{
-            width: 51,
-            height: 31,
-            paddingLeft: 2,
-            paddingRight: 2,
-            justifyContent: "center",
-            alignItems: on ? "flex-end" : "flex-start",
-          }}
-          style={{
-            background: on ? theme.online : theme.border,
-            cornerRadius: 15.5,
-            opacity: disabled ? 0.5 : 1,
-          }}
-        >
-          <View
-            layout={{ width: 27, height: 27 }}
-            style={{ background: "#ffffff", cornerRadius: 13.5 }}
-          />
-        </View>
-      }
+      trailing={<SwitchGlyph on={on} disabled={disabled} />}
     />
   );
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;

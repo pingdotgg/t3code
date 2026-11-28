@@ -18,7 +18,12 @@ describe("decodePreferences", () => {
           projectGroupingMode: "separate",
         }),
       ),
-    ).toEqual({ theme: "dark", followUpBehavior: "steer", projectGroupingMode: "separate" });
+    ).toEqual({
+      ...DEFAULT_PREFERENCES,
+      theme: "dark",
+      followUpBehavior: "steer",
+      projectGroupingMode: "separate",
+    });
   });
 
   it("round-trips what it writes", () => {
@@ -27,6 +32,7 @@ describe("decodePreferences", () => {
       lightThemeId: "grove",
       darkThemeId: "ocean",
       followUpBehavior: "queue",
+      composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);

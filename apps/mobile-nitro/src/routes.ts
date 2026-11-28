@@ -54,10 +54,10 @@ export type SettingsRoutes = {
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   AddEnvironment: undefined;
-  Connect: undefined;
   General: undefined;
   Appearance: undefined;
   Chat: undefined;
+  Keyboard: undefined;
   Voice: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   Providers: undefined;
@@ -70,6 +70,8 @@ export type SettingsRoutes = {
   ClientStorage: undefined;
   Licenses: undefined;
   Legal: undefined;
+  Labs: undefined;
+  Archive: undefined;
 };
 
 export type UsageRoutes = {

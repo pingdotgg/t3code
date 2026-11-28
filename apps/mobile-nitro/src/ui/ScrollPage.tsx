@@ -3,6 +3,7 @@ import {
   createListDataSource,
   List,
   type ListRenderers,
+  type RefreshControl,
   useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
@@ -37,6 +38,7 @@ export function ScrollPage(props: {
   readonly background?: string;
   /** Pads the sides for the safe area (UIKit insets top and bottom); off when the caller already insets. */
   readonly safeArea?: boolean;
+  readonly refreshControl?: RefreshControl;
 }) {
   const safeInsets = useSafeAreaInsets();
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
@@ -72,6 +74,7 @@ export function ScrollPage(props: {
         bottom: props.paddingBottom ?? 0,
       }}
       layout={{ flex: 1 }}
+      {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
       {...(props.background === undefined ? {} : { style: { background: props.background } })}
     />
   );

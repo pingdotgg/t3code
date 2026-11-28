@@ -6,7 +6,8 @@ import PackageDescription
 let name = "T3Clerk"
 let generated = "nitrogen/generated"
 let nitroDependencies: [Target.Dependency] = [
-  .product(name: "NitroModules", package: "nitro-core")
+  .product(name: "NitroModules", package: "nitro-core"),
+  .product(name: "ReactNitroRenderer", package: "react-nitro-renderer"),
 ]
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)),
@@ -44,6 +45,8 @@ let package = Package(
   ],
   dependencies: [
     .package(path: "../nitro-core"),
+    .package(path: "../react-nitro-renderer"),
+    .package(path: "../react-nitro-layout"),
     .package(url: "https://github.com/clerk/clerk-ios", exact: "1.7.4"),
   ],
   targets: [

@@ -44,3 +44,6 @@ const layerConnection = Layer.mergeAll(
 );
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);
+
+/** The relay client alone, for account queries (T3 Connect's registered servers). */
+export const relayAtomRuntime = Atom.runtime(layerHostWithRelay.pipe(Layer.orDie));

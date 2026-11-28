@@ -3,11 +3,12 @@ import { createStackNavigator } from "react-nitro-navigation";
 import type { SettingsRoutes } from "../../routes.ts";
 import { AboutScreen, ClientStorageScreen, LegalScreen, LicensesScreen } from "./AboutScreens.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
-import { ConnectScreen } from "./ConnectScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
-import { ChatScreen, GeneralScreen } from "./PreferencePages.tsx";
+import { ArchiveScreen } from "./ArchiveScreen.tsx";
+import { LabsScreen } from "./LabsScreen.tsx";
+import { ChatScreen, GeneralScreen, KeyboardScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -38,12 +39,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="AddEnvironment"
         component={AddEnvironmentScreen}
-        options={{ title: "Pair with a link" }}
-      />
-      <SettingsStack.Screen
-        name="Connect"
-        component={ConnectScreen}
-        options={{ title: "T3 Connect" }}
+        options={{ title: "Add Environment" }}
       />
       <SettingsStack.Screen
         name="General"
@@ -56,6 +52,11 @@ export function SettingsTab() {
         options={{ title: "Appearance" }}
       />
       <SettingsStack.Screen name="Chat" component={ChatScreen} options={{ title: "Chat" }} />
+      <SettingsStack.Screen
+        name="Keyboard"
+        component={KeyboardScreen}
+        options={{ title: "Keyboard" }}
+      />
       <SettingsStack.Screen name="Voice" component={VoiceScreen} options={{ title: "Voice" }} />
       <SettingsStack.Screen
         name="VoiceModels"
@@ -106,6 +107,12 @@ export function SettingsTab() {
         options={{ title: "Open source licenses" }}
       />
       <SettingsStack.Screen name="Legal" component={LegalScreen} options={{ title: "Legal" }} />
+      <SettingsStack.Screen name="Labs" component={LabsScreen} options={{ title: "Labs" }} />
+      <SettingsStack.Screen
+        name="Archive"
+        component={ArchiveScreen}
+        options={{ title: "Archived threads" }}
+      />
     </SettingsStack.Navigator>
   );
 }

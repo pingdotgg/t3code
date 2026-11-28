@@ -2,10 +2,47 @@ import { useAtomValue } from "@effect/atom-react";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
 
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
-import type { FollowUpBehavior } from "../../state/preferences.logic.ts";
+import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { useTheme } from "../../ui/theme.ts";
-import { ChoiceRow, Note, NOT_IN_TRIAL, SettingsPage } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsPage } from "./controls.tsx";
+
+const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
+  readonly behavior: ComposerEnterBehavior;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    behavior: "send",
+    title: "Send message",
+    description: "Return sends the message. Shift-Return inserts a new line.",
+  },
+  {
+    behavior: "newline",
+    title: "Insert new line",
+    description: "Return inserts a new line. Command-Return sends the message.",
+  },
+];
+
+/** apps/mobile's Keyboard page. The composer reads `composerEnterBehavior` from preferences. */
+export function KeyboardScreen() {
+  const preferences = useAtomValue(preferencesAtom);
+  return (
+    <SettingsPage>
+      <GroupedSection title="Return key">
+        {ENTER_BEHAVIOR_OPTIONS.map((option) => (
+          <ChoiceRow
+            key={option.behavior}
+            title={option.title}
+            description={option.description}
+            selected={preferences.composerEnterBehavior === option.behavior}
+            onPress={() => void savePreferences({ composerEnterBehavior: option.behavior })}
+          />
+        ))}
+      </GroupedSection>
+      <Note>Applies to the composer when a hardware keyboard is connected.</Note>
+    </SettingsPage>
+  );
+}
 
 const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
@@ -30,7 +67,6 @@ const GROUPING_OPTIONS: ReadonlyArray<{
 ];
 
 export function GeneralScreen() {
-  const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
@@ -38,13 +74,7 @@ export function GeneralScreen() {
         title="Language"
         footer="The trial is English only; it does not load the RN app's translations."
       >
-        <GroupedRow
-          icon="globe"
-          iconColor={theme.tertiary}
-          title="Language"
-          tint={theme.tertiary}
-          detail={NOT_IN_TRIAL}
-        />
+        <GroupedRow icon="globe" title="Language" detail="English" />
       </GroupedSection>
       <GroupedSection title="Project grouping" footer="Used by Settings → Projects.">
         {GROUPING_OPTIONS.map((option) => (

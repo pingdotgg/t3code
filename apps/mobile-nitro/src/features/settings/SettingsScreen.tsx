@@ -5,14 +5,16 @@ import type { StackNavigationProp } from "react-nitro-navigation";
 import { Text, View } from "react-nitro-renderer";
 
 import type { SettingsRoutes } from "../../routes.ts";
-import { cloudAccountAtom } from "../../state/cloud.ts";
+import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { NOT_IN_TRIAL } from "./controls.tsx";
+import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
+import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -22,6 +24,8 @@ interface SettingsListRow {
   readonly title: string;
   readonly terms?: ReadonlyArray<string>;
   readonly detail?: string;
+  /** Greyed out and inert, like apps/mobile's server pages while no environment is connected. */
+  readonly disabled?: boolean;
   /** Unset for a page that needs native work the trial does not have yet. */
   readonly open?: (navigation: Navigation) => void;
 }
@@ -34,22 +38,26 @@ interface SettingsListSection {
 const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) => (navigation: Navigation) =>
   navigation.push("ServerSettings", { page });
 
-/** The RN app's settings list, in its groups. Terms mirror its settings search keywords. */
+/** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
 function settingsSections(input: {
   readonly environmentCount: number;
   readonly accountLabel: string;
+  readonly accountLoaded: boolean;
+  readonly noServerTargets: boolean;
 }): ReadonlyArray<SettingsListSection> {
+  const noServer = input.noServerTargets;
   return [
     {
       title: "Connections",
       rows: [
         {
-          id: "connect",
+          id: "account",
           icon: "person.crop.circle",
-          title: "T3 Connect",
+          title: "T3 Account",
           detail: input.accountLabel,
-          terms: ["account", "sign in", "sign out", "login", "clerk", "connect"],
-          open: (navigation) => navigation.push("Connect", undefined),
+          disabled: !input.accountLoaded,
+          terms: ["sign in", "sign out", "login", "clerk", "connect"],
+          open: () => openAccount(),
         },
         {
           id: "environments",
@@ -95,6 +103,7 @@ function settingsSections(input: {
           icon: "keyboard",
           title: "Keyboard",
           terms: ["return key", "send message", "new line", "hardware keyboard"],
+          open: (navigation) => navigation.push("Keyboard", undefined),
         },
         {
           id: "voice",
@@ -112,6 +121,7 @@ function settingsSections(input: {
           id: "providers",
           icon: "person.crop.circle",
           title: "Providers",
+          disabled: noServer,
           terms: ["provider accounts", "codex", "claude", "cursor", "opencode", "sign in", "auth"],
           open: (navigation) => navigation.push("Providers", undefined),
         },
@@ -119,6 +129,7 @@ function settingsSections(input: {
           id: "threads",
           icon: "text.bubble",
           title: "Threads",
+          disabled: noServer,
           terms: [
             "new threads",
             "default workspace",
@@ -152,6 +163,7 @@ function settingsSections(input: {
           id: "source-control",
           icon: "arrow.triangle.branch",
           title: "Source control & issues",
+          disabled: noServer,
           terms: ["git", "pull requests", "agent credits", "default branch", "automatically pull"],
           open: serverPage("source-control"),
         },
@@ -159,6 +171,7 @@ function settingsSections(input: {
           id: "worktrees",
           icon: "square.on.square",
           title: "Worktrees",
+          disabled: noServer,
           terms: ["worktree", "branch naming", "branch prefix", "submodules", "start from remote"],
           open: serverPage("worktrees"),
         },
@@ -170,6 +183,7 @@ function settingsSections(input: {
           id: "maintenance",
           icon: "arrow.clockwise",
           title: "Maintenance",
+          disabled: noServer,
           terms: ["updates", "provider updates", "restart", "manage environments", "keep awake"],
           open: serverPage("maintenance"),
         },
@@ -177,7 +191,8 @@ function settingsSections(input: {
           id: "labs",
           icon: "flask",
           title: "Labs",
-          terms: ["beta", "linked environments"],
+          terms: ["beta", "linked environments", "fast worktree checkout", "agent feedback"],
+          open: (navigation) => navigation.push("Labs", undefined),
         },
         {
           id: "about",
@@ -199,6 +214,7 @@ function settingsSections(input: {
           icon: "archivebox",
           title: "Archive",
           terms: ["archived", "restore", "unarchive"],
+          open: (navigation) => navigation.push("Archive", undefined),
         },
       ],
     },
@@ -210,11 +226,19 @@ export function SettingsScreen() {
   const navigation = useNavigation<Navigation>();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const account = useAtomValue(cloudAccountAtom);
+  const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
+  const environmentMenu = useSettingsEnvironmentMenu();
   const [query, setQuery] = useState("");
   const sections = filterSettingsSections(
     settingsSections({
       environmentCount: catalog.entries.size,
-      accountLabel: account === null ? "Signed out" : (account.email ?? "Signed in"),
+      accountLabel: !accountLoaded
+        ? "Checking…"
+        : account === null
+          ? "Sign in"
+          : (account.email ?? "Signed in"),
+      accountLoaded,
+      noServerTargets: environmentMenu.noServerTargets,
     }),
     query,
   );
@@ -224,6 +248,7 @@ export function SettingsScreen() {
       <NavigationBar
         title={{ text: "Settings" }}
         search={{ placeholder: "Search settings", onChange: setQuery }}
+        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <ScrollPage gap={28} paddingTop={8} paddingBottom={24} background={theme.screen}>
         {sections.length === 0 ? (
@@ -246,23 +271,28 @@ export function SettingsScreen() {
               <GroupedSection {...(section.title === undefined ? {} : { title: section.title })}>
                 {section.rows.map((row) => {
                   const open = row.open;
-                  return open === undefined ? (
+                  if (open === undefined) {
+                    return (
+                      <GroupedRow
+                        key={row.id}
+                        icon={row.icon}
+                        iconColor={theme.tertiary}
+                        title={row.title}
+                        tint={theme.tertiary}
+                        detail={NOT_IN_TRIAL}
+                      />
+                    );
+                  }
+                  const disabled = row.disabled === true;
+                  return (
                     <GroupedRow
                       key={row.id}
                       icon={row.icon}
-                      iconColor={theme.tertiary}
                       title={row.title}
-                      tint={theme.tertiary}
-                      detail={NOT_IN_TRIAL}
-                    />
-                  ) : (
-                    <GroupedRow
-                      key={row.id}
-                      icon={row.icon}
-                      title={row.title}
+                      {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
                       {...(row.detail === undefined ? {} : { detail: row.detail })}
                       chevron
-                      onPress={() => open(navigation)}
+                      {...(disabled ? {} : { onPress: () => open(navigation) })}
                     />
                   );
                 })}

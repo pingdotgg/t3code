@@ -6,6 +6,7 @@ import { Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
+import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { ChoiceRow } from "./controls.tsx";
 
 export interface SettingsTarget {
@@ -44,6 +45,40 @@ export function useSettingsTarget(): {
   const chosen = useAtomValue(chosenEnvironmentAtom);
   const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
   return { targets, target };
+}
+
+/**
+ * The Settings list's header filter, like apps/mobile's environment menu: which connected
+ * environment the server pages edit. The trial's pages edit one environment at a time, so the
+ * choice is exclusive; `filters` is null until there is more than one to pick from.
+ */
+export function useSettingsEnvironmentMenu(): {
+  readonly filters: {
+    readonly items: ReadonlyArray<NavigationFilter>;
+    readonly onSelect: (id: string) => void;
+  } | null;
+  readonly noServerTargets: boolean;
+} {
+  const { targets, target } = useSettingsTarget();
+  return {
+    noServerTargets: targets.length === 0,
+    filters:
+      targets.length < 2
+        ? null
+        : {
+            items: targets.map((entry) => ({
+              id: entry.environmentId,
+              title: entry.label,
+              group: "Environment",
+              on: entry.environmentId === target?.environmentId,
+            })),
+            onSelect: (id) => {
+              const chosen = targets.find((entry) => entry.environmentId === id);
+              if (chosen !== undefined)
+                appAtomRegistry.set(chosenEnvironmentAtom, chosen.environmentId);
+            },
+          },
+  };
 }
 
 /** Lists the connected environments when there is more than one to pick from. */

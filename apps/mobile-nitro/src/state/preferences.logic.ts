@@ -13,11 +13,16 @@ export type ThemeId = Exclude<MobileThemeId, "material-you">;
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 
+/** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
+export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
+export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
+
 const Preferences = Schema.Struct({
   theme: ThemePreference,
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
   followUpBehavior: FollowUpBehavior,
+  composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
 });
 export type Preferences = typeof Preferences.Type;
@@ -28,6 +33,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
   followUpBehavior: "steer",
+  composerEnterBehavior: "send",
   projectGroupingMode: "repository",
 };
 
@@ -52,6 +58,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       FollowUpBehavior,
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
+    ),
+    composerEnterBehavior: fieldOr(
+      ComposerEnterBehavior,
+      record.composerEnterBehavior,
+      DEFAULT_PREFERENCES.composerEnterBehavior,
     ),
     projectGroupingMode: fieldOr(
       SidebarProjectGroupingMode,

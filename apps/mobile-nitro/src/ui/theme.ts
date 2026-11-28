@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t3tools/contracts";
 import {
+  DEFAULT_MOBILE_THEME_ID,
   getMobileThemeVariables,
   type MobileThemeAppearance,
   themeColorWithAlpha,
@@ -60,7 +61,13 @@ const FIXED = {
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
 function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   const v = getMobileThemeVariables(themeId, appearance);
+  // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
+  const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
+    clerkPage: clerk["--color-sheet-solid"],
+    clerkForeground: clerk["--color-foreground"],
+    clerkForegroundMuted: clerk["--color-foreground-muted"],
+    clerkBorder: clerk["--color-border"],
     appearance,
     screen: v["--color-screen"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
