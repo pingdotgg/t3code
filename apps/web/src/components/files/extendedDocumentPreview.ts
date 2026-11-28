@@ -315,6 +315,11 @@ function odsCellText(cell: XmlNode): string {
     .map(text);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
 }
+function odsColumnRunEnd(node: XmlNode, start: number): number {
+  const end = start + repeat(node.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
+  if (!Number.isSafeInteger(end)) throw new PreviewError({ code: "repeated-content-invalid" });
+  return end;
+}
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
@@ -347,30 +352,22 @@ export async function openDocument(
         const shown = (node: XmlNode) =>
           !["collapse", "filter"].includes(node.attrs["table:visibility"]?.trim() ?? "");
         const columnIndexes: number[] = [];
+        const omittedColumns: { start: number; end: number }[] = [];
+        const addVisibleColumns = (start: number, end: number) => {
+          while (start < end && columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS)
+            columnIndexes.push(start++);
+          if (start < end) omittedColumns.push({ start, end });
+        };
         // Skip hidden runs without expanding them into individual columns.
         let sourceColumn = 0;
         let hidesColumns = false;
         for (const column of find(table, "table:table-column")) {
-          const count = repeat(
-            column.attrs["table:number-columns-repeated"],
-            Number.MAX_SAFE_INTEGER,
-          );
-          const end = Math.min(sourceColumn + count, Number.MAX_SAFE_INTEGER);
-          if (shown(column)) {
-            for (
-              let i = sourceColumn;
-              i < end && columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS;
-              i++
-            )
-              columnIndexes.push(i);
-          } else hidesColumns = true;
+          const end = odsColumnRunEnd(column, sourceColumn);
+          if (shown(column)) addVisibleColumns(sourceColumn, end);
+          else hidesColumns = true;
           sourceColumn = end;
         }
-        while (
-          sourceColumn < Number.MAX_SAFE_INTEGER &&
-          columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS
-        )
-          columnIndexes.push(sourceColumn++);
+        addVisibleColumns(sourceColumn, Number.MAX_SAFE_INTEGER);
         let sourceRow = 0;
         let hidesRows = false;
         for (const row of find(table, "table:table-row")) {
@@ -382,6 +379,7 @@ export async function openDocument(
           }
           const cells: string[] = [];
           let column = 0;
+          let omitted = 0;
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
@@ -395,15 +393,15 @@ export async function openDocument(
                   cell.attrs["office:boolean-value"] ||
                   cell.attrs["office:string-value"] ||
                   "";
-            const count = repeat(
-              cell.attrs["table:number-columns-repeated"],
-              Number.MAX_SAFE_INTEGER,
-            );
-            if (value && cells.length + count > TABLE_PREVIEW_MAX_COLUMNS) truncated = true;
-            if (cells.length < TABLE_PREVIEW_MAX_COLUMNS && value.length > 10_000)
+            const end = odsColumnRunEnd(cell, column);
+            if ((columnIndexes[cells.length] ?? Infinity) < end && value.length > 10_000)
               throw new PreviewError({ code: "ods-cell-too-large" });
-            column = Math.min(column + count, Number.MAX_SAFE_INTEGER);
-            while ((columnIndexes[cells.length] ?? Infinity) < column) cells.push(value);
+            while ((columnIndexes[cells.length] ?? Infinity) < end) cells.push(value);
+            if (value && !truncated) {
+              while ((omittedColumns[omitted]?.end ?? Infinity) <= column) omitted++;
+              truncated = (omittedColumns[omitted]?.start ?? Infinity) < end;
+            }
+            column = end;
           }
           while (cells.at(-1) === "") cells.pop();
           const count = Math.min(sourceRow - firstRow, TABLE_PREVIEW_MAX_ROWS + 1);
