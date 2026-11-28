@@ -89,17 +89,22 @@ Two supported flows:
    - In **Settings → Teams → Add Team**, the user enters the Team Server URL, invite token / pairing credential, and chooses their `pseudo`.
    - The server validates pseudo uniqueness and creates/binds the member session.
 
-### Team identity & scheduled thread prefix
+### Team identity, workspace logos & scheduled thread prefixes
 
-- Every Team created on a Team Server has a team `name` (required, e.g., `Acme Engineering`). There is **no separate team `displayName` field**.
-- Team-owned threads (such as threads created by Team Scheduled Tasks) render dynamically with the fixed prefix **`scheduled: <title>`** (e.g., `scheduled: Nightly triage`), keeping automated threads immediately identifiable and decoupled from any individual human member.
+- Every Team created on a Team Server has a team `name` (required, e.g., `Acme Engineering`) and an optional customizable **team logo** (`icon` stored on `team_workspaces`, defaulting to the 1–2 letter initials of `team.name`, editable by `owner`/`admin`). There is **no separate team `displayName` field**.
+- Supported workspace logo formats (reusing T3 Code's `ProjectIconPickerDialog` primitives plus lightweight image upload) apply to both the user's personal **`me`** workspace (default monogram `ME`, stored in `ClientSettings`) and each Team (stored on the Team Server and broadcast via `teamUpdated`):
+  - **Monogram + color**, **Emoji**, **Lucide icon**, or **uploaded small image** (PNG, JPEG, WebP, or strictly sanitized static SVG ≤ 256 KB, rendered via `<img src>` — never raw inline HTML/script injection).
+- Scheduled-task thread prefixes distinguish team-owned vs. member-owned schedules clearly:
+  - **Team-owned scheduled task threads** (`ownerKind = "team"`, `creatorMemberId = null`): render dynamically as **`scheduled: <title>`** (e.g., `scheduled: Nightly triage`).
+  - **Member-owned scheduled task threads** (`ownerKind = "member"`, `creatorMemberId = ownerMemberId`, `isScheduled = true`): render dynamically as **`<creatorPseudo> (scheduled): <title>`** (e.g., `Alice (scheduled): Nightly lint`).
 
 ### Auto-attribution
 
-- **Thread creation (human):** Every thread created by a member on a team project automatically stamps `ownerKind = "member"` and `creatorMemberId = session.memberId` in `team_thread_meta`.
-- **Thread creation (team scheduled task):** Every thread created by a team scheduled task stamps `ownerKind = "team"` and `creatorMemberId = null` (never attributed to the human who configured the schedule).
-- **Turns / prompts:** Every human user message / turn command stamps `authorMemberId = session.memberId`; automation-triggered turns record `authorKind = "team_automation"` (`authorMemberId = null`).
-- **UI rendering:** Member-owned team threads render dynamically as `${creatorPseudo}: ${title}`; team-owned scheduled threads render dynamically as `scheduled: ${title}`. Storing attribution separately from `title` avoids double-prefixing and stays accurate if a member changes their pseudo.
+- **Thread creation (human manual):** Every thread created by a member on a team project automatically stamps `ownerKind = "member"`, `creatorMemberId = session.memberId`, `isScheduled = false` in `team_thread_meta`.
+- **Thread creation (member-owned scheduled task):** Stamps `ownerKind = "member"`, `creatorMemberId = ownerMemberId`, `isScheduled = true` in `team_thread_meta` (belongs to its creator and obeys the exact same ownership, sidebar, notification, View, Lock, Note, Queue, and Snooze rules as the creator's manual threads).
+- **Thread creation (team-owned scheduled task):** Stamps `ownerKind = "team"`, `creatorMemberId = null`, `isScheduled = true` in `team_thread_meta` (never attributed to the admin who configured the schedule).
+- **Turns / prompts:** Every human turn (and every member-owned scheduled-task turn) stamps `authorKind = "member"` and `authorMemberId = memberId`; team-owned automation turns record `authorKind = "team_automation"` (`authorMemberId = null`).
+- **UI rendering:** Manual member-owned threads render dynamically as `${creatorPseudo}: ${title}`; member-owned scheduled threads render dynamically as `${creatorPseudo} (scheduled): ${title}`; team-owned scheduled threads render dynamically as `scheduled: ${title}`. Storing attribution separately from `title` avoids double-prefixing and stays accurate if a member changes their pseudo.
 
 ---
 
@@ -122,26 +127,29 @@ owner (4) > admin (3) > modo (2) > regular (1)
 
 #### Capability matrix
 
-| Action                                                                               | `regular`       | `modo`              | `admin`                    | `owner`             |
-| ------------------------------------------------------------------------------------ | --------------- | ------------------- | -------------------------- | ------------------- |
-| Join team, manage own pseudo & GitHub token                                          | Yes             | Yes                 | Yes                        | Yes                 |
-| Follow / unfollow readable teammate or scheduled threads                             | Yes             | Yes                 | Yes                        | Yes                 |
-| Snooze / unsnooze own or followed threads (per-member, isolated)                     | Yes             | Yes                 | Yes                        | Yes                 |
-| Invite members / assign role $\le$ own role                                          | No              | `regular`, `modo`   | `regular`, `modo`, `admin` | All roles           |
-| Create / edit / delete Views                                                         | No              | No                  | Yes                        | Yes                 |
-| Change a thread's View                                                               | No              | Yes                 | Yes                        | Yes                 |
-| Create locked thread / lock & unlock threads                                         | No              | No                  | Yes                        | Yes                 |
-| Interrupt another user's ongoing turn                                                | No              | Yes* (unlocked)     | Yes*                       | Yes*                |
-| `Send now` (steer queued message/note)                                               | Creator only    | Creator only        | Creator only               | Creator only        |
-| Manage team skills & pre-prompts                                                     | No              | Yes                 | Yes                        | Yes                 |
-| View team scheduled tasks (accessible env/view)                                      | Read-only       | Yes                 | Yes                        | Yes                 |
-| Create / edit / delete / Run now (`minimal`) scheduled tasks                         | No              | Yes                 | Yes                        | Yes                 |
-| Configure `elevated` MCP / `locked` scheduled tasks & team automation GitHub account | No              | No                  | Yes                        | Yes                 |
-| Post in unlocked team-owned (scheduled task) thread                                  | `view.postRule` | Yes (no `Send now`) | Yes (no `Send now`)        | Yes (no `Send now`) |
-| Configure team providers & remote environments                                       | No              | No                  | Yes                        | Yes                 |
-| Configure per-environment ACLs                                                       | No              | No                  | Yes                        | Yes                 |
-| Leave team (except last active `owner`)                                              | Yes             | Yes                 | Yes                        | Yes (if ≥2 owners)  |
-| Delete team / transfer last owner                                                    | No              | No                  | No                         | Yes                 |
+| Action                                                                             | `regular`       | `modo`              | `admin`                    | `owner`             |
+| ---------------------------------------------------------------------------------- | --------------- | ------------------- | -------------------------- | ------------------- |
+| Join team, manage own pseudo & GitHub token                                        | Yes             | Yes                 | Yes                        | Yes                 |
+| Follow / unfollow readable teammate or scheduled threads                           | Yes             | Yes                 | Yes                        | Yes                 |
+| Snooze / unsnooze own or followed threads (per-member, isolated)                   | Yes             | Yes                 | Yes                        | Yes                 |
+| Invite members / assign role $\le$ own role                                        | No              | `regular`, `modo`   | `regular`, `modo`, `admin` | All roles           |
+| Create / edit / delete Views                                                       | No              | No                  | Yes                        | Yes                 |
+| Change a thread's View                                                             | No              | Yes                 | Yes                        | Yes                 |
+| Create locked thread / lock & unlock threads                                       | No              | No                  | Yes                        | Yes                 |
+| Interrupt another user's ongoing turn                                              | No              | Yes* (unlocked)     | Yes*                       | Yes*                |
+| `Send now` (steer queued message/note)                                             | Creator only    | Creator only        | Creator only               | Creator only        |
+| Manage team skills & pre-prompts                                                   | No              | Yes                 | Yes                        | Yes                 |
+| Customize team workspace logo (monogram / emoji / icon / image)                    | No              | No                  | Yes                        | Yes                 |
+| View team & member scheduled tasks (accessible env/view; webhooks redacted)        | Read-only       | Read-only           | Yes                        | Yes                 |
+| Create / edit / enable / delete / Run now own member scheduled tasks               | Yes             | Yes                 | Yes                        | Yes                 |
+| Pause or delete another member's scheduled task (never edit prompt / Run now)      | No              | Yes                 | Yes                        | Yes                 |
+| Pause (suspend) a team-owned scheduled task                                        | No              | Yes                 | Yes                        | Yes                 |
+| Create / edit / enable / delete / Run now team-owned scheduled tasks & team GitHub | No              | No                  | Yes                        | Yes                 |
+| Post in unlocked team-owned (scheduled task) thread                                | `view.postRule` | Yes (no `Send now`) | Yes (no `Send now`)        | Yes (no `Send now`) |
+| Configure team providers & remote environments                                     | No              | No                  | Yes                        | Yes                 |
+| Configure per-environment ACLs                                                     | No              | No                  | Yes                        | Yes                 |
+| Leave team (except last active `owner`)                                            | Yes             | Yes                 | Yes                        | Yes (if ≥2 owners)  |
+| Delete team / transfer last owner                                                  | No              | No                  | No                         | Yes                 |
 
 _\*`owner`, `admin`, and `modo` (on unlocked threads they can read) cannot click `Send now` (steer) on another member's thread; they have an explicit **Interrupt** action instead (immediately revoking the active turn's GitHub credential lease). See [Section 6](#6-per-turn-github-identity-forwarding--turn-isolation)._
 
@@ -328,37 +336,43 @@ This solves the real-world case where a developer has a personal subscription (e
    - Connected local `t3server` instances and remote runners fetch deltas via `GET /api/team/assets?since=<revision>`, update their isolated `team:<teamId>:*` profile atomically, and refresh the provider's skill catalog so new skills appear immediately in the `/` picker.
    - A revision check also runs right before starting or resuming a turn so offline laptops catch up transparently on reconnect.
 
-### Team Scheduled Tasks (`(team, env)` Scoping & Automation Ownership)
+### Team Scheduled Tasks (`(team, env)` Scoping: Team-Owned vs. Member-Owned)
 
-Upstream T3 Code scopes scheduled tasks solely by `environmentId`. In the Teams fork, scheduled tasks are scoped by **`(team, environment)`**:
+Upstream T3 Code scopes scheduled tasks solely by `environmentId`. In the Teams fork, scheduled tasks are scoped by **`(team, environment)`** and explicitly split into **two distinct ownership kinds**:
 
 1. **`(team, env)` scoping & hidden virtual `"personal"` team:**
    - Every scheduled task belongs conceptually to a `(teamScope, environmentId)` pair:
      - **Non-team / personal environments:** resolved internally in code to a virtual `"personal"` team scope (`kind: "personal"` / `teamId: null`), **completely hidden in the UI** so personal scheduled tasks look and behave 100% identically to upstream.
-     - **Team environments:** stored in a sidecar table `team_scheduled_task_meta` (`task_id`, `team_id`, `environment_id`, `view_id`, `locked`, `mcp_access_level`, `created_by_member_id`, `updated_by_member_id`, `updated_at`) without altering upstream's `scheduled_tasks` table.
-   - In **Settings → Scheduled Tasks** and `ThreadAutomationsPanel`, team scheduled tasks are grouped/filtered by **Team** and **Environment**; personal environments never display the virtual `"personal"` label.
-2. **RBAC on Team Scheduled Tasks:**
-   - **Read:** Any active member with access to both the task's `environmentId` (per `team_environments.accessRule`) and its target `viewId` (`canReadTeamView`) sees the scheduled task (`regular` members in **read-only** mode).
-   - **Create / edit / enable-disable / delete / `Run now`:** Allowed for **`owner`, `admin`, and `modo`** (within environments and Views they can access).
-   - **Privileged task options (`owner` & `admin` only):** Only `owner` and `admin` may mark a task's generated threads as `locked`, set `mcpAccessLevel = "elevated"`, or edit/delete an existing `elevated` or `locked` scheduled task (preventing a `modo` from modifying the prompt or webhook template of an `elevated` task to escalate privileges).
-3. **Team-owned threads (`ownerKind: "team"`), sidebar visibility, and posting rules:**
-   - Threads created by a team scheduled task are attributed to the **team itself** (`ownerKind = "team"`, `creatorMemberId = null`), **never** to the member who configured the task. They display everywhere with the fixed prefix **`scheduled: ${title}`** (e.g., `scheduled: Nightly triage`).
-   - **Sidebar & Notifications:** Hidden by default in the sidebar just like colleagues' threads (revealed via the "All team threads" toggle or when explicitly followed via `Follow`), producing **zero** notifications unless the member follows the thread (or authors a follow-up turn on it).
-   - **Posting, `Send now`, and `Interrupt`:**
-     - If `locked === true`: only `owner` and `admin` may post.
-     - If `locked === false`: **`owner`, `admin`, and `modo`** may always post in a team-owned scheduled-task thread (provided they can read its View); `regular` members may post when `view.postRule` permits.
-     - **No `Send now` for `modo` (or on automation runs):** Mid-turn messages posted by `modo` (as well as `regular`, `admin`, `owner`) during an active automation run enter the native dashed queue (`QueuedRunsControl.tsx`) and never auto-steer; `modo` can never click `Send now` on a team-owned thread.
-     - **`Interrupt`:** `owner` and `admin` may always interrupt an active automation run; `modo` may interrupt an active automation run on an **unlocked** thread they can read (human follow-up turn authors retain stop control over their own turn; `regular` members cannot interrupt automation runs or colleagues' turns).
-4. **MCP privilege containment for scheduled task runs (`team-automation` principal):**
-   - Scheduled task runs execute under a dedicated synthetic MCP principal **`team-automation`** (never inheriting the configuring member's personal session/role).
-   - Each task defines `mcpAccessLevel: "minimal" | "elevated"` (default **`"minimal"`**):
-     - **`"minimal"` (default):** Equivalent to `regular`, further narrowed strictly to the task's `projectId`, `environmentId`, and target `viewId` — cannot read `admin`-only Views, manage team members/views/settings, or edit scheduled tasks.
-     - **`"elevated"` (opt-in, `owner`/`admin` only):** Explicitly grants broader admin-level MCP capabilities for trusted internal automation tasks; immutable by `modo` (cannot edit prompt, schedule, webhook, or target of an `elevated` task).
-5. **Dedicated optional GitHub identity for Team Scheduled Tasks:**
-   - Team scheduled tasks **never** borrow a human member's personal GitHub PAT/OAuth token.
-   - `owner`/`admin` may optionally configure a **dedicated team automation GitHub account** (fine-grained PAT or GitHub App bot token encrypted in `ServerSecretStore` under `teamId`).
-   - **No GitHub account configured is valid and allowed:** If no team automation GitHub account is configured, the turn credential broker returns **no GitHub credentials** during scheduled task runs (cleanly supporting tasks that only inspect code, run checks, or report findings without GitHub access).
-   - When a human member posts a follow-up turn in a team-owned thread, the author switch (`team-automation` → `memberId`) triggers the standard warm session recycle and switches both the MCP token and the per-turn GitHub broker to that human member's identity.
+     - **Team environments:** stored in sidecar table `team_scheduled_task_meta` (`task_id`, `team_id`, `environment_id`, `view_id`, `owner_kind`, `owner_member_id`, `locked`, `mcp_access_level`, `created_by_member_id`, `updated_by_member_id`, `updated_at`) without altering upstream's `scheduled_tasks` table.
+   - In **Settings → Scheduled Tasks** and `ThreadAutomationsPanel`, team scheduled tasks are grouped/filtered by **Team** and **Environment** (clearly distinguishing **Team** vs. **Member** tasks); personal environments never display the virtual `"personal"` label.
+2. **Case 1 — Team-Owned Scheduled Tasks (`ownerKind: "team"`, `ownerMemberId: null`):**
+   - **RBAC:**
+     - **Create / edit / enable / delete / `Run now`:** Strictly **`owner` and `admin` only** (including `minimal` vs. `elevated` MCP access and `locked` thread option).
+     - **Emergency suspend (`modo`):** `modo` **cannot** create, edit, enable, delete, or `Run now` team-owned scheduled tasks, but **can view** accessible team-owned tasks and **pause/suspend (disable)** an enabled team-owned task when needed (re-enabling remains `owner`/`admin` only).
+     - **Read (`regular` & `modo`):** Any active member with access to both `environmentId` and `viewId` can see the task (with webhook secrets/tokens masked/redacted for non-admins).
+   - **Threads, sidebar & posting (`scheduled: <title>`):**
+     - Generated threads stamp `ownerKind = "team"`, `creatorMemberId = null`, `isScheduled = true`, and display everywhere with the fixed prefix **`scheduled: ${title}`** (e.g., `scheduled: Nightly triage`).
+     - Hidden by default in the sidebar like colleagues' threads (revealed via `"All team"` toggle or `Follow`), producing **zero** notifications unless followed (or when a member authors a follow-up turn).
+     - If `locked === true`: only `owner`/`admin` may post. If `locked === false`: `owner`/`admin`/`modo` may always post (with readable View), and `regular` when `view.postRule` permits. Mid-turn messages queue in dashed style (`QueuedRunsControl.tsx`) with **no `Send now`** on automation runs; `owner`/`admin`/`modo` (on unlocked threads) retain explicit **`Interrupt`**.
+   - **MCP (`team-automation`):** Runs under synthetic principal **`team-automation`** (`"minimal"` default or opt-in `"elevated"` by `owner`/`admin`), never inheriting a human member's session or role.
+   - **GitHub:** Uses the optional **dedicated team automation GitHub account** if configured by `owner`/`admin`, or runs cleanly with **zero GitHub credentials** if unconfigured (never borrowing a human member's token).
+3. **Case 2 — Member-Owned Scheduled Tasks (`ownerKind: "member"`, `ownerMemberId: creator.id`):**
+   - **RBAC & Anti-Hijack Invariant:**
+     - **Create:** **Any active team member** (`owner`, `admin`, `modo`, `regular`) can create a member-owned scheduled task on any team `environmentId` and `viewId` they can access/create threads in (using `team:<teamId>:*` providers only; `locked` stays `owner`/`admin` only; never `elevated` MCP).
+     - **View:** Everyone who has access to the task's `environmentId` and `viewId` can see the task in **Settings → Scheduled Tasks** / `ThreadAutomationsPanel` (with webhook secrets/tokens strictly masked/redacted for non-owners).
+     - **Edit / enable / `Run now` (Creator-only):** **Strictly the task creator (`ownerMemberId`) only.** No other member—**not even `owner`, `admin`, or `modo`**—may edit the prompt, webhook template, schedule, provider, or manually trigger another member's scheduled task, preventing identity/GitHub credential hijacking.
+     - **Moderation (`pause` & `delete`):** **`owner`, `admin`, and `modo`** (with access to the task's `environmentId` and `viewId`) can **pause (disable)** or **delete** another member's scheduled task, but can never edit its prompt or re-enable it.
+   - **Threads, sidebar & rules (`<creatorPseudo> (scheduled): <title>`):**
+     - Generated threads stamp `ownerKind = "member"`, `creatorMemberId = ownerMemberId`, `isScheduled = true`, and render dynamically as **`${creatorPseudo} (scheduled): ${title}`** (e.g., `Alice (scheduled): Nightly lint`) across web/desktop, notifications, and `upstreamMobileCompat.ts` (with matching prefix-stripping on mobile rename).
+     - Follow the **exact same rules** as manual threads created by that member on a team project: visible in the creator's `"My threads"` and notifying the creator by default, hidden for colleagues until `"All team"` or `Follow`, and obeying all normal View, Lock, Thread Notes, mid-turn Queue, `Send now`, `Interrupt`, Follow, and per-member Snooze rules.
+   - **Live creator rights & MCP inheritance:**
+     - At every scheduled/webhook trigger (even while the creator is offline), the server dynamically re-verifies that `ownerMemberId` is still `status === "active"` in the team, still satisfies `team_environments.accessRule` for `environmentId`, and still has `canCreateThreadInView` (or `canPostInThread` for `reuse_thread`) for `viewId` under their **current** role. If revoked, suspended, or no longer permitted, the run fails closed and pauses/logs clearly.
+     - MCP executes under `actingMemberId = ownerMemberId` with the creator's live RBAC/View/Lock/Env permissions (propagated immutably to subagents/delegates).
+   - **Offline GitHub access maintenance (Member-Owned Scheduled Tasks):**
+     - **Team Server credential retention & auto-refresh:** Reuses the creator's encrypted credential already stored in the Team Server's `ServerSecretStore` (`PAT` until expiry, `OAuth App` until revocation, or `GitHub App` `refresh_token` ~6-month lifetime automatically refreshed server-side into 8h `access_token`s by `TeamGitHubOAuth.resolveFreshMemberGitHubCredential` while the creator is offline). No separate artificial TTL is imposed—access stays valid while the creator remains `active` in the team and their GitHub connection remains valid, with immediate revocation on member suspension/removal, GitHub disconnect, or task pause/delete.
+     - **Server-to-runner short-lived lease for attached runners (`t3runner` / `--team-hub-only` / remote `t3server`):** Because no interactive member WS session exists while the creator is offline, the Team Server exposes a runner-authenticated single-turn scheduled-member lease issuance path (`POST /api/team/github-lease/issue-scheduled` or peer-authenticated mode) that verifies `(taskId, environmentId, threadId, turnId)` against `team_scheduled_task_meta` (`ownerKind = "member"`, task enabled, creator `active` with current `(env, view)` access), binds the short-lived lease to `authorMemberId = ownerMemberId` with `maxExpiresAtMs`, and revokes it immediately on turn completion, failure, `Interrupt`, task disable/delete, or member revocation.
+     - **Fail-closed on expired/revoked GitHub token:** If the creator **had** a GitHub connection configured on the team and credential resolution/refresh fails offline (`needsReconnect`, expired PAT, or revoked OAuth/App grant), the scheduled run **fails closed** with a clear `"GitHub reconnect required"` error and notifies the creator rather than silently running without GitHub access. If the creator has **never** configured GitHub on the team, the task executes cleanly with zero GitHub credentials (matching their manual threads).
+     - Human follow-up turns by another member in the same thread trigger Milestone 4's warm session recycle, switching MCP and GitHub credentials to the new turn author.
 
 ---
 
@@ -366,13 +380,26 @@ Upstream T3 Code scopes scheduled tasks solely by `environmentId`. In the Teams 
 
 Following `AGENTS.md` ("Hit every surface"), every user-facing team feature must cover sidebar/chat, Settings, command palette, keybindings, and web/desktop clients via `packages/client-runtime`, while preserving clean degradation for the unmodified upstream mobile app via the server compatibility layer below.
 
+### Sidebar Team Workspace Filter Bar (`me` + Teams in Circles)
+
+When at least one Team is configured, the top of the left sidebar renders a **compact horizontal bar of circular workspace avatars** (completely hidden when 0 teams are configured so personal-only users remain 100% upstream-identical):
+
+- **Personal workspace (`me`, selected by default):**
+  - Displays the circular **`ME`** monogram by default (customizable by the user in Settings with monogram + color, emoji, Lucide icon, or uploaded small image ≤ 256 KB, stored in `ClientSettings.personalWorkspaceIcon`).
+  - Filters the left sidebar strictly to **personal projects and threads** (projects/threads not assigned to any team).
+- **Team circles (one per connected team):**
+  - Displays the 1–2 letter initials of `team.name` inside a circle by default (customizable by `owner`/`admin` in **Settings → Teams → Overview** with monogram + color, emoji, Lucide icon, or uploaded small image ≤ 256 KB, persisted on `team_workspaces` and broadcast live via `teamUpdated`).
+  - Filters the left sidebar strictly to **projects and threads belonging to that team** (including local-synced threads on projects assigned to that team and remote threads on that team's environments, combined with the sidebar's `My threads` / `Followed` / `All team` toggle and project scope picker).
+- **Automatic workspace sync on navigation:** Opening a thread belonging to a different workspace (via notification click, Command Palette, or direct URL) automatically switches the active circle to match that thread's workspace (`me` or the owning team). Switching workspace circles is also reachable via the Command Palette.
+
 ### Thread list & filtering
 
-- **Pseudo prefix:** Every team thread renders as `pseudo: <title>` (with subtle visual distinction for the pseudo badge/prefix so titles stay scannable).
-- **Default filter:** In team projects, the sidebar defaults to **"My threads"** (threads where `creatorMemberId === currentMemberId`, plus optionally threads the user follows).
-- **Show/Hide colleagues' threads toggle:** A prominent, persistent toggle in the sidebar header / project filter bar (plus command palette action & keyboard shortcut) switches between:
-  - **My threads only** (default)
-  - **All team threads** (all threads visible to the user across their accessible Views)
+- **Pseudo & scheduled prefixes:** Manual member-owned team threads render as `${creatorPseudo}: <title>`, member-owned scheduled threads render as `${creatorPseudo} (scheduled): <title>`, and team-owned scheduled threads render as `scheduled: <title>` (with subtle visual distinction for the prefix so titles stay scannable).
+- **Default filter:** Inside a team workspace, the sidebar defaults to **"My threads"** (threads where `creatorMemberId === currentMemberId`, plus threads the user follows).
+- **Show/Hide colleagues' threads toggle:** A prominent, persistent toggle in the sidebar header / project filter bar (plus command palette action & keyboard shortcut) cycles between:
+  - **My threads** (default)
+  - **Followed**
+  - **All team** (all threads visible to the user across their accessible Views)
   - Optional secondary filters: by **View** and by **Member pseudo**.
 - **Thread metadata badges:** Show the thread's current **View** pill (clickable by `modo`/`admin`/`owner` to change view) and a **Lock** icon (clickable by `admin`/`owner` to lock/unlock).
 
@@ -417,7 +444,7 @@ To avoid the maintenance and App Store / Play Store release overhead of forking 
    - Forked web/desktop clients send an explicit marker (e.g., `X-T3-Teams-Client: 1` header or WS handshake capability).
    - Any session connecting **without** this marker (typically the upstream mobile app, or upstream `app.t3.codes`) automatically activates the server-side **Upstream Client Compatibility Mode** (also leveraging `session.client.deviceType === "mobile"`).
 4. **On-the-fly server-side data adaptation (database untouched):**
-   - **Dynamic title prefixing & per-member snooze overlay:** In `subscribeShell`, `subscribeThread`, `getThreadProjection`, `searchThreads`, `getThreadTitles`, and push notification payloads, the server dynamically prefixes `thread.title` as `${creatorPseudo}: ${title}` (or `scheduled: ${title}` for team-owned scheduled-task threads) for non-team-aware clients while keeping the raw title in SQLite. If a non-team-aware client renames a thread, the server strips the matching leading prefix before persisting so titles never double-prefix (`alice: alice: ...` or `scheduled: scheduled: ...`). Per-member snooze overlay (`team_thread_snoozes`) also applies transparently on read and `thread.snooze` / `thread.unsnooze` dispatch, so upstream mobile clients snooze only for the acting member with zero mobile code changes.
+   - **Dynamic title prefixing & per-member snooze overlay:** In `subscribeShell`, `subscribeThread`, `getThreadProjection`, `searchThreads`, `getThreadTitles`, and push notification payloads, the server dynamically prefixes `thread.title` as `${creatorPseudo}: ${title}` (manual member thread), `${creatorPseudo} (scheduled): ${title}` (member-owned scheduled thread), or `scheduled: ${title}` (team-owned scheduled thread) for non-team-aware clients while keeping the raw title in SQLite. If a non-team-aware client renames a thread, the server strips the matching leading prefix before persisting so titles never double-prefix (`alice: alice: ...`, `alice (scheduled): alice (scheduled): ...`, or `scheduled: scheduled: ...`). Per-member snooze overlay (`team_thread_snoozes`) also applies transparently on read and `thread.snooze` / `thread.unsnooze` dispatch, so upstream mobile clients snooze only for the acting member with zero mobile code changes.
    - **Per-member mobile thread visibility preference:** Because the upstream mobile app lacks our "Show colleagues' threads" sidebar toggle, each member can configure a preference in Desktop/Web **Settings → Teams** (**"Visible threads on upstream mobile"**: `My threads + followed` by default, or `All accessible team threads`), enforced server-side in `subscribeShell` for non-team-aware mobile sessions so the mobile sidebar stays focused and noise-free.
    - **Server-enforced security & clear errors:** Views (`canReadThread` / `canPostInThread`), thread locks, creator-only `Send now`, `owner`/`admin`/`modo` `Interrupt`, local-execution boundaries, and filtered push notifications all remain enforced server-side. Blocked mutations return clear, human-readable error messages (e.g., directing the user to Desktop/Web to leave a Note or fork an inaccessible-environment thread).
 
@@ -513,7 +540,7 @@ To avoid SQLite migration number collisions and `ALTER TABLE` conflicts with ups
 
 ### Core team tables
 
-- `team_workspaces` (`id`, `name`, `default_view_id`, `created_at`, `updated_at`) _(legacy `display_name` column from older DBs is ignored)_
+- `team_workspaces` (`id`, `name`, `icon_json`, `default_view_id`, `created_at`, `updated_at`) _(legacy `display_name` column from older DBs is ignored)_
 - `team_members` (`id`, `team_id`, `pseudo`, `role`, `status`, `upstream_client_thread_visibility`, `github_login`, `github_name`, `github_email`, `created_at`, `updated_at`)
 - `team_invites` (`id`, `team_id`, `token_hash`, `role`, `prefilled_pseudo`, `max_uses`, `uses`, `expires_at`, `created_by_member_id`, `revoked_at`)
 - `team_views` (`id`, `team_id`, `name`, `is_default`, `read_roles_json`, `read_member_ids_json`, `post_roles_json`, `post_member_ids_json`, `created_at`, `updated_at`)
@@ -521,7 +548,7 @@ To avoid SQLite migration number collisions and `ALTER TABLE` conflicts with ups
 - `team_providers` (`id`, `team_id`, `provider_instance_id`, `config_json`, `proxy_enabled`, `created_at`, `updated_at`)
 - `team_skills` (`id`, `team_id`, `slug`, `provider_driver`, `skill_md`, `references_json`, `enabled`, `revision`, `content_hash`, `updated_by_member_id`, `updated_at`)
 - `team_preprompts` (`id`, `team_id`, `provider_driver`, `injection_scope`, `content`, `enabled`, `revision`, `updated_by_member_id`, `updated_at`)
-- `team_scheduled_task_meta` (`task_id PRIMARY KEY`, `team_id`, `environment_id`, `view_id`, `locked`, `mcp_access_level`, `created_by_member_id`, `updated_by_member_id`, `created_at`, `updated_at`)
+- `team_scheduled_task_meta` (`task_id PRIMARY KEY`, `team_id`, `environment_id`, `view_id`, `owner_kind`, `owner_member_id`, `locked`, `mcp_access_level`, `created_by_member_id`, `updated_by_member_id`, `created_at`, `updated_at`)
 - `team_thread_follows` (`thread_id`, `member_id`, `created_at`)
 - `team_thread_snoozes` (`thread_id`, `member_id`, `team_id`, `snoozed_until`, `snoozed_at`, `last_snooze_wake_at`, `updated_at`, `PRIMARY KEY (thread_id, member_id)`)
 - `team_thread_notes` (`id`, `thread_id`, `team_id`, `author_member_id`, `original_body`, `original_content_hash`, `edited_body`, `edited_content_hash`, `status`, `anchor_turn_id`, `anchor_seq`, `included_in_turn_id`, `resolved_by_member_id`, `resolved_at`, `created_at`)
@@ -533,7 +560,7 @@ Instead of adding columns to upstream `sessions`, `projects`, `threads`, or `tur
 - `team_session_meta` (`session_id PRIMARY KEY`, `team_id`, `member_id`)
 - `team_pairing_meta` (`pairing_link_id PRIMARY KEY`, `team_id`, `member_id`, `created_at`)
 - `team_project_meta` (`project_id PRIMARY KEY`, `team_id`, `default_view_id`)
-- `team_thread_meta` (`thread_id PRIMARY KEY`, `team_id`, `owner_kind`, `creator_member_id`, `view_id`, `locked`, `locked_by_member_id`, `execution_environment_id`, `is_local_synced`)
+- `team_thread_meta` (`thread_id PRIMARY KEY`, `team_id`, `owner_kind`, `creator_member_id`, `is_scheduled`, `view_id`, `locked`, `locked_by_member_id`, `execution_environment_id`, `is_local_synced`)
 - `team_turn_meta` (`turn_id PRIMARY KEY`, `thread_id`, `author_kind`, `author_member_id`)
 
 ---
@@ -582,7 +609,8 @@ The following decisions are locked in for implementation:
 8. **Agent privilege containment (Member-bound MCP + Hub/Runner OS split)** — injected T3 MCP tokens are bound to `actingMemberId = turnAuthorMemberId` (inherited immutably by subagents/delegates) so agents obey the exact same RBAC/View/Lock/Env permissions as the triggering member; for OS-level containment on a shared server, the Team Server supports `--team-hub-only` mode under a dedicated OS user (`t3hub`, `0700` data dir) while an unprivileged `t3runner` user attached over loopback runs the Default Team Environment (with optional Linux `bwrap` worktree sandboxing).
 9. **Mid-turn queueing, `Send now`, queued-message notifications, and explicit `Interrupt`** — messages from non-creators (and approved Notes) arriving during an active turn are appended to the queue with a **dashed border/style** (`en pointillé`) and notify the **thread creator** and **active turn author** (when distinct from the sender) so the creator can choose to click `Send now`; **`Send now`** (mid-turn steering) is strictly restricted to the **thread creator only** (not even `owner`/`admin`/`modo`), while `owner`, `admin`, and `modo` (on unlocked threads they can read) have an explicit **`Interrupt`** control that stops the active turn and immediately revokes its GitHub credential lease.
 10. **Team Skills & Pre-Prompts (Pure Markdown, Team Precedence, Thread/Turn Scope)** — `owner`, `admin`, and `modo` manage team-wide (`"*"`) or provider-specific (e.g., `"antigravity"`) pure-Markdown skills (`SKILL.md` + text references, no executable scripts) and pre-prompts (`injection_scope: "thread" | "turn"`) on the Team Server; they auto-sync into isolated `team:<teamId>:*` profiles on local and remote environments, keeping teammates' personal skills accessible while giving **team skills precedence on name collision**.
-11. **Team Scheduled Tasks (`(team, env)` Scoping, `scheduled: ` Prefix & Dedicated Automation GitHub Account)** — scheduled tasks are scoped per `(team, env)` with a hidden virtual `"personal"` team in code for non-team environments (masked in UI); team `displayName` is removed and team-owned scheduled-task threads (`ownerKind = "team"`, hidden by default in sidebar like colleagues' threads until toggled/followed, no default notifications) render everywhere with the fixed prefix **`scheduled: <title>`**; `owner`/`admin`/`modo` manage `minimal` tasks while `regular` view read-only and only `owner`/`admin` configure `elevated` MCP or `locked` tasks (and `modo` cannot edit `elevated`/`locked` tasks); `modo` may post in unlocked team-owned threads but cannot `Send now`; MCP executes under `team-automation` (`minimal` by default, opt-in `elevated` by `owner`/`admin`); GitHub uses an optional dedicated team automation account (never a human member's PAT, and runs cleanly with zero GitHub credentials when unconfigured).
-12. **No Mobile Fork (Server-Side Upstream Mobile Compatibility Layer)** — `apps/mobile` is intentionally not forked; users run the official upstream iOS/Android app against our Team Server and/or forked Desktop `t3server`. Standard pairing QR/codes created by an authenticated team member automatically bind the resulting mobile session to `memberId` (`team_pairing_meta`), and non-team-aware sessions (without the fork client marker) receive on-the-fly prefixed thread titles (`<pseudo>: <title>` / `scheduled: <title>`, with prefix stripping on rename), per-member snooze overlays, server-side thread visibility filtering (`My threads + followed` by default, configurable per member from Desktop/Web), and full server-enforced RBAC/View/Lock/push-notification filtering.
+11. **Two-Tier Team Scheduled Tasks (`ownerKind: "team"` vs. `"member"` & Offline Member GitHub)** — scheduled tasks are scoped per `(team, env)` with a hidden virtual `"personal"` team in code for non-team environments (masked in UI), split into two ownership kinds: (a) **Team-owned** (`ownerKind = "team"`, `scheduled: <title>`), creatable/editable/deletable/`Run now` strictly by `owner`/`admin` (while `modo` can view and suspend/pause in emergencies, and `regular` views read-only), executing under `team-automation` MCP (`minimal` or `elevated`) and the optional team automation GitHub account (or zero GitHub credentials when unconfigured); (b) **Member-owned** (`ownerKind = "member"`, `<creatorPseudo> (scheduled): <title>`), creatable by any active member on accessible `(env, view)`, visible to everyone with access to the task's View & Environment (webhooks redacted), editable/re-enableable/`Run now` strictly by the creator (anti-hijack), pausable/deletable by `owner`/`admin`/`modo`, generating threads that follow all normal creator-owned team thread rules, re-checking the creator's live role/status/env/view permissions at every run, and maintaining offline GitHub access via the creator's Team Server `ServerSecretStore` credentials (auto-refreshed via GitHub App `refresh_token` / PAT / OAuth + runner-authenticated single-turn leases on `t3runner`, failing closed with a reconnect notification if a previously configured GitHub grant expired/revoked offline).
+12. **No Mobile Fork (Server-Side Upstream Mobile Compatibility Layer)** — `apps/mobile` is intentionally not forked; users run the official upstream iOS/Android app against our Team Server and/or forked Desktop `t3server`. Standard pairing QR/codes created by an authenticated team member automatically bind the resulting mobile session to `memberId` (`team_pairing_meta`), and non-team-aware sessions (without the fork client marker) receive on-the-fly prefixed thread titles (`<pseudo>: <title>` / `<pseudo> (scheduled): <title>` / `scheduled: <title>`, with prefix stripping on rename), per-member snooze overlays, server-side thread visibility filtering (`My threads + followed` by default, configurable per member from Desktop/Web), and full server-enforced RBAC/View/Lock/push-notification filtering.
 13. **Per-Team Notification Sounds (Distinct from Personal)** — stored per-device in `ClientSettings` keyed by `teamId` (`teamNotificationSounds`), personal threads keep upstream's default `classic` MP3 alerts while team threads (remote or local on a team-assigned project) default automatically to a distinct Web Audio `chime` preset, customizable per team (`chime`, `bell`, `marimba`, `pulse`, `classic`, `off`) with preview in **Settings → Notifications** and **Settings → Teams**.
 14. **Universal Teammate Thread Follow & Per-Member Snooze Isolation** — every active member (`owner`, `admin`, `modo`, `regular`) can follow and unfollow any readable teammate or scheduled thread across all environments (Default Team Server, local-synced, and attached remote environments). Any member can snooze and unsnooze threads they created or follow—including directly from incoming notifications—with snooze state stored strictly per `(threadId, memberId)` in `team_thread_snoozes` and overlaid per session so Alice snoozing Charlie's thread never affects Bob or Charlie across UI, notifications, relay push, or upstream mobile.
+15. **Sidebar Workspace Circle Bar & Customizable Workspace Logos** — when ≥1 team is configured, the top of the left sidebar renders a compact horizontal bar of circular workspace avatars with **`me`** selected by default (filtering strictly to personal projects/threads; default `ME` monogram customizable by the user in `ClientSettings`) and one circle per team (default `team.name` initials customizable by `owner`/`admin` on `team_workspaces`). Both support monogram + color, emoji, Lucide icon (`ProjectIconPickerDialog`), and small uploaded images (≤ 256 KB PNG/JPEG/WebP/sanitized SVG via `<img src>`), and deep navigation automatically switches to the opened thread's workspace circle.
