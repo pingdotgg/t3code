@@ -687,6 +687,8 @@ class Terminal {
         index + 1 + width <= input.length &&
         PRINTABLE_ASCII.test(input.slice(printable, index)) &&
         PRINTABLE_ASCII.test(input.slice(index + 1, index + 1 + width)) &&
+        // Preserve the terminal's style and output budget handling on intermediate writes.
+        this.lines[this.row]!.length < MAX_LINE_RUNS &&
         lineLength(this.lines[this.row]!) + width <= this.maxChars;
       if (!overwritten) flush(index);
       printable = index + 1;
