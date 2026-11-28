@@ -1047,9 +1047,12 @@ it("grows the rightmost column all the way to full width when dragged right at t
   const last = paneRect(1);
   const y = last.top + last.height / 2;
   const startX = view.right - 4;
+  // The edge grows the column a step per frame; fake frames make it run to full width.
+  using _frames = fakeTimers();
   const { hit, release } = dragFrom(startX, y, [view.right]);
   expect(hit.getAttribute("aria-label")).toBe("Resize column");
-  await vi.waitFor(() => expect(paneRect(1).width).toBeGreaterThan(view.width - 10));
+  await act(() => vi.advanceTimersByTime(1000));
+  expect(paneRect(1).width).toBeGreaterThan(view.width - 10);
   release(view.right);
   widths[1] = 1;
   await vi.waitFor(() =>
@@ -1102,9 +1105,12 @@ it("keeps growing a column held at the strip's edge, up to the window's width", 
   const widths = columnWidths();
   const middle = paneRect(1);
   const y = middle.top + middle.height / 2;
+  // The edge grows the column a step per frame; fake frames make it run to full width.
+  using _frames = fakeTimers();
   const { hit, release } = dragFrom(middle.left + 2, y, [view.left + 4]);
   expect(hit.getAttribute("aria-label")).toBe("Resize column start");
-  await vi.waitFor(() => expect(paneRect(1).width).toBeGreaterThan(view.width - 10));
+  await act(() => vi.advanceTimersByTime(1000));
+  expect(paneRect(1).width).toBeGreaterThan(view.width - 10);
   release(view.left + 4);
   widths[1] = 1;
   await vi.waitFor(() =>
