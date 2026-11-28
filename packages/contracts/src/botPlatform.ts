@@ -1,0 +1,605 @@
+import * as Schema from "effect/Schema";
+
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+
+export const BotId = TrimmedNonEmptyString.pipe(Schema.brand("BotId"));
+export type BotId = typeof BotId.Type;
+export const BotSectionId = TrimmedNonEmptyString.pipe(Schema.brand("BotSectionId"));
+export type BotSectionId = typeof BotSectionId.Type;
+export const BotSessionId = TrimmedNonEmptyString.pipe(Schema.brand("BotSessionId"));
+export type BotSessionId = typeof BotSessionId.Type;
+export const BotMemoryFactId = TrimmedNonEmptyString.pipe(Schema.brand("BotMemoryFactId"));
+export type BotMemoryFactId = typeof BotMemoryFactId.Type;
+export const BotMcpConnectionId = TrimmedNonEmptyString.pipe(Schema.brand("BotMcpConnectionId"));
+export type BotMcpConnectionId = typeof BotMcpConnectionId.Type;
+export const BotSignInCardId = TrimmedNonEmptyString.pipe(Schema.brand("BotSignInCardId"));
+export type BotSignInCardId = typeof BotSignInCardId.Type;
+
+export const BotAvatarShape = Schema.Literals(["circle", "square", "squircle", "hexagon"]);
+export type BotAvatarShape = typeof BotAvatarShape.Type;
+
+export const BotAvatarColor = Schema.Literals([
+  "gray",
+  "red",
+  "orange",
+  "amber",
+  "yellow",
+  "lime",
+  "green",
+  "emerald",
+  "teal",
+  "cyan",
+  "sky",
+  "blue",
+  "indigo",
+  "violet",
+  "purple",
+  "fuchsia",
+  "pink",
+  "rose",
+  "white",
+  "black",
+]);
+export type BotAvatarColor = typeof BotAvatarColor.Type;
+
+export const BotAvatar = Schema.Struct({
+  shape: BotAvatarShape,
+  coverColor: BotAvatarColor,
+  faceColor: BotAvatarColor,
+});
+export type BotAvatar = typeof BotAvatar.Type;
+
+export const BotProfile = Schema.Struct({
+  id: BotId,
+  name: TrimmedNonEmptyString,
+  description: Schema.String,
+  instructions: Schema.String,
+  avatar: BotAvatar,
+  modelSelection: Schema.NullOr(ModelSelection),
+  workspacePath: TrimmedNonEmptyString,
+  sectionId: Schema.NullOr(BotSectionId),
+  isPrimary: Schema.Boolean,
+  pinnedAt: Schema.NullOr(IsoDateTime),
+  hidden: Schema.Boolean,
+  unread: Schema.Boolean,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  deletedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotProfile = typeof BotProfile.Type;
+
+export const BotSection = Schema.Struct({
+  id: BotSectionId,
+  name: TrimmedNonEmptyString,
+  sortOrder: Schema.Int,
+  createdAt: IsoDateTime,
+});
+export type BotSection = typeof BotSection.Type;
+
+export const BotProjectBinding = Schema.Struct({
+  botId: BotId,
+  projectId: ProjectId,
+  createdAt: IsoDateTime,
+});
+export type BotProjectBinding = typeof BotProjectBinding.Type;
+
+export const BotSessionKind = Schema.Literals(["main", "side", "review"]);
+export type BotSessionKind = typeof BotSessionKind.Type;
+export const BotSessionEndReason = Schema.Literals(["new_session", "archived", "deleted"]);
+export type BotSessionEndReason = typeof BotSessionEndReason.Type;
+
+export const BotSession = Schema.Struct({
+  id: BotSessionId,
+  botId: BotId,
+  threadId: ThreadId,
+  kind: BotSessionKind,
+  projectId: Schema.NullOr(ProjectId),
+  title: Schema.NullOr(TrimmedNonEmptyString),
+  startedAt: IsoDateTime,
+  endedAt: Schema.NullOr(IsoDateTime),
+  endReason: Schema.NullOr(BotSessionEndReason),
+});
+export type BotSession = typeof BotSession.Type;
+
+export const BotMemoryKind = Schema.Literals(["profile", "journal"]);
+export type BotMemoryKind = typeof BotMemoryKind.Type;
+export const BotMemoryScope = Schema.Literals(["shared", "bot", "project"]);
+export type BotMemoryScope = typeof BotMemoryScope.Type;
+export const BotMemoryTier = Schema.Literals(["essential", "searchable"]);
+export type BotMemoryTier = typeof BotMemoryTier.Type;
+export const BotMemoryState = Schema.Literals(["active", "paused", "forgotten"]);
+export type BotMemoryState = typeof BotMemoryState.Type;
+export const BotMemoryAuthor = Schema.Literals(["user", "bot"]);
+export type BotMemoryAuthor = typeof BotMemoryAuthor.Type;
+export const BotMemoryVia = Schema.Literals(["chat", "review", "app"]);
+export type BotMemoryVia = typeof BotMemoryVia.Type;
+
+export const BOT_MEMORY_FACT_MAX_CHARS = 500;
+
+export const BotMemoryFactText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(BOT_MEMORY_FACT_MAX_CHARS),
+);
+export type BotMemoryFactText = typeof BotMemoryFactText.Type;
+
+export const BotMemoryFact = Schema.Struct({
+  id: BotMemoryFactId,
+  botId: Schema.NullOr(BotId),
+  projectId: Schema.NullOr(ProjectId),
+  kind: BotMemoryKind,
+  scope: BotMemoryScope,
+  tier: BotMemoryTier,
+  state: BotMemoryState,
+  author: BotMemoryAuthor,
+  via: BotMemoryVia,
+  text: BotMemoryFactText,
+  userLocked: Schema.Boolean,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  forgottenAt: Schema.NullOr(IsoDateTime),
+});
+export type BotMemoryFact = typeof BotMemoryFact.Type;
+
+const BotMemoryListLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }));
+
+export const BotMemoryListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  projectId: Schema.optional(ProjectId),
+  kind: Schema.optional(BotMemoryKind),
+  scope: Schema.optional(BotMemoryScope),
+  tier: Schema.optional(BotMemoryTier),
+  state: Schema.optional(BotMemoryState),
+  query: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(BotMemoryListLimit),
+  cursor: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotMemoryListInput = typeof BotMemoryListInput.Type;
+
+export const BotMemoryCreateInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  projectId: Schema.optional(ProjectId),
+  kind: BotMemoryKind,
+  scope: BotMemoryScope,
+  tier: BotMemoryTier,
+  text: BotMemoryFactText,
+  userLocked: Schema.optional(Schema.Boolean),
+});
+export type BotMemoryCreateInput = typeof BotMemoryCreateInput.Type;
+
+export const BotMemoryUpdateInput = Schema.Struct({
+  factId: BotMemoryFactId,
+  text: Schema.optional(BotMemoryFactText),
+  kind: Schema.optional(BotMemoryKind),
+  scope: Schema.optional(BotMemoryScope),
+  tier: Schema.optional(BotMemoryTier),
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  userLocked: Schema.optional(Schema.Boolean),
+});
+export type BotMemoryUpdateInput = typeof BotMemoryUpdateInput.Type;
+
+export const BotMemoryFactInput = Schema.Struct({
+  factId: BotMemoryFactId,
+});
+export type BotMemoryFactInput = typeof BotMemoryFactInput.Type;
+
+export const BotMemoryRecallInput = Schema.Struct({
+  botId: BotId,
+  projectId: Schema.optional(ProjectId),
+  query: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(BotMemoryListLimit),
+});
+export type BotMemoryRecallInput = typeof BotMemoryRecallInput.Type;
+
+export const BotMemoryRecallResult = Schema.Struct({
+  facts: Schema.Array(BotMemoryFact),
+  truncated: Schema.Boolean,
+});
+export type BotMemoryRecallResult = typeof BotMemoryRecallResult.Type;
+
+export const BotMemoryReviewSettings = Schema.Struct({
+  enabled: Schema.Boolean,
+  turnThreshold: PositiveInt,
+  quietTurns: NonNegativeInt,
+  quietSeconds: NonNegativeInt,
+  modelSelection: Schema.NullOr(ModelSelection),
+});
+export type BotMemoryReviewSettings = typeof BotMemoryReviewSettings.Type;
+
+export const BotMemoryReviewSettingsInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotMemoryReviewSettingsInput = typeof BotMemoryReviewSettingsInput.Type;
+
+export const BotMemorySetReviewSettingsInput = Schema.Struct({
+  botId: BotId,
+  enabled: Schema.optional(Schema.Boolean),
+  turnThreshold: Schema.optional(PositiveInt),
+  quietTurns: Schema.optional(NonNegativeInt),
+  quietSeconds: Schema.optional(NonNegativeInt),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+});
+export type BotMemorySetReviewSettingsInput = typeof BotMemorySetReviewSettingsInput.Type;
+
+export const BotMcpConnectionState = Schema.Literals([
+  "needs_sign_in",
+  "connected",
+  "sign_in_expired",
+  "unreachable",
+]);
+export type BotMcpConnectionState = typeof BotMcpConnectionState.Type;
+
+export const BotMcpToolSummary = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  description: Schema.String,
+});
+export type BotMcpToolSummary = typeof BotMcpToolSummary.Type;
+
+// Client-visible connection state never carries access tokens, refresh tokens, or other secrets.
+export const BotMcpConnection = Schema.Struct({
+  id: BotMcpConnectionId,
+  serviceKey: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  serverUrl: TrimmedNonEmptyString,
+  state: BotMcpConnectionState,
+  tools: Schema.Array(BotMcpToolSummary),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  lastConnectedAt: Schema.NullOr(IsoDateTime),
+  lastError: Schema.NullOr(Schema.String),
+});
+export type BotMcpConnection = typeof BotMcpConnection.Type;
+
+export const BotMcpBotSwitch = Schema.Struct({
+  botId: BotId,
+  connectionId: BotMcpConnectionId,
+  enabled: Schema.Boolean,
+});
+export type BotMcpBotSwitch = typeof BotMcpBotSwitch.Type;
+
+export const BotSignInCardState = Schema.Literals([
+  "waiting",
+  "connected",
+  "cancelled",
+  "expired",
+  "failed",
+]);
+export type BotSignInCardState = typeof BotSignInCardState.Type;
+
+// OAuth URLs, state parameters, PKCE verifiers, and tokens stay server-side.
+export const BotSignInCard = Schema.Struct({
+  id: BotSignInCardId,
+  connectionId: BotMcpConnectionId,
+  botId: Schema.NullOr(BotId),
+  state: BotSignInCardState,
+  createdAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+  error: Schema.NullOr(Schema.String),
+});
+export type BotSignInCard = typeof BotSignInCard.Type;
+
+export const BotListInput = Schema.Struct({});
+export type BotListInput = typeof BotListInput.Type;
+export const BotListResult = Schema.Struct({
+  bots: Schema.Array(BotProfile),
+});
+export type BotListResult = typeof BotListResult.Type;
+
+export const BotCreateInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  description: Schema.optional(Schema.String),
+  instructions: Schema.optional(Schema.String),
+  avatar: Schema.optional(BotAvatar),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  sectionId: Schema.optional(Schema.NullOr(BotSectionId)),
+});
+export type BotCreateInput = typeof BotCreateInput.Type;
+
+export const BotUpdateInput = Schema.Struct({
+  botId: BotId,
+  name: Schema.optional(TrimmedNonEmptyString),
+  description: Schema.optional(Schema.String),
+  instructions: Schema.optional(Schema.String),
+  avatar: Schema.optional(BotAvatar),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  sectionId: Schema.optional(Schema.NullOr(BotSectionId)),
+});
+export type BotUpdateInput = typeof BotUpdateInput.Type;
+
+export const BotDeleteInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotDeleteInput = typeof BotDeleteInput.Type;
+
+export const BotMutationResult = Schema.Struct({
+  bot: BotProfile,
+});
+export type BotMutationResult = typeof BotMutationResult.Type;
+
+export const BotRosterPreference = Schema.Struct({
+  botId: BotId,
+  hidden: Schema.optional(Schema.Boolean),
+  pinned: Schema.optional(Schema.Boolean),
+});
+export type BotRosterPreference = typeof BotRosterPreference.Type;
+
+export const BotSetRosterPrefsInput = Schema.Struct({
+  prefs: Schema.Array(BotRosterPreference).check(Schema.isMinLength(1)),
+});
+export type BotSetRosterPrefsInput = typeof BotSetRosterPrefsInput.Type;
+
+export const BotSetPrimaryInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotSetPrimaryInput = typeof BotSetPrimaryInput.Type;
+
+export const BotSectionListInput = Schema.Struct({});
+export type BotSectionListInput = typeof BotSectionListInput.Type;
+export const BotSectionListResult = Schema.Struct({
+  sections: Schema.Array(BotSection),
+});
+export type BotSectionListResult = typeof BotSectionListResult.Type;
+
+export const BotSectionCreateInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  sortOrder: Schema.optional(Schema.Int),
+});
+export type BotSectionCreateInput = typeof BotSectionCreateInput.Type;
+
+export const BotSectionUpdateInput = Schema.Struct({
+  sectionId: BotSectionId,
+  name: Schema.optional(TrimmedNonEmptyString),
+  sortOrder: Schema.optional(Schema.Int),
+});
+export type BotSectionUpdateInput = typeof BotSectionUpdateInput.Type;
+
+export const BotSectionDeleteInput = Schema.Struct({
+  sectionId: BotSectionId,
+});
+export type BotSectionDeleteInput = typeof BotSectionDeleteInput.Type;
+
+export const BotSectionMutationResult = Schema.Struct({
+  section: BotSection,
+});
+export type BotSectionMutationResult = typeof BotSectionMutationResult.Type;
+
+export const BotProjectBindingsSetInput = Schema.Struct({
+  botId: BotId,
+  projectIds: Schema.Array(ProjectId),
+});
+export type BotProjectBindingsSetInput = typeof BotProjectBindingsSetInput.Type;
+
+export const BotProjectBindingsListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+});
+export type BotProjectBindingsListInput = typeof BotProjectBindingsListInput.Type;
+
+export const BotProjectBindingsResult = Schema.Struct({
+  bindings: Schema.Array(BotProjectBinding),
+});
+export type BotProjectBindingsResult = typeof BotProjectBindingsResult.Type;
+
+export const BotGetMainConversationInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotGetMainConversationInput = typeof BotGetMainConversationInput.Type;
+
+export const BotMainConversation = Schema.Struct({
+  botId: BotId,
+  activeSessionId: Schema.NullOr(BotSessionId),
+  sessions: Schema.Array(BotSession),
+});
+export type BotMainConversation = typeof BotMainConversation.Type;
+
+export const BotStartNewSessionInput = Schema.Struct({
+  botId: BotId,
+  title: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotStartNewSessionInput = typeof BotStartNewSessionInput.Type;
+
+export const BotStartNewSessionResult = Schema.Struct({
+  session: BotSession,
+  endedSession: Schema.NullOr(BotSession),
+});
+export type BotStartNewSessionResult = typeof BotStartNewSessionResult.Type;
+
+export const BotListSessionsInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  projectId: Schema.optional(ProjectId),
+  kind: Schema.optional(BotSessionKind),
+  includeEnded: Schema.optional(Schema.Boolean),
+  limit: Schema.optional(BotMemoryListLimit),
+  cursor: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotListSessionsInput = typeof BotListSessionsInput.Type;
+
+export const BotListSessionsResult = Schema.Struct({
+  sessions: Schema.Array(BotSession),
+  nextCursor: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type BotListSessionsResult = typeof BotListSessionsResult.Type;
+
+export const BotSearchHistoryInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  projectId: Schema.optional(ProjectId),
+  query: TrimmedNonEmptyString,
+  limit: Schema.optional(BotMemoryListLimit),
+});
+export type BotSearchHistoryInput = typeof BotSearchHistoryInput.Type;
+
+export const BotSessionSearchHit = Schema.Struct({
+  session: BotSession,
+  excerpt: Schema.String,
+  occurredAt: Schema.NullOr(IsoDateTime),
+});
+export type BotSessionSearchHit = typeof BotSessionSearchHit.Type;
+
+export const BotSearchHistoryResult = Schema.Struct({
+  hits: Schema.Array(BotSessionSearchHit),
+});
+export type BotSearchHistoryResult = typeof BotSearchHistoryResult.Type;
+
+export const BotMemoryListResult = Schema.Struct({
+  facts: Schema.Array(BotMemoryFact),
+  nextCursor: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type BotMemoryListResult = typeof BotMemoryListResult.Type;
+
+export const BotMemoryMutationResult = Schema.Struct({
+  fact: BotMemoryFact,
+});
+export type BotMemoryMutationResult = typeof BotMemoryMutationResult.Type;
+
+export const BotMcpConnectionListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+});
+export type BotMcpConnectionListInput = typeof BotMcpConnectionListInput.Type;
+
+export const BotMcpConnectionListResult = Schema.Struct({
+  connections: Schema.Array(BotMcpConnection),
+  switches: Schema.Array(BotMcpBotSwitch),
+});
+export type BotMcpConnectionListResult = typeof BotMcpConnectionListResult.Type;
+
+export const BotMcpConnectionAddInput = Schema.Struct({
+  serviceKey: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  serverUrl: TrimmedNonEmptyString,
+  enabledBotIds: Schema.optional(Schema.Array(BotId)),
+});
+export type BotMcpConnectionAddInput = typeof BotMcpConnectionAddInput.Type;
+
+export const BotMcpConnectionRemoveInput = Schema.Struct({
+  connectionId: BotMcpConnectionId,
+});
+export type BotMcpConnectionRemoveInput = typeof BotMcpConnectionRemoveInput.Type;
+
+export const BotMcpConnectionRemoveResult = Schema.Struct({
+  connectionId: BotMcpConnectionId,
+});
+export type BotMcpConnectionRemoveResult = typeof BotMcpConnectionRemoveResult.Type;
+
+export const BotMcpConnectionMutationResult = Schema.Struct({
+  connection: BotMcpConnection,
+});
+export type BotMcpConnectionMutationResult = typeof BotMcpConnectionMutationResult.Type;
+
+export const BotMcpBotSwitchResult = Schema.Struct({
+  switch: BotMcpBotSwitch,
+});
+export type BotMcpBotSwitchResult = typeof BotMcpBotSwitchResult.Type;
+
+export const BotSignInOpenInput = Schema.Struct({
+  connectionId: BotMcpConnectionId,
+  botId: Schema.optional(BotId),
+});
+export type BotSignInOpenInput = typeof BotSignInOpenInput.Type;
+
+export const BotSignInCardInput = Schema.Struct({
+  cardId: BotSignInCardId,
+});
+export type BotSignInCardInput = typeof BotSignInCardInput.Type;
+
+export const BotSignInCardResult = Schema.Struct({
+  card: BotSignInCard,
+});
+export type BotSignInCardResult = typeof BotSignInCardResult.Type;
+
+export const BOT_PLATFORM_WS_METHODS = {
+  botsList: "botPlatform.bots.list",
+  botsCreate: "botPlatform.bots.create",
+  botsUpdate: "botPlatform.bots.update",
+  botsDelete: "botPlatform.bots.delete",
+  botsSetRosterPrefs: "botPlatform.bots.setRosterPrefs",
+  botsSetPrimary: "botPlatform.bots.setPrimary",
+  sectionsList: "botPlatform.sections.list",
+  sectionsCreate: "botPlatform.sections.create",
+  sectionsUpdate: "botPlatform.sections.update",
+  sectionsDelete: "botPlatform.sections.delete",
+  projectBindingsSet: "botPlatform.projectBindings.set",
+  projectBindingsList: "botPlatform.projectBindings.list",
+  sessionsGetMainConversation: "botPlatform.sessions.getMainConversation",
+  sessionsStartNewSession: "botPlatform.sessions.startNewSession",
+  sessionsList: "botPlatform.sessions.list",
+  sessionsSearchHistory: "botPlatform.sessions.searchHistory",
+  memoryList: "botPlatform.memory.list",
+  memoryCreate: "botPlatform.memory.create",
+  memoryUpdate: "botPlatform.memory.update",
+  memoryPause: "botPlatform.memory.pause",
+  memoryRestore: "botPlatform.memory.restore",
+  memoryForget: "botPlatform.memory.forget",
+  memoryRecall: "botPlatform.memory.recall",
+  memoryGetReviewSettings: "botPlatform.memory.getReviewSettings",
+  memorySetReviewSettings: "botPlatform.memory.setReviewSettings",
+  connectionsList: "botPlatform.connections.list",
+  connectionsAdd: "botPlatform.connections.add",
+  connectionsRemove: "botPlatform.connections.remove",
+  connectionsSetBotSwitch: "botPlatform.connections.setBotSwitch",
+  signInOpen: "botPlatform.signIn.open",
+  signInFinish: "botPlatform.signIn.finish",
+  signInCancel: "botPlatform.signIn.cancel",
+  signInRestart: "botPlatform.signIn.restart",
+} as const;
+export type BotPlatformWsMethod =
+  (typeof BOT_PLATFORM_WS_METHODS)[keyof typeof BOT_PLATFORM_WS_METHODS];
+
+export const BOT_PLATFORM_PUSH_CHANNELS = {
+  botsChanged: "botPlatform.bots.changed",
+  memoryChanged: "botPlatform.memory.changed",
+  connectionsChanged: "botPlatform.connections.changed",
+  signInCardChanged: "botPlatform.signInCard.changed",
+} as const;
+export type BotPlatformPushChannel =
+  (typeof BOT_PLATFORM_PUSH_CHANNELS)[keyof typeof BOT_PLATFORM_PUSH_CHANNELS];
+
+export const BotPlatformRpcSchemas = {
+  botsList: { input: BotListInput, output: BotListResult },
+  botsCreate: { input: BotCreateInput, output: BotMutationResult },
+  botsUpdate: { input: BotUpdateInput, output: BotMutationResult },
+  botsDelete: { input: BotDeleteInput, output: BotMutationResult },
+  botsSetRosterPrefs: { input: BotSetRosterPrefsInput, output: BotListResult },
+  botsSetPrimary: { input: BotSetPrimaryInput, output: BotMutationResult },
+  sectionsList: { input: BotSectionListInput, output: BotSectionListResult },
+  sectionsCreate: { input: BotSectionCreateInput, output: BotSectionMutationResult },
+  sectionsUpdate: { input: BotSectionUpdateInput, output: BotSectionMutationResult },
+  sectionsDelete: { input: BotSectionDeleteInput, output: BotSectionMutationResult },
+  projectBindingsSet: { input: BotProjectBindingsSetInput, output: BotProjectBindingsResult },
+  projectBindingsList: { input: BotProjectBindingsListInput, output: BotProjectBindingsResult },
+  sessionsGetMainConversation: {
+    input: BotGetMainConversationInput,
+    output: BotMainConversation,
+  },
+  sessionsStartNewSession: { input: BotStartNewSessionInput, output: BotStartNewSessionResult },
+  sessionsList: { input: BotListSessionsInput, output: BotListSessionsResult },
+  sessionsSearchHistory: { input: BotSearchHistoryInput, output: BotSearchHistoryResult },
+  memoryList: { input: BotMemoryListInput, output: BotMemoryListResult },
+  memoryCreate: { input: BotMemoryCreateInput, output: BotMemoryMutationResult },
+  memoryUpdate: { input: BotMemoryUpdateInput, output: BotMemoryMutationResult },
+  memoryPause: { input: BotMemoryFactInput, output: BotMemoryMutationResult },
+  memoryRestore: { input: BotMemoryFactInput, output: BotMemoryMutationResult },
+  memoryForget: { input: BotMemoryFactInput, output: BotMemoryMutationResult },
+  memoryRecall: { input: BotMemoryRecallInput, output: BotMemoryRecallResult },
+  memoryGetReviewSettings: {
+    input: BotMemoryReviewSettingsInput,
+    output: BotMemoryReviewSettings,
+  },
+  memorySetReviewSettings: {
+    input: BotMemorySetReviewSettingsInput,
+    output: BotMemoryReviewSettings,
+  },
+  connectionsList: { input: BotMcpConnectionListInput, output: BotMcpConnectionListResult },
+  connectionsAdd: { input: BotMcpConnectionAddInput, output: BotMcpConnectionMutationResult },
+  connectionsRemove: { input: BotMcpConnectionRemoveInput, output: BotMcpConnectionRemoveResult },
+  connectionsSetBotSwitch: { input: BotMcpBotSwitch, output: BotMcpBotSwitchResult },
+  signInOpen: { input: BotSignInOpenInput, output: BotSignInCardResult },
+  signInFinish: { input: BotSignInCardInput, output: BotSignInCardResult },
+  signInCancel: { input: BotSignInCardInput, output: BotSignInCardResult },
+  signInRestart: { input: BotSignInCardInput, output: BotSignInCardResult },
+} as const;
