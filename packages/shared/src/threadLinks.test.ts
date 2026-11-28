@@ -162,6 +162,22 @@ describe("thread links", () => {
     expect(relabelThreadLinks(unbalanced, local, () => "Renamed")).toBe(unbalanced);
   });
 
+  it.each([
+    ["Release [draft] notes", "https://app.t3.codes/threads/there/t1", "t1"],
+    [String.raw`Release [[draft]] \[notes\]`, "<t3-thread://v2/there/t1>", "t1"],
+    ["Release [draft]", "t3-thread://v2/there/task(a)", "task(a)"],
+    ["Release [draft]", "<https://app.t3.codes/threads/there/t1>", "t1"],
+  ])("rewrites the whole link with nested label %s and destination %s", (label, href, threadId) => {
+    expect(
+      replaceThreadLinks(`See [${label}](${href}).`, (link, text) => `{${link.threadId}: ${text}}`),
+    ).toBe(`See {${threadId}: ${label}}.`);
+  });
+
+  it("keeps a thread URL inside an ordinary link with a nested label", () => {
+    const markdown = "[Read [draft] https://app.t3.codes/threads/there/t1](https://example.com)";
+    expect(replaceThreadLinks(markdown, () => "linked")).toBe(markdown);
+  });
+
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
     expect(
       relabelThreadLinks(

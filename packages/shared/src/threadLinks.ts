@@ -15,8 +15,10 @@ const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
 const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
-// Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
+// Keep the scanner flat so consecutive unclosed brackets cannot restart a long scan.
 const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n])*`;
+const FLAT_LABEL = new RegExp(`^${LABEL}$`);
+const POSSIBLE_NESTED_LABEL = new RegExp(String.raw`\]${LABEL}\]\(`);
 const LIST_MARKERS = String.raw`(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*`;
 const QUOTE_PREFIX = new RegExp(String.raw`^([ \t]*${LIST_MARKERS})(>(?:[ \t]*>)+)`, "gm");
 // Move inter-marker spacing before the quote so fence depth matches and offsets stay intact. A label
@@ -314,32 +316,51 @@ const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
 
-function parsedSkippedRanges(markdown: string) {
-  // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // or when a footnote or link reference definition may appear.
-  if (
-    !markdown.includes("]:") &&
-    !INDENTED_CODE_LINE.test(markdown) &&
-    !(LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown))
-  ) {
-    return undefined;
-  }
+function parsedLinkSource(markdown: string) {
+  const scanCode =
+    markdown.includes("]:") ||
+    INDENTED_CODE_LINE.test(markdown) ||
+    (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
+  const scanLabels = POSSIBLE_NESTED_LABEL.test(markdown);
+  const source = scanCode ? markdown : threadLinkSource(markdown);
+  const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
+  if (!scanCode && !scanLabels) return { source, skippedRanges };
 
-  const ranges: Array<{ start: number; end: number }> = [];
+  const parts: string[] = [];
+  let cursor = 0;
   const pending: Nodes[] = [markdownParser.parse(markdown)];
   while (pending.length > 0) {
     const node = pending.pop()!;
     if (node.type === "code" || node.type === "inlineCode" || node.type === "definition") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      if (start !== undefined && end !== undefined) ranges.push({ start, end });
+      if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
     } else if ("children" in node) {
+      if (scanLabels && node.type === "link") {
+        const start = node.position?.start.offset;
+        const end = node.children.at(-1)?.position?.end.offset;
+        if (
+          start !== undefined &&
+          end !== undefined &&
+          markdown[start] === "[" &&
+          markdown.startsWith("](", end)
+        ) {
+          const label = markdown.slice(start + 1, end);
+          if (!label.includes("\n") && !FLAT_LABEL.test(label)) {
+            // The parser found the label boundary. Mask its contents for the flat scanner,
+            // which reads the original label and destination at the same offsets.
+            parts.push(source.slice(cursor, start + 1), " ".repeat(label.length));
+            cursor = end;
+            continue;
+          }
+        }
+      }
       for (let index = node.children.length - 1; index >= 0; index--) {
         pending.push(node.children[index]!);
       }
     }
   }
-  return ranges;
+  return { source: cursor === 0 ? source : parts.join("") + source.slice(cursor), skippedRanges };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
@@ -368,9 +389,8 @@ export function replaceThreadLinks(
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace)}`;
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
-  const skippedRanges = parsedSkippedRanges(markdown);
+  const { source, skippedRanges } = parsedLinkSource(markdown);
   const pattern = new RegExp(skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE);
-  const source = skippedRanges ? markdown : threadLinkSource(markdown);
   let result = "";
   let cursor = 0;
   let lines: ReturnType<typeof codeSpanLines> | undefined;
