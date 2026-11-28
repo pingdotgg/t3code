@@ -17,9 +17,7 @@ export function ComposerUsageMeter({
   readonly instanceId: ProviderInstanceId;
   readonly model: string;
 }) {
-  const enabled = useClientSettings(
-    (settings) => resolveThreadDetailsVisibility(settings).usage,
-  );
+  const enabled = useClientSettings((settings) => resolveThreadDetailsVisibility(settings).usage);
   const config = serverEnvironment.configValueAtom(environmentId);
   const remaining = useAtomValue(config, (value) =>
     composerUsageRemaining(
