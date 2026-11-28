@@ -368,6 +368,7 @@ it.layer(layerUsageTest)("GrokDriver usage limits", (it) => {
           instanceId: ProviderInstanceId.make("grok-usage"),
           displayName: "Grok test",
           enabled: true,
+          usageAccess: Effect.succeed(true),
           environment: [
             { name: "GROK_HOME", value: home, sensitive: false },
             { name: "XAI_API_KEY", value: "", sensitive: false },
