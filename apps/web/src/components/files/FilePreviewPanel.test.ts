@@ -782,6 +782,60 @@ Third}`;
     );
   });
 
+  it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document><table:table><table:table-column table:number-columns-repeated="1025" table:visibility="collapse"/><table:table-column/><table:table-row><table:table-cell table:number-columns-repeated="1025"/><table:table-cell office:string-value="In stock"/></table:table-row></table:table></office:document>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows).toEqual([["In stock"]]);
+    expect(result.sheets[0]!.columnIndexes?.[0]).toBe(1025);
+  });
+
+  it.each([
+    {
+      name: "a populated hidden run",
+      count: 1025,
+      cells:
+        '<table:table-cell table:number-columns-repeated="1025" office:string-value="Hidden"/>',
+    },
+    {
+      name: "an oversized hidden cell",
+      count: 1101,
+      cells: `<table:table-cell table:number-columns-repeated="1100"/><table:table-cell office:string-value="${"x".repeat(10001)}"/>`,
+    },
+  ])("excludes $name from ODS preview limits", async ({ count, cells }) => {
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table><table:table-column table:number-columns-repeated="${count}" table:visibility="collapse"/><table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]).toMatchObject({ rows: [["Visible"]], truncated: false });
+  });
+
+  it.each([
+    {
+      name: "column declarations",
+      columns: `<table:table-column table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}" table:visibility="collapse"/><table:table-column/>`,
+      cells: "",
+    },
+    {
+      name: "row cells",
+      columns: "",
+      cells: `<table:table-cell table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}"/>`,
+    },
+  ])("rejects overflowing ODS $name", async ({ columns, cells }) => {
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table>${columns}<table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
+    );
+    await expect(openDocument(archive, "ods")).rejects.toMatchObject({
+      code: "repeated-content-invalid",
+    });
+  });
+
   it("bounds repeated OpenDocument spreadsheet cells and keeps sheet names and values", async () => {
     const archive = new JSZip().file(
       "content.xml",
