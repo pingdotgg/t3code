@@ -1,0 +1,16 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgGrad" x1="16" y1="0" x2="112" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#111A2B"/>
+      <stop offset="0.52" stop-color="#090F1A"/>
+      <stop offset="1" stop-color="#04070D"/>
+    </linearGradient>
+    <radialGradient id="rimAura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(64 98) rotate(-90) scale(58 76)">
+      <stop offset="0" stop-color="#10B981" stop-opacity="0.30"/>
+      <stop offset="0.5" stop-color="#0284C7" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#04070D" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#bgGrad)"/>
+  <rect width="128" height="128" fill="url(#rimAura)"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="devPulseBar" x1="42" y1="89" x2="86" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E0F7FF"/>
+      <stop offset="0.5" stop-color="#7DD3FC"/>
+      <stop offset="1" stop-color="#E0F7FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="42" y="89.5" width="44" height="6.8" rx="3.4" fill="url(#devPulseBar)"/>
+</svg>

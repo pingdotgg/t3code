@@ -1,0 +1,22 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="plateFill" x1="18" y1="10" x2="110" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#202E44" stop-opacity="0.70"/>
+      <stop offset="0.48" stop-color="#101828" stop-opacity="0.54"/>
+      <stop offset="1" stop-color="#080D16" stop-opacity="0.80"/>
+    </linearGradient>
+    <radialGradient id="topCaustic" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(88 22) rotate(130) scale(76 62)">
+      <stop offset="0" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="0.48" stop-color="#14B8A6" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bottomCaustic" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(64 100) rotate(-90) scale(38 60)">
+      <stop offset="0" stop-color="#2EE6C5" stop-opacity="0.38"/>
+      <stop offset="0.55" stop-color="#0EA5E9" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#090D16" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="11" y="11" width="106" height="106" rx="24" fill="url(#plateFill)"/>
+  <rect x="11" y="11" width="106" height="106" rx="24" fill="url(#topCaustic)"/>
+  <rect x="11" y="11" width="106" height="106" rx="24" fill="url(#bottomCaustic)"/>
+</svg>

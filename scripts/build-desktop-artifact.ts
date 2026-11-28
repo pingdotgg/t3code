@@ -128,6 +128,7 @@ export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* ()
 
 interface DesktopBuildIconAssets {
   readonly macIconPng: string;
+  readonly macIconComposerProject?: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
@@ -2541,9 +2542,64 @@ const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet"
   });
 });
 
+const compileMacLiquidGlassAssetCatalog = Effect.fn(
+  "build-desktop-artifact.compileMacLiquidGlassAssetCatalog",
+)(function* (
+  iconComposerProject: string,
+  stageResourcesDir: string,
+  tmpRoot: string,
+  path: Path.Path,
+  verbose: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(iconComposerProject))) {
+    return false;
+  }
+
+  const carOutDir = path.join(tmpRoot, "liquid-glass-car");
+  const stagedIconBundle = path.join(tmpRoot, "AppIcon.icon");
+  const partialPlistPath = path.join(carOutDir, "partial.plist");
+  yield* fs.makeDirectory(carOutDir, { recursive: true });
+  yield* fs.copy(iconComposerProject, stagedIconBundle);
+
+  const compiled = yield* runCommand(
+    ChildProcess.make("xcrun", [
+      "actool",
+      stagedIconBundle,
+      "--compile",
+      carOutDir,
+      "--platform",
+      "macosx",
+      "--minimum-deployment-target",
+      "26.0",
+      "--target-device",
+      "mac",
+      "--app-icon",
+      "AppIcon",
+      "--output-partial-info-plist",
+      partialPlistPath,
+      "--output-format",
+      "human-readable-text",
+    ]),
+    { label: "actool macOS Liquid Glass Assets.car", verbose },
+  ).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
+  if (!compiled) return false;
+  const compiledCarPath = path.join(carOutDir, "Assets.car");
+  if (!(yield* fs.exists(compiledCarPath))) return false;
+
+  yield* fs.copyFile(compiledCarPath, path.join(stageResourcesDir, "Assets.car"));
+  yield* Effect.log("[desktop-artifact] Compiled macOS Liquid Glass Assets.car (AppIcon).");
+  return true;
+});
+
 const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function* (
   stageResourcesDir: string,
   sourcePng: string,
+  iconComposerProject: string | undefined,
   verbose: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -2568,6 +2624,16 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
   });
 
   yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
+
+  if (iconComposerProject) {
+    yield* compileMacLiquidGlassAssetCatalog(
+      iconComposerProject,
+      stageResourcesDir,
+      tmpRoot,
+      path,
+      verbose,
+    );
+  }
 });
 
 export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(function* (
@@ -2776,6 +2842,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
+      macIconComposerProject: BRAND_ASSET_PATHS.nightlyIconComposerProject,
       linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
       windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
     };
@@ -2783,6 +2850,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
 
   return {
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    macIconComposerProject: BRAND_ASSET_PATHS.productionIconComposerProject,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
@@ -2805,8 +2873,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "T3 Code");
+    ? "mncode (Nightly)"
+    : (desktopPackageJson.productName ?? "mncode");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2825,12 +2893,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   remoteRuntimeBundled = false,
+  macLiquidGlassIconBundled = false,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    artifactName: "mncode-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2859,6 +2928,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" && macLiquidGlassIconBundled
+        ? [{ from: "apps/desktop/prod-resources/Assets.car", to: "Assets.car" }]
+        : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
       ...(remoteRuntimeBundled ? [REMOTE_RUNTIME_EXTRA_RESOURCE] : []),
@@ -2889,26 +2961,27 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
+        ...(macLiquidGlassIconBundled ? { CFBundleIconName: "AppIcon" } : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "T3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "mncode connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in T3 Code may need access to your calendars.",
+          "Commands you run in mncode may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in T3 Code may need to read and write your calendar events.",
+          "Commands you run in mncode may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in T3 Code may need to add events to your calendars.",
+          "Commands you run in mncode may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "T3 Code captures the active window when you use the window capture shortcut.",
+          "mncode captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents use the camera.",
+          "mncode lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents use the microphone.",
+          "mncode lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents control other apps.",
+          "mncode lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+          "mncode transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2922,7 +2995,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "T3 Code",
+          name: "mncode",
           schemes: ["t3code", "t3code-dev"],
         },
         {
@@ -3054,7 +3127,12 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   verbose: boolean,
 ) {
   if (platform === "mac") {
-    yield* stageMacIcons(stageResourcesDir, iconAssets.macIconPng, verbose);
+    yield* stageMacIcons(
+      stageResourcesDir,
+      iconAssets.macIconPng,
+      iconAssets.macIconComposerProject,
+      verbose,
+    );
     return;
   }
 
@@ -3905,6 +3983,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     {
       macIconPng: path.join(repoRoot, iconAssets.macIconPng),
+      ...(iconAssets.macIconComposerProject
+        ? { macIconComposerProject: path.join(repoRoot, iconAssets.macIconComposerProject) }
+        : {}),
       linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
       windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
     },
@@ -3914,6 +3995,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  const macLiquidGlassIconBundled =
+    options.platform === "mac" &&
+    (yield* fs.exists(path.join(stageProdResourcesDir, "Assets.car")));
   const remoteRuntimeDir = path.join(repoRoot, REMOTE_RUNTIME_SOURCE_DIR);
   const remoteRuntimeBundled = yield* fs.exists(path.join(remoteRuntimeDir, "VERSION"));
   if (remoteRuntimeBundled) {
@@ -3987,10 +4071,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "mncode is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://t3.codes",
-    author: "T3 Tools",
+    homepage: "https://github.com/mneves75/mncode",
+    author: "mncode",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,
@@ -4008,6 +4092,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       remoteRuntimeBundled,
+      macLiquidGlassIconBundled,
     ),
     dependencies: stageDependencies,
     devDependencies: {
