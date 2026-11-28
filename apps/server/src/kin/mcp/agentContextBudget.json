@@ -278,6 +278,10 @@
       "desc": 669,
       "schema": 117
     },
+    "money_in_check": {
+      "desc": 624,
+      "schema": 280
+    },
     "money_query": {
       "desc": 938,
       "schema": 571
