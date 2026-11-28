@@ -448,7 +448,11 @@ export function useComposerCommandMenu({
     }
 
     if (trigger.kind === "skill") {
-      const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+      const enabledSkills = dedupeProviderSkillsByName(
+        skills.filter(isProviderSkillUserInvocable),
+      ).filter(
+        (skill) => draftMessage[trigger.rangeStart] !== ":" || !skill.path.startsWith("acp://"),
+      );
       const normalizedQuery = normalizeSearchQuery(trigger.query, {
         trimLeadingPattern: /^\p{Sc}+/u,
       });
@@ -578,12 +582,14 @@ export function useComposerCommandMenu({
   const insertSkillText = useStableCallback(
     (input: {
       ownerKey: string;
+      workspaceKey: string;
       prompt: string;
       trigger: ComposerTrigger;
       instructions: string | null;
     }) => {
       if (
         ownerKey !== input.ownerKey ||
+        input.workspaceKey !== `${environmentId}:${projectCwd}` ||
         draftMessage !== input.prompt ||
         getComposerDraftSnapshot(input.ownerKey).text !== input.prompt ||
         selection.start !== input.trigger.rangeEnd ||
@@ -630,6 +636,7 @@ export function useComposerCommandMenu({
           if (operation.signal.aborted) return;
           insertSkillText({
             ownerKey,
+            workspaceKey: `${environmentId}:${projectCwd}`,
             prompt: draftMessage,
             trigger,
             instructions:
