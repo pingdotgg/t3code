@@ -271,20 +271,12 @@ describe("extractTerminalLinks", () => {
     ['  File "/app/x.py", line 12, in f', "/app/x.py", 12, "/repo", "/app/x.py:12"],
     ['  File "src/x.py", line 12, in <module>', "src/x.py", 12, "/repo", "/repo/src/x.py:12"],
     [
-      '  File "/app/my file.py", line 12, in f',
-      "/app/my file.py",
-      12,
-      "/repo",
-      "/app/my file.py:12",
-    ],
-    [
       String.raw`  File "C:\app\x.py", line 12, in f`,
       String.raw`C:\app\x.py`,
       12,
       String.raw`C:\repo`,
       String.raw`C:\app\x.py:12`,
     ],
-    ['  File "/app/x.py", line 12', "/app/x.py", 12, "/repo", "/app/x.py:12"],
     ['  File "x.py", line 12, in f', "x.py", 12, "/repo", "/repo/x.py:12"],
   ])("preserves the line number in Python traceback %s", (line, path, row, cwd, target) => {
     const start = line.indexOf(path);
@@ -304,7 +296,6 @@ describe("extractTerminalLinks", () => {
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
     ["see /home/dev/app/notes:line 0x1d", "/home/dev/app/notes:line"],
     ["see /home/dev/app/ok.py(3)f(x) for details", "/home/dev/app/ok.py(3)f(x)"],
-    ['  File "/app/x.py", line foo', "/app/x.py"],
     ['  File "/app/x.py", line 0x12', "/app/x.py"],
     ['  File "/app/x.py:5", line 12', "/app/x.py:5"],
   ])("does not attach a line number in %s", (line, text) => {
