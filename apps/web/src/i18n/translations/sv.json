@@ -4434,7 +4434,7 @@
   "236911500e5aff7c": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "4c5abe08ddf306a2": "Disk",
   "aa178bd3094f0e60": "{free} ledigt",
-  "81aafe06d7fede9a": "Där T3 Code sparar sina data och worktrees",
+  "7d8ea46cfa5724c8": "Där {app} sparar sina data och worktrees",
   "ae10d34e11064fec": "Versionshantering",
   "8ab1235557b08956": "Välj vad som ska visas",
   "e8f045adbbaf328e": "Tillagd i inmatningsfältet",
@@ -6525,11 +6525,16 @@
   "41c978af6006ea19": "Fler agenter i ACP Registry",
   "2e2db5059c528f47": "Bläddra",
   "53d6f3510e1d2505": "Ta med dina projekt",
-  "16d657e5243b12c1": [
-    "T3 Code kan läsa din sessionshistorik från ",
+  "d90f1b9a74c98f38": [
     {
       "i": 1,
       "k": "_gt_value_1",
+      "v": "v"
+    },
+    " kan läsa din sessionshistorik från ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
       "v": "v"
     },
     " för att hitta mapparna du arbetat i och deras git-remotes."
@@ -12463,7 +12468,7 @@
   "10970ce8145804c6": "{name} är överbelastad",
   "4eea40e490415662": "Agenterna väntar hela tiden medan systemet frigör minne och kan sluta svara. Att stoppa den största agenten hjälper resten.",
   "a349392bbf6b17e8": "Agenterna misslyckas när disken är full. Ta bort worktrees du inte längre behöver.",
-  "91316984b6b05675": "{free} kvar där T3 Code sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver.",
+  "dd57a68547cf4267": "{free} kvar där {app} sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver.",
   "2f2b0cbe90c3cc0e": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
   "35da0095824a8cc6": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
   "176aba8a861db321": "{agent} (delad)",
@@ -12650,14 +12655,29 @@
   "e0167c02ca493094": "{step}, steg {number}, {summary}",
   "6389dee75a7cb536": "{step}, steg {number}",
   "8d802467f2a7f93b": "Visa agenternas användning?",
-  "7722abfa18e471c0": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
+  "0a3d6fb8f976f573": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter."
+  ],
   "d0eb90f0a42166b7": "Tillåt inte",
   "c23c1f8ee3808edb": "Tillåt",
   "bdce0ad68690fdc1": "Läser sessionshistoriken och inloggningen för att koppla gränserna till ditt konto och fråga Anthropic om dina återställningskrediter.",
   "845c5d64893a2cd1": "Läser sessionshistoriken och inloggningen för att fråga xAI om dina krediter.",
   "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
   "53e3445f40979e50": "Läser konversationshistoriken.",
-  "a7990527035b13c7": "Frågar Cursor om kontots användning med API-nyckeln du gav T3 Code.",
+  "d3baee4f1638fba9": [
+    "Frågar Cursor om kontots användning med API-nyckeln du gav ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "dd05e52097323d6a": "Läser sessionshistoriken.",
   "5434b97f68b55d8f": "Före takten: förbrukar snabbare än fönstret löper",
   "4e518c48e00f45a9": "I takt med fönstret",

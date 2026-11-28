@@ -4433,7 +4433,7 @@
   "236911500e5aff7c": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
   "4c5abe08ddf306a2": "Disco",
   "aa178bd3094f0e60": "{free} libres",
-  "81aafe06d7fede9a": "Donde T3 Code guarda sus datos y worktrees",
+  "7d8ea46cfa5724c8": "Donde {app} guarda sus datos y worktrees",
   "ae10d34e11064fec": "Control de versiones",
   "8ab1235557b08956": "Elige qué mostrar",
   "e8f045adbbaf328e": "Añadido al cuadro de mensaje",
@@ -6524,11 +6524,16 @@
   "41c978af6006ea19": "Más agentes en el ACP Registry",
   "2e2db5059c528f47": "Explorar",
   "53d6f3510e1d2505": "Trae tus proyectos",
-  "16d657e5243b12c1": [
-    "T3 Code puede leer tu historial de sesiones de ",
+  "d90f1b9a74c98f38": [
     {
       "i": 1,
       "k": "_gt_value_1",
+      "v": "v"
+    },
+    " puede leer tu historial de sesiones de ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
       "v": "v"
     },
     " para encontrar las carpetas en las que trabajaste y sus remotos de git."
@@ -12450,7 +12455,7 @@
   "10970ce8145804c6": "{name} está sobrecargado",
   "4eea40e490415662": "Los agentes esperan una y otra vez mientras el sistema libera memoria, así que pueden dejar de responder. Detener el agente más grande ayuda al resto.",
   "a349392bbf6b17e8": "Los agentes fallan cuando el disco se llena. Elimina los worktrees que ya no necesites.",
-  "91316984b6b05675": "Quedan {free} donde T3 Code guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites.",
+  "dd57a68547cf4267": "Quedan {free} donde {app} guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites.",
   "2f2b0cbe90c3cc0e": "El trabajo espera una CPU libre la mayor parte del tiempo, así que los agentes y las compilaciones van lentos.",
   "35da0095824a8cc6": "El trabajo espera la mayor parte del tiempo a lecturas y escrituras del disco, así que los agentes van lentos.",
   "176aba8a861db321": "{agent} (compartido)",
@@ -12637,14 +12642,29 @@
   "e0167c02ca493094": "{step}, paso {number}, {summary}",
   "6389dee75a7cb536": "{step}, paso {number}",
   "8d802467f2a7f93b": "¿Mostrar el uso de los agentes?",
-  "7722abfa18e471c0": "T3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
+  "0a3d6fb8f976f573": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " lee esto de cada agente en todo el sistema. Elige qué agentes permitir."
+  ],
   "d0eb90f0a42166b7": "No permitir",
   "c23c1f8ee3808edb": "Permitir",
   "bdce0ad68690fdc1": "Lee su historial de sesiones y su inicio de sesión para asociar los límites a tu cuenta y consultar a Anthropic tus créditos de reinicio.",
   "845c5d64893a2cd1": "Lee su historial de sesiones y su inicio de sesión para consultar a xAI tus créditos.",
   "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go.",
   "53e3445f40979e50": "Lee su historial de conversaciones.",
-  "a7990527035b13c7": "Consulta a Cursor el uso de tu cuenta con la clave de API que diste a T3 Code.",
+  "d3baee4f1638fba9": [
+    "Consulta a Cursor el uso de tu cuenta con la clave de API que diste a ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "dd05e52097323d6a": "Lee su historial de sesiones.",
   "5434b97f68b55d8f": "Por encima del ritmo: gastas más rápido de lo que avanza la ventana",
   "4e518c48e00f45a9": "Al ritmo de la ventana",

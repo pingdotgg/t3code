@@ -4438,7 +4438,7 @@
   "236911500e5aff7c": "Agents keep waiting while the system frees up memory.",
   "4c5abe08ddf306a2": "Disk",
   "aa178bd3094f0e60": "{free} free",
-  "81aafe06d7fede9a": "Where T3 Code keeps its data and worktrees",
+  "7d8ea46cfa5724c8": "Where {app} keeps its data and worktrees",
   "ae10d34e11064fec": "Version Control",
   "8ab1235557b08956": "Choose what to show",
   "e8f045adbbaf328e": "Added to the composer",
@@ -6529,14 +6529,20 @@
   "41c978af6006ea19": "More agents in the ACP Registry",
   "2e2db5059c528f47": "Browse",
   "53d6f3510e1d2505": "Bring in your projects",
-  "16d657e5243b12c1": [
-    "T3 Code can read your ",
+  "d90f1b9a74c98f38": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " session history to find the folders you worked in, and their git remotes."
+    " can read your ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " ",
+    "session history to find the folders you worked in, and their git remotes."
   ],
   "f38cfff76578bff1": "Find my projects",
   "1c90379ba4454864": "Also show my usage stats from these agents, which can read their sign-in to check limits",
@@ -12468,7 +12474,7 @@
   "10970ce8145804c6": "{name} is overloaded",
   "4eea40e490415662": "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
   "a349392bbf6b17e8": "Agents fail once the disk is full. Remove worktrees you no longer need.",
-  "91316984b6b05675": "{free} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
+  "dd57a68547cf4267": "{free} left where {app} keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
   "2f2b0cbe90c3cc0e": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
   "35da0095824a8cc6": "Work waits on disk reads and writes most of the time, so agents run slowly.",
   "176aba8a861db321": "{agent} (shared)",
@@ -12655,14 +12661,30 @@
   "e0167c02ca493094": "{step}, step {number}, {summary}",
   "6389dee75a7cb536": "{step}, step {number}",
   "8d802467f2a7f93b": "Show agent usage?",
-  "7722abfa18e471c0": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
+  "0a3d6fb8f976f573": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " reads these from each agent, system-wide. Pick which agents to allow."
+  ],
   "d0eb90f0a42166b7": "Don't allow",
   "c23c1f8ee3808edb": "Allow",
   "bdce0ad68690fdc1": "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.",
   "845c5d64893a2cd1": "Reads its session history, and its sign-in to ask xAI for your credits.",
   "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
   "53e3445f40979e50": "Reads its conversation history.",
-  "a7990527035b13c7": "Asks Cursor for your account's usage, using the API key you gave T3 Code.",
+  "d3baee4f1638fba9": [
+    "Asks Cursor for your account's usage, using the API key you gave",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "dd05e52097323d6a": "Reads its session history.",
   "5434b97f68b55d8f": "Ahead of pace: spending faster than the window elapses",
   "4e518c48e00f45a9": "On pace with the window",

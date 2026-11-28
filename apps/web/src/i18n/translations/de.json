@@ -4437,7 +4437,7 @@
   "236911500e5aff7c": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
   "4c5abe08ddf306a2": "Festplatte",
   "aa178bd3094f0e60": "{free} frei",
-  "81aafe06d7fede9a": "Wo T3 Code seine Daten und Worktrees speichert",
+  "7d8ea46cfa5724c8": "Wo {app} seine Daten und Worktrees speichert",
   "ae10d34e11064fec": "Versionskontrolle",
   "8ab1235557b08956": "Wähle, was angezeigt wird",
   "e8f045adbbaf328e": "Zum Eingabefeld hinzugefügt",
@@ -6523,11 +6523,16 @@
   "41c978af6006ea19": "Weitere Agenten in der ACP Registry",
   "2e2db5059c528f47": "Durchsuchen",
   "53d6f3510e1d2505": "Bring deine Projekte mit",
-  "16d657e5243b12c1": [
-    "T3 Code kann deinen ",
+  "d90f1b9a74c98f38": [
     {
       "i": 1,
       "k": "_gt_value_1",
+      "v": "v"
+    },
+    " kann deinen ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
       "v": "v"
     },
     " Sitzungsverlauf lesen, um die Ordner zu finden, in denen du gearbeitet hast, und ihre Git-Remotes."
@@ -12458,7 +12463,7 @@
   "10970ce8145804c6": "{name} ist überlastet",
   "4eea40e490415662": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "a349392bbf6b17e8": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "91316984b6b05675": "Noch {free} frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
+  "dd57a68547cf4267": "Noch {free} frei, wo {app} seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
   "2f2b0cbe90c3cc0e": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "35da0095824a8cc6": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
   "176aba8a861db321": "{agent} (geteilt)",
@@ -12645,14 +12650,29 @@
   "e0167c02ca493094": "{step}, Schritt {number}, {summary}",
   "6389dee75a7cb536": "{step}, Schritt {number}",
   "8d802467f2a7f93b": "Agenten-Nutzung anzeigen?",
-  "7722abfa18e471c0": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "0a3d6fb8f976f573": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst."
+  ],
   "d0eb90f0a42166b7": "Nicht erlauben",
   "c23c1f8ee3808edb": "Erlauben",
   "bdce0ad68690fdc1": "Liest den Sitzungsverlauf und die Anmeldung, um Limits deinem Konto zuzuordnen und bei Anthropic deine Reset-Guthaben abzufragen.",
   "845c5d64893a2cd1": "Liest den Sitzungsverlauf und die Anmeldung, um bei xAI dein Guthaben abzufragen.",
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
   "53e3445f40979e50": "Liest den Gesprächsverlauf.",
-  "a7990527035b13c7": "Fragt bei Cursor die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
+  "d3baee4f1638fba9": [
+    "Fragt bei Cursor die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " gegeben hast."
+  ],
   "dd05e52097323d6a": "Liest den Sitzungsverlauf.",
   "5434b97f68b55d8f": "Über dem Tempo: Verbrauch schneller als das Zeitfenster vergeht",
   "4e518c48e00f45a9": "Im Tempo des Zeitfensters",

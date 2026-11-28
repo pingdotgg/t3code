@@ -5,6 +5,7 @@ import {
   worstHostPressureLevel,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { APP_BASE_NAME } from "~/branding";
 import { useState } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
@@ -101,7 +102,7 @@ export function ThreadDetailsMachineLoad({
             value={gt("{free} free", { free: formatBytes(diskFree) })}
             tooltip={
               <span className="text-foreground">
-                {gt("Where T3 Code keeps its data and worktrees")}
+                {gt("Where {app} keeps its data and worktrees", { app: APP_BASE_NAME })}
               </span>
             }
           />

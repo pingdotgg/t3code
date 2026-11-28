@@ -11,6 +11,7 @@ import {
   severeHostPressureKinds,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
+import { T3_LEARN_PRODUCT_NAME } from "@t3tools/shared/t3LearnIdentity";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -132,8 +133,8 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
       return pressure === null || pressure.diskFreeBytes === null
         ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
         : gt(
-            "{free} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
-            { free: formatBytes(pressure.diskFreeBytes) },
+            "{free} left where {app} keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
+            { free: formatBytes(pressure.diskFreeBytes), app: T3_LEARN_PRODUCT_NAME },
           );
     case "cpu":
       return gt("Work waits for a free CPU most of the time, so agents and builds run slowly.");

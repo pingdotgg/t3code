@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
+import { T3_LEARN_PRODUCT_NAME } from "@t3tools/shared/t3LearnIdentity";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -102,7 +103,9 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       <EmptyState
         variant="plain"
         title={gt("Show agent usage?")}
-        detail={gt("T3 Code reads these from each agent, system-wide. Pick which agents to allow.")}
+        detail={gt("{app} reads these from each agent, system-wide. Pick which agents to allow.", {
+          app: T3_LEARN_PRODUCT_NAME,
+        })}
       />
       <View className="gap-5">
         <SettingsSection
