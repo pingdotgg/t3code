@@ -1221,7 +1221,7 @@ it.effect("creating a project through MCP refuses a model default instead of dro
           getById: (id) => Effect.succeedSome({ ...deletedProject(id), deletedAt: null }),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
+          resolveNamedProjectsRoot: () => "/projects",
           createNamedProject: (input) =>
             Effect.sync(() => named.push(input)).pipe(
               Effect.as({

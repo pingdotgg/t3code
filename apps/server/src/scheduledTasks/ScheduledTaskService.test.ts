@@ -844,7 +844,7 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
           Layer.mock(ThreadManagementService.ThreadManagementService)({}),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
