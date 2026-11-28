@@ -3,11 +3,13 @@ import {
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Progress } from "../../components/ui/Progress";
+import { ComposerToolbarRow } from "../../components/ComposerToolbar";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 
 export function ComposerContextWindow({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -38,29 +40,21 @@ export function ComposerContextWindow({ threadRef }: { readonly threadRef: Scope
 
   return (
     <View accessible accessibilityLabel={label} className="gap-1.5 px-3 pt-2">
-      <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <ComposerToolbarRow
+        paddingTop={0}
+        paddingBottom={0}
+        paddingHorizontal={0}
+        style={{ flexWrap: "wrap", justifyContent: "space-between" }}
+      >
         <Text className="text-xs text-foreground-muted">{gt("Context window")}</Text>
         <Text className="text-xs text-foreground-muted" style={{ fontVariant: ["tabular-nums"] }}>
           {maxTokens !== null
-            ? `${formatTokens(usage.usedTokens)} / ${formatTokens(maxTokens)}`
-            : formatTokens(usage.usedTokens)}
+            ? `${formatContextWindowTokens(usage.usedTokens)} / ${formatContextWindowTokens(maxTokens)}`
+            : formatContextWindowTokens(usage.usedTokens)}
           {used !== null ? ` · ${Math.round(used)}%` : null}
         </Text>
-      </View>
-      {used !== null ? (
-        <View className="h-1 rounded-full bg-subtle-strong">
-          <View
-            className={
-              used >= 90
-                ? "h-1 rounded-full bg-danger-foreground"
-                : used >= 80
-                  ? "h-1 rounded-full bg-warning-foreground"
-                  : "h-1 rounded-full bg-foreground-muted"
-            }
-            style={{ width: `${used}%` }}
-          />
-        </View>
-      ) : null}
+      </ComposerToolbarRow>
+      {used !== null ? <Progress percent={used} label={label} /> : null}
     </View>
   );
 }
