@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
+import { WEB_FAVICON_ICON_SIZES } from "./lib/icon-export.ts";
 
 const WEB_ICON_FILENAMES = [
   "apple-touch-icon.png",
@@ -59,6 +60,24 @@ it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
 
       for (const destination of destinations) {
         assert.isTrue(yield* fs.exists(destination));
+      }
+    }),
+  );
+
+  it.effect("ships favicons with only tab-sized frames", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const brand of ["development", "nightly", "production"] as const) {
+        const targetDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "apply-web-brand-assets-",
+        });
+        yield* applyWebBrandAssets(brand, targetDirectory);
+        const ico = Buffer.from(yield* fs.readFile(path.join(targetDirectory, "favicon.ico")));
+        const frameSizes = Array.from({ length: ico.readUInt16LE(4) }, (_, index) =>
+          ico.readUInt8(6 + index * 16),
+        );
+        assert.deepStrictEqual(frameSizes, [...WEB_FAVICON_ICON_SIZES], brand);
       }
     }),
   );

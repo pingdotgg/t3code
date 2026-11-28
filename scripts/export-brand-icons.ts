@@ -14,7 +14,12 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
-import { encodePngIco, readPngDimensions, WINDOWS_ICON_SIZES } from "./lib/icon-export.ts";
+import {
+  encodePngIco,
+  readPngDimensions,
+  WEB_FAVICON_ICON_SIZES,
+  WINDOWS_ICON_SIZES,
+} from "./lib/icon-export.ts";
 
 const DESIGN_GENERATION = 26;
 const ICON_COMPOSER_EXECUTABLE_PARTS = [
@@ -591,10 +596,13 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     (size) => render("iOS", size).pipe(Effect.map((contents) => ({ size, contents }))),
     { concurrency: 1 },
   );
-  const ico = yield* Effect.try({
-    try: () => encodePngIco(icoRenditions),
-    catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
-  });
+  const encodeIco = (sizes: ReadonlyArray<number>) =>
+    Effect.try({
+      try: () => encodePngIco(icoRenditions.filter((rendition) => sizes.includes(rendition.size))),
+      catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
+    });
+  const ico = yield* encodeIco(WINDOWS_ICON_SIZES);
+  const webFaviconIco = yield* encodeIco(WEB_FAVICON_ICON_SIZES);
 
   return new Map<string, Buffer>([
     [variant.outputs.ios, ios],
@@ -604,7 +612,7 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     [variant.outputs.webIcon512, yield* render("iOS", 512)],
     [variant.outputs.favicon16, yield* render("iOS", 16)],
     [variant.outputs.favicon32, yield* render("iOS", 32)],
-    [variant.outputs.faviconIco, ico],
+    [variant.outputs.faviconIco, webFaviconIco],
     [variant.outputs.windowsIco, ico],
   ]);
 });
