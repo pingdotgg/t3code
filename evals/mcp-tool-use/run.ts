@@ -1412,11 +1412,15 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
       ? base.reminders
       : base.reminders.toSpliced(base.gitStatusAt, 0, reminder(gitStatus(testCase)));
   const session = kinSessionReplay(testCase, layout, base.codex !== undefined, reminders);
-  push(
-    "user",
+  const leading = base.leadingInstructions;
+  const initial = [
+    ...(leading === undefined || session?.summary !== undefined
+      ? []
+      : [{ ...text(leading), cache_control: KIN_SESSION_CACHE }]),
     ...(session?.reminders ?? reminders),
     ...notes.flatMap((note) => (note ? [reminder(note)] : [])),
-  );
+  ];
+  if (initial.length > 0 || leading === undefined) push("user", ...initial);
   const toolSearch = findTool(base, "ToolSearch")?.name ?? "ToolSearch";
   let nextId = 0;
   const replayCalls = (toolCalls: ReadonlyArray<typeof PriorToolCall.Type> = []) => {
@@ -1462,15 +1466,10 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
   }
   let firstWake = true;
   const pushPrompt = (prompt: string, files?: KinTurnFiles, context?: string) => {
-    const leading = firstWake ? base.leadingInstructions : undefined;
-    const blocks = kinTurnBlocks(files, prompt, base.codex !== undefined);
-    if (leading === undefined) push("user", ...blocks);
-    else if (session?.summary === undefined)
-      push("user", { ...text(leading), cache_control: KIN_SESSION_CACHE }, ...blocks);
-    else {
+    if (firstWake && leading !== undefined && session?.summary !== undefined) {
       push("system", text(`SessionStart hook additional context: ${leading}`));
-      push("user", ...blocks);
     }
+    push("user", ...kinTurnBlocks(files, prompt, base.codex !== undefined));
     if (firstWake && base.kinClaude && !appServer && kinSeatOf(testCase) === undefined) {
       const { cwd, platform, date } = base.environment;
       const environment = [
