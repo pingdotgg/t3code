@@ -1026,58 +1026,73 @@ it.layer(layerTest)("CodexDriver", (it) => {
     { skip: windowsHost },
   );
 
-  it.effect("probes again when auth.json in the Codex home changes", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-auth-watch-" });
-      const watchedPath = yield* Deferred.make<string>();
-      const homeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
-      const probes = yield* Queue.unbounded<void>();
-      yield* CodexDriver.create({
-        instanceId: ProviderInstanceId.make("codex-auth-watch"),
-        displayName: "Codex auth watch",
-        enabled: true,
-        environment: [],
-        // An explicit binary skips the PATH lookup, so hosts without Codex installed probe the same way.
-        config: {
-          ...CodexDriver.defaultConfig(),
-          homePath: codexHome,
-          binaryPath: NodePath.join(codexHome, "codex"),
-        },
-      }).pipe(
-        // OS watchers can miss events written right after they start, so the test supplies them.
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          watch: (path) =>
-            Stream.unwrap(
-              Deferred.succeed(watchedPath, path).pipe(Effect.as(Stream.fromQueue(homeEvents))),
-            ),
-        }),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make((command) =>
-            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
-              ? Queue.offer(probes, undefined)
-              : Effect.void
-            ).pipe(
-              Effect.andThen(
-                PlatformError.badArgument({
-                  module: "ChildProcessSpawner",
-                  method: "spawn",
-                  description: "The fixture has no Codex executable",
-                }),
+  it.effect.each(["configured", "installed fallback"] as const)(
+    "probes again when auth.json changes using the %s Codex binary",
+    (source) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-auth-watch-" });
+        const watchedPath = yield* Deferred.make<string>();
+        const homeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const probes = yield* Queue.unbounded<string>();
+        const binaryPath = NodePath.join(codexHome, "codex");
+        const installation = yield* CodexInstallation.CodexInstallation;
+        yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-auth-watch"),
+          displayName: "Codex auth watch",
+          enabled: true,
+          environment: [{ name: "PATH", value: codexHome, sensitive: false }],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            homePath: codexHome,
+            binaryPath: source === "configured" ? binaryPath : "codex",
+          },
+        }).pipe(
+          Effect.provideService(CodexInstallation.CodexInstallation, {
+            ...installation,
+            acquire: (options) => {
+              expect(options).toEqual({ managedOnly: true });
+              return Effect.succeed({
+                source: "managed",
+                executablePath: binaryPath,
+                version: "0.156.1",
+                managedVersionDirectory: codexHome,
+              });
+            },
+          }),
+          // OS watchers can miss events written right after they start, so the test supplies them.
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: (path) =>
+              Stream.unwrap(
+                Deferred.succeed(watchedPath, path).pipe(Effect.as(Stream.fromQueue(homeEvents))),
+              ),
+          }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
+                ? Queue.offer(probes, command.command)
+                : Effect.void
+              ).pipe(
+                Effect.andThen(
+                  PlatformError.badArgument({
+                    module: "ChildProcessSpawner",
+                    method: "spawn",
+                    description: "The fixture has no Codex executable",
+                  }),
+                ),
               ),
             ),
           ),
-        ),
-      );
-      expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
-      yield* Queue.take(probes);
+        );
+        expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
+        expect(yield* Queue.take(probes)).toBe(binaryPath);
 
-      yield* Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" });
-      yield* TestClock.adjust("250 millis");
+        yield* Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" });
+        yield* TestClock.adjust("250 millis");
 
-      yield* Queue.take(probes);
-    }),
+        expect(yield* Queue.take(probes)).toBe(binaryPath);
+      }),
   );
 });
