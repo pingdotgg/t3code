@@ -16,6 +16,17 @@ function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
   return array;
 }
 
+// The web and Node accept a missing id in clearTimeout/clearInterval; React Nitro's timers throw,
+// and shared client-runtime code clears timers it may never have set.
+const nitroClearTimeout = globalThis.clearTimeout;
+const nitroClearInterval = globalThis.clearInterval;
+globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
+  if (id !== undefined && id !== null) nitroClearTimeout(id);
+}) as typeof clearTimeout;
+globalThis.clearInterval = ((id?: Parameters<typeof clearInterval>[0]) => {
+  if (id !== undefined && id !== null) nitroClearInterval(id);
+}) as typeof clearInterval;
+
 // Hermes here declares `crypto` as a non-configurable global holding undefined, so assign it.
 if (globalThis.crypto === undefined) {
   (globalThis as { crypto: unknown }).crypto = { getRandomValues, randomUUID };
