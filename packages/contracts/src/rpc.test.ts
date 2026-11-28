@@ -4,9 +4,48 @@ import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import {
+  PluginDispatchReadiness,
+  PluginInitiativeDropInput,
+  PluginInitiativeDropResult,
+  PluginRunMessageRef,
+  PluginRunSendInput,
+  PluginRunSendResult,
+  PluginRunSessionsInput,
+  PluginRunSessionsPage,
+} from "./pluginCards.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
+  it.each([
+    ["pluginCards.sendRunMessage", PluginRunSendInput, PluginRunSendResult],
+    ["pluginCards.cancelRunMessage", PluginRunMessageRef, Schema.Void],
+    ["pluginCards.retryRunMessage", PluginRunMessageRef, PluginRunSendResult],
+    ["pluginCards.dropInitiative", PluginInitiativeDropInput, PluginInitiativeDropResult],
+    ["pluginCards.refreshDispatchReadiness", null, PluginDispatchReadiness],
+    ["pluginCards.listRunSessions", PluginRunSessionsInput, PluginRunSessionsPage],
+  ] as const)("binds the unary wire schemas for %s", (method, payload, success) => {
+    const rpc = WsRpcGroup.requests.get(method);
+    if (rpc === undefined) throw new Error(`${method} is not registered`);
+    if (payload === null) {
+      const decodePayload = Schema.decodeUnknownSync(rpc.payloadSchema);
+      expect(decodePayload({})).toStrictEqual({});
+    } else {
+      expect(rpc.payloadSchema).toBe(payload);
+    }
+    expect(rpc.successSchema).toBe(success);
+
+    const decodeError = Schema.decodeUnknownSync(rpc.errorSchema);
+    const pluginError = { _tag: "PluginCardError", reason: "unavailable" };
+    const authError = {
+      _tag: "EnvironmentAuthorizationError",
+      message: "Scope required.",
+      requiredScope: "orchestration:read",
+    };
+    expect(decodeError(pluginError)).toMatchObject(pluginError);
+    expect(decodeError(authError)).toMatchObject(authError);
+  });
+
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

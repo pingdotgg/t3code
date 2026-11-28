@@ -418,9 +418,17 @@ import {
   PluginCardsThreadInput,
   PluginDecisionAnswerInput,
   PluginDecisionAnswerResult,
+  PluginDispatchReadiness,
   PluginInitiativeBoard,
   PluginInitiativeBoardInput,
+  PluginInitiativeDropInput,
+  PluginInitiativeDropResult,
   PluginLiveState,
+  PluginRunMessageRef,
+  PluginRunSendInput,
+  PluginRunSendResult,
+  PluginRunSessionsInput,
+  PluginRunSessionsPage,
   PluginThreadCards,
 } from "./pluginCards.ts";
 import {
@@ -623,6 +631,12 @@ export const WS_METHODS = {
   pluginCardsAnswerDecision: "pluginCards.answerDecision",
   pluginCardsRunAction: "pluginCards.runAction",
   pluginCardsReadAsset: "pluginCards.readAsset",
+  pluginCardsSendRunMessage: "pluginCards.sendRunMessage",
+  pluginCardsCancelRunMessage: "pluginCards.cancelRunMessage",
+  pluginCardsRetryRunMessage: "pluginCards.retryRunMessage",
+  pluginCardsDropInitiative: "pluginCards.dropInitiative",
+  pluginCardsRefreshDispatchReadiness: "pluginCards.refreshDispatchReadiness",
+  pluginCardsListRunSessions: "pluginCards.listRunSessions",
   iter8SubscribeReview: "iter8.subscribeReview",
   iter8CreateNote: "iter8.createNote",
   iter8UpdateNote: "iter8.updateNote",
@@ -2301,6 +2315,44 @@ const WsPluginCardsReadAssetRpc = Rpc.make(WS_METHODS.pluginCardsReadAsset, {
   error: PluginCardsRpcError,
 });
 
+const WsPluginCardsSendRunMessageRpc = Rpc.make(WS_METHODS.pluginCardsSendRunMessage, {
+  payload: PluginRunSendInput,
+  success: PluginRunSendResult,
+  error: PluginCardsRpcError,
+});
+
+const WsPluginCardsCancelRunMessageRpc = Rpc.make(WS_METHODS.pluginCardsCancelRunMessage, {
+  payload: PluginRunMessageRef,
+  error: PluginCardsRpcError,
+});
+
+const WsPluginCardsRetryRunMessageRpc = Rpc.make(WS_METHODS.pluginCardsRetryRunMessage, {
+  payload: PluginRunMessageRef,
+  success: PluginRunSendResult,
+  error: PluginCardsRpcError,
+});
+
+const WsPluginCardsDropInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsDropInitiative, {
+  payload: PluginInitiativeDropInput,
+  success: PluginInitiativeDropResult,
+  error: PluginCardsRpcError,
+});
+
+const WsPluginCardsRefreshDispatchReadinessRpc = Rpc.make(
+  WS_METHODS.pluginCardsRefreshDispatchReadiness,
+  {
+    payload: Schema.Struct({}),
+    success: PluginDispatchReadiness,
+    error: PluginCardsRpcError,
+  },
+);
+
+const WsPluginCardsListRunSessionsRpc = Rpc.make(WS_METHODS.pluginCardsListRunSessions, {
+  payload: PluginRunSessionsInput,
+  success: PluginRunSessionsPage,
+  error: PluginCardsRpcError,
+});
+
 const Iter8ReviewRpcError = Schema.Union([Iter8ReviewError, EnvironmentAuthorizationError]);
 
 const WsIter8SubscribeReviewRpc = Rpc.make(WS_METHODS.iter8SubscribeReview, {
@@ -2469,6 +2521,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginCardsAnswerDecisionRpc,
   WsPluginCardsRunActionRpc,
   WsPluginCardsReadAssetRpc,
+  WsPluginCardsSendRunMessageRpc,
+  WsPluginCardsCancelRunMessageRpc,
+  WsPluginCardsRetryRunMessageRpc,
+  WsPluginCardsDropInitiativeRpc,
+  WsPluginCardsRefreshDispatchReadinessRpc,
+  WsPluginCardsListRunSessionsRpc,
   WsIter8SubscribeReviewRpc,
   WsIter8CreateNoteRpc,
   WsIter8UpdateNoteRpc,
