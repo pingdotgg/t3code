@@ -185,7 +185,7 @@
 				APP_DISPLAY_NAME = "T3Nitro Dev";
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "ReactNitro/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -220,7 +220,7 @@
 				APP_DISPLAY_NAME = T3Nitro;
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "ReactNitro/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
