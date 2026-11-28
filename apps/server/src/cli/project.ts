@@ -155,6 +155,20 @@ export class ProjectTooManyTrackedFoldersError extends Schema.TaggedError<Projec
   }
 }
 
+export class ProjectWorkspaceRootTakenError extends Schema.TaggedError<ProjectWorkspaceRootTakenError>()(
+  "ProjectWorkspaceRootTakenError",
+  {
+    operation: Schema.Literal("moveProject"),
+    projectId: ProjectId,
+    conflictingProjectId: ProjectId,
+    workspaceRoot: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Cannot move project ${this.projectId}: project ${this.conflictingProjectId} already has '${this.workspaceRoot}'.`;
+  }
+}
+
 export const ProjectCommandError = Schema.Union([
   ProjectCommandIdGenerationError,
   ProjectLiveServerDeclaredResponseError,
@@ -164,6 +178,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectNotFoundError,
   ProjectAlreadyExistsError,
   ProjectTooManyTrackedFoldersError,
+  ProjectWorkspaceRootTakenError,
 ]);
 export type ProjectCommandError = typeof ProjectCommandError.Type;
 
@@ -561,7 +576,74 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const projectMoveCommand = Command.make("move", {
+  ...projectLocationFlags,
+  project: Argument.String("project").pipe(
+    Argument.withDescription("Project id or workspace root to move."),
+  ),
+  workspaceRoot: Argument.String("path").pipe(
+    Argument.withDescription("The project's new workspace root. It must exist."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Point a project at a folder that moved. Its threads stay with it; running it again is a no-op.",
+  ),
+  Command.withHandler((flags) =>
+    runProjectMutation(
+      flags,
+      Effect.fn("projectMoveMutation")(function* ({
+        snapshot,
+        dispatch,
+      }: {
+        readonly snapshot: ProjectSnapshot;
+        readonly dispatch: (
+          command: ProjectCliDispatchCommand,
+        ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
+      }) {
+        const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
+        const owner = snapshot.projects.find(
+          (project) => project.deletedAt === null && project.workspaceRoot === workspaceRoot,
+        );
+        const found = yield* Effect.result(
+          findActiveProjectTarget({ snapshot, identifier: flags.project }),
+        );
+        if (found._tag === "Failure") {
+          // A second run after the move: the old root is gone from the list and the folder has its project.
+          if (found.failure._tag === "ProjectNotFoundError" && owner) {
+            return `Project ${owner.id} (${owner.title}) is already at ${workspaceRoot}.`;
+          }
+          return yield* found.failure;
+        }
+        const project = found.success;
+        if (project.workspaceRoot === workspaceRoot) {
+          return `Project ${project.id} (${project.title}) is already at ${workspaceRoot}.`;
+        }
+        if (owner) {
+          return yield* new ProjectWorkspaceRootTakenError({
+            operation: "moveProject",
+            projectId: project.id,
+            conflictingProjectId: owner.id,
+            workspaceRoot,
+          });
+        }
+        yield* dispatch({
+          type: "project.update",
+          commandId: CommandId.make(yield* projectCommandUuid),
+          projectId: project.id,
+          workspaceRoot,
+        });
+        return `Moved project ${project.id} (${project.title}) from ${project.workspaceRoot} to ${workspaceRoot}.`;
+      }),
+    ),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
   Command.withDescription("Manage projects."),
-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
+  Command.withSubcommands([
+    projectAddCommand,
+    projectRemoveCommand,
+    projectRenameCommand,
+    projectMoveCommand,
+  ]),
 );

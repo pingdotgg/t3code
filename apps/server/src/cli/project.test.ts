@@ -606,3 +606,90 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     );
   },
 );
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("project move", (it) => {
+  it.effect("moves a project to its folder's new place, keeping its id, and is a no-op again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+      const threadId = ThreadId.make("project-cli-moved-thread");
+      yield* seedNativeThreads(baseDir, [{ id: threadId, projectId: project.id, archived: false }]);
+      // The way a checkout moves on a host: renamed, with a link left at the old path.
+      const movedRoot = `${workspaceRoot}-moved`;
+      yield* fs.rename(workspaceRoot, movedRoot);
+      NodeFS.symlinkSync(movedRoot, workspaceRoot, "junction");
+
+      yield* runCli([
+        "project",
+        "move",
+        workspaceRoot,
+        `${movedRoot}${NodePath.sep}`,
+        "--base-dir",
+        baseDir,
+      ]);
+      const moved = (yield* readProjects(baseDir)).projects;
+      assert.deepEqual(
+        moved.map((entry) => [entry.id, entry.workspaceRoot]),
+        [[project.id, movedRoot]],
+      );
+      assert.equal((yield* readNativeThreadState(baseDir, threadId)).thread.projectId, project.id);
+
+      // Again by old path (no project has it any more) and by id: nothing changes, no error.
+      yield* runCli(["project", "move", workspaceRoot, movedRoot, "--base-dir", baseDir]);
+      yield* runCli(["project", "move", project.id, movedRoot, "--base-dir", baseDir]);
+      assert.deepEqual((yield* readProjects(baseDir)).projects, moved);
+      // Adding the new path now finds the moved project instead of making a second one.
+      const again = yield* runCli(["project", "add", movedRoot, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+      assert.include(again.message, "already exists");
+    }),
+  );
+
+  it.effect("refuses a folder another project already has", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+      const otherRoot = `${workspaceRoot}-other`;
+      yield* fs.makeDirectory(otherRoot);
+      yield* runCli(["project", "add", otherRoot, "--base-dir", baseDir]);
+      const before = (yield* readProjects(baseDir)).projects;
+
+      const error = yield* runCli([
+        "project",
+        "move",
+        project.id,
+        otherRoot,
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.flip);
+      assert.include(error.message, "already has");
+      assert.deepEqual((yield* readProjects(baseDir)).projects, before);
+    }),
+  );
+
+  it.effect.each(["a missing folder", "an unknown project"] as const)(
+    "fails for %s and changes nothing",
+    (failure) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+        const target = `${workspaceRoot}-${failure === "a missing folder" ? "missing" : "free"}`;
+        if (failure === "an unknown project") yield* fs.makeDirectory(target);
+        const error = yield* runCli([
+          "project",
+          "move",
+          failure === "a missing folder" ? project.id : `${workspaceRoot}-unknown`,
+          target,
+          "--base-dir",
+          baseDir,
+        ]).pipe(Effect.flip);
+        assert.isNotEmpty(error.message);
+        if (failure === "an unknown project") assert.include(error.message, "No active project");
+        assert.deepEqual(
+          (yield* readProjects(baseDir)).projects.map((entry) => entry.workspaceRoot),
+          [workspaceRoot],
+        );
+      }),
+  );
+});
