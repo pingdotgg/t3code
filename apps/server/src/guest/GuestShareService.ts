@@ -1,3 +1,4 @@
+import { neutralizeMessageMarker } from "@t3tools/shared/messageMarker";
 import {
   type ChatAttachment,
   ChatAttachmentId,
@@ -481,7 +482,8 @@ const make = Effect.gen(function* () {
       threadId: thread.id,
       shareId: share.id,
       guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
-      text: request.text,
+      // A guest speaks for nobody here: a marker in the text is not theirs to set.
+      text: neutralizeMessageMarker(request.text),
       ...(attachments.length === 0 ? {} : { attachments }),
     }).pipe(Effect.onError(() => removeStored(attachments)));
     yield* analytics.record("feature.used", {

@@ -15,6 +15,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import {
   asCallerAuthor,
+  asOutsideAuthor,
   dispatchFailure,
   newCommandId,
   readThread,
@@ -113,7 +114,10 @@ export const layer = McpToolAccess.toLayer(
               commandId,
               messageId,
               ...(caller === undefined
-                ? { text: input.message ?? "" }
+                ? asOutsideAuthor(
+                    (yield* McpInvocationContext.McpInvocationContext).client,
+                    input.message ?? "",
+                  )
                 : { senderThreadId: caller.id, ...asCallerAuthor(caller, input.message ?? "") }),
               attachments,
               mode: "auto",

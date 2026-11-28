@@ -1031,6 +1031,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           post({ origin: "http://localhost:3000", "sec-fetch-site": "same-site" }),
         );
         expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
+
+        // Without an Origin, a state-changing browser request must come from this page or none.
+        const write = (headers: Record<string, string>) =>
+          serverAuth.authenticateHttpRequest({
+            method: "POST",
+            cookies: { [sessions.cookieName]: exchanged.sessionToken },
+            headers: { host: "localhost:13773", ...headers },
+          } as never);
+        yield* write({});
+        yield* write({ "sec-fetch-site": "same-origin" });
+        yield* write({ "sec-fetch-site": "none" });
+        yield* post({ "sec-fetch-site": "cross-site" });
+        for (const fetchSite of ["cross-site", "same-site"]) {
+          const refused = yield* Effect.flip(write({ "sec-fetch-site": fetchSite }));
+          expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+        }
         const state = yield* serverAuth.getSessionState({
           cookies: { [sessions.cookieName]: exchanged.sessionToken },
           headers: { host: "localhost:13773", origin: "http://localhost:3000" },

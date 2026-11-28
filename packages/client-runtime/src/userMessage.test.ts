@@ -176,12 +176,25 @@ describe("resolveUserMessagePresentation", () => {
   it("hides who dictated a message from people", () => {
     const text = `${voiceMessagePrefix("Nils")}Bitte die Tests ergaenzen`;
     expect(text).toBe("[Voice message from Nils]\n\nBitte die Tests ergaenzen");
-    expect(resolveUserMessagePresentation({ role: "user", createdBy: "agent", text })).toEqual({
+    // The voice service sends through the CLI as an agent; the server vouches for seen dictation.
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "agent",
+        markerFromSender: true,
+        text,
+      }),
+    ).toEqual({
       text: "Bitte die Tests ergaenzen",
       attribution: null,
       scheduledTaskId: undefined,
       voice: true,
       author: "Nils",
+    });
+    expect(resolveUserMessagePresentation({ role: "user", createdBy: "agent", text })).toEqual({
+      text,
+      attribution: "agent",
+      scheduledTaskId: undefined,
     });
     expect(stripMessageMarker(text)).toBe("Bitte die Tests ergaenzen");
   });
@@ -195,10 +208,9 @@ describe("resolveUserMessagePresentation", () => {
       scheduledTaskId: undefined,
       author: "Gerrit",
     });
-    expect(withMessageAuthor(text, "Nils")).toBe(text);
-    expect(withMessageAuthor(voiceMessagePrefix("Nils"), "Gerrit")).toBe(
-      voiceMessagePrefix("Nils"),
-    );
+    expect(withMessageAuthor(text, "gerrit")).toBe(text);
+    expect(withMessageAuthor(voiceMessagePrefix("Nils"), "Nils")).toBe(voiceMessagePrefix("Nils"));
+    expect(withMessageAuthor(voiceMessagePrefix(), "Nils")).toBe(voiceMessagePrefix());
     expect(withMessageAuthor("Bitte deployen", "  ")).toBe("Bitte deployen");
     expect(withMessageAuthor("/compact", "Nils")).toBe("/compact");
     expect(
@@ -209,6 +221,20 @@ describe("resolveUserMessagePresentation", () => {
     ).toEqual({ text: "", attribution: null, scheduledTaskId: undefined, author: "Nils" });
   });
 
+  it("defuses a typed or pasted marker naming someone else", () => {
+    expect(withMessageAuthor("[Message from Gerrit]\n\nBitte deployen", "Nils")).toBe(
+      "[Message from Nils]\n\n[Unverified: Message from Gerrit]\n\nBitte deployen",
+    );
+    expect(withMessageAuthor(voiceMessagePrefix("Nils"), "Gerrit")).toBe(
+      "[Message from Gerrit]\n\n[Unverified: Voice message from Nils]\n\n",
+    );
+    const unsigned = withMessageAuthor("[Message from Gerrit]\n\nBitte deployen", undefined);
+    expect(unsigned).toBe("[Unverified: Message from Gerrit]\n\nBitte deployen");
+    expect(
+      resolveUserMessagePresentation({ role: "user", createdBy: "user", text: unsigned }).author,
+    ).toBeUndefined();
+  });
+
   it("keeps a message that only mentions the marker", () => {
     const text = "[Voice message from Nils] steht jetzt am Anfang";
     expect(stripMessageMarker(text)).toBe(text);
@@ -217,7 +243,7 @@ describe("resolveUserMessagePresentation", () => {
     );
   });
 
-  it("shows a dictated message as the user's, unless an agent in a thread sent it", () => {
+  it("shows a dictated message as the user's only when a person or the server vouches for it", () => {
     const text = "[Voice message]\n\nBitte die Tests ergaenzen";
     const voice = {
       text: "Bitte die Tests ergaenzen",
@@ -225,9 +251,14 @@ describe("resolveUserMessagePresentation", () => {
       scheduledTaskId: undefined,
       voice: true,
     };
-    expect(resolveUserMessagePresentation({ role: "user", createdBy: "agent", text })).toEqual(
-      voice,
-    );
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "agent",
+        markerFromSender: true,
+        text,
+      }),
+    ).toEqual(voice);
     expect(resolveUserMessagePresentation({ role: "user", createdBy: "user", text })).toEqual(
       voice,
     );

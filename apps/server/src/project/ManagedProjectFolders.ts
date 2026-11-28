@@ -26,6 +26,11 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import {
+  assertInsideProjectRoots,
+  OutsideProjectRootsError,
+  scratchFolderRoot,
+} from "./projectRoots.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
   "ScratchUnavailableError",
@@ -65,10 +70,6 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
     return "Failed to create the project for threads without a project.";
   }
 }
-
-/** Where No project threads keep their folders, whether or not this T3 home allows them. */
-export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
-  path.resolve(baseDir, "scratch");
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
@@ -120,6 +121,11 @@ export class ManagedProjectFolders extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
+    /** Refuses a folder an agent or linked environment asks for outside every project root. */
+    readonly assertInsideProjectRoots: (
+      requested: string,
+      field: string,
+    ) => Effect.Effect<void, OutsideProjectRootsError>;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: { readonly name: string }) => Effect.Effect<
       {
@@ -508,8 +514,18 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const assertInsideOwnProjectRoots = Effect.fn("ManagedProjectFolders.assertInsideProjectRoots")(
+    (requested: string, field: string) =>
+      assertInsideProjectRoots(requested, field).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      ),
+  );
+
   return ManagedProjectFolders.of({
     scratchRoot,
+    assertInsideProjectRoots: assertInsideOwnProjectRoots,
     ensureScratchProject,
     isScratchProject,
     folderForThread,

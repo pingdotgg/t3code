@@ -124,6 +124,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
   dependencies: [
     ...shared.dependencies,
     SourceControlRepositoryService.SourceControlRepositoryService,
+    ManagedProjectFolders.ManagedProjectFolders,
   ],
 })
   .annotate(Tool.Destructive, true)

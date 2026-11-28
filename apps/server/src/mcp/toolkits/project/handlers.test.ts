@@ -40,6 +40,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import { OutsideProjectRootsError } from "../../../project/projectRoots.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
@@ -188,6 +189,7 @@ const clientLaunchHarness = (input: {
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
+      assertInsideProjectRoots: () => Effect.void,
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   ).pipe(
@@ -1220,6 +1222,53 @@ it.effect("creating a project through MCP refuses a model default instead of dro
     expect(refused.at(-1)?.result).toMatchObject({
       code: "invalid_request",
       message: expect.stringContaining("t3_project_update"),
+    });
+  }),
+);
+
+it.effect("an agent makes or clones a project only inside a project root", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+          assertInsideProjectRoots: (_requested, field) =>
+            Effect.fail(new OutsideProjectRootsError({ field, roots: ["/projects"] })),
+        }),
+        Layer.mock(Project.ProjectService)({
+          create: () => Effect.die("the project was created outside the project roots"),
+        }),
+        Layer.mock(Repositories.SourceControlRepositoryService)({
+          cloneRepository: () => Effect.die("the repository was cloned outside the project roots"),
+        }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    const created = yield* toolkit
+      .handle("t3_project_create", { title: "elsewhere", workspaceRoot: "/etc/elsewhere" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    const cloned = yield* toolkit
+      .handle("t3_project_clone", {
+        remoteUrl: "https://example.test/repo.git",
+        destinationPath: "/etc/repo",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(created.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("workspaceRoot must be a folder inside"),
+    });
+    expect(cloned.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("destinationPath must be a folder inside"),
     });
   }),
 );

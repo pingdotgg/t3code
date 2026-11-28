@@ -1,3 +1,4 @@
+import { normalizeMessageAuthor } from "@t3tools/shared/messageMarker";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -276,7 +277,29 @@ const withSenderThread = (
   }
   return Option.isNone(decoded)
     ? invocation
-    : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
+    : {
+        ...invocation,
+        client: {
+          ...invocation.client,
+          senderThread: decoded.value,
+          ...senderAuthorOf(request),
+        },
+      };
+};
+
+const SENDER_AUTHOR_MAX_LENGTH = 80;
+
+/** The sending thread's author, only next to a sending thread; a malformed header names nobody. */
+const senderAuthorOf = (request: HttpServerRequest.HttpServerRequest) => {
+  const header = request.headers[McpInvocationContext.SENDER_AUTHOR_HEADER];
+  if (header === undefined) return {};
+  let name: string | undefined;
+  try {
+    name = normalizeMessageAuthor(decodeURIComponent(header.trim()));
+  } catch {
+    return {};
+  }
+  return name === undefined || name.length > SENDER_AUTHOR_MAX_LENGTH ? {} : { senderAuthor: name };
 };
 
 // The Linked environments beta is off here: links wait until it is on again.

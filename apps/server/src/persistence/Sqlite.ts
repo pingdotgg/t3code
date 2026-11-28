@@ -100,11 +100,32 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
 
 const layerSetup = makeLayerSetup(runMigrations());
 
+/**
+ * The database holds every thread: owner-only. SQLite gives its -wal and -shm files the main
+ * file's mode, so an empty file made 0600 before the first open covers them; older files are
+ * narrowed. Never fatal: a filesystem without modes keeps working.
+ */
+const restrictToOwner = Effect.fn("Sqlite.restrictToOwner")(
+  function* (fs: FileSystem.FileSystem, dbPath: string) {
+    if (dbPath === ":memory:" || dbPath.startsWith("file:")) return;
+    if (!(yield* fs.exists(dbPath))) {
+      yield* fs.writeFile(dbPath, new Uint8Array(), { flag: "wx", mode: 0o600 });
+    }
+    for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      if (yield* fs.exists(file)) yield* fs.chmod(file, 0o600);
+    }
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning("Could not restrict database file permissions.", { cause }),
+  ),
+);
+
 const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<never, E, R>) =>
   Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+    yield* restrictToOwner(fs, dbPath);
 
     return Layer.provideMerge(
       makeSetup(dbPath),

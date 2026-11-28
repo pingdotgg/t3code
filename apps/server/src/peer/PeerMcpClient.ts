@@ -49,6 +49,8 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** Whose turn the sending thread runs, so a message sent there opens with their marker. */
+      readonly senderAuthor?: string;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -210,6 +212,13 @@ const make = Effect.gen(function* () {
                 // encodeURIComponent throws on an unpaired surrogate, which a title can hold.
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),
+              ...(input.senderAuthor === undefined
+                ? {}
+                : {
+                    [McpInvocationContext.SENDER_AUTHOR_HEADER]: encodeURIComponent(
+                      input.senderAuthor.toWellFormed(),
+                    ),
+                  }),
             };
       const sessionKey = `${input.environmentId} ${resolved.url}`;
       const callOnce = (sessionId: string) =>

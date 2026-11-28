@@ -330,22 +330,44 @@ function lookUpVoiceAccess(environmentId: EnvironmentId): Promise<void> {
   return write;
 }
 
-/** Each (re)connect renews the URL, which also follows a relay address that changed meanwhile. */
+// A voice URL lasts a day; renewing well before keeps an offline stretch from outliving it.
+const VOICE_ACCESS_RENEW_MS = 4 * 60 * 60_000;
+
+/**
+ * Each (re)connect renews the URL, which also follows a relay address that changed meanwhile.
+ * A connection that stays up renews it every few hours, and coming back to the foreground
+ * renews one older than that.
+ */
 function watchVoiceAccess(): void {
   let connected = new Set<EnvironmentId>();
+  const renewedAt = new Map<EnvironmentId, number>();
+  const renew = (environmentId: EnvironmentId) => {
+    renewedAt.set(environmentId, Date.now());
+    lookUpVoiceAccess(environmentId).catch((error: unknown) =>
+      console.warn("[voice] looking up the voice service failed", error),
+    );
+  };
+  const renewStale = () => {
+    for (const environmentId of connected) {
+      if (Date.now() - (renewedAt.get(environmentId) ?? 0) >= VOICE_ACCESS_RENEW_MS) {
+        renew(environmentId);
+      }
+    }
+  };
   appAtomRegistry.subscribe(
     connectedEnvironmentIdsAtom,
     (environmentIds) => {
       for (const environmentId of environmentIds) {
-        if (connected.has(environmentId)) continue;
-        lookUpVoiceAccess(environmentId).catch((error: unknown) =>
-          console.warn("[voice] looking up the voice service failed", error),
-        );
+        if (!connected.has(environmentId)) renew(environmentId);
       }
       connected = new Set(environmentIds);
     },
     { immediate: true },
   );
+  setInterval(renewStale, VOICE_ACCESS_RENEW_MS / 4);
+  AppState.addEventListener("change", (state) => {
+    if (state === "active") renewStale();
+  });
 }
 
 /** Android only starts the service from the foreground, so a refused start is retried there. */

@@ -41,6 +41,14 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
+const REVOKE_RETRY_DELAYS = [
+  "30 seconds",
+  "2 minutes",
+  "10 minutes",
+  "1 hour",
+  "6 hours",
+  "18 hours",
+] as const;
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
   .add(EnvironmentHttpApi.groups.mcpOAuth)
@@ -696,6 +704,21 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  /**
+   * Keeps trying for about a day; only this process holds the token now, so a restart ends the
+   * tries and the peer's session runs out unused instead.
+   */
+  const retryRevokeAtPeer = Effect.fn("PeerLinks.retryRevokeAtPeer")(function* (
+    environmentId: EnvironmentId,
+    urlsJson: string,
+    token: string,
+  ) {
+    for (const delay of REVOKE_RETRY_DELAYS) {
+      yield* Effect.sleep(delay);
+      if (yield* revokeAtPeer(environmentId, urlsJson, token)) return;
+    }
+  });
+
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
       const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
@@ -716,11 +739,12 @@ const make = Effect.gen(function* () {
           );
         yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
         if (Option.isSome(token)) {
-          endedThere = yield* revokeAtPeer(
-            environmentId,
-            row.urls_json,
-            new TextDecoder().decode(token.value),
-          );
+          const plain = new TextDecoder().decode(token.value);
+          endedThere = yield* revokeAtPeer(environmentId, row.urls_json, plain);
+          // A peer that is asleep or offline gets the revocation once it is back.
+          if (!endedThere) {
+            yield* retryRevokeAtPeer(environmentId, row.urls_json, plain).pipe(Effect.forkDetach);
+          }
         }
       }
       return { removed: deleted.length > 0, endedThere };
