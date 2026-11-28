@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { T } from "gt-react";
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TrackballControls } from "three/addons/controls/TrackballControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import wasmUrl from "occt-import-js/dist/occt-import-js.wasm?url";
 import { observeResize } from "~/lib/observeResize";
@@ -11,7 +12,7 @@ const loadModel = async (args: {
   readonly mimeType?: string | undefined;
   readonly root: THREE.Group;
   readonly camera: THREE.PerspectiveCamera;
-  readonly controls: OrbitControls;
+  readonly controls: TrackballControls;
   readonly invalidate: () => void;
 }) => {
   const { bytes, name, mimeType, root, camera, controls, invalidate } = args;
@@ -74,12 +75,16 @@ export default function Model3dFilePreview(props: {
   readonly mimeType?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const canvasHost = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the WebGL canvas and controls lifecycle while mounted
   useEffect(() => {
-    const container = host.current;
+    const container = canvasHost.current;
     if (!container) return;
+    setLoading(true);
+    setError(null);
     let disposed = false;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x111318);
@@ -88,14 +93,14 @@ export default function Model3dFilePreview(props: {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.replaceChildren(renderer.domElement);
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
+    const controls = new TrackballControls(camera, renderer.domElement);
+    controls.staticMoving = false;
+    controls.dynamicDampingFactor = 0.15;
+    controls.rotateSpeed = 2;
+    controls.zoomSpeed = 1.2;
+    controls.panSpeed = 0.6;
     controls.minDistance = 0;
     controls.maxDistance = Infinity;
-    controls.minPolarAngle = 0;
-    controls.maxPolarAngle = Math.PI;
-    controls.minAzimuthAngle = -Infinity;
-    controls.maxAzimuthAngle = Infinity;
     scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 2));
     const key = new THREE.DirectionalLight(0xffffff, 2);
     key.position.set(3, 5, 4);
@@ -108,6 +113,7 @@ export default function Model3dFilePreview(props: {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
+      controls.handleResize();
     };
     const stopObserving = observeResize(container, resize);
     resize();
@@ -135,10 +141,13 @@ export default function Model3dFilePreview(props: {
         controls,
         invalidate,
       });
+      if (!disposed) setLoading(false);
     };
     void load().catch((cause) => {
-      if (!disposed)
+      if (!disposed) {
+        setLoading(false);
         setError(cause instanceof Error ? cause.message : "The 3D model could not be loaded."); // oxlint-disable-line t3code/no-untranslated-copy -- parser failure detail
+      }
     });
     return () => {
       disposed = true;
@@ -164,6 +173,15 @@ export default function Model3dFilePreview(props: {
       // oxlint-disable-next-line t3code/no-untranslated-copy -- accessible label includes the file name
       aria-label={`${props.name} 3D preview`}
     >
+      <div ref={canvasHost} className="absolute inset-0" />
+      {loading && !error ? (
+        <div
+          role="status"
+          className="absolute inset-0 flex items-center justify-center p-6 text-sm text-muted-foreground"
+        >
+          <T>Loading 3D preview…</T>
+        </div>
+      ) : null}
       {error ? (
         <div
           role="alert"
