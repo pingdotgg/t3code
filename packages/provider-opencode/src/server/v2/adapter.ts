@@ -64,6 +64,7 @@ import * as Stream from "effect/Stream";
 
 import * as InferenceGateway from "@t3tools/provider-core/server/inferenceGateway";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as OpenCode2AccessRouter from "./OpenCode2AccessRouter.ts";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
@@ -454,10 +455,6 @@ const mcpRules = (mcpServerName: string | null): ReadonlyArray<Rule> =>
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" },
       ];
 
-// Such a session also runs on a process that loads the checkout's own config.
-const runsEveryToolUnasked = (policy: Pick<RulesPolicy, "runtimeMode">) =>
-  policy.runtimeMode === "full-access";
-
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
@@ -467,7 +464,7 @@ const sessionRules = (
   const allowedPaths =
     policy.interactionMode === "plan" ? paths : paths.filter((entry) => entry.action !== "edit");
   return [
-    ...(runsEveryToolUnasked(policy)
+    ...(OpenCode2AccessRouter.runsEveryToolUnasked(policy)
       ? [rule("*", "allow")]
       : [
           rule("shell", "ask"),
@@ -4992,7 +4989,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         .pipe(Effect.asVoid);
     });
 
-    const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+    const release = Effect.fnUntraced(function* (providerThread: OrchestrationV2ProviderThread) {
+      const nativeId = providerThread.nativeThreadRef?.nativeId;
+      const state = nativeId == null ? undefined : threads.get(nativeId);
+      if (nativeId == null || state === undefined) return true;
+      if (state.active !== undefined || hasBackground(state)) return false;
+      threads.delete(nativeId);
+      for (const [child, owner] of childOwners) {
+        if (owner !== state) continue;
+        childOwners.delete(child);
+        threads.delete(child);
+      }
+      if (state.mcp !== undefined) yield* removeMcp(state.mcp);
+      return true;
+    });
+
+    const runtime: OpenCode2AccessRouter.AccessRuntime = {
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
@@ -5520,23 +5532,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         );
       }),
       unloadThread: Effect.fn("OpenCode2Adapter.unloadThread")(function* ({ providerThread }) {
-        const nativeId = providerThread.nativeThreadRef?.nativeId;
-        const state = nativeId == null ? undefined : threads.get(nativeId);
-        if (
-          nativeId == null ||
-          state === undefined ||
-          state.active !== undefined ||
-          hasBackground(state)
-        ) {
-          return;
-        }
-        threads.delete(nativeId);
-        for (const [child, owner] of childOwners) {
-          if (owner !== state) continue;
-          childOwners.delete(child);
-          threads.delete(child);
-        }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
+        yield* release(providerThread);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
@@ -5759,8 +5755,52 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           ),
       ),
     };
-    return runtime;
+    const accessSession: OpenCode2AccessRouter.AccessSession = {
+      runtime,
+      release,
+      ensureQuiet: Effect.fn("OpenCode2Adapter.ensureQuiet")(
+        function* (providerThread: OrchestrationV2ProviderThread) {
+          yield* ensureQuiet(yield* sessionIdOf(providerThread), "fork");
+        },
+        (effect, providerThread) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isProviderAdapterError(cause)
+                ? cause
+                : new ProviderAdapter.ProviderAdapterForkThreadError({
+                    driver,
+                    providerThreadId: providerThread.id,
+                    cause,
+                  }),
+            ),
+          ),
+      ),
+    };
+    return accessSession;
   });
+
+  const openOn = Effect.fn("OpenCode2Adapter.borrowAndOpenSession")(
+    function* (
+      lender: OpenCode2Server.OpenCode2Server["Service"],
+      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    ) {
+      const scope = yield* Scope.make();
+      yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
+      const connection = yield* borrow(lender).pipe(Effect.provideService(Scope.Scope, scope));
+      return yield* openSession(input, { lender, connection, scope });
+    },
+    (effect, _lender, input) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              cause,
+            }),
+        ),
+      ),
+  );
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId,
@@ -5779,25 +5819,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     }),
     // The session borrows the instance's server for as long as it is open, so a
     // spawned server is not idle-stopped under a long tool call.
-    openSession: Effect.fn("OpenCode2Adapter.borrowAndOpenSession")(
-      function* (input) {
-        const scope = yield* Scope.make();
-        yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-        const lender = runsEveryToolUnasked(input.runtimePolicy) ? fullAccessServer : server;
-        const connection = yield* borrow(lender).pipe(Effect.provideService(Scope.Scope, scope));
-        return yield* openSession(input, { lender, connection, scope });
-      },
-      (effect, input) =>
-        effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
-          ),
-        ),
-    ),
+    openSession: Effect.fn("OpenCode2Adapter.openSession")(function* (input) {
+      if (fullAccessServer === server) return (yield* openOn(server, input)).runtime;
+      return yield* OpenCode2AccessRouter.make({
+        input,
+        open: (access, accessInput) =>
+          openOn(access === "fullAccess" ? fullAccessServer : server, accessInput),
+      });
+    }),
   });
 });

@@ -4019,6 +4019,83 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    {
+      from: "full-access",
+      to: "approval-required",
+      rules: [
+        out("agent.list", "<any>"),
+        reply("agent.list", agentList),
+        out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+        reply("session.update", null),
+      ],
+    },
+    { from: "approval-required", to: "full-access", rules: [] },
+  ] as const)("moves a thread to the other server when it changes from $from to $to", (input) =>
+    Effect.gen(function* () {
+      const restricted = { current: 0 };
+      const fullAccess = { current: 0 };
+      const { runtime, thread } = yield* resumed(
+        [
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          ...input.rules,
+        ],
+        {
+          supervised: input.from === "approval-required",
+          borrowers: restricted,
+          fullAccessBorrowers: fullAccess,
+        },
+      );
+      yield* runtime.resumeThread({
+        providerThread: thread,
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(input.to),
+      });
+      assert.deepEqual(
+        { restricted: restricted.current, fullAccess: fullAccess.current },
+        {
+          restricted: 1,
+          fullAccess: 1,
+        },
+      );
+    }),
+  );
+
+  it.effect("keeps a running thread on its server when its mode changes", () =>
+    Effect.gen(function* () {
+      const restricted = { current: 0 };
+      const fullAccess = { current: 0 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+          promptAccepted,
+        ],
+        { borrowers: restricted, fullAccessBorrowers: fullAccess },
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const exit = yield* Effect.exit(
+        runtime.resumeThread({
+          providerThread: thread,
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy("approval-required"),
+        }),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.deepEqual(
+        { restricted: restricted.current, fullAccess: fullAccess.current },
+        {
+          restricted: 0,
+          fullAccess: 1,
+        },
+      );
+    }),
+  );
+
   // regression: #39120 a live owned server failed after five stalled event subscriptions
   it.effect("keeps owned work through more than five stalled event subscriptions", () =>
     Effect.gen(function* () {
