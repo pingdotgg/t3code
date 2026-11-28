@@ -54,6 +54,7 @@ export async function run({
     publish: plan.publish,
     require_signing: plan.requireSigning,
     distribution: plan.distribution,
+    deploy_web: deployWeb,
   })) {
     core.setOutput(name, value);
   }

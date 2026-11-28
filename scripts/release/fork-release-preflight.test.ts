@@ -63,6 +63,7 @@ describe("fork release preflight", () => {
       publish: true,
       require_signing: true,
       distribution: "all",
+      deploy_web: true,
     });
   });
 
@@ -73,7 +74,7 @@ describe("fork release preflight", () => {
   ])("enables Connect without hosted Web when %s", async (_, env) => {
     const core = captureCore();
     await plan({ ...env, ...connect }, core);
-    expect(core.outputs.should_build).toBe(true);
+    expect(core.outputs).toMatchObject({ should_build: true, deploy_web: false });
   });
 
   it("requires hosted Web only for a release that deploys it", async () => {

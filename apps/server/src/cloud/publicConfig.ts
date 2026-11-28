@@ -2,11 +2,7 @@ import { connectLoopbackRedirectUri, CONNECT_OAUTH_SCOPES } from "@t3tools/share
 import { hostedAppGenerateOrigin, hostedWeb } from "@t3tools/shared/hostedApp";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import {
-  isUpstreamHost,
-  parseForkClerkHostname,
-  parseForkOwnedOrigin,
-} from "@t3tools/shared/productConfig";
+import { parseForkClerkHostname, parseForkOwnedOrigin } from "@t3tools/shared/productConfig";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -31,18 +27,21 @@ function invalidValue(message: string) {
   return new Config.ConfigError(new Schema.SchemaError(new SchemaIssue.InvalidValue({ message })));
 }
 
-function forkRelayOrigin(value: string): string | null {
-  const relayUrl = normalizeSecureRelayUrl(value);
-  return relayUrl !== null && !isUpstreamHost(new URL(relayUrl).hostname) ? relayUrl : null;
+function validateForkOrigin(name: string, value: string) {
+  try {
+    return Effect.succeed(parseForkOwnedOrigin(name, value));
+  } catch (cause) {
+    return Effect.fail(invalidValue(cause instanceof Error ? cause.message : String(cause)));
+  }
 }
 
-function validateRelayUrl(value: string) {
-  const relayUrl = forkRelayOrigin(value);
-  return relayUrl === null
-    ? Effect.fail(
-        invalidValue("T3CODE_RELAY_URL must be a secure HTTPS origin outside the upstream hosts."),
-      )
-    : Effect.succeed(relayUrl);
+function isForkRelayUrl(value: string): boolean {
+  try {
+    parseForkOwnedOrigin("T3CODE_RELAY_URL", value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isForkClerkPublishableKey(key: string): boolean {
@@ -120,7 +119,7 @@ export function resolveRelayClientTracingConfig(
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   const runtimeConfig = Config.NonEmptyString("T3CODE_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
-    Config.mapEffect(validateRelayUrl),
+    Config.mapEffect((value) => validateForkOrigin("T3CODE_RELAY_URL", value.trim())),
   );
 }
 
@@ -158,11 +157,7 @@ function validateHostedAppUrl(value: string) {
   ) {
     return Effect.succeed(url.origin);
   }
-  try {
-    return Effect.succeed(parseForkOwnedOrigin("T3CODE_HOSTED_APP_URL", value));
-  } catch (cause) {
-    return Effect.fail(invalidValue(cause instanceof Error ? cause.message : String(cause)));
-  }
+  return validateForkOrigin("T3CODE_HOSTED_APP_URL", value);
 }
 
 function makePublicValueConfig(name: string, fallback: string) {
@@ -235,7 +230,7 @@ export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
 // Mirrors the configs above: a runtime value replaces the built-in one and must pass the same checks.
 export const hasCloudPublicConfig = Boolean(
-  forkRelayOrigin(process.env.T3CODE_RELAY_URL?.trim() || buildTimeRelayUrl) &&
+  isForkRelayUrl(process.env.T3CODE_RELAY_URL?.trim() || buildTimeRelayUrl) &&
   isForkClerkPublishableKey(
     process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey,
   ) &&

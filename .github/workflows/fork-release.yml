@@ -66,6 +66,7 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       require_signing: ${{ steps.plan.outputs.require_signing }}
       distribution: ${{ steps.plan.outputs.distribution }}
+      deploy_web: ${{ steps.plan.outputs.deploy_web }}
     steps:
       # actions/checkout's credential cleanup enumerates orphaned submodules in .repos.
       - name: Checkout
@@ -595,9 +596,9 @@ jobs:
     needs: [preflight, publish, nightly_pointer]
     if: >-
       !cancelled() &&
+      needs.preflight.outputs.deploy_web == 'true' &&
       needs.publish.result == 'success' &&
-      (needs.preflight.outputs.release_channel == 'stable' || needs.nightly_pointer.result == 'success') &&
-      vars.T3CODEJP_WEB_PUBLISH == 'true'
+      (needs.preflight.outputs.release_channel == 'stable' || needs.nightly_pointer.result == 'success')
     uses: ./.github/workflows/fork-hosted-web.yml
     with:
       tag: ${{ needs.preflight.outputs.tag }}

@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it, vi } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -16,6 +16,13 @@ const provideEnv = (env: Readonly<Record<string, string>>) =>
 const failureMessage = <A, E>(result: Result.Result<A, E>) =>
   Result.isFailure(result) ? String(result.failure) : "succeeded";
 
+// Build-time parseForkOwnedOrigin rejects these, so runtime overrides must too.
+const forkOriginViolations = [
+  "https://relay.example.test:8443",
+  "https://localhost",
+  "https://relay.example.test///",
+];
+
 it.effect("accepts only secure relay URL overrides outside the upstream hosts", () =>
   Effect.gen(function* () {
     const relay = (value: string) =>
@@ -32,11 +39,28 @@ it.effect("accepts only secure relay URL overrides outside the upstream hosts", 
       "http://localhost:8787",
       "https://relay.t3.codes",
       "https://T3.Codes.",
+      ...forkOriginViolations,
     ]) {
       assert.include(failureMessage(yield* relay(value)), "T3CODE_RELAY_URL must be", value);
     }
   }),
 );
+
+it.each(forkOriginViolations)("disables cloud public config for relay URL %s", async (value) => {
+  vi.resetModules();
+  vi.stubEnv("T3CODE_RELAY_URL", value);
+  vi.stubEnv("T3CODE_CLERK_PUBLISHABLE_KEY", "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==");
+  vi.stubEnv("T3CODE_CLERK_CLI_OAUTH_CLIENT_ID", "oauth_client_runtime");
+  try {
+    expect((await import("./publicConfig.ts")).hasCloudPublicConfig).toBe(false);
+    vi.resetModules();
+    vi.stubEnv("T3CODE_RELAY_URL", "https://relay.fork.example.test");
+    expect((await import("./publicConfig.ts")).hasCloudPublicConfig).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
 
 it.effect(
   "accepts fork-owned hosted app URL overrides and loopback HTTP for local development",
