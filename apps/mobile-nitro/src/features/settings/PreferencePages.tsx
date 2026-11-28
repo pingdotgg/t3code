@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
 
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
-import type { FollowUpBehavior, ThemePreference } from "../../state/preferences.logic.ts";
+import type { FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, NOT_IN_TRIAL, SettingsPage } from "./controls.tsx";
@@ -54,33 +54,6 @@ export function GeneralScreen() {
             description={option.description}
             selected={preferences.projectGroupingMode === option.mode}
             onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
-          />
-        ))}
-      </GroupedSection>
-    </SettingsPage>
-  );
-}
-
-const THEME_OPTIONS: ReadonlyArray<{ readonly theme: ThemePreference; readonly title: string }> = [
-  { theme: "auto", title: "System" },
-  { theme: "light", title: "Light" },
-  { theme: "dark", title: "Dark" },
-];
-
-export function AppearanceScreen() {
-  const preferences = useAtomValue(preferencesAtom);
-  return (
-    <SettingsPage>
-      <GroupedSection
-        title="Theme"
-        footer="The trial draws the RN app's default theme. Its other themes, fonts and text sizes are not ported yet."
-      >
-        {THEME_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.theme}
-            title={option.title}
-            selected={preferences.theme === option.theme}
-            onPress={() => void savePreferences({ theme: option.theme })}
           />
         ))}
       </GroupedSection>

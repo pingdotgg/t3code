@@ -24,6 +24,8 @@ describe("decodePreferences", () => {
   it("round-trips what it writes", () => {
     const preferences = {
       theme: "light",
+      lightThemeId: "grove",
+      darkThemeId: "ocean",
       followUpBehavior: "queue",
       projectGroupingMode: "repository_path",
     } as const;

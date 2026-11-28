@@ -1,15 +1,22 @@
 import { SidebarProjectGroupingMode } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
 
 export const ThemePreference = Schema.Literals(["auto", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;
+
+/** apps/mobile's color themes; Material You is Android-only. */
+export const ThemeId = Schema.Literals(MOBILE_THEME_IDS.filter((id) => id !== "material-you"));
+export type ThemeId = Exclude<MobileThemeId, "material-you">;
 
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 
 const Preferences = Schema.Struct({
   theme: ThemePreference,
+  lightThemeId: ThemeId,
+  darkThemeId: ThemeId,
   followUpBehavior: FollowUpBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
 });
@@ -18,6 +25,8 @@ export type Preferences = typeof Preferences.Type;
 /** The RN app's defaults, so both clients start out alike. */
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: "auto",
+  lightThemeId: "t3-code",
+  darkThemeId: "t3-code",
   followUpBehavior: "steer",
   projectGroupingMode: "repository",
 };
@@ -37,6 +46,8 @@ export function decodePreferences(raw: string | undefined): Preferences {
       : {};
   return {
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
+    lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
+    darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
     followUpBehavior: fieldOr(
       FollowUpBehavior,
       record.followUpBehavior,
