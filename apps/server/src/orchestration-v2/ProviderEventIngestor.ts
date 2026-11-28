@@ -834,11 +834,11 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
+                  if (storedEvents.length === 0 || input.event.type !== "turn.terminal") return;
+                  // OpenCode's usage is never polled while it is healthy, so each turn re-reads it.
                   if (
-                    storedEvents.length === 0 ||
-                    input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
+                    input.event.driver !== "opencode" &&
+                    (input.event.status !== "failed" || input.event.failure.class !== "usage_limit")
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);

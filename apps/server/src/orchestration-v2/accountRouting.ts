@@ -31,7 +31,20 @@ export interface AccountRequest {
   readonly selection: ModelSelection;
   /** The thread's account; a selection of the same driver keeps it while it has usage left. */
   readonly current?: ProviderInstanceId | undefined;
+  /**
+   * What runs instead, routed the same way, when the routed selection is known to be spent and the
+   * fallback is not: a delegated task's parent selection, so no child starts on a spent provider.
+   */
+  readonly fallback?: ModelSelection | undefined;
 }
+
+type RoutingInput = AccountRequest & {
+  readonly settings: ServerSettings;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly now: number;
+  readonly load?: AccountLoad;
+  readonly spentUntil?: SpentAccounts;
+};
 
 /**
  * The selection a chat runs with when this host picks the account. Only a driver whose accounts are
@@ -39,18 +52,33 @@ export interface AccountRequest {
  * account winning ties. A thread keeps its account unless that account is known to be spent (by its
  * readings or, until the reset, `spentUntil`), and then only moves to one known to have room.
  */
-export function routeSelection(
-  input: AccountRequest & {
-    readonly settings: ServerSettings;
-    readonly providers: ReadonlyArray<ServerProvider>;
-    readonly now: number;
-    readonly load?: AccountLoad;
-    readonly spentUntil?: SpentAccounts;
-  },
+export function routeSelection(input: RoutingInput): ModelSelection {
+  if (!input.settings.autoPickProviderAccounts) return input.selection;
+  const providers = withUsageLimitFailures(input.providers, input.spentUntil, input.now);
+  const routed = routeWithinDriver(input, providers);
+  if (input.fallback === undefined || !isSelectionSpent(providers, routed, input.now))
+    return routed;
+  const fallback = routeWithinDriver(
+    { ...input, selection: input.fallback, current: undefined },
+    providers,
+  );
+  return isSelectionSpent(providers, fallback, input.now) ? routed : fallback;
+}
+
+function isSelectionSpent(
+  providers: ReadonlyArray<ServerProvider>,
+  selection: ModelSelection,
+  now: number,
+): boolean {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  return provider !== undefined && isAccountSpent(provider.driver, provider.usageLimits, now);
+}
+
+function routeWithinDriver(
+  input: RoutingInput,
+  providers: ReadonlyArray<ServerProvider>,
 ): ModelSelection {
   const { selection } = input;
-  if (!input.settings.autoPickProviderAccounts) return selection;
-  const providers = withUsageLimitFailures(input.providers, input.spentUntil, input.now);
   const driverOf = (instanceId: ProviderInstanceId | undefined) =>
     providers.find((provider) => provider.instanceId === instanceId)?.driver;
   const driver = driverOf(selection.instanceId);
@@ -203,6 +231,30 @@ export function staleRoutedDriver(
 }
 
 /**
+ * The driver of a selection whose own reading is older than fifteen minutes, for a request that
+ * falls back when that account is spent. A driver outside the routed set refreshes only on demand,
+ * so without this a reading taken before its limit hit would keep sending children to it.
+ */
+export function staleSelectionDriver(
+  providers: ReadonlyArray<ServerProvider>,
+  selection: ModelSelection,
+  now: number,
+): ServerProvider["driver"] | undefined {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const limits = provider?.usageLimits;
+  if (
+    provider === undefined ||
+    limits === undefined ||
+    limits.unavailable?.reason === "unsupported"
+  )
+    return undefined;
+  const checkedAt = Date.parse(limits.checkedAt);
+  return !Number.isFinite(checkedAt) || now - checkedAt > STALE_READING_MS
+    ? provider.driver
+    : undefined;
+}
+
+/**
  * Routes a chat's selection with this host's settings, provider readings and running sessions,
  * refreshing a driver's stale readings first at most every ten minutes. Without a provider
  * registry, as in narrow test layers, selections pass through unchanged.
@@ -218,7 +270,11 @@ export const makeAccountRouting = Effect.gen(function* () {
     if (Option.isNone(current) || !current.value.autoPickProviderAccounts) return request.selection;
     const now = yield* Clock.currentTimeMillis;
     let providers = yield* registry.value.getProviders;
-    const stale = staleRoutedDriver(providers, request.selection, now);
+    const stale =
+      staleRoutedDriver(providers, request.selection, now) ??
+      (request.fallback === undefined
+        ? undefined
+        : staleSelectionDriver(providers, request.selection, now));
     if (
       stale !== undefined &&
       now - ((yield* Ref.get(lastRefresh)).get(stale) ?? 0) > REFRESH_SPACING_MS
