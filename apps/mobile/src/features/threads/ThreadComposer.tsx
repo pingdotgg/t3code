@@ -19,6 +19,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type ScopedThreadRef,
   type ServerConfig as T3ServerConfig,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
@@ -148,6 +149,7 @@ export interface ThreadComposerProps {
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
+  readonly threadDetailRef: ScopedThreadRef | null;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly hasCompactableConversation: boolean;
   /** Set while the next send compacts the thread first. */
@@ -1171,10 +1173,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           </Animated.View>
         </ComposerSurface>
 
-        {!props.isDraft ? (
-          <ComposerContextWindow
-            threadRef={{ environmentId: props.environmentId, threadId: props.selectedThread.id }}
-          />
+        {!props.isDraft && props.threadDetailRef !== null ? (
+          <ComposerContextWindow threadRef={props.threadDetailRef} />
         ) : null}
 
         {props.connectionState === "connected" && operateDenied ? (
