@@ -1,0 +1,1036 @@
+//! Agent panel tests: database queries, project-less threads, screenshots, AX labels, file links and lazy panels.
+
+use std::time::Duration;
+
+use conn_state::{ShellState, TimelineEntry};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, TestAppContext};
+use serde_json::json;
+
+use crate::app::ConnApp;
+
+use super::{
+    ThreadSeedSpec, fixture_server_config, headless_shot_context, kitchen_sink_shell,
+    kitchen_sink_thread, linked_mini_shell, make_thread_shell, mount_two_thread_app,
+    mount_with_agent_node, orbit_filed_thread, panel_request, render_frames, spawn_scratch_server,
+    two_project_shell, wait_for_tag,
+};
+
+/// A database the test never reaches: a SQLite file that does not exist.
+fn unreachable_database() -> conn_database::api::PanelConnection {
+    let mut connection = conn_database::api::new_connection(None);
+    connection.name = "test".to_owned();
+    connection.connection.driver = conn_database::DatabaseDriver::Sqlite;
+    connection.connection.database = "/nonexistent/conn-thread-panel-test.sqlite".to_owned();
+    connection
+}
+
+/// An agent's query for a thread the user is not looking at waits in that thread's Database
+/// editor (`openDatabaseQuery`). It lands only once that thread shows, its project's
+/// connections have loaded and one is chosen; an older Vault load answering late does not
+/// count. Running it needs the panel on screen, so the agent hears where the query is.
+#[gpui_kit::test]
+fn a_background_database_query_waits_for_its_thread_and_connections(cx: &mut TestAppContext) {
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    render_frames(cx, window);
+    let ask = |run: bool| {
+        panel_request(json!({
+            "requestId": "req-sql",
+            "threadId": "thread-other",
+            "panel": "database",
+            "sql": "select 2",
+            "run": run,
+            "focusWindow": true,
+        }))
+    };
+    let shown = cx
+        .update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.prepare_background_panel_for_test(&ask(false), window, cx)
+            })
+        })
+        .expect("window");
+    assert_eq!(shown, None);
+    let ran = cx
+        .update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.prepare_background_panel_for_test(&ask(true), window, cx)
+            })
+        })
+        .expect("window");
+    assert_eq!(
+        ran.as_deref(),
+        Some("not on thread The query is in its Database panel.")
+    );
+    let database = cx.update(|cx| {
+        app.read(cx)
+            .right_panel_for_test()
+            .read(cx)
+            .database_for_test()
+            .expect("database panel mounted by background sql")
+    });
+    let other = cx.update(|cx| app.read(cx).panel_owner_for_test("thread-other"));
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.layout().selected_thread_id.as_deref(),
+            Some("thread-selected"),
+            "an agent never switches threads"
+        );
+        assert!(app.right_panel_tabs().tabs().is_empty());
+        assert_eq!(
+            database.read(cx).pending_sql_for_test(&other).as_deref(),
+            Some("select 2")
+        );
+    });
+
+    // Two Vault loads overlap, as a Refresh while the first still runs.
+    let (first, second) = cx.update(|cx| {
+        database.update(cx, |db, _| {
+            (
+                db.begin_vault_load_for_test(),
+                db.begin_vault_load_for_test(),
+            )
+        })
+    });
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-other", cx)));
+    render_frames(cx, window);
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert!(app.layout().right_panel_open);
+        assert_eq!(
+            app.right_panel_tabs().active(),
+            Some(&conn_state::PanelSurface::Kind(
+                conn_state::RightPanelTab::Database
+            ))
+        );
+    });
+    let waiting =
+        |cx: &mut TestAppContext| cx.update(|cx| database.read(cx).pending_sql_for_test(&other));
+    assert!(waiting(cx).is_some(), "the connections are still loading");
+    cx.update(|cx| {
+        database.update(cx, |db, cx| {
+            db.finish_vault_load_for_test(first, vec![unreachable_database()], cx)
+        })
+    });
+    assert!(
+        waiting(cx).is_some(),
+        "the older load's answer does not count"
+    );
+    cx.update(|cx| {
+        database.update(cx, |db, cx| {
+            db.finish_vault_load_for_test(second, vec![unreachable_database()], cx)
+        })
+    });
+    assert!(
+        waiting(cx).is_some(),
+        "the panel never opens a database nobody chose, so the query keeps waiting"
+    );
+    cx.update(|cx| database.update(cx, |db, cx| db.choose_first_connection_for_test(cx)));
+    assert_eq!(waiting(cx), None);
+    assert_eq!(
+        cx.update(|cx| database.read(cx).sql_for_test()).as_deref(),
+        Some("select 2"),
+        "the query is in the chosen connection's editor"
+    );
+}
+
+/// A thread without a project (General) has no Files, MCP or API: the `+` menu and the tab strip
+/// leave them out, Database stays, and a request to open one opens Tasks instead. A single file
+/// (a chat link) still opens, as in Conn's web app.
+#[gpui_kit::test]
+fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead(
+    cx: &mut TestAppContext,
+) {
+    use conn_state::{PanelSurface, RightPanelTab};
+    let tasks = PanelSurface::Kind(RightPanelTab::Tasks);
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_scratch_project_for_test(Some("proj-other"));
+            app.learn_primary_environment_for_test("env-a", cx);
+            app.select_thread("thread-selected", cx);
+        })
+    });
+    render_frames(cx, window);
+    let project_gated = [RightPanelTab::Files, RightPanelTab::Mcp, RightPanelTab::Api];
+    cx.update(|cx| {
+        let (offered, _) = app.read(cx).offered_and_visible_tabs_for_test();
+        for tab in project_gated {
+            assert!(offered.contains(&tab), "a project thread offers {tab:?}");
+        }
+    });
+
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-other", cx)));
+    render_frames(cx, window);
+    cx.update(|cx| {
+        let (offered, _) = app.read(cx).offered_and_visible_tabs_for_test();
+        for tab in project_gated {
+            assert!(!offered.contains(&tab), "General does not offer {tab:?}");
+        }
+        assert!(offered.contains(&RightPanelTab::Database));
+        assert!(offered.contains(&RightPanelTab::Tasks));
+    });
+    // Every way in: the menu and its keys, the palette and agent requests (select), and the
+    // panel's own events (select).
+    for open in 0..3 {
+        cx.update(|cx| {
+            app.update(cx, |app, cx| match open {
+                0 => app.add_right_panel_tab(RightPanelTab::Files, cx),
+                1 => app.select_right_panel_tab(RightPanelTab::Mcp, cx),
+                _ => app.select_right_panel_tab(RightPanelTab::Api, cx),
+            })
+        });
+        render_frames(cx, window);
+        cx.update(|cx| {
+            let app = app.read(cx);
+            assert_eq!(app.right_panel_tabs().active(), Some(&tasks), "way {open}");
+            assert_eq!(app.layout().right_panel_tab, RightPanelTab::Tasks);
+            assert!(app.layout().right_panel_open);
+            let (_, visible) = app.offered_and_visible_tabs_for_test();
+            assert_eq!(visible, std::slice::from_ref(&tasks));
+        });
+    }
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.add_right_panel_tab(RightPanelTab::Database, cx)
+        })
+    });
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.right_panel_tabs().active(),
+            Some(&PanelSurface::Kind(RightPanelTab::Database))
+        );
+    });
+    let file = PanelSurface::File("a.rs".into());
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_surface(file.clone(), cx)
+        })
+    });
+    render_frames(cx, window);
+    cx.update(|cx| assert_eq!(app.read(cx).right_panel_tabs().active(), Some(&file)));
+}
+
+/// An agent's `files_reveal` and `files_selection` on a thread without a project get an error at
+/// once. Files is swapped for Tasks there, so no Files view would ever answer, and the agent
+/// would wait out the server's 15 s. A thread with a project is answered as before.
+#[gpui_kit::test]
+fn files_tools_on_a_thread_without_a_project_fail_at_once(cx: &mut TestAppContext) {
+    use conn_contract::source::{FilesAction, SourceLines};
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_scratch_project_for_test(Some("proj-other"));
+            app.learn_primary_environment_for_test("env-a", cx);
+        })
+    });
+    let reveal = || FilesAction::Reveal {
+        path: "src/lib.rs".to_owned(),
+        lines: SourceLines {
+            start_line: 1,
+            end_line: 2,
+        },
+        excerpt: "fn main() {}".to_owned(),
+    };
+    let ask = |cx: &mut TestAppContext, thread: &str, action: FilesAction| {
+        let request = panel_request(json!({
+            "requestId": "req-files",
+            "threadId": thread,
+            "panel": "files",
+            "focusWindow": false,
+        }));
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.dispatch_files_action_for_test(request, Some(action), None, cx)
+            })
+        })
+    };
+    // The no-project thread is on screen: the case that used to hang.
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-other", cx)));
+    render_frames(cx, window);
+    for action in [reveal(), FilesAction::Selection] {
+        let mut answer = ask(cx, "thread-other", action);
+        render_frames(cx, window);
+        cx.run_until_parked();
+        let response = answer
+            .try_recv()
+            .expect("answered without waiting on a Files view");
+        assert!(!response.panel.ok);
+        assert_eq!(
+            response.panel.error.as_deref(),
+            Some("Files isn't available on threads without a project.")
+        );
+        assert!(response.selection.is_none());
+    }
+    // Not on screen: the same error, not "the active thread changed".
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    render_frames(cx, window);
+    let mut answer = ask(cx, "thread-other", reveal());
+    cx.run_until_parked();
+    let response = answer.try_recv().expect("answered at once");
+    assert_eq!(
+        response.panel.error.as_deref(),
+        Some("Files isn't available on threads without a project.")
+    );
+    // A thread with a project still reads its selection.
+    let mut answer = ask(cx, "thread-selected", FilesAction::Selection);
+    render_frames(cx, window);
+    cx.run_until_parked();
+    let response = answer.try_recv().expect("answered");
+    assert!(response.panel.ok, "{:?}", response.panel.error);
+    assert!(response.selection.is_none());
+}
+
+/// Tabs a thread's project made available stay open when the thread has none, hidden, and the
+/// panel shows Tasks, so they are back if the thread gets a project again.
+#[gpui_kit::test]
+fn project_tabs_hide_without_a_project_and_come_back_with_one(cx: &mut TestAppContext) {
+    use conn_state::{PanelSurface, RightPanelTab};
+    let files = PanelSurface::Kind(RightPanelTab::Files);
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("env-a", cx);
+            app.select_thread("thread-selected", cx);
+            app.add_right_panel_tab(RightPanelTab::Files, cx);
+            app.add_right_panel_tab(RightPanelTab::Database, cx);
+            app.select_right_panel_tab(RightPanelTab::Files, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.update(|cx| {
+        app.update(cx, |app, _| {
+            app.set_scratch_project_for_test(Some("proj-parity"))
+        })
+    });
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    render_frames(cx, window);
+    cx.update(|cx| {
+        let app = app.read(cx);
+        let (_, visible) = app.offered_and_visible_tabs_for_test();
+        assert!(!visible.contains(&files));
+        assert!(app.right_panel_tabs().tabs().contains(&files));
+        assert_eq!(
+            app.right_panel_tabs().active(),
+            Some(&PanelSurface::Kind(RightPanelTab::Tasks))
+        );
+    });
+    cx.update(|cx| app.update(cx, |app, _| app.set_scratch_project_for_test(None)));
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    cx.update(|cx| {
+        let (_, visible) = app.read(cx).offered_and_visible_tabs_for_test();
+        assert!(visible.contains(&files));
+    });
+}
+
+/// Renders the right panel's header and `+` menu offscreen for a thread with a project and one
+/// without, in Dark Ocean and Light. It opens no window on screen and takes no focus.
+///
+/// `CONN_FILES_SHOTS_DIR=<dir> cargo test -p conn-app render_no_project_panel_screenshots -- --ignored`
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "writes PNGs; set CONN_FILES_SHOTS_DIR"]
+fn render_no_project_panel_screenshots() {
+    use conn_state::RightPanelTab;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Bounds, Point, WindowBounds, WindowOptions, px, size};
+    let Some(dir) = std::env::var_os("CONN_FILES_SHOTS_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).expect("an output folder");
+    let mut ctx = headless_shot_context();
+    for (theme_id, theme_label) in [("dark-ocean", "dark"), ("t3-code-light", "light")] {
+        for (thread, scratch, label) in [
+            ("thread-selected", None, "project"),
+            ("thread-other", Some("proj-other"), "no-project"),
+        ] {
+            let theme = conn_theme::theme_by_id(theme_id).expect("a built-in theme");
+            let tokens = conn_theme::Tokens::derive(&theme);
+            let (window, app) = ctx.update(|cx| {
+                gpui_kit::init(cx);
+                crate::fonts::register(cx);
+                crate::theme::apply_kit_theme(&tokens, cx);
+                crate::app::register_keybindings(cx);
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Point::default(),
+                            size(px(1100.0), px(420.0)),
+                        ))),
+                        focus: false,
+                        show: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |window, cx| {
+                        let tokens = tokens.clone();
+                        cx.new(|cx| ConnApp::new(theme.id, tokens, None, window, cx))
+                    },
+                )
+                .expect("a window")
+            });
+            ctx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    let mut shell = two_project_shell();
+                    shell.threads.push(make_thread_shell(ThreadSeedSpec {
+                        id: "thread-other",
+                        project_id: "proj-other",
+                        title: "General question",
+                        status: "completed",
+                        activity_run_status: None,
+                        pinned_at: None,
+                        settled_at: None,
+                        pending_kind: None,
+                    }));
+                    shell.synchronized = true;
+                    app.set_shell(shell, cx);
+                    app.set_scratch_project_for_test(scratch);
+                    app.learn_primary_environment_for_test("env-a", cx);
+                    app.select_thread(thread, cx);
+                    // A project thread has Files open next to Database and Tasks.
+                    for tab in [
+                        RightPanelTab::Files,
+                        RightPanelTab::Database,
+                        RightPanelTab::Tasks,
+                    ] {
+                        app.add_right_panel_tab(tab, cx);
+                    }
+                    app.open_right_panel_add_menu_for_test(cx);
+                });
+            });
+            for _ in 0..4 {
+                ctx.update_window(window, |_, w, c| w.render_frame(c))
+                    .expect("a frame");
+                ctx.run_until_parked();
+            }
+            let image = ctx.capture_screenshot(window).expect("a screenshot");
+            image
+                .save(dir.join(format!("menu-{label}-{theme_label}.png")))
+                .expect("a saved PNG");
+        }
+    }
+}
+
+/// Renders the hover card of an Orbit-filed thread offscreen, in Dark Ocean and Light. It opens
+/// no window on screen and takes no focus.
+///
+/// `CONN_HOVERCARD_SHOTS_DIR=<dir> cargo test -p conn-app render_hover_card_orbit_project_screenshots -- --ignored`
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "writes PNGs; set CONN_HOVERCARD_SHOTS_DIR"]
+fn render_hover_card_orbit_project_screenshots() {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Bounds, Point, WindowBounds, WindowOptions, px, size};
+    let Some(dir) = std::env::var_os("CONN_HOVERCARD_SHOTS_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).expect("an output folder");
+    let mut ctx = headless_shot_context();
+    for (theme_id, theme_label) in [("dark-ocean", "dark"), ("t3-code-light", "light")] {
+        let theme = conn_theme::theme_by_id(theme_id).expect("a built-in theme");
+        let tokens = conn_theme::Tokens::derive(&theme);
+        let (window, app) = ctx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::fonts::register(cx);
+            crate::theme::apply_kit_theme(&tokens, cx);
+            crate::app::register_keybindings(cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        size(px(900.0), px(380.0)),
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    let tokens = tokens.clone();
+                    cx.new(|cx| ConnApp::new(theme.id, tokens, None, window, cx))
+                },
+            )
+            .expect("a window")
+        });
+        ctx.update(|cx| {
+            app.update(cx, |app, cx| {
+                let parity = two_project_shell();
+                let mut shell = ShellState::from_parts(
+                    parity.projects,
+                    vec![orbit_filed_thread()],
+                    Vec::new(),
+                    Some(1),
+                );
+                shell.synchronized = true;
+                app.set_shell(shell, cx);
+                app.set_server_config_for_test(fixture_server_config(), cx);
+                app.learn_primary_environment_for_test("env-a", cx);
+                app.open_thread_hover_for_test("thread-orbit-filed", cx);
+            });
+        });
+        for _ in 0..5 {
+            ctx.update_window(window, |_, w, c| w.render_frame(c))
+                .expect("a frame");
+            ctx.run_until_parked();
+        }
+        let image = ctx.capture_screenshot(window).expect("a screenshot");
+        image
+            .save(dir.join(format!("hover-card-orbit-{theme_label}.png")))
+            .expect("a saved PNG");
+    }
+}
+
+/// Renders the pending secret request card offscreen with Save disabled (empty field) and enabled
+/// (a value typed), in Dark Ocean and Light. In each shot the disabled Save keeps a visible,
+/// non-transparent primary-tinted fill that differs from both the card and the enabled fill. It
+/// opens no window on screen and takes no focus.
+///
+/// `CONN_DISABLED_PRIMARY_SHOTS_DIR=<dir> cargo test -p conn-app render_disabled_primary_secret_card_screenshots -- --ignored`
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "writes PNGs; set CONN_DISABLED_PRIMARY_SHOTS_DIR"]
+fn render_disabled_primary_secret_card_screenshots() {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Bounds, Point, WindowBounds, WindowOptions, px, size};
+    let Some(dir) = std::env::var_os("CONN_DISABLED_PRIMARY_SHOTS_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).expect("an output folder");
+    let mut ctx = headless_shot_context();
+    for (theme_id, theme_label) in [("dark-ocean", "dark"), ("t3-code-light", "light")] {
+        let mut save_pixels = Vec::new();
+        for (typed, state_label) in [("", "disabled"), ("sk-live-1234", "enabled")] {
+            let theme = conn_theme::theme_by_id(theme_id).expect("a built-in theme");
+            let tokens = conn_theme::Tokens::derive(&theme);
+            let (window, app) = ctx.update(|cx| {
+                gpui_kit::init(cx);
+                crate::fonts::register(cx);
+                crate::theme::apply_kit_theme(&tokens, cx);
+                crate::app::register_keybindings(cx);
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Point::default(),
+                            size(px(900.0), px(640.0)),
+                        ))),
+                        focus: false,
+                        show: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |window, cx| {
+                        let tokens = tokens.clone();
+                        cx.new(|cx| ConnApp::new(theme.id, tokens, None, window, cx))
+                    },
+                )
+                .expect("a window")
+            });
+            let chat = ctx.update(|cx| app.read(cx).chat_for_test());
+            let mut thread = kitchen_sink_thread();
+            thread
+                .entries
+                .retain(|entry| !matches!(entry, TimelineEntry::UserInputRequest { .. }));
+            for entry in &mut thread.entries {
+                if let TimelineEntry::SecretRequest { url, .. } = entry {
+                    *url = Some("https://example.com/sign-in".to_owned());
+                }
+            }
+            ctx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.set_shell(kitchen_sink_shell(), cx);
+                    app.set_thread_for_test("thread-selected".to_owned(), thread, cx);
+                });
+            });
+            for _ in 0..3 {
+                ctx.update_window(window, |_, w, c| w.render_frame(c))
+                    .expect("a frame");
+                ctx.run_until_parked();
+            }
+            if !typed.is_empty() {
+                ctx.update_window(window, |_, w, c| {
+                    chat.update(c, |chat, cx| {
+                        chat.set_secret_input_for_test("secret-1", typed, w, cx);
+                    });
+                })
+                .expect("typed");
+                for _ in 0..3 {
+                    ctx.update_window(window, |_, w, c| w.render_frame(c))
+                        .expect("a frame");
+                    ctx.run_until_parked();
+                }
+            }
+            let (save, gap, scale) = ctx
+                .update_window(window, |_, w, _| {
+                    let save = w.find_by_label("Save").bounds();
+                    let decline = w.find_by_label("Decline").bounds();
+                    (save, decline.right(), w.scale_factor())
+                })
+                .expect("bounds");
+            let image = ctx.capture_screenshot(window).expect("a screenshot");
+            let at = |x: f32, y: f32| *image.get_pixel((x * scale) as u32, (y * scale) as u32);
+            let y = f32::from(save.center().y);
+            // Inside the pill's left end, and in the card between Decline and Save.
+            let in_save = at(f32::from(save.left()) + 8.0, y);
+            let between = at((f32::from(gap) + f32::from(save.left())) / 2.0, y);
+            assert_ne!(
+                in_save, between,
+                "{theme_label} {state_label}: Save has a fill of its own"
+            );
+            save_pixels.push(in_save);
+            image
+                .save(dir.join(format!("secret-card-{state_label}-{theme_label}.png")))
+                .expect("a saved PNG");
+        }
+        assert_ne!(
+            save_pixels[0], save_pixels[1],
+            "{theme_label}: disabled Save is muted against the enabled one"
+        );
+    }
+}
+
+/// Each thread keeps its own right panel: tabs, open state, maximize, terminal drawer and
+/// width. They survive switching threads, and a restart through the saved file.
+#[gpui_kit::test]
+fn each_thread_keeps_its_whole_right_panel_across_switches_and_restarts(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!(
+        "conn-thread-panels-{}",
+        crate::commands::new_thread_id()
+    ));
+    let path = dir.join("thread-panels.json");
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_thread_panels_path_for_test(path.clone(), cx);
+            app.learn_primary_environment_for_test("env-a", cx);
+            app.select_thread("thread-selected", cx);
+            app.add_right_panel_tab(conn_state::RightPanelTab::Diff, cx);
+            app.toggle_right_panel_maximized(cx);
+            app.set_drawer_and_width_for_test(true, 820.0);
+        })
+    });
+    render_frames(cx, window);
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-other", cx)));
+    render_frames(cx, window);
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert!(!app.layout().right_panel_open && app.right_panel_tabs().tabs().is_empty());
+        assert_eq!(
+            app.right_panel_state_for_test(),
+            (false, false, 820.0),
+            "a thread never shown takes the width it finds"
+        );
+    });
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.add_right_panel_tab(conn_state::RightPanelTab::Files, cx);
+            app.set_drawer_and_width_for_test(false, 640.0);
+            app.select_thread("thread-selected", cx);
+        })
+    });
+    let diff = conn_state::PanelSurface::Kind(conn_state::RightPanelTab::Diff);
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert!(app.layout().right_panel_open);
+        assert_eq!(app.right_panel_tabs().active(), Some(&diff));
+        assert_eq!(app.right_panel_state_for_test(), (true, true, 820.0));
+    });
+    cx.update(|cx| app.update(cx, |app, cx| app.save_thread_panels_for_test(cx)));
+    cx.run_until_parked();
+    assert!(path.exists());
+
+    // A restart: a new window reads the file.
+    let (_, restarted) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        restarted.update(cx, |app, cx| {
+            app.set_thread_panels_path_for_test(path.clone(), cx);
+            app.learn_primary_environment_for_test("env-a", cx);
+            app.select_thread("thread-other", cx);
+        })
+    });
+    cx.update(|cx| {
+        let app = restarted.read(cx);
+        assert!(app.layout().right_panel_open);
+        assert_eq!(
+            app.right_panel_tabs().tabs(),
+            [conn_state::PanelSurface::Kind(
+                conn_state::RightPanelTab::Files
+            )]
+        );
+        assert_eq!(app.right_panel_state_for_test(), (false, false, 640.0));
+    });
+    cx.update(|cx| restarted.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    cx.update(|cx| {
+        let app = restarted.read(cx);
+        assert_eq!(app.right_panel_tabs().active(), Some(&diff));
+        assert_eq!(app.right_panel_state_for_test(), (true, true, 820.0));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A Markdown link to a file opens it in the right panel on any thread, as in Conn's web app.
+/// A General thread (no project of its own) shows the file too, not Tasks, and a link to a
+/// workspace folder opens the Files tree.
+#[gpui_kit::test]
+fn a_file_link_opens_the_file_on_a_thread_without_a_project(cx: &mut TestAppContext) {
+    use conn_contract::source::{SourceLines, SourceLocation};
+    let (window, app) = mount_two_thread_app(cx);
+    let file = "/Users/me/scratch/review-astra.md";
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_scratch_project_for_test(Some("proj-other"));
+            app.select_thread("thread-other", cx);
+            app.show_source_location(
+                &SourceLocation {
+                    path: file.to_owned(),
+                    lines: Some(SourceLines {
+                        start_line: 42,
+                        end_line: 42,
+                    }),
+                },
+                cx,
+            );
+        })
+    });
+    render_frames(cx, window);
+    cx.update(|cx| {
+        assert_eq!(
+            app.read(cx).right_panel_tabs().active(),
+            Some(&conn_state::PanelSurface::File(file.to_owned()))
+        );
+    });
+
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_thread("thread-selected", cx);
+            app.show_source_location(
+                &SourceLocation {
+                    path: "src/".to_owned(),
+                    lines: None,
+                },
+                cx,
+            );
+        })
+    });
+    render_frames(cx, window);
+    cx.update(|cx| {
+        assert_eq!(
+            app.read(cx).right_panel_tabs().active(),
+            Some(&conn_state::PanelSurface::Kind(
+                conn_state::RightPanelTab::Files
+            ))
+        );
+    });
+}
+
+/// A file link in a linked thread opens on that thread's own machine: the Files panel reads it
+/// over the linked connection, never over this Mac's server. The file is missing there, so the
+/// preview says so in place of any system dialog.
+#[gpui_kit::test]
+async fn a_file_link_in_a_linked_thread_reads_on_its_own_environment(cx: &mut TestAppContext) {
+    use conn_contract::source::SourceLocation;
+    cx.executor().allow_parking();
+    let (primary_url, primary_tags, _primary_launch) = spawn_scratch_server("nick-scratch");
+    let (agent_url, agent_tags, _agent_launch) = spawn_scratch_server("agent-scratch");
+    let (window, app) = mount_with_agent_node(cx, primary_url, &primary_tags, agent_url);
+    wait_for_tag(&agent_tags, "subscribeServerConfig");
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if cx.read(|cx| app.read(cx).linked_connected_for_test("agent")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.add_linked_shell_for_test(
+                "agent",
+                "agent",
+                linked_mini_shell("/work/mini", "Mini diagnostics"),
+                cx,
+            );
+        })
+    });
+    render_frames(cx, window);
+    let linked_thread = cx.update(|cx| {
+        app.read(cx)
+            .shell()
+            .threads
+            .iter()
+            .find(|t| t.title == "Mini diagnostics")
+            .map(|t| t.id.clone())
+            .expect("the linked thread is listed")
+    });
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread(&linked_thread, cx)));
+    render_frames(cx, window);
+    while primary_tags.try_recv().is_ok() {}
+
+    let file = "/work/notes/plan.md";
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.show_source_location(
+                &SourceLocation {
+                    path: file.to_owned(),
+                    lines: None,
+                },
+                cx,
+            );
+        })
+    });
+    let mut read_on_agent = false;
+    let mut error = None;
+    for _ in 0..300 {
+        cx.run_until_parked();
+        let _ = cx.update_window(window, |_, w, cx| w.render_frame(cx));
+        read_on_agent |= agent_tags.try_iter().any(|tag| tag == "projects.readFile");
+        error = cx.read(|cx| {
+            app.read(cx)
+                .right_panel_for_test()
+                .read(cx)
+                .files_for_test()
+                .read(cx)
+                .preview_error_for_test()
+        });
+        if read_on_agent && error.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(read_on_agent, "the linked machine reads the file");
+    assert!(
+        primary_tags
+            .try_iter()
+            .all(|tag| tag != "projects.readFile"),
+        "this Mac's server never reads it"
+    );
+    assert_eq!(
+        error,
+        Some((file.to_owned(), "This file does not exist.".to_owned()))
+    );
+}
+
+#[gpui_kit::test]
+fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut TestAppContext) {
+    use conn_state::RightPanelTab;
+
+    let (window, app) = mount_two_thread_app(cx);
+    render_frames(cx, window);
+
+    // Optional and inbox panels start unmounted.
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        #[cfg(feature = "panel-api")]
+        assert!(panel.api_for_test().is_none(), "api starts unmounted");
+        #[cfg(feature = "panel-database")]
+        assert!(
+            panel.database_for_test().is_none(),
+            "database starts unmounted"
+        );
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none(), "mcp starts unmounted");
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests inbox starts unmounted"
+        );
+        assert!(!panel.diff_mounted_for_test(), "diff starts unmounted");
+        assert!(!panel.device_mounted_for_test(), "device starts unmounted");
+    });
+
+    // Opening the Diff tab mounts only Diff.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::Diff, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(panel.diff_mounted_for_test(), "diff mounted on tab open");
+        assert!(!panel.device_mounted_for_test(), "device stays unmounted");
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests inbox stays unmounted"
+        );
+    });
+
+    // Opening the Device tab mounts Device.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::Device, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            panel.device_mounted_for_test(),
+            "device mounted on tab open"
+        );
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests inbox stays unmounted"
+        );
+    });
+
+    // Opening the API tab mounts only API.
+    #[cfg(feature = "panel-api")]
+    {
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.select_right_panel_tab(RightPanelTab::Api, cx);
+            })
+        });
+        render_frames(cx, window);
+        cx.read(|cx| {
+            let panel = app.read(cx).right_panel_for_test().read(cx);
+            assert!(panel.api_for_test().is_some(), "api mounted on tab open");
+            #[cfg(feature = "panel-database")]
+            assert!(
+                panel.database_for_test().is_none(),
+                "database stays unmounted"
+            );
+            #[cfg(feature = "panel-mcp")]
+            assert!(panel.mcp_for_test().is_none(), "mcp stays unmounted");
+            assert!(
+                !panel.pull_requests_mounted_for_test(),
+                "pull requests inbox stays unmounted"
+            );
+        });
+    }
+
+    // Opening PullRequests mounts only PullRequests.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::PullRequests, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            panel.pull_requests_mounted_for_test(),
+            "pull requests inbox mounted on tab open"
+        );
+        #[cfg(feature = "panel-database")]
+        assert!(
+            panel.database_for_test().is_none(),
+            "database stays unmounted"
+        );
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none(), "mcp stays unmounted");
+    });
+
+    // Opening MCP mounts only MCP.
+    #[cfg(feature = "panel-mcp")]
+    {
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.select_right_panel_tab(RightPanelTab::Mcp, cx);
+            })
+        });
+        render_frames(cx, window);
+        cx.read(|cx| {
+            let panel = app.read(cx).right_panel_for_test().read(cx);
+            assert!(panel.mcp_for_test().is_some(), "mcp mounted on tab open");
+            #[cfg(feature = "panel-database")]
+            assert!(
+                panel.database_for_test().is_none(),
+                "database stays unmounted"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn turn_diff_request_mounts_diff_with_thread_context(cx: &mut TestAppContext) {
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| app.select_thread("thread-selected", cx));
+    });
+    render_frames(cx, window);
+    let panel = cx.read(|cx| app.read(cx).right_panel_for_test().clone());
+    assert!(cx.read(|cx| !panel.read(cx).diff_mounted_for_test()));
+
+    // A turn-diff click mounts Diff without a window, bound to the shown thread, so the
+    // requested file waits to be revealed instead of being dropped.
+    cx.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.open_turn_diff(None, Some("src/lib.rs".to_owned()), cx);
+        });
+    });
+    let focus = cx.read(|cx| panel.read(cx).diff_focus_state(cx));
+    let (_, reveal) = focus.expect("diff mounted by the turn-diff request");
+    assert_eq!(reveal.as_deref(), Some("src/lib.rs"));
+}
+
+#[cfg(feature = "panel-database")]
+#[gpui_kit::test]
+fn agent_panel_dispatch_mounts_only_target_lazy_panel_with_context(cx: &mut TestAppContext) {
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        })
+    });
+    render_frames(cx, window);
+
+    // All lazy panels start unmounted.
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        #[cfg(feature = "panel-api")]
+        assert!(panel.api_for_test().is_none());
+        assert!(panel.database_for_test().is_none());
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none());
+        assert!(!panel.pull_requests_mounted_for_test());
+        assert!(!panel.diff_mounted_for_test());
+        assert!(!panel.device_mounted_for_test());
+    });
+
+    // Dispatch an agent database request for a background thread: mounts only Database with
+    // the queued SQL, leaving other lazy panels unmounted.
+    let mut answer = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "lazy-db-req",
+                    "threadId": "thread-other",
+                    "panel": "database",
+                    "sql": "select 42",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let response = answer.try_recv().expect("dispatch answered").panel;
+    assert!(response.ok, "{:?}", response.error);
+
+    let other_owner = cx.read(|cx| app.read(cx).panel_owner_for_test("thread-other"));
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        #[cfg(feature = "panel-api")]
+        assert!(panel.api_for_test().is_none(), "api stays unmounted");
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none(), "mcp stays unmounted");
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests stays unmounted"
+        );
+        let db = panel
+            .database_for_test()
+            .expect("database mounted by agent dispatch");
+        assert_eq!(
+            db.read(cx).pending_sql_for_test(&other_owner).as_deref(),
+            Some("select 42")
+        );
+    });
+}

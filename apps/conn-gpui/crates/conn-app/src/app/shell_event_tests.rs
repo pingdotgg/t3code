@@ -17,7 +17,7 @@ const PRIMARY: &str = "http://primary.test";
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
 fn now_ms() -> i64 {
-    i64::try_from(super::now_ms()).unwrap_or(i64::MAX)
+    i64::try_from(crate::drafts::now_ms()).unwrap_or(i64::MAX)
 }
 
 /// `ms` since the epoch as an RFC 3339 timestamp.
