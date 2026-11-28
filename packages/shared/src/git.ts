@@ -181,8 +181,9 @@ export function parseGitRemoteRepository(
     }
   }
 
-  // Reserve drive letters and URL schemes for their respective parsers.
-  if (/^(?:[a-z]:|[a-z][a-z0-9+.-]*:\/\/)/i.test(normalized)) return null;
+  // A userless, unbracketed prefix followed by :// is URL-shaped.
+  // A userless one-letter prefix may also be a Windows drive.
+  if (/^(?:[a-z]:|[^@:/\\\s[\]]+:\/\/)/i.test(normalized)) return null;
   const scpStyleHostAndPath =
     /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/*((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
       normalized,
