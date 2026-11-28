@@ -2,7 +2,6 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
@@ -95,6 +94,7 @@ export default function LargeTextViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const worker = useRef<Worker | null>(null);
   const workerReady = useRef(false);
+  const clipboardSession = useRef<{ writing: boolean; staged?: string }>({ writing: false });
   const copyPending = useRef<{
     waitingForIndex: boolean;
     resolve: (text: string) => void;
@@ -242,6 +242,7 @@ export default function LargeTextViewer(props: {
       worker.current?.terminate();
       worker.current = null;
       workerReady.current = false;
+      clipboardSession.current = { writing: false };
       pending.current.clear();
     };
   }, [props.src, props.text, props.delimiter, props.sizeBytes]);
@@ -260,27 +261,46 @@ export default function LargeTextViewer(props: {
       if (!waitingForIndex) worker.current?.postMessage({ type: "copy" }, []);
     });
   useImperativeHandle(props.copyContents, () => () => readContents(false), [readContents]);
-  const copyTable = async (clipboard: DataTransfer) => {
-    if (props.text !== undefined) {
-      clipboard.setData("text/plain", props.text);
+  const copyAll = async (clipboard: DataTransfer) => {
+    const session = clipboardSession.current;
+    const available = props.text ?? session.staged;
+    if (available !== undefined) {
+      clipboard.setData("text/plain", available);
+      delete session.staged;
       return;
     }
-    if (copyPending.current) return;
+    if (session.writing || copyPending.current) {
+      toastManager.add({ type: "info", title: m(msg("Another copy is in progress.")) });
+      return;
+    }
+
+    session.writing = true;
     try {
-      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-        await writeTextToClipboard(await readContents(true));
-        return;
+      const text = readContents(true);
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        // Start the write within the copy gesture while the worker reads the full file.
+        const data = text.then((value) => new Blob([value], { type: "text/plain" }));
+        void data.catch(() => undefined);
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          return;
+        } catch {
+          // A fresh native copy gesture can write the text if this async write is rejected.
+        }
       }
-      // Start the write within the copy gesture while the worker reads the full file.
-      const data = readContents(true).then((text) => new Blob([text], { type: "text/plain" }));
-      void data.catch(() => undefined);
-      await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+      const staged = await text;
+      if (clipboardSession.current !== session) return;
+      session.staged = staged;
+      toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
     } catch (cause) {
+      if (clipboardSession.current !== session) return;
       toastManager.add({
         type: "error",
         title: gt("Could not copy file"),
         description: thrownErrorMessage(cause, m) ?? gt("Try again."),
       });
+    } finally {
+      session.writing = false;
     }
   };
   if (error)
@@ -331,7 +351,7 @@ export default function LargeTextViewer(props: {
           name={props.name}
           count={meta.count}
           indexing={!meta.complete}
-          {...(props.delimiter ? { onCopyAll: copyTable } : {})}
+          onCopyAll={copyAll}
           columns={meta.columns}
           header={header}
           source={!props.delimiter}

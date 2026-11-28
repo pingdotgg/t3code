@@ -6,7 +6,8 @@ import { test, WEB } from "./t3.ts";
 
 const rows = Array.from({ length: 6500 }, (_, index) => `Event ${index + 1} ${"x".repeat(180)}`);
 const csv = `Event,Status\n${rows.map((row) => `${row},complete`).join("\n")}`;
-const log = rows.join("\n");
+// Above the line limit for highlighted source, the log uses the streamed viewer.
+const log = `Event 1\n${"x\n".repeat(1_200_000)}Last event`;
 
 test(
   "Streamed previews copy the full file, including when the browser rejects an async write",
@@ -42,7 +43,13 @@ test(
         await browser.evaluate(() => {
           Object.defineProperty(navigator.clipboard, "write", {
             value: () =>
-              Promise.reject(new DOMException("Clipboard write denied", "NotAllowedError")),
+              new Promise<void>((_, reject) => {
+                document.addEventListener(
+                  "reject-clipboard-write",
+                  () => reject(new DOMException("Clipboard write denied", "NotAllowedError")),
+                  { once: true },
+                );
+              }),
           });
           return null;
         });
@@ -51,6 +58,9 @@ test(
       await browser.keyboard.press("ControlOrMeta+a");
       await browser.keyboard.press("ControlOrMeta+c");
       if (name === "events.log") {
+        await browser.keyboard.press("ControlOrMeta+c");
+        await screen.getByText("Another copy is in progress.").waitFor();
+        await browser.evaluate(() => document.dispatchEvent(new Event("reject-clipboard-write")));
         await screen.getByText("File ready to copy. Press Copy again.").waitFor();
         await browser.keyboard.press("ControlOrMeta+c");
       }
