@@ -5868,6 +5868,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           } as const;
           const rawInput = toolCall.data.rawInput;
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
+          // Agents may put command stdout in ACP content blocks and only metadata in rawOutput.
+          const terminalOutput =
+            textFromUnknown(toolCall.data.rawOutput) ?? textFromUnknown(toolCall.data.content);
           const changes = structuredFileChanges(toolCall);
           const path = changes[0]?.path ?? pathFromToolCall(toolCall);
           const diffText =
@@ -5932,7 +5935,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             extractedIdentity.tool === "tool_call";
           const mcpIdentity =
             extractedIdentity === undefined || isUnresolvedT3Proxy
-              ? ((yield* terminalHtmlRenderIdentity(context, toolCall, status, rawOutput)) ??
+              ? ((yield* terminalHtmlRenderIdentity(context, toolCall, status, terminalOutput)) ??
                 extractedIdentity)
               : extractedIdentity;
           let turnItem: OrchestrationV2TurnItem;
@@ -5972,7 +5975,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const isHtmlRender = resolvedT3Tool === HTML_RENDER_TOOL_NAME;
             let output =
               (isHtmlRender && toolCall.kind === "execute"
-                ? terminalMcpResult(rawOutput)
+                ? terminalMcpResult(terminalOutput)
                 : undefined) ??
               (rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput));
             const isError =
