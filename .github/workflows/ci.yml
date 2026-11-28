@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - main
-      - "sync/*"
+      - "sync/**"
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
   # fast-forward of main test the same commit again, so they skip.
   changes:
     name: Changes
-    if: &fork_ci ${{ !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'sync/')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'hyrmedia-t3code-sync[bot]')) }}
+    if: &fork_ci ${{ !((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'sync/')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'hyrmedia-t3code-sync[bot]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
