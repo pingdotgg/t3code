@@ -1,4 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
+import { ThreadMessageOutline, type ThreadMessageOutlineProps } from "./ThreadMessageOutline";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
@@ -23,9 +25,11 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly messageOutline?: ThreadMessageOutlineProps;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [outlineThreadKey, setOutlineThreadKey] = useState<string | null>(null);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -45,25 +49,42 @@ export function ThreadHeader(props: {
       ]
     : [];
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const messageOutline = props.messageOutline;
+  if (messageOutline) {
+    actions.push({
+      accessibilityLabel: gt("Message outline"),
+      icon: "list.number",
+      onPress: () => setOutlineThreadKey(messageOutline.threadKey),
+    });
+  }
 
   return (
-    <AppBar
-      title={props.title}
-      subtitle={props.subtitle}
-      onBackToList={goBack}
-      onCompose={props.draft ? undefined : startNewTask}
-      backInSplitView={
-        props.onReturnToThread
-          ? {
-              accessibilityLabel: gt("Return to chat"),
-              icon: "chevron.left",
-              onPress: props.onReturnToThread,
-            }
-          : undefined
-      }
-      actions={actions}
-      menus={menus}
-      hideBottomBorder
-    />
+    <>
+      <AppBar
+        title={props.title}
+        subtitle={props.subtitle}
+        onBackToList={goBack}
+        onCompose={props.draft ? undefined : startNewTask}
+        backInSplitView={
+          props.onReturnToThread
+            ? {
+                accessibilityLabel: gt("Return to chat"),
+                icon: "chevron.left",
+                onPress: props.onReturnToThread,
+              }
+            : undefined
+        }
+        actions={actions}
+        menus={menus}
+        hideBottomBorder
+      />
+      {props.messageOutline && outlineThreadKey === props.messageOutline.threadKey ? (
+        <ThreadMessageOutline
+          key={props.messageOutline.threadKey}
+          {...props.messageOutline}
+          onClose={() => setOutlineThreadKey(null)}
+        />
+      ) : null}
+    </>
   );
 }

@@ -1059,6 +1059,11 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              messageOutline={{
+                threadKey: scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+                feed: composer.selectedThreadFeed,
+                history: historyControls,
+              }}
             />
           )
         }
