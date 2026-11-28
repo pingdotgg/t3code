@@ -464,7 +464,7 @@ type CacheWeights = {
   write1h: number;
   output: number;
 };
-// The shape `provider.ts` exports on `fix/kin-cache-instructions-boundary`, the change this one joins after.
+// The shape `cacheWeights` in `provider.ts` returns.
 const pricing = vi.hoisted(() => ({
   cacheWeights: (_driver: string, _model: string): CacheWeights | undefined => undefined,
 }));
