@@ -1,13 +1,16 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react-native";
 import { useMemo } from "react";
 
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { authorShelfKey, resolveTeamPeople, TOGETHER_AUTHOR_SHELF } from "./messageAuthors";
 
 export function useThreadListV2ShelfPreferences() {
+  const gt = useGT();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const loaded = AsyncResult.isSuccess(preferencesResult);
   const snoozedShelfExpanded =
     loaded && preferencesResult.value.threadListSnoozedShelfExpanded === true;
@@ -22,9 +25,18 @@ export function useThreadListV2ShelfPreferences() {
     const names = people === "" ? [] : people.split("\n");
     return [
       ...names.map((name) => ({ key: authorShelfKey(name), label: name })),
-      ...(names.length > 1 ? [{ key: TOGETHER_AUTHOR_SHELF, label: "Together" }] : []),
+      ...(names.length > 1
+        ? [
+            {
+              key: TOGETHER_AUTHOR_SHELF,
+              label: gt("Together", {
+                $context: "thread list section of threads several people wrote in",
+              }),
+            },
+          ]
+        : []),
     ];
-  }, [people]);
+  }, [gt, people]);
   const collapsed = loaded ? (preferencesResult.value.threadListCollapsedAuthorShelves ?? []) : [];
   const collapsedKey = collapsed.join("\n");
   const collapsedAuthorShelves = useMemo(
@@ -35,7 +47,7 @@ export function useThreadListV2ShelfPreferences() {
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => ({
         threadListSnoozedShelfExpanded: current.threadListSnoozedShelfExpanded !== true,
       }),
@@ -43,7 +55,7 @@ export function useThreadListV2ShelfPreferences() {
   };
   const toggleSettledShelf = () => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => ({
         threadListSettledShelfExpanded: current.threadListSettledShelfExpanded !== true,
       }),
@@ -51,7 +63,7 @@ export function useThreadListV2ShelfPreferences() {
   };
   const toggleWorkingShelf = () => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => ({
         threadListWorkingShelfExpanded: current.threadListWorkingShelfExpanded !== true,
       }),
@@ -60,7 +72,7 @@ export function useThreadListV2ShelfPreferences() {
 
   const toggleAuthorShelf = (key: string) => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => {
         const shelves = current.threadListCollapsedAuthorShelves ?? [];
         return {

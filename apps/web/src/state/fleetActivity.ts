@@ -4,6 +4,7 @@ import {
   type FleetActivityBadge,
 } from "@t3tools/client-runtime/state/fleetActivity";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
@@ -18,8 +19,9 @@ export function useThreadFleetBadge(
   environmentId: EnvironmentId | null,
   threadId: string,
 ): FleetActivityBadge | null {
+  const messages = useMessages();
   const query = useEnvironmentQuery(
     environmentId === null ? null : fleetActivity.snapshot({ environmentId, input: {} }),
   );
-  return fleetActivityBadge(query.data?.threads[threadId]);
+  return fleetActivityBadge(query.data?.threads[threadId], messages);
 }

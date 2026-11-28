@@ -170,4 +170,7 @@ const handler = Effect.gen(function* () {
   );
 });
 
-export const layerRoute = HttpRouter.add("*", `${VOICE_ROUTE_PREFIX}/*`, handler);
+// The signed path carries the access token, so spans and request logs record it as REDACTED.
+export const layerRoute = HttpRouter.add("*", `${VOICE_ROUTE_PREFIX}/*`, handler, {
+  redactedParams: ["*"],
+});

@@ -7,7 +7,9 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ServerConfig,
 } from "@t3tools/contracts";
+import { msg } from "gt-react-native";
 
+import { m, type MessageResolver } from "../../i18n/messages";
 import { loadBalancingWeight } from "../../lib/loadBalancingWeights";
 
 export interface LoadBalancingMachine {
@@ -121,14 +123,17 @@ export function nextAutomaticEnvironmentStep(input: {
   return { kind: "settle", environmentId: input.currentEnvironmentId };
 }
 
-export function automaticEnvironmentLabel(input: {
-  readonly automatic: boolean;
-  readonly balancing: boolean;
-  readonly pending: boolean;
-  readonly environmentLabel: string;
-}): string {
+export function automaticEnvironmentLabel(
+  input: {
+    readonly automatic: boolean;
+    readonly balancing: boolean;
+    readonly pending: boolean;
+    readonly environmentLabel: string;
+  },
+  resolve: MessageResolver = m,
+): string {
   if (!input.automatic) return input.environmentLabel;
   return input.balancing && input.pending
-    ? "Automatic · checking machines…"
-    : `Automatic · ${input.environmentLabel}`;
+    ? resolve(msg("Automatic · checking machines…"))
+    : resolve(msg("Automatic · {machine}", { machine: input.environmentLabel }));
 }

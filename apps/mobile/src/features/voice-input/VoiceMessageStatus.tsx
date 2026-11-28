@@ -1,3 +1,4 @@
+import { T, useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -13,6 +14,8 @@ export function VoiceItemStatus(props: {
   readonly item: VoiceOutboxItem;
   readonly compact?: boolean;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const { item, compact = false } = props;
   const settled = item.phase === "no-speech" || item.phase === "failed";
   const textSize = compact ? "text-xs" : "text-sm";
@@ -28,7 +31,7 @@ export function VoiceItemStatus(props: {
         )}
         numberOfLines={2}
       >
-        {voiceItemLabel(item)}
+        {voiceItemLabel(item, messages)}
       </Text>
       {item.phase === "failed" ? (
         <Pressable
@@ -37,12 +40,14 @@ export function VoiceItemStatus(props: {
           hitSlop={8}
           onPress={() => void voiceOutbox.retry(item.id)}
         >
-          <Text className={cn("font-medium text-foreground", textSize)}>Retry</Text>
+          <Text className={cn("font-medium text-foreground", textSize)}>
+            <T>Retry</T>
+          </Text>
         </Pressable>
       ) : null}
       {settled ? (
         <Pressable
-          accessibilityLabel="Dismiss recording"
+          accessibilityLabel={gt("Dismiss recording")}
           accessibilityRole="button"
           className="size-7 items-center justify-center active:opacity-70"
           hitSlop={8}
