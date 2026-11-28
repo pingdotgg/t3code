@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   KinWakeupId,
+  TurnTokenUsage,
   type KinAgentId,
   type KinOrgId,
   type ModelSelection,
@@ -18,8 +19,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import { unsetOwnerZone } from "../work/recordRows.ts";
-import { turnChat } from "./Audience.ts";
+import { SHARED_THREAD_PREFIX, turnChat } from "./Audience.ts";
 import { outsideRead } from "./OutsideContent.ts";
+import { BILLS_THREAD_PREFIX } from "./billsOnly.ts";
+import { REVIEW_THREAD_PREFIX } from "./outsideReview.ts";
+import { TRIAGE_THREAD_PREFIX } from "./outsideTriage.ts";
 
 export interface CarryFacts {
   readonly enabled: boolean;
@@ -30,6 +34,9 @@ export interface CarryFacts {
   readonly marked: boolean;
   readonly foreignRun: boolean;
   readonly gapMs: number | null;
+  readonly companyGapMs: number | null;
+  readonly carriedCost?: number;
+  readonly freshCost?: number;
   readonly contextTokens?: number | null;
   readonly compactAtTokens?: number;
   readonly compactedSince?: boolean;
@@ -52,6 +59,9 @@ export interface CarryFacts {
 export const CARRY_LIFETIME_MS = 55 * 60_000;
 const CARRY_INDEX_LINES = 40;
 
+const expired = (gap: number | null) =>
+  gap === null || !Number.isFinite(gap) || gap < 0 || gap > CARRY_LIFETIME_MS;
+
 export function decideCarry(facts: CarryFacts) {
   const reason = !facts.enabled
     ? "off"
@@ -67,41 +77,45 @@ export function decideCarry(facts: CarryFacts) {
               ? "marked"
               : facts.foreignRun
                 ? "foreign_run"
-                : facts.gapMs === null || facts.gapMs < 0 || facts.gapMs > CARRY_LIFETIME_MS
+                : expired(facts.gapMs) || expired(facts.companyGapMs)
                   ? "expired"
                   : facts.contextTokens != null &&
                       facts.compactAtTokens !== undefined &&
                       facts.contextTokens > facts.compactAtTokens
                     ? "size"
-                    : !facts.sameBoot
-                      ? "boot"
-                      : !facts.sameModel
-                        ? "model"
-                        : !facts.sameInstructions
-                          ? "instructions"
-                          : !facts.sameToolList
-                            ? "tool_list"
-                            : !facts.sameLead
-                              ? "lead"
-                              : !facts.sameMembers
-                                ? "members"
-                                : !facts.sameLists
-                                  ? "lists"
-                                  : !facts.sameBudgets
-                                    ? "budgets"
-                                    : !facts.sameRecipes
-                                      ? "recipes"
-                                      : !facts.sameZone
-                                        ? "zone"
-                                        : facts.paused
-                                          ? "paused"
-                                          : !facts.sameStanding
-                                            ? "standing"
-                                            : facts.indexLinesChanged > CARRY_INDEX_LINES
-                                              ? "index"
-                                              : facts.missed
-                                                ? "missed"
-                                                : undefined;
+                    : facts.carriedCost !== undefined &&
+                        facts.freshCost !== undefined &&
+                        facts.carriedCost > facts.freshCost
+                      ? "cost"
+                      : !facts.sameBoot
+                        ? "boot"
+                        : !facts.sameModel
+                          ? "model"
+                          : !facts.sameInstructions
+                            ? "instructions"
+                            : !facts.sameToolList
+                              ? "tool_list"
+                              : !facts.sameLead
+                                ? "lead"
+                                : !facts.sameMembers
+                                  ? "members"
+                                  : !facts.sameLists
+                                    ? "lists"
+                                    : !facts.sameBudgets
+                                      ? "budgets"
+                                      : !facts.sameRecipes
+                                        ? "recipes"
+                                        : !facts.sameZone
+                                          ? "zone"
+                                          : facts.paused
+                                            ? "paused"
+                                            : !facts.sameStanding
+                                              ? "standing"
+                                              : facts.indexLinesChanged > CARRY_INDEX_LINES
+                                                ? "index"
+                                                : facts.missed
+                                                  ? "missed"
+                                                  : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
   return facts.compactedSince
     ? { carry: true as const, refill: true as const }
@@ -231,6 +245,95 @@ const recipeFingerprint = Effect.fn("KinSessionCarry.recipeFingerprint")(functio
     : fingerprintJson([catalog.value, defaults, labels, baselines]);
 });
 
+type CacheWeights = { readonly read: number; readonly write: number; readonly output: number };
+
+const decodeWakeUsage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        providerTurnId: Schema.String,
+        turnTokenUsage: Schema.optional(TurnTokenUsage),
+      }),
+    ),
+  ),
+);
+
+function estimateCost(tokensJson: string | null, weights: CacheWeights) {
+  const usage = Option.getOrUndefined(decodeWakeUsage(tokensJson));
+  if (usage === undefined) return undefined;
+  let input = 0;
+  let read = 0;
+  let cost = 0;
+  const seen = new Set<string>();
+  for (const { providerTurnId, turnTokenUsage: ledger } of usage) {
+    if (seen.has(providerTurnId)) continue;
+    seen.add(providerTurnId);
+    if (ledger?.localCommand === true) continue;
+    if (ledger?.usageStatus !== "complete") return undefined;
+    const cached = ledger.cachedInputTokens ?? 0;
+    const written = ledger.cacheCreationTokens ?? 0;
+    const uncached = ledger.inputTokens - cached - written;
+    if (uncached < 0) return undefined;
+    const other = ledger.otherUsage;
+    input += ledger.inputTokens + (other?.inputTokens ?? 0);
+    read += cached;
+    cost +=
+      uncached +
+      (other?.inputTokens ?? 0) +
+      cached * weights.read +
+      written * weights.write +
+      (ledger.outputTokens + (other?.outputTokens ?? 0)) * weights.output;
+  }
+  return input > 0 && Number.isFinite(cost) ? { cost, warm: read >= input * 0.85 } : undefined;
+}
+
+const laneCosts = Effect.fn("KinSessionCarry.laneCosts")(function* (
+  wakeup: Wakeup,
+  threadId: ThreadId,
+  chat: string,
+  model: string,
+  sessionStart: KinWakeupId,
+  weights: CacheWeights,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const completedHere = sql`org_id = ${wakeup.orgId} AND agent_id = ${wakeup.agentId}
+    AND thread_id = ${threadId} AND wakeup_id <> ${wakeup.wakeupId}
+    AND kind = 'turn' AND status = 'completed'
+    AND json_extract(standing_key, '$.chat') = ${chat}
+    AND json_extract(standing_key, '$.model') = ${model}`;
+  // A fresh start discards the prefix whose cost forced the reset.
+  const [carried] = yield* sql<{ tokensJson: string | null }>`SELECT tokens_json AS "tokensJson"
+    FROM kin_wakeups WHERE ${completedHere} AND json_extract(carry_json, '$.sent') = 'carried'
+      AND json_extract(carry_json, '$.sessionStart') = ${sessionStart}
+    ORDER BY started_at DESC, wakeup_id DESC LIMIT 1`;
+  const carriedCost =
+    carried === undefined ? undefined : estimateCost(carried.tokensJson, weights)?.cost;
+  if (carriedCost === undefined) return {};
+  const fresh: number[] = [];
+  type Sample = {
+    readonly tokensJson: string;
+    readonly startedAt: number;
+    readonly wakeupId: string;
+  };
+  let before: Sample | undefined;
+  while (fresh.length < 3) {
+    const page: ReadonlyArray<Sample> = yield* sql<Sample>`
+      SELECT tokens_json AS "tokensJson", started_at AS "startedAt", wakeup_id AS "wakeupId"
+      FROM kin_wakeups WHERE ${completedHere} AND json_extract(carry_json, '$.sent') = 'fresh'
+        AND tokens_json IS NOT NULL
+        ${before === undefined ? sql`` : sql`AND (started_at, wakeup_id) < (${before.startedAt}, ${before.wakeupId})`}
+      ORDER BY started_at DESC, wakeup_id DESC LIMIT 32`;
+    if (page.length === 0) break;
+    for (const row of page) {
+      const sample = estimateCost(row.tokensJson, weights);
+      if (sample?.warm) fresh.push(sample.cost);
+      if (fresh.length === 3) return { carriedCost, freshCost: fresh.sort((a, b) => a - b)[1]! };
+    }
+    before = page.at(-1);
+  }
+  return { carriedCost };
+});
+
 export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   wakeup: Wakeup,
   input: {
@@ -244,6 +347,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly prompt: PromptFingerprint;
     readonly enabled: boolean;
     readonly now: number;
+    readonly wallNow: number;
+    readonly cacheWeights?: CacheWeights;
     readonly stopRevision: number;
     readonly compactAtTokens?: number;
   },
@@ -348,11 +453,13 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       : yield* sql<{
           wakeupId: KinWakeupId;
           lastRequest: number | null;
+          lastRequestKin: number | null;
           contextTokens: number | null;
           draft: number;
           compactedAfterPrevious: number;
         }>`
       SELECT w.wakeup_id AS "wakeupId", w.last_request_at AS "lastRequest",
+        w.last_request_kin_at AS "lastRequestKin",
         w.context_tokens AS "contextTokens",
         CASE WHEN w.kind = 'upkeep' AND (w.started_at, w.wakeup_id) > (${previous.startedAt}, ${previous.wakeupId})
           AND json_extract(w.carry_json, '$.compacted') = 1 THEN 1 ELSE 0 END AS "compactedAfterPrevious",
@@ -365,9 +472,16 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       ORDER BY w.last_request_at DESC NULLS LAST, w.started_at DESC, w.wakeup_id DESC
       LIMIT ${SESSION_HISTORY_LIMIT + 1}`;
   let marked = false;
+  let markSource: "this_wake" | "earlier_outside" | "approved_draft" | undefined;
   for (const member of [...history, { wakeupId, draft: 0 }]) {
     if (member.draft === 1 || (yield* outsideRead({ orgId, wakeupId: member.wakeupId }))) {
       marked = true;
+      markSource =
+        member.draft === 1
+          ? "approved_draft"
+          : member.wakeupId === wakeupId
+            ? "this_wake"
+            : "earlier_outside";
       break;
     }
   }
@@ -385,11 +499,59 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
         AND w.thread_id = r.thread_id AND w.run_id = r.run_id AND w.wakeup_id <> ${wakeupId})
     LIMIT 1`;
   const last = history[0];
-  const gapMs = last?.lastRequest == null ? null : input.now - last.lastRequest;
+  const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
+  const companyGapMs = last?.lastRequestKin == null ? gapMs : input.now - last.lastRequestKin;
+  const ownerThread = input.ownerThread && threadId.startsWith("kin:");
+  const lane = threadId.startsWith(TRIAGE_THREAD_PREFIX)
+    ? "triage"
+    : threadId.startsWith(REVIEW_THREAD_PREFIX)
+      ? "review"
+      : threadId.startsWith(BILLS_THREAD_PREFIX)
+        ? "bills"
+        : threadId.startsWith(SHARED_THREAD_PREFIX)
+          ? "shared"
+          : !ownerThread
+            ? "co_owner"
+            : chat !== lead?.ownerChat
+              ? "owner_other_chat"
+              : "owner";
+  const sessionExists =
+    sessionStart !== undefined && history.some((member) => member.wakeupId === sessionStart);
+  const endedDetail =
+    previous === undefined
+      ? "no_stamp"
+      : previous.status === "interrupted"
+        ? "stopped"
+        : previous.status !== "completed"
+          ? "failed"
+          : previous.ended !== 0
+            ? "thread_ended"
+            : previous.providerThreadId === null
+              ? "no_provider_thread"
+              : prior === undefined
+                ? "no_stamp"
+                : !sessionExists
+                  ? "session_missing"
+                  : undefined;
+  const costs =
+    ownerThread &&
+    chat !== null &&
+    chat === lead?.ownerChat &&
+    sessionStart !== undefined &&
+    input.cacheWeights !== undefined
+      ? yield* laneCosts(
+          wakeup,
+          threadId,
+          chat,
+          fingerprint.model,
+          sessionStart,
+          input.cacheWeights,
+        )
+      : {};
   const facts = {
     enabled: input.enabled,
     provider: input.driver,
-    ownerThread: input.ownerThread && threadId.startsWith("kin:"),
+    ownerThread,
     sameChat:
       chat !== null &&
       chat === lead?.ownerChat &&
@@ -398,14 +560,15 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       previous?.status === "completed" &&
       previous.ended === 0 &&
       previous.providerThreadId !== null &&
-      sessionStart !== undefined &&
-      history.some((member) => member.wakeupId === sessionStart),
+      sessionExists,
     marked: marked || approved !== undefined,
     foreignRun:
       foreign !== undefined ||
       history.length > SESSION_HISTORY_LIMIT ||
       (wakeup.runId != null && adoptedInSession === undefined),
     gapMs,
+    companyGapMs,
+    ...costs,
     contextTokens: last?.contextTokens ?? null,
     ...(input.compactAtTokens === undefined ? {} : { compactAtTokens: input.compactAtTokens }),
     compactedSince:
@@ -434,6 +597,11 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   } satisfies CarryFacts;
   return {
     facts,
+    diagnostics: {
+      lane,
+      markSource: approved === undefined ? markSource : "approved_draft",
+      endedDetail,
+    },
     fingerprint,
     sessionStart: adoptedInSession === undefined ? wakeupId : (sessionStart ?? wakeupId),
     carriedFrom: sessionStart ?? null,
