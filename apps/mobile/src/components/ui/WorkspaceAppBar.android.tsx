@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Pressable, View } from "react-native";
 
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
@@ -112,13 +113,17 @@ export function useHasWorkspaceAppBar() {
 export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const store = use(WorkspaceAppBarStoreContext);
   const [owner] = useState(() => ({}));
+  // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
-    store?.set(owner, props);
+    if (tabActive) store?.set(owner, props);
   });
-  // Hidden panes destroy their effects, so the tab leaving the screen releases the bar.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
-  useLayoutEffect(() => (store ? () => store.clear(owner) : undefined), [store, owner]);
+  useLayoutEffect(
+    () => (store && tabActive ? () => store.clear(owner) : undefined),
+    [store, owner, tabActive],
+  );
   return store ? null : <WorkspaceAppBarView {...props} />;
 }
 
