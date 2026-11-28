@@ -29,7 +29,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
-import { useVoiceServer } from "../voice-input/voiceOutboxRuntime";
+import { useVoiceServers } from "../voice-input/voiceOutboxRuntime";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -104,10 +104,10 @@ const UNAVAILABLE_EXPLANATION =
 
 export function SettingsMicrophoneRouteScreen() {
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
-  const server = useVoiceServer();
+  const servers = useVoiceServers();
   // Android's probe is asynchronous; an empty sheet avoids flashing "unavailable" first.
   if (transcriber === "checking") return <SettingsScreen title="Microphone">{null}</SettingsScreen>;
-  return transcriber === null && server === null ? (
+  return transcriber === null && servers.size === 0 ? (
     <VoiceInputUnavailable />
   ) : (
     <MicrophoneSettings />
