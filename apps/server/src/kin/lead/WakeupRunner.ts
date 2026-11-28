@@ -56,6 +56,7 @@ import { KinRefreshHub, KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import * as HostBackup from "../hostBackup.ts";
 import { ServerConfig } from "../../config.ts";
+import { KinDevClock } from "../DevClock.ts";
 import * as Floor from "../floor/KinFloor.ts";
 import * as Writer from "../memory/MemoryWriter.ts";
 import * as Memory from "../memory/Memory.ts";
@@ -163,6 +164,7 @@ import { KinAgentSessions } from "../mcp/KinAgentSessions.ts";
 import { captureChatCursor, readCursor, sessionChanges, type Cursor } from "./sessionChanges.ts";
 import { KinSessionContext, type SessionSnapshot } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
+import * as cachePricing from "./turn/providers/provider.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import { KinBoot, carryFacts, decideCarry, ulid, type PromptFingerprint } from "./sessionCarry.ts";
 import { closeQuietRunCards, postQuietRunCard } from "./quietRunCard.ts";
@@ -234,10 +236,24 @@ const decodeRunning = Schema.decodeUnknownEffect(RunningRow);
 const decodeTaskIds = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
+// `cacheWeights` arrives with the instructions-boundary change; until then no turn is priced.
+const pricing: typeof cachePricing & {
+  readonly cacheWeights?: (
+    driver: string,
+    model: string,
+  ) => { readonly read: number; readonly write1h: number; readonly output: number } | undefined;
+} = cachePricing;
+
 const make = Effect.gen(function* () {
   const boot = yield* Effect.serviceOption(KinBoot);
   const bootId = Option.isSome(boot) ? boot.value : yield* ulid;
   const sessionContext = Option.getOrUndefined(yield* Effect.serviceOption(KinSessionContext));
+  const clock = Option.getOrUndefined(yield* Effect.serviceOption(KinDevClock));
+  const wallMillis = clock?.wallMillis ?? Clock.currentTimeMillis;
+  const carryClocks = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    return { now, wallNow: wallMillis === Clock.currentTimeMillis ? now : yield* wallMillis };
+  });
   const workspace = Option.getOrUndefined(yield* Effect.serviceOption(KinWorkspace));
   const agentSessions = Option.getOrUndefined(yield* Effect.serviceOption(KinAgentSessions));
   const refreshHub = Option.getOrUndefined(yield* Effect.serviceOption(KinRefreshHub));
@@ -909,7 +925,10 @@ const make = Effect.gen(function* () {
       );
       const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
       const contextTokens = last?.tokenUsage?.usedTokens ?? null;
-      const lastRequestAt = last?.startedAt == null ? null : DateTime.toEpochMillis(last.startedAt);
+      const completedAt = last?.completedAt ?? last?.startedAt;
+      const lastRequestAt = completedAt == null ? null : DateTime.toEpochMillis(completedAt);
+      const { now, wallNow } = yield* carryClocks;
+      const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);
       const [shadow] = yield* sql<{
         background: number | null;
         carry: number | null;
@@ -923,6 +942,7 @@ const make = Effect.gen(function* () {
         previousContext: number | null;
       }>`
         UPDATE kin_wakeups SET context_tokens = ${contextTokens}, last_request_at = ${lastRequestAt},
+          last_request_kin_at = ${lastRequestKinAt},
           carry_json = json_set(carry_json, '$.toolListSha', ${toolListSha})
         WHERE org_id = ${row.orgId} AND wakeup_id = ${row.wakeupId}
         RETURNING json_extract(carry_json, '$.background') AS background,
@@ -2366,6 +2386,14 @@ const make = Effect.gen(function* () {
             const ownerClaude = alone && confined === undefined && driver === claude.driver;
             const send = yield* Effect.gen(function* () {
               const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
+              const weights = ownerClaude
+                ? pricing.cacheWeights?.(claude.driver, modelSelection.model)
+                : undefined;
+              // The owner seat writes its prompt cache for an hour.
+              const cacheWeights =
+                weights === undefined
+                  ? undefined
+                  : { read: weights.read, write: weights.write1h, output: weights.output };
               const factsEffect = carryFacts(row, {
                 threadId,
                 ownerThread: alone && confined === undefined,
@@ -2381,7 +2409,8 @@ const make = Effect.gen(function* () {
                 toolListSha,
                 prompt: promptFingerprint,
                 enabled: hostSettings.kinSessionCarry,
-                now: yield* Clock.currentTimeMillis,
+                ...(yield* carryClocks),
+                ...(cacheWeights === undefined ? {} : { cacheWeights }),
                 stopRevision: refreshHub?.stopRevision(orgId) ?? 0,
                 compactAtTokens: hostSettings.kinSessionCompactAtTokens,
               });
@@ -2462,6 +2491,9 @@ const make = Effect.gen(function* () {
                 sessionStart: sent === "fresh" ? facts.sessionStart : facts.carriedFrom,
                 carriedFrom: facts.carriedFrom,
                 gapMs: facts.facts.gapMs,
+                ageClock: 2,
+                companyGapMs: facts.facts.companyGapMs,
+                ...facts.diagnostics,
                 contextTokens: facts.contextTokens,
                 bootId,
                 toolListSha,

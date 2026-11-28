@@ -24,6 +24,7 @@ export class KinDevClock extends Context.Service<
   {
     /** Reads the file now rather than on the next second; does nothing where the clock is real. */
     readonly reload: Effect.Effect<void>;
+    readonly wallMillis: Effect.Effect<number>;
     /** The service with each of its effects and streams on the real clock. */
     readonly onRealClock: <S extends object>(service: S) => S;
   }
@@ -112,7 +113,11 @@ export const layer: Layer.Layer<KinDevClock, Config.ConfigError> = Layer.unwrap(
     const path = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
     const on = yield* Config.Boolean("KIN_DEV_CLOCK").pipe(Config.withDefault(false));
     if (!on || config?.devUrl === undefined || fs === undefined || path === undefined)
-      return Layer.succeed(KinDevClock, { reload: Effect.void, onRealClock: (service) => service });
+      return Layer.succeed(KinDevClock, {
+        reload: Effect.void,
+        wallMillis: Clock.currentTimeMillis,
+        onRealClock: (service) => service,
+      });
     const file = path.join(config.stateDir, DEV_CLOCK_FILE);
     const base = yield* Clock.Clock;
     const { clock, moveTo } = yield* shifted(base);
@@ -125,7 +130,11 @@ export const layer: Layer.Layer<KinDevClock, Config.ConfigError> = Layer.unwrap(
     yield* Effect.logWarning(`Kin's clock follows ${file}`);
     return Layer.mergeAll(
       Layer.succeed(Clock.Clock, clock),
-      Layer.succeed(KinDevClock, { reload, onRealClock: onClock(base) }),
+      Layer.succeed(KinDevClock, {
+        reload,
+        wallMillis: base.currentTimeMillis,
+        onRealClock: onClock(base),
+      }),
       Layer.effectDiscard(
         base
           .sleep(Duration.seconds(1))
