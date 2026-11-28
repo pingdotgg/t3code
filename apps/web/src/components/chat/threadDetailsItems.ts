@@ -2,6 +2,7 @@ import type { ClientSettings } from "@t3tools/contracts";
 
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
+  { id: "usageMeter", label: "Usage meter", defaultVisible: true },
   { id: "environment", label: "Environment and worktree", defaultVisible: true },
   { id: "openIn", label: "Open in editor", defaultVisible: true },
   { id: "scripts", label: "Project scripts", defaultVisible: true },

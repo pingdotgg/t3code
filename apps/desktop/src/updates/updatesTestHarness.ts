@@ -141,6 +141,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     closeAllTunnels: Effect.sync(() => {
       installSteps.push("closeSshTunnels");
     }),
+    revalidateTunnels: Effect.void,
   });
 
   let backendDesiredRunning = options.backendDesiredRunning ?? true;

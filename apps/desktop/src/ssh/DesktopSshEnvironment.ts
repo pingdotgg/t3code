@@ -71,6 +71,7 @@ export class DesktopSshEnvironment extends Context.Service<
       target: DesktopSshEnvironmentTarget,
     ) => Effect.Effect<void, DesktopSshEnvironmentOperationError>;
     readonly closeAllTunnels: Effect.Effect<void>;
+    readonly revalidateTunnels: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/ssh/DesktopSshEnvironment") {}
 
@@ -204,6 +205,7 @@ export const make = Effect.gen(function* () {
       Effect.provide(runtimeContext),
     ),
     closeAllTunnels: manager.closeAllTunnels,
+    revalidateTunnels: manager.revalidateTunnels,
   });
 });
 

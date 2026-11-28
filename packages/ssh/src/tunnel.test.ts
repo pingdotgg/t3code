@@ -10,6 +10,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -1261,6 +1263,222 @@ describe("ssh tunnel scripts", () => {
       }).pipe(Effect.scoped),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+});
+
+describe("SSH tunnel revalidation", () => {
+  const target = (alias: string) => ({ alias, hostname: alias, username: null, port: null });
+
+  function setup() {
+    let nextPort = 41_773;
+    const forwarded: string[] = [];
+    const closed: string[] = [];
+    const remoteShellCommands: string[][] = [];
+    const probes: string[] = [];
+    const responses = new Map<string, Effect.Effect<number>>();
+    const closeDefects = new Map<string, Error>();
+    const logs: Array<{ event: unknown; alias: unknown; cause: unknown }> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      const args = commandArgs(command);
+      if (args.includes("-G")) {
+        return Effect.succeed(makeSuccessfulProcess(`hostname ${args.at(-1)}\n`));
+      }
+      if (args.includes("-N")) {
+        const port = args[args.indexOf("-L") + 1]?.split(":")[0];
+        const url = `http://127.0.0.1:${port}/`;
+        forwarded.push(url);
+        return Effect.succeed(
+          makeRunningProcess(() => {
+            closed.push(url);
+            const defect = closeDefects.get(url);
+            if (defect) throw defect;
+          }),
+        );
+      }
+      if (args.at(-1) === "-s") remoteShellCommands.push([...args]);
+      return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773,"serverKind":"managed"}\n'));
+    });
+    const httpClient = HttpClient.make((request) =>
+      Effect.gen(function* () {
+        probes.push(request.url);
+        const status = yield* responses.get(request.url) ?? Effect.succeed(200);
+        return HttpClientResponse.fromWeb(request, new Response("", { status }));
+      }),
+    );
+    const layer = Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Layer.succeed(HttpClient.HttpClient, httpClient),
+      Layer.succeed(NetService.NetService, {
+        ...testNetService,
+        reserveLoopbackPort: () => Effect.sync(() => nextPort++),
+      }),
+      Logger.layer(
+        [
+          Logger.make(({ message }) => {
+            if (!Array.isArray(message)) return;
+            const [event, fields] = message;
+            logs.push({
+              event,
+              alias: fields?.alias,
+              cause: Cause.isCause(fields?.cause) ? Cause.squash(fields.cause) : fields?.cause,
+            });
+          }),
+        ],
+        { mergeWithExisting: false },
+      ),
+      SshAuth.SshPasswordPrompt.disabledLayer,
+      SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+    );
+    return { layer, responses, closeDefects, forwarded, closed, remoteShellCommands, probes, logs };
+  }
+
+  it.effect("finishes repeated revalidation with no forwards to probe", () => {
+    const { layer, probes, forwarded, closed, remoteShellCommands } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      yield* manager.revalidateTunnels;
+      yield* manager.revalidateTunnels;
+      assert.deepEqual(
+        { probes, forwarded, closed, remoteShellCommands },
+        { probes: [], forwarded: [], closed: [], remoteShellCommands: [] },
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { name: "never answers", response: Effect.never },
+    {
+      name: "answers 1 ms after the deadline",
+      response: Effect.succeed(200).pipe(Effect.delay(1_501)),
+    },
+    { name: "replies with HTTP 503 throughout the budget", response: Effect.succeed(503) },
+  ])("keeps a live forward and replaces one that $name on the next ensure", ({ response }) => {
+    const { layer, responses, forwarded, closed, remoteShellCommands, probes, logs } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const stale = yield* manager.ensureEnvironment(target("stale"));
+      const live = yield* manager.ensureEnvironment(target("live"));
+      responses.set(stale.httpBaseUrl, response);
+      responses.set(live.httpBaseUrl, Effect.succeed(200).pipe(Effect.delay(1_499)));
+      probes.length = 0;
+
+      const revalidation = yield* Effect.forkChild(manager.revalidateTunnels);
+      yield* TestClock.adjust(1_499);
+      assert.sameMembers([...new Set(probes)], [stale.httpBaseUrl, live.httpBaseUrl]);
+      assert.deepEqual(closed, []);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(closed, [stale.httpBaseUrl]);
+      yield* Fiber.join(revalidation);
+
+      assert.deepEqual(forwarded, [stale.httpBaseUrl, live.httpBaseUrl]);
+      assert.deepEqual(
+        logs
+          .filter(({ event }) => event === "ssh.environment.tunnel.resume.stale")
+          .map(({ alias }) => alias),
+        ["stale"],
+      );
+      assert.isFalse(logs.some(({ event }) => event === "ssh.environment.tunnel.resume.failed"));
+      responses.delete(live.httpBaseUrl);
+      probes.length = 0;
+
+      const reused = yield* manager.ensureEnvironment(live.target);
+      assert.equal(reused.httpBaseUrl, live.httpBaseUrl);
+      assert.deepEqual(forwarded, [stale.httpBaseUrl, live.httpBaseUrl]);
+      const nextProbe = yield* Deferred.make<string>();
+      const freshUrl = "http://127.0.0.1:41775/";
+      responses.set(
+        stale.httpBaseUrl,
+        Deferred.succeed(nextProbe, stale.httpBaseUrl).pipe(Effect.andThen(Effect.never)),
+      );
+      responses.set(freshUrl, Deferred.succeed(nextProbe, freshUrl).pipe(Effect.as(200)));
+      const replacement = yield* Effect.forkChild(manager.ensureEnvironment(stale.target));
+      assert.equal(yield* Deferred.await(nextProbe), freshUrl);
+      const fresh = yield* Fiber.join(replacement);
+      assert.equal(fresh.httpBaseUrl, freshUrl);
+      assert.deepEqual(probes, [live.httpBaseUrl, fresh.httpBaseUrl]);
+      assert.deepEqual(forwarded, [stale.httpBaseUrl, live.httpBaseUrl, fresh.httpBaseUrl]);
+      assert.deepEqual(remoteShellCommands, []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("probes a silent forward only once across overlapping revalidations", () => {
+    const { layer, responses, closed, probes, remoteShellCommands } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const stale = yield* manager.ensureEnvironment(target("stale"));
+      responses.set(stale.httpBaseUrl, Effect.never);
+      probes.length = 0;
+
+      const first = yield* Effect.forkChild(manager.revalidateTunnels);
+      yield* TestClock.adjust(0);
+      assert.deepEqual(probes, [stale.httpBaseUrl]);
+      const second = yield* Effect.forkChild(manager.revalidateTunnels);
+      yield* TestClock.adjust(1_500);
+      assert.deepEqual(probes, [stale.httpBaseUrl]);
+      assert.deepEqual(closed, [stale.httpBaseUrl]);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      assert.deepEqual(remoteShellCommands, []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("skips a snapshot entry replaced while revalidation waits for the target lock", () => {
+    const { layer, responses, closed, probes, remoteShellCommands } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const stale = yield* manager.ensureEnvironment(target("stale"));
+      const ensureProbed = yield* Deferred.make<void>();
+      responses.set(
+        stale.httpBaseUrl,
+        Deferred.succeed(ensureProbed, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      probes.length = 0;
+
+      const ensure = yield* Effect.forkChild(manager.ensureEnvironment(stale.target));
+      yield* Deferred.await(ensureProbed);
+      const revalidation = yield* Effect.forkChild(manager.revalidateTunnels);
+      yield* TestClock.adjust(1_500);
+      assert.deepEqual(closed, []);
+      assert.deepEqual(probes, [stale.httpBaseUrl]);
+      yield* TestClock.adjust(3_500);
+
+      const fresh = yield* Fiber.join(ensure);
+      yield* Fiber.join(revalidation);
+      assert.equal(fresh.httpBaseUrl, "http://127.0.0.1:41774/");
+      assert.deepEqual(probes, [stale.httpBaseUrl, fresh.httpBaseUrl]);
+      assert.deepEqual(closed, [stale.httpBaseUrl]);
+      assert.deepEqual(remoteShellCommands, []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("logs unexpected close defects and finishes closing the other stale forward", () => {
+    const { layer, responses, closeDefects, closed, remoteShellCommands, logs } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const broken = yield* manager.ensureEnvironment(target("broken"));
+      const stale = yield* manager.ensureEnvironment(target("stale"));
+      responses.set(broken.httpBaseUrl, Effect.die(new Error("probe crashed")));
+      responses.set(stale.httpBaseUrl, Effect.never);
+      const closeDefect = new Error("forward shutdown crashed");
+      closeDefects.set(broken.httpBaseUrl, closeDefect);
+
+      const revalidation = yield* Effect.forkChild(manager.revalidateTunnels);
+      yield* TestClock.adjust(1_500);
+      assert.deepEqual(closed, [broken.httpBaseUrl, stale.httpBaseUrl]);
+      yield* Fiber.join(revalidation);
+      const logged = logs.find(({ event }) => event === "ssh.environment.tunnel.resume.failed");
+      assert.equal(logged?.alias, "broken");
+      assert.strictEqual(logged?.cause, closeDefect);
+      assert.deepEqual(
+        logs
+          .filter(({ event }) => event === "ssh.environment.tunnel.resume.stale")
+          .map(({ alias }) => alias),
+        ["broken", "stale"],
+      );
+      assert.deepEqual(remoteShellCommands, []);
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 // On Linux kill -0 accepts a thread ID and kill <tid> signals its whole process,

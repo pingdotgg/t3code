@@ -23,7 +23,12 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
     : driver;
 }
 
-function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
+/** @public */
+export function AccountSummary({
+  account,
+}: {
+  readonly account: UsageLimitsReport["accounts"][number];
+}) {
   const label = accountLabel(account);
   return (
     <>
@@ -66,6 +71,30 @@ export function usageLimitsBannerItem(
     dismissLabel: "Dismiss usage limits",
     onDismiss,
     children: <UsageLimitsBannerBody report={report} environmentId={environmentId} />,
+  };
+}
+
+export function usageNearLimitBannerItem({
+  id,
+  title,
+  description,
+  dismissLabel,
+  onDismiss,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly dismissLabel: string;
+  readonly onDismiss: () => void;
+}): ComposerBannerStackItem {
+  return {
+    id,
+    variant: "warning",
+    icon: <GaugeIcon />,
+    title,
+    description,
+    dismissLabel,
+    onDismiss,
   };
 }
 

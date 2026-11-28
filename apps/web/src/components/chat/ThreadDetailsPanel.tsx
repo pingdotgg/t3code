@@ -30,6 +30,7 @@ import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
   ThreadDetailsContext,
   ThreadDetailsUsage,
+  ThreadDetailsUsageMeter,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -183,6 +184,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
+              {visible.usageMeter ? (
+                <ThreadDetailsUsageMeter
+                  environmentId={props.environmentId}
+                  providerInstanceId={props.usage.providerInstanceId}
+                  providers={props.usage.providers}
+                  sources={props.usage.sources}
+                />
+              ) : null}
               {show.environment || show.openIn || show.scripts ? (
                 <ThreadDetailsSection
                   headingId="thread-details-workspace-heading"
