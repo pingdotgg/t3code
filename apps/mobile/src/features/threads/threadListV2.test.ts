@@ -25,6 +25,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type PluginRun,
+  type PluginRunRoleState,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -35,6 +37,7 @@ import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  foldRunThreads,
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2SnoozeMenuSelection,
@@ -43,6 +46,7 @@ import {
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2WokeAt,
+  runRowNeedsAttention,
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
   threadHasUnseenCompletion,
@@ -1879,5 +1883,142 @@ describe("queued messages keep a settled thread active", () => {
       ["settled", "slim"],
     ]);
     expect(layout.settledCount).toBe(1);
+  });
+});
+
+describe("foldRunThreads", () => {
+  const otherEnvironmentId = EnvironmentId.make("environment-2");
+  const roleState = (
+    role: "driver" | "supervisor",
+    threadId: string | null,
+    threadIds: ReadonlyArray<string>,
+  ): PluginRunRoleState => ({
+    role,
+    sessionId: null,
+    threadId: threadId === null ? null : ThreadId.make(threadId),
+    incarnation: threadIds.length,
+    incarnations: threadIds.length,
+    threadIds: threadIds.map((id) => ThreadId.make(id)),
+    model: null,
+    name: null,
+    paneId: null,
+    attachCommand: null,
+  });
+  const makeRun = (driver: PluginRunRoleState, supervisor: PluginRunRoleState): PluginRun => ({
+    slug: "run-1",
+    dir: "/runs/run-1",
+    state: "running",
+    stateReason: null,
+    stateAt: null,
+    admission: "open",
+    done: false,
+    needsPersonCount: 0,
+    flags: [],
+    flagsAt: null,
+    lastCheckIn: null,
+    spend: { usd: null, ceilingUsd: null, state: "exact", asOf: null },
+    roles: { driver, supervisor },
+    messages: [],
+    updatedAt: NOW,
+    closedAt: null,
+  });
+  const at = (id: string, updatedAt: string, environment = environmentId) =>
+    makeThread({ id: ThreadId.make(id), title: id, environmentId: environment, updatedAt });
+  const idsOf = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+    threads.map((thread) => `${thread.environmentId}/${thread.id}`);
+
+  it.each([
+    {
+      name: "3 supervisor incarnations and a driver keep only the current supervisor",
+      run: makeRun(
+        roleState("driver", "d1", ["d1"]),
+        roleState("supervisor", "s3", ["s1", "s2", "s3"]),
+      ),
+      threads: [
+        at("s1", "2026-06-01T01:00:00.000Z"),
+        at("other", "2026-06-01T00:00:00.000Z"),
+        at("s3", "2026-06-01T00:00:00.000Z"),
+        at("d1", "2026-06-01T05:00:00.000Z"),
+        at("s2", "2026-06-01T02:00:00.000Z"),
+      ],
+      kept: ["environment-1/other", "environment-1/s3"],
+    },
+    {
+      name: "an absent current supervisor keeps the driver thread",
+      run: makeRun(
+        roleState("driver", "d1", ["d1"]),
+        roleState("supervisor", "s3", ["s1", "s2", "s3"]),
+      ),
+      threads: [
+        at("s1", "2026-06-01T09:00:00.000Z"),
+        at("d1", "2026-06-01T00:00:00.000Z"),
+        at("s2", "2026-06-01T08:00:00.000Z"),
+      ],
+      kept: ["environment-1/d1"],
+    },
+    {
+      name: "with neither current thread present the newest role thread stays",
+      run: makeRun(
+        roleState("driver", "d2", ["d1", "d2"]),
+        roleState("supervisor", "s3", ["s1", "s2", "s3"]),
+      ),
+      threads: [
+        at("s1", "2026-06-01T01:00:00.000Z"),
+        at("d1", "2026-06-01T03:00:00.000Z"),
+        at("s2", "2026-06-01T02:00:00.000Z"),
+      ],
+      kept: ["environment-1/d1"],
+    },
+    {
+      name: "a run with no current threads still folds its incarnations",
+      run: makeRun(roleState("driver", null, ["d1"]), roleState("supervisor", null, ["s1", "s2"])),
+      threads: [at("s1", "2026-06-01T01:00:00.000Z"), at("s2", "2026-06-01T02:00:00.000Z")],
+      kept: ["environment-1/s2"],
+    },
+  ])("$name", ({ run, threads, kept }) => {
+    expect(idsOf(foldRunThreads(threads, new Map([[environmentId, [run]]])))).toEqual(
+      idsOf(threads).filter((id) => kept.includes(id)),
+    );
+  });
+
+  it("folds only the environment that reports the run", () => {
+    const run = makeRun(
+      roleState("driver", "d1", ["d1"]),
+      roleState("supervisor", "s2", ["s1", "s2"]),
+    );
+    const threads = [
+      at("s1", NOW, otherEnvironmentId),
+      at("s1", NOW),
+      at("s2", NOW),
+      at("d1", NOW),
+    ];
+    expect(idsOf(foldRunThreads(threads, new Map([[environmentId, [run]]])))).toEqual([
+      "environment-2/s1",
+      "environment-1/s2",
+    ]);
+  });
+
+  it("returns the same list when there are no runs or no role threads", () => {
+    const threads = [at("a", NOW), at("b", NOW)];
+    const run = makeRun(roleState("driver", "d1", ["d1"]), roleState("supervisor", "s1", ["s1"]));
+    expect(foldRunThreads(threads, new Map())).toBe(threads);
+    expect(foldRunThreads(threads, new Map([[environmentId, []]]))).toBe(threads);
+    expect(foldRunThreads(threads, new Map([[environmentId, [run]]]))).toBe(threads);
+  });
+});
+
+describe("runRowNeedsAttention", () => {
+  it.each([
+    ["needs-you", true],
+    ["degraded", true],
+    ["rate-limited", true],
+    ["running", false],
+    ["maintenance", false],
+    ["offline", false],
+    ["reconnecting", false],
+    ["done", false],
+    ["closed", false],
+  ] as const)("%s -> %s", (kind, expected) => {
+    expect(runRowNeedsAttention(kind)).toBe(expected);
   });
 });

@@ -35,6 +35,8 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
+import { runStatus, runTitle, type RunStatus } from "@t3tools/client-runtime/runs/presentation";
+import { useGT } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -68,6 +70,7 @@ import {
   type ThreadPrPresentation,
 } from "../../state/thread-pr-presentation";
 import { useThreadPr } from "../../state/use-thread-pr";
+import { useRunForThread, useRunViewContext, type RunForThread } from "../runs/useEnvironmentRuns";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
@@ -80,6 +83,7 @@ import {
   resolveThreadListV2SnoozePresets,
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
+  runRowNeedsAttention,
   resolveThreadListV2Status,
   resolveThreadListV2ProviderDrivers,
   resolveThreadListV2SwipeActions,
@@ -650,7 +654,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
-export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+type ThreadListV2RowProps = {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
   readonly hasQueuedMessages?: boolean;
@@ -705,7 +709,72 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly searchMatch?: EnvironmentThreadSearchMatch;
   readonly searchQuery?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
-}) {
+};
+
+interface RunRowView {
+  readonly title: string;
+  readonly statusText: string;
+  readonly needsAttention: boolean;
+}
+
+function runStatusText(gt: ReturnType<typeof useGT>, status: RunStatus): string {
+  const label = (() => {
+    switch (status.kind) {
+      case "running":
+        return gt("Running");
+      case "needs-you":
+        return gt("Waiting on you");
+      case "degraded":
+        return gt("Degraded");
+      case "maintenance":
+        return gt("Maintenance");
+      case "rate-limited":
+        return gt("Rate-limited");
+      case "offline":
+        return gt("Offline");
+      case "reconnecting":
+        return gt("Reconnecting");
+      case "done":
+        return gt("Done");
+      case "closed":
+        return gt("Closed");
+    }
+  })();
+  if (status.flagCount === 0) return label;
+  const flags =
+    status.flagCount === 1 ? gt("1 flag") : gt("{count} flags", { count: status.flagCount });
+  return gt("{status} · {flags}", { status: label, flags });
+}
+
+function ThreadListV2RunRow(
+  props: ThreadListV2RowProps & { readonly match: Extract<RunForThread, { kind: "run" }> },
+) {
+  const { match, ...rowProps } = props;
+  const gt = useGT();
+  const context = useRunViewContext(rowProps.thread.environmentId, match.live);
+  const status = runStatus(match.run, context);
+  return (
+    <ThreadListV2RowBody
+      {...rowProps}
+      run={{
+        title: runTitle(match.run, match.live),
+        statusText: runStatusText(gt, status),
+        needsAttention: runRowNeedsAttention(status.kind),
+      }}
+    />
+  );
+}
+
+/** Reads the run before the row body so a plain thread does not subscribe to run view state. */
+export const ThreadListV2Row = memo(function ThreadListV2Row(props: ThreadListV2RowProps) {
+  const match = useRunForThread(props.thread.environmentId, props.thread.id);
+  if (match.kind !== "run") return <ThreadListV2RowBody {...props} run={null} />;
+  return <ThreadListV2RunRow {...props} match={match} />;
+});
+
+const ThreadListV2RowBody = memo(function ThreadListV2RowBody(
+  props: ThreadListV2RowProps & { readonly run: RunRowView | null },
+) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const titleTypography = useScaledTextRole("body");
   const metadataTypography = useScaledTextRole("label");
@@ -785,8 +854,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const recede = shouldRecedeThreadRow({ status, selected });
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const timeLabel = props.timeLabel;
-  const rowAccessibilityLabel = threadListV2RowAccessibilityLabel({
-    title: thread.title,
+  const rowTitle = props.run?.title ?? thread.title;
+  const gt = useGT();
+  const threadAccessibilityLabel = threadListV2RowAccessibilityLabel({
+    title: rowTitle,
     variant,
     woke: showsWoke,
     // Working and waiting rows show only an icon and a duration, so name them for speech.
@@ -798,6 +869,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     hasQueuedMessages: props.hasQueuedMessages === true,
     regeneratingTitle: isRegeneratingTitle,
   });
+  const rowAccessibilityLabel = props.run
+    ? gt("Run, {title}, {status}", { title: props.run.title, status: props.run.statusText })
+    : threadAccessibilityLabel;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1220,7 +1294,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : undefined
           }
         >
-          {thread.title}
+          {rowTitle}
         </Text>
         <View className="flex-row items-center gap-1.5" style={{ minHeight: titleLineHeight }}>
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
@@ -1232,7 +1306,21 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               type="monochrome"
             />
           ) : null}
-          {showsWoke ? (
+          {props.run ? (
+            <Text
+              className={cn(
+                "text-xs font-t3-bold",
+                selected
+                  ? selectedThreadRowColors.foregroundClassName
+                  : props.run.needsAttention
+                    ? "text-warning-foreground"
+                    : rowAppearance.tertiaryForegroundClassName,
+              )}
+              numberOfLines={1}
+            >
+              {props.run.statusText}
+            </Text>
+          ) : showsWoke ? (
             <Pressable
               className="-m-2.5 flex-row items-center gap-1 p-2.5"
               accessibilityRole="button"
@@ -1403,7 +1491,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Text>
           </Pressable>
         ) : null}
-        {providerInstance ? (
+        {props.run ? (
+          <SymbolView
+            name="person.2"
+            size={14}
+            tintColorClassName={
+              selected
+                ? selectedThreadRowColors.mutedIconTintClassName
+                : rowAppearance.tertiaryIconTintClassName
+            }
+            type="monochrome"
+          />
+        ) : providerInstance ? (
           <View className="flex-row items-center">
             {providerDrivers.slice(0, -1).map(
               (driver, index) => (
@@ -1530,9 +1629,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               )}
               numberOfLines={1}
             >
-              {thread.title}
+              {rowTitle}
             </Text>
-            {providerNameLabel ? (
+            {providerNameLabel && !props.run ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1567,9 +1666,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             )}
             style={{ fontFamily: MONO_FONT }}
           >
-            {snoozedRow && props.snoozeWakeLabelText !== undefined
-              ? props.snoozeWakeLabelText
-              : timeLabel}
+            {props.run
+              ? props.run.statusText
+              : snoozedRow && props.snoozeWakeLabelText !== undefined
+                ? props.snoozeWakeLabelText
+                : timeLabel}
           </Text>
         </View>
       </RowPressable>

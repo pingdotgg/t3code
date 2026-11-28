@@ -127,12 +127,6 @@
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
       ],
-      "ignore": [
-        "src/features/runs/RunComposer.tsx",
-        "src/features/runs/RunMessageRow.tsx",
-        "src/features/runs/runsState.ts",
-        "src/features/runs/useEnvironmentRuns.ts",
-      ],
     },
     "apps/mobile/modules/t3-highlights": {
       // Nitrogen discovers HybridObject specifications by filename.
