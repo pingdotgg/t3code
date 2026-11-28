@@ -180,7 +180,11 @@ function NewTaskHeader(props: {
   );
 }
 
-export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
+export function NewTaskRouteScreen(props: StaticScreenProps<NewTaskRouteParams | undefined>) {
+  return <NewTaskChooserScreen key={props.route.params?.requestId} {...props} />;
+}
+
+function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();

@@ -214,6 +214,19 @@ it("keeps the project picked while No project was still opening", async () => {
 
   expect(harness.setProject.mock.calls).toEqual([[regular]]);
   expect(harness.navigation.goBack).toHaveBeenCalledTimes(1);
+  const nextOpening = Promise.withResolvers<unknown>();
+  harness.openScratch.mockReturnValue(nextOpening.promise);
+  act(() => row("No project").click());
+  act(() =>
+    root.render(
+      <NewTaskRouteScreen
+        route={{ params: { requestId: "fresh-request", environmentId: "env-2" } } as never}
+      />,
+    ),
+  );
+  await act(async () => nextOpening.resolve({ _tag: "Success", value: scratch }));
+  expect(harness.setProject.mock.calls).toEqual([[regular]]);
+  expect(harness.selectDetail).not.toHaveBeenCalled();
 });
 
 function renderWithSavedDraft() {
