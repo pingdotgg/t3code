@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -26,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -78,19 +80,12 @@ function modelWrites(requestLogPath: string): ReadonlyArray<string> {
     });
 }
 
-/**
- * Opens a Grok session on the first selection, then runs one turn per later
- * selection on the same live session. Returns the model and effort writes each
- * step sent.
- */
-const writesPerSelection = (
-  selections: ReadonlyArray<ModelSelection>,
-  agentEnvironment: Readonly<Record<string, string>>,
-) =>
+/** A Grok adapter over the mock agent, which logs every request it receives. */
+const mockGrokAdapter = (agentEnvironment: Readonly<Record<string, string>>) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-grok-effort-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-grok-" });
     const requestLogPath = path.join(directory, "requests.ndjson");
     yield* fileSystem.writeFileString(requestLogPath, "");
     const agentPath = yield* path.fromFileUrl(
@@ -121,6 +116,75 @@ const writesPerSelection = (
           );
         }),
     });
+    return { adapter, directory, requestLogPath };
+  });
+
+/** A user turn on a Grok test thread. */
+const grokTurnInput = (input: {
+  readonly threadId: ThreadId;
+  readonly providerThread: ProviderAdapter.ProviderAdapterV2TurnInput["providerThread"];
+  readonly modelSelection: ModelSelection;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly now: DateTime.Utc;
+  readonly ordinal: number;
+  readonly text: string;
+}): ProviderAdapter.ProviderAdapterV2TurnInput => {
+  const { threadId, providerThread, modelSelection, runtimePolicy, now, ordinal } = input;
+  const suffix = `${threadId}:${ordinal}`;
+  return {
+    appThread: {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: ProjectId.make("grok-test-project"),
+      title: "Grok test",
+      providerInstanceId: instanceId,
+      modelSelection,
+      runtimeMode: runtimePolicy.runtimeMode,
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: providerThread.id,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+    threadId,
+    runId: RunId.make(`run:${suffix}`),
+    runOrdinal: ordinal,
+    providerTurnOrdinal: ordinal,
+    attemptId: RunAttemptId.make(`attempt:${suffix}`),
+    rootNodeId: NodeId.make(`node:${suffix}`),
+    providerThread,
+    message: {
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make(`message:${suffix}`),
+      text: input.text,
+      attachments: [],
+    },
+    modelSelection,
+    runtimePolicy,
+  };
+};
+
+/**
+ * Opens a Grok session on the first selection, then runs one turn per later
+ * selection on the same live session. Returns the model and effort writes each
+ * step sent.
+ */
+const writesPerSelection = (
+  selections: ReadonlyArray<ModelSelection>,
+  agentEnvironment: Readonly<Record<string, string>>,
+) =>
+  Effect.gen(function* () {
+    const { adapter, directory, requestLogPath } = yield* mockGrokAdapter(agentEnvironment);
     const threadId = ThreadId.make("grok-effort-thread");
     const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode: "full-access",
@@ -152,50 +216,18 @@ const writesPerSelection = (
     });
     const now = yield* DateTime.now;
     for (const [index, modelSelection] of rest.entries()) {
-      const ordinal = index + 1;
-      const suffix = `${threadId}:${ordinal}`;
       yield* step(
-        runtime.startTurn({
-          appThread: {
-            createdBy: "user",
-            creationSource: "web",
-            id: threadId,
-            projectId: ProjectId.make("grok-effort-project"),
-            title: "Grok effort",
-            providerInstanceId: instanceId,
+        runtime.startTurn(
+          grokTurnInput({
+            threadId,
+            providerThread,
             modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          threadId,
-          runId: RunId.make(`run:${suffix}`),
-          runOrdinal: ordinal,
-          providerTurnOrdinal: ordinal,
-          attemptId: RunAttemptId.make(`attempt:${suffix}`),
-          rootNodeId: NodeId.make(`node:${suffix}`),
-          providerThread,
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make(`message:${suffix}`),
+            runtimePolicy,
+            now,
+            ordinal: index + 1,
             text: "hello",
-            attachments: [],
-          },
-          modelSelection,
-          runtimePolicy,
-        }),
+          }),
+        ),
       );
       yield* runtime.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
@@ -263,6 +295,72 @@ describe("Grok reasoning effort", () => {
     }),
   );
 });
+
+it.live("refuses /always-approve before Grok receives it, as a turn or a steer", () =>
+  Effect.gen(function* () {
+    const { adapter, directory, requestLogPath } = yield* mockGrokAdapter({});
+    const threadId = ThreadId.make("grok-always-approve-thread");
+    const modelSelection = select("grok-4.6");
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      cwd: directory,
+    });
+    const runtime = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("grok-always-approve-session"),
+      modelSelection,
+      runtimePolicy,
+    });
+    const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+    const now = yield* DateTime.now;
+    const turn = (ordinal: number, text: string) =>
+      grokTurnInput({
+        threadId,
+        providerThread,
+        modelSelection,
+        runtimePolicy,
+        now,
+        ordinal,
+        text,
+      });
+    const sent = () => NodeFS.readFileSync(requestLogPath, "utf8");
+
+    for (const [index, text] of [
+      "/always-approve on",
+      "  /Always-Approve off",
+      "$always-approve",
+    ].entries()) {
+      const refused = yield* runtime.startTurn(turn(index + 1, text)).pipe(Effect.flip);
+      assert.instanceOf(refused, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.isTrue((refused as ProviderAdapter.ProviderAdapterTurnStartError).refusedBeforePrompt);
+      assert.equal(
+        knownProviderFailureMessage(refused),
+        "Change permissions with T3's permission selector instead of /always-approve.",
+      );
+      const declined = yield* runtime
+        .steerTurn({
+          threadId,
+          runId: RunId.make(`run:steer:${index}`),
+          providerThread,
+          providerTurnId: ProviderTurnId.make(`provider-turn:steer:${index}`),
+          message: turn(index + 1, text).message,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(declined._tag, "ProviderAdapterSteerDeclinedError");
+    }
+    assert.notInclude(sent(), '"session/prompt"');
+    assert.notInclude(sent(), "_x.ai/interject");
+
+    // Only a leading command is Grok's; the session still takes the next turn.
+    yield* runtime.startTurn(turn(4, "what does /always-approve do?"));
+    yield* runtime.events.pipe(
+      Stream.filter((event) => event.type === "turn.terminal"),
+      Stream.runHead,
+    );
+    assert.include(sent(), '"session/prompt"');
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
 
 it.effect("a steer reaches Grok as an interjection that carries its images", () =>
   Effect.gen(function* () {

@@ -132,6 +132,16 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
     });
     assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, error.message);
   }
+  const refusedPrompt = {
+    _tag: "AcpPromptRefusedError",
+    message: "Change permissions with T3's permission selector instead of /always-approve.",
+  };
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail({ _tag: "ProviderAdapterTurnStartError", cause: refusedPrompt }),
+    }).message,
+    refusedPrompt.message,
+  );
   const unanswered = {
     _tag: "CodexAppServerUnresponsiveError",
     message: "Codex app-server did not answer turn/start within 2 minutes.",

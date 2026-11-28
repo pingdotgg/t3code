@@ -355,7 +355,18 @@ class AcpModelSelectionError extends Schema.TaggedError<AcpModelSelectionError>(
   }
 }
 
+/** Raised when the flavor refuses the user's text before it reaches the agent. */
+class AcpPromptRefusedError extends Schema.TaggedError<AcpPromptRefusedError>()(
+  "AcpPromptRefusedError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 const isAcpModelSelectionError = Schema.is(AcpModelSelectionError);
+const isAcpPromptRefusedError = Schema.is(AcpPromptRefusedError);
 const isProviderCompactionUnsupportedError = Schema.is(
   ProviderAdapter.ProviderCompactionUnsupportedError,
 );
@@ -366,7 +377,9 @@ const isProviderCompactionUnsupportedError = Schema.is(
  * server keeps its recovery for them.
  */
 const refusedWithSessionIntact = (cause: unknown) =>
-  isAcpModelSelectionError(cause) || isProviderCompactionUnsupportedError(cause);
+  isAcpModelSelectionError(cause) ||
+  isAcpPromptRefusedError(cause) ||
+  isProviderCompactionUnsupportedError(cause);
 
 /** A prompt-steered turn spans several prompts, each reporting its own usage. */
 function addAcpUsage(
@@ -471,6 +484,11 @@ export interface AcpAdapterV2Flavor {
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
+  /**
+   * The reason, shown to the user, that this text must not reach the agent. A refused turn
+   * sends nothing; a refused steer is declined, so it queues as a turn that is then refused.
+   */
+  readonly refusePromptText?: (text: string) => string | undefined;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -10435,6 +10453,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
+            const refusal = flavor.refusePromptText?.(turnInput.message.text);
+            if (refusal !== undefined) {
+              return yield* new AcpPromptRefusedError({ reason: refusal });
+            }
             yield* awaitRuntimeTeardown();
             const existing = yield* Ref.get(activeTurn);
             if (existing !== null) {
@@ -11291,6 +11313,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             : {}),
           steerTurn: Effect.fn("AcpAdapterV2.steerTurn")(
             function* (turnInput) {
+              if (flavor.refusePromptText?.(turnInput.message.text) !== undefined) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
               const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
@@ -11397,7 +11426,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,

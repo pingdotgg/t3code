@@ -382,6 +382,12 @@ export function makeGrokAcpAdapterFlavor(
     supportsCompaction: true,
     steering: grokSteering,
     extractContextUsage: extractGrokContextUsage,
+    // /always-approve flips Grok's own approvals past the thread's access mode. `$` is
+    // refused too, because rewriteUserText turns a `$name` skill mention into `/name`.
+    refusePromptText: (text) =>
+      /^\s*[/$]always-approve(?:\s|$)/iu.test(text)
+        ? "Change permissions with T3's permission selector instead of /always-approve."
+        : undefined,
     // Grok expands only a leading `/name`, while the `$` picker inserts `$name` from the
     // `grok inspect` catalog. Ask that catalog again so other `$` text is left alone.
     rewriteUserText: (text, turnInput) => {
