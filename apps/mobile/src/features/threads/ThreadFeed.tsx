@@ -251,7 +251,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   messageFoldRunId,
-} from "../../lib/threadActivity";
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {

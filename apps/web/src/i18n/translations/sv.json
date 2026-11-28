@@ -13050,5 +13050,19 @@
   "95435f0b59cb2193": "Ljudförhandsvisning",
   "4a12506938295127": "Ange {field} först.",
   "5807c08e225c6b3d": "Ladda ned",
-  "0d50b5bfe7151ece": "Det gick inte att ladda ned filen"
+  "0d50b5bfe7151ece": "Det gick inte att ladda ned filen",
+  "ef3f8bb65b1407f0": "{path} +{count} till",
+  "f72e78f3cb4463f0": "Kommando",
+  "db0cf0eab27e7a13": "Avbrott begärt",
+  "7bd3925ac9b612f5": "Kontext överlämnad",
+  "49a888ab323521ae": "Tråden forkades",
+  "5d865442753ef6c2": "Tråden skapades",
+  "3604d2f52be9539e": "Länka {target}",
+  "c3a88348c14f8258": "Planen uppdaterades",
+  "d732e1efc3ac87b0": "Assistentmeddelande",
+  "6dc382b534e663f0": "{count, plural, one {{count} ändrad fil} other {{count} ändrade filer}}",
+  "cdb4f5dccb6476c3": "{completed}/{total} slutförda",
+  "75aaf70eabf15f4b": "Filsökning",
+  "f52ba39ee41bba93": "Verktyg",
+  "1c5ef2320090a15c": "Tidigare arbete"
 }

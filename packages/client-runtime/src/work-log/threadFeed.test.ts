@@ -14,7 +14,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { summarizeToolGroup } from "@t3tools/client-runtime/work-log/presentation";
+import { summarizeToolGroup } from "./presentation.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -28,7 +28,7 @@ import {
   type ThreadFeedCache,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
-} from "./threadActivity";
+} from "./threadFeed.ts";
 
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
@@ -506,7 +506,7 @@ describe("buildThreadFeed", () => {
       const cache = cached ? createThreadFeedCache() : undefined;
       if (cache) buildThreadFeed(settledPrefix, { cache });
       expect(
-        buildThreadFeed(rows, { cache }).flatMap((entry) =>
+        buildThreadFeed(rows, cache ? { cache } : {}).flatMap((entry) =>
           entry.type === "message" ? [entry.id] : [],
         ),
       ).toEqual(["queued", "reply-9", answerMessageId, "reply-10"]);
@@ -2182,7 +2182,7 @@ describe("streamed feed updates", () => {
     cache?: ThreadFeedCache,
   ) =>
     deriveThreadFeedPresentation(
-      buildThreadFeed(step.items.map(row), { cache }),
+      buildThreadFeed(step.items.map(row), cache ? { cache } : {}),
       step.latestRun,
       expandedRunIds,
       new Set(),

@@ -1,24 +1,15 @@
-import type {
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
-import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  isLiveSubagentTurnItem,
-  waitingOnSubagentsLabel,
-} from "@t3tools/client-runtime/state/subagentRuntime";
-import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import { linkRequestTargetName } from "../linkRequest.ts";
+import { turnItemIsWorkspacePreparation } from "../state/turnItemPresentation.ts";
+import { formatSubagentDisplayTitle } from "../state/subagentDisplay.ts";
+import { isLiveSubagentTurnItem, waitingOnSubagentsLabel } from "../state/subagentRuntime.ts";
+import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
-} from "@t3tools/client-runtime/work-log/item-detail";
-import {
-  commandDisplayText,
-  commandProgramName,
-} from "@t3tools/client-runtime/work-log/command-label";
+} from "./itemDetail.ts";
+import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
@@ -36,7 +27,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
-} from "@t3tools/client-runtime/work-log/presentation";
+} from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   resolveT3McpToolDefinition,
@@ -83,12 +74,9 @@ import {
   mcpAppFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
-import {
-  IDLE_COMPACTION_TITLES,
-  IDLE_COMPACTING_LABELS,
-} from "@t3tools/client-runtime/user-message";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -292,7 +280,7 @@ function compactWorkEntryText(value: string): string {
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
-  resolve: MessageResolver = m,
+  resolve: MFunctionType = mFallback,
 ): string {
   if (entry.itemType === "fork") return entry.label;
   if (expanded && entry.itemType === "reasoning")
@@ -395,7 +383,7 @@ export function isContextCompactionActivityGroup(entry: ThreadFeedActivityGroup)
 
 export function threadFeedCompactionLabels(
   feed: ReadonlyArray<ThreadFeedEntry>,
-  resolve: MessageResolver = m,
+  resolve: MFunctionType = mFallback,
 ) {
   const labelsByRunId = new Map<RunId, { title: string; compacting: string }>();
   const labelsByEntryId = new Map<string, { title: string; compacting: string }>();
@@ -639,7 +627,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
 
 function itemToolPresentation(
   item: OrchestrationV2TurnItem,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): T3McpToolPresentation | null {
   if (item.type !== "dynamic_tool") {
     return null;
@@ -653,7 +641,7 @@ function itemToolPresentation(
 function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): string {
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
@@ -739,7 +727,7 @@ function itemSummary(
   }
 }
 
-function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): string | null {
+function itemPreview(item: OrchestrationV2TurnItem, resolve: MFunctionType): string | null {
   switch (item.type) {
     case "reasoning":
       return item.text || null;
@@ -806,7 +794,7 @@ function toWorkLogEntry(
   createdAt: string,
   summary: string,
   detail: string | null,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): WorkLogPresentationEntry {
   const title = item.title?.trim() || null;
   const common = {
@@ -898,7 +886,7 @@ export function formatItemFullDetail(
 function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
   attemptId: RunAttemptId | null,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
@@ -963,7 +951,7 @@ function toFeedActivity(
 function singleToolCallLabel(
   activity: ThreadFeedActivity,
   expanded: boolean,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): string {
   if (activity.workEntry.itemType === "reasoning")
     return expanded
@@ -1222,7 +1210,7 @@ function deriveThreadFeedRunFolds(
   latestRun: ThreadFeedLatestRun | null,
   runlessWorkActive: boolean,
   feedFailedRunIds: ReadonlySet<RunId>,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
   const retainedAnswerIds = finalAnswerIds(feed);
@@ -1724,7 +1712,7 @@ export function deriveThreadFeedPresentation(
   runlessWorkActive = false,
   cache?: ThreadFeedCache,
   display: ThreadFeedDisplay = DEFAULT_THREAD_FEED_DISPLAY,
-  resolve: MessageResolver = m,
+  resolve: MFunctionType = mFallback,
   locale?: string,
 ): ThreadFeedEntry[] {
   const previous = cache?.presentation ?? null;
@@ -2089,7 +2077,7 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
-function liveRunFoldRow(runId: RunId, startedAt: string, resolve: MessageResolver) {
+function liveRunFoldRow(runId: RunId, startedAt: string, resolve: MFunctionType) {
   const label = resolve(msg("Working"));
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
@@ -2148,7 +2136,7 @@ function appendPresentedFeedEntry(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
   locale: string | undefined,
 ): void {
   if (entry.type !== "activity-group") {
@@ -2201,7 +2189,7 @@ function appendActivityGroupRows(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): void {
   const groupAnchorIdByActivityId = new Map<string, string>();
   let groupAnchorId: string | null = null;
@@ -2278,7 +2266,7 @@ function appendToolGroupRows(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
   const latestActiveActivity = activities.findLast(
@@ -2400,7 +2388,7 @@ function appendToolGroupRows(
 function liveToolActivitySummary(
   activity: ThreadFeedActivity,
   presentTense: boolean,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): string {
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
   if (activity.workEntry.itemType === "reasoning") {
@@ -2511,13 +2499,13 @@ export function buildThreadFeed(
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
     readonly cache?: ThreadFeedCache;
-    readonly resolve?: MessageResolver;
+    readonly resolve?: MFunctionType;
     /** Keys the caches; text comes from `resolve`. */
     readonly locale?: string;
   },
 ): ReadonlyArray<ThreadFeedEntry> {
   const anchoredMessages = options?.anchoredMessages ?? [];
-  const resolve = options?.resolve ?? m;
+  const resolve = options?.resolve ?? mFallback;
   const locale = options?.locale;
   const attemptByRootNodeId = new Map(
     (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),

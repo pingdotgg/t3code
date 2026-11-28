@@ -13043,5 +13043,19 @@
   "95435f0b59cb2193": "Prévia de áudio",
   "4a12506938295127": "Informe primeiro {field}.",
   "5807c08e225c6b3d": "Baixar",
-  "0d50b5bfe7151ece": "Não foi possível baixar o arquivo"
+  "0d50b5bfe7151ece": "Não foi possível baixar o arquivo",
+  "ef3f8bb65b1407f0": "{path} e mais {count}",
+  "f72e78f3cb4463f0": "Comando",
+  "db0cf0eab27e7a13": "Interrupção solicitada",
+  "7bd3925ac9b612f5": "Contexto transferido",
+  "49a888ab323521ae": "Thread ramificada",
+  "5d865442753ef6c2": "Thread criada",
+  "3604d2f52be9539e": "Vincular {target}",
+  "c3a88348c14f8258": "Plano atualizado",
+  "d732e1efc3ac87b0": "Mensagem do assistente",
+  "6dc382b534e663f0": "{count, plural, one {{count} arquivo alterado} other {{count} arquivos alterados}}",
+  "cdb4f5dccb6476c3": "{completed}/{total} concluídos",
+  "75aaf70eabf15f4b": "Pesquisa de arquivos",
+  "f52ba39ee41bba93": "Ferramenta",
+  "1c5ef2320090a15c": "Trabalho anterior"
 }

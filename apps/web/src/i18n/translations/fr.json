@@ -13043,5 +13043,19 @@
   "95435f0b59cb2193": "Aperçu audio",
   "4a12506938295127": "Saisissez d’abord {field}.",
   "5807c08e225c6b3d": "Télécharger",
-  "0d50b5bfe7151ece": "Impossible de télécharger le fichier"
+  "0d50b5bfe7151ece": "Impossible de télécharger le fichier",
+  "ef3f8bb65b1407f0": "{path} et {count} de plus",
+  "f72e78f3cb4463f0": "Commande",
+  "db0cf0eab27e7a13": "Interruption demandée",
+  "7bd3925ac9b612f5": "Contexte transféré",
+  "49a888ab323521ae": "Fil dupliqué",
+  "5d865442753ef6c2": "Fil créé",
+  "3604d2f52be9539e": "Associer {target}",
+  "c3a88348c14f8258": "Plan mis à jour",
+  "d732e1efc3ac87b0": "Message de l’assistant",
+  "6dc382b534e663f0": "{count, plural, one {{count} fichier modifié} other {{count} fichiers modifiés}}",
+  "cdb4f5dccb6476c3": "{completed}/{total} terminées",
+  "75aaf70eabf15f4b": "Recherche de fichiers",
+  "f52ba39ee41bba93": "Outil",
+  "1c5ef2320090a15c": "Travail antérieur"
 }
