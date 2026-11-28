@@ -6,7 +6,7 @@ import { ImageLoader } from "react-nitro-renderer/hybrids";
 const loaders = new Map<string, ImageLoader>();
 const MAX_LOADERS = 300;
 
-function loaderFor(url: string): ImageLoader {
+export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
   if (loaders.size >= MAX_LOADERS) loaders.delete(loaders.keys().next().value!);
@@ -30,7 +30,7 @@ export function RemoteImage(props: {
 }) {
   return (
     <Image
-      image={loaderFor(props.url)}
+      image={imageLoaderFor(props.url)}
       resizeMode="cover"
       layout={{ width: props.size, height: props.size }}
       style={{ cornerRadius: props.cornerRadius ?? props.size / 2 }}

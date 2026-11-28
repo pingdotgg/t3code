@@ -1,170 +1,96 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { createContext, useContext, useEffect, useState } from "react";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadRuntime,
+} from "@t3tools/client-runtime/state/thread-execution";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import {
+  buildThreadFeed,
+  createThreadFeedCache,
+  deriveThreadFeedPresentation,
+  failedFeedRunIds,
+  isContextCompactionActivityGroup,
+  type ThreadFeedEntry,
+  threadFeedRunIsUnsettled,
+} from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  AuthOrchestrationOperateScope,
+  type RunId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
   createListDataSource,
   List,
   type ListItem,
   type ListRenderers,
-  Text,
   useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
-  environmentThreadDetails,
   composerSettingsAtom,
+  environmentThreadDetails,
   environmentThreadShells,
+  threadEnvironment,
   visitThread,
 } from "../../state/threads.ts";
-import { Icon } from "../../ui/Icon.tsx";
-import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Markdown } from "../markdown/Markdown.tsx";
+import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
+import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Composer } from "./Composer.tsx";
-import { buildFeedRows, type FeedRow } from "./feed.ts";
-import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import {
+  LoadEarlier,
+  type TimelineActions,
+  TimelineContext,
+  TimelineEntry,
+  type TimelineRow,
+} from "./Timeline.tsx";
 
 type Rows = {
-  [Type in FeedRow["type"]]: Omit<Extract<FeedRow, { type: Type }>, "key"> & {
-    readonly threadRef: ScopedThreadRef;
-  };
+  entry: TimelineRow;
+  history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
 };
-
-function toListItem(feedRow: FeedRow, threadRef: ScopedThreadRef): ListItem<Rows> {
-  // The row's key is the list key; leaving it in the data would spread `key` into JSX.
-  const { key, ...row } = feedRow;
-  switch (row.type) {
-    case "user":
-      return { type: row.type, key, data: { ...row, threadRef } };
-    case "assistant":
-      return { type: row.type, key, data: { ...row, threadRef } };
-    case "work":
-      return { type: row.type, key, data: { ...row, threadRef } };
-    case "activity":
-      return { type: row.type, key, data: { ...row, threadRef } };
-  }
-}
-const ToggleRunContext = createContext<(runId: string) => void>(() => {});
 
 /** Cells are flipped back inside the flipped list, which keeps the newest row at the bottom. */
 function Upright(props: { readonly children: React.ReactNode }) {
   return <View style={{ scaleY: -1 }}>{props.children}</View>;
 }
 
-function UserRow(props: Rows["user"]) {
-  const theme = useTheme();
-  return (
-    <Upright>
-      <View
-        layout={{
-          paddingLeft: 56,
-          paddingRight: 16,
-          paddingTop: 14,
-          alignItems: "flex-end",
-          gap: 6,
-        }}
-      >
-        <View
-          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}
-          style={{ background: theme.userBubble, cornerRadius: 20 }}
-        >
-          <Text fontSize={16} lineHeight={22} color={theme.foreground}>
-            {props.text}
-          </Text>
-        </View>
-        <Text fontSize={12} color={theme.secondary} layout={{ marginRight: 4 }}>
-          {props.time}
-        </Text>
-      </View>
-    </Upright>
-  );
-}
-
-function AssistantRow(props: Rows["assistant"]) {
-  const text = useAtomValue(
-    environmentThreadDetails.assistantMessageTextAtom(props.threadRef, props.itemId),
-  );
-  return (
-    <Upright>
-      <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 4 }}>
-        <Markdown text={text ?? ""} streaming={props.streaming} />
-      </View>
-    </Upright>
-  );
-}
-
-function WorkRow(props: Rows["work"]) {
-  const theme = useTheme();
-  const toggle = useContext(ToggleRunContext);
-  return (
-    <Upright>
-      <Pressable
-        onPress={() => toggle(props.runId)}
-        layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12 }}
-      >
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 10 }}>
-          <Text fontSize={15} color={props.working ? theme.working : theme.secondary}>
-            {props.label}
-          </Text>
-          <Icon
-            name={props.expanded ? "chevron.down" : "chevron.right"}
-            size={12}
-            color={theme.secondary}
-          />
-        </View>
-        <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-      </Pressable>
-    </Upright>
-  );
-}
-
-function ActivityRow(props: Rows["activity"]) {
-  const theme = useTheme();
-  const color = props.failed ? theme.danger : theme.secondary;
-  return (
-    <Upright>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingLeft: 20,
-          paddingRight: 16,
-          paddingTop: 8,
-        }}
-      >
-        <Icon name={props.icon} size={13} color={color} />
-        <Text
-          fontSize={14}
-          color={color}
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          layout={{ flex: 1 }}
-        >
-          {props.label}
-        </Text>
-      </View>
-    </Upright>
-  );
-}
-
 const renderers: ListRenderers<Rows> = {
-  user: ({ item }) => <UserRow {...item.data} />,
-  assistant: ({ item }) => <AssistantRow {...item.data} />,
-  work: ({ item }) => <WorkRow {...item.data} />,
-  activity: ({ item }) => <ActivityRow {...item.data} />,
+  entry: ({ item }) => (
+    <Upright>
+      <TimelineEntry row={item.data} />
+    </Upright>
+  ),
+  history: ({ item }) => (
+    <Upright>
+      <LoadEarlier {...item.data} />
+    </Upright>
+  ),
 };
+
+const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.length === right.length && left.every((id, index) => id === right[index]);
+
+function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
+  const next = new Set(set);
+  if (next.has(value)) next.delete(value);
+  else next.add(value);
+  return next;
+}
 
 export function ThreadScreen() {
   const theme = useTheme();
@@ -179,12 +105,34 @@ export function ThreadScreen() {
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const runs = thread?.projection.runs;
+  const history = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
+  const [feedCache] = useState(createThreadFeedCache);
+  const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<RunId>>(new Set());
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
+  const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [rows] = useState(() =>
+    createListDataSource<Rows>({
+      isContentEqualByType: {
+        entry: (left, right) =>
+          left.data.entry === right.data.entry &&
+          left.data.showAssistantMeta === right.data.showAssistantMeta &&
+          left.data.compactionActive === right.data.compactionActive &&
+          left.data.nowMs === right.data.nowMs &&
+          sameIds(left.data.expandedRowIds, right.data.expandedRowIds),
+        history: (left, right) =>
+          left.data.loading === right.data.loading &&
+          left.data.error === right.data.error &&
+          left.data.hasMore === right.data.hasMore,
+      },
+    }),
+  );
+
   const stop = () => {
     if (runControls.interruptibleRunId !== null)
       void stopThread(threadRef, runControls.interruptibleRunId);
@@ -195,53 +143,128 @@ export function ThreadScreen() {
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
   };
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        user: (left, right) =>
-          left.data.text === right.data.text && left.data.time === right.data.time,
-        assistant: (left, right) => left.data.streaming === right.data.streaming,
-        work: (left, right) =>
-          left.data.label === right.data.label && left.data.expanded === right.data.expanded,
-        activity: (left, right) => left.data.label === right.data.label,
-      },
-    }),
-  );
 
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
 
-  const working =
-    runs?.some((run) =>
-      ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
-    ) ?? false;
-  // A running turn's "Working for" label ticks once a second.
+  const projection = thread?.projection ?? null;
+  const latestRun = projection === null ? null : deriveThreadActivityRun(projection);
+  const runtime = projection === null ? null : deriveThreadRuntime(projection);
+  const runlessWorkStartedAt = projection === null ? null : deriveRunlessWorkStartedAt(projection);
+  const activeWorkStartedAt =
+    resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt;
+  // A running turn's "Working for" fold ticks once a second.
+  const ticking = activeWorkStartedAt !== null;
   useEffect(() => {
-    if (!working) return;
+    if (!ticking) return;
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [working]);
+  }, [ticking]);
 
-  // The native List owns its rows outside React.
+  // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
-    const feed = buildFeedRows({ visibleTurnItems: items, runs: runs ?? [] }, expanded, nowMs);
-    rows.replaceData(feed.map((row) => toListItem(row, threadRef)).toReversed());
-    hideFlippedScrollEdgeEffects();
-  }, [expanded, items, nowMs, rows, runs, threadRef]);
-
-  const toggleRun = (runId: string) =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(runId)) next.delete(runId);
-      else next.add(runId);
-      return next;
+    const feed = buildThreadFeed(items, {
+      ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
+      cache: feedCache,
     });
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      latestRun,
+      expandedRuns,
+      expandedGroups,
+      activeWorkStartedAt,
+      runlessWorkStartedAt !== null,
+      feedCache,
+    );
+    const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
+    const failedRunIds = failedFeedRunIds(feed, latestRun);
+    const lastAnswerByRun = new Map<RunId, string>();
+    for (const entry of feed) {
+      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId)
+        lastAnswerByRun.set(entry.message.runId, entry.message.id);
+    }
+    const terminalAnswers = new Set(lastAnswerByRun.values());
+    const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
+      const message = entry.type === "message" ? entry.message : null;
+      const showAssistantMeta =
+        message !== null &&
+        message.role === "assistant" &&
+        terminalAnswers.has(message.id) &&
+        !message.streaming &&
+        !(unsettledRunId !== null && message.runId === unsettledRunId) &&
+        !(message.runId !== null && failedRunIds.has(message.runId));
+      const compactionActive =
+        entry.type === "activity-group" &&
+        isContextCompactionActivityGroup(entry) &&
+        unsettledRunId !== null &&
+        entry.runId === unsettledRunId &&
+        entry.activities[0]?.projectedItem.item.status === "running";
+      const expandedRowIds =
+        entry.type === "activity-group"
+          ? [entry.id, ...entry.activities.map((activity) => activity.id)].filter((id) =>
+              expandedRows.has(id),
+            )
+          : [];
+      return {
+        type: "entry",
+        key: entry.id,
+        data: {
+          entry,
+          expandedRowIds,
+          showAssistantMeta,
+          compactionActive,
+          nowMs: entry.type === "run-fold" && entry.workingSince !== undefined ? nowMs : 0,
+        },
+      };
+    };
+    const listed: Array<ListItem<Rows>> = presented.map(toRow);
+    if (history.hasMoreHistory || history.error !== null) {
+      listed.unshift({
+        type: "history",
+        key: "history",
+        data: {
+          loading: history.loading,
+          error: history.error === null ? null : threadErrorText(history.error),
+          hasMore: history.hasMoreHistory,
+        },
+      });
+    }
+    rows.replaceData(listed.toReversed());
+    hideFlippedScrollEdgeEffects();
+  }, [
+    activeWorkStartedAt,
+    expandedGroups,
+    expandedRows,
+    expandedRuns,
+    feedCache,
+    history,
+    items,
+    latestRun,
+    nowMs,
+    projection,
+    rows,
+    runlessWorkStartedAt,
+  ]);
+
+  const actions: TimelineActions = {
+    threadRef,
+    toggleRow: (rowId, groupId) => {
+      setExpandedRows((current) => toggled(current, rowId));
+      // A lone call stands in for its group: they open and close together.
+      if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
+    },
+    toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+    toggleFold: (runId) => setExpandedRuns((current) => toggled(current, runId)),
+    loadEarlier: () =>
+      void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+        environmentId,
+        input: { threadId },
+      }),
+  };
 
   return (
-    <ToggleRunContext.Provider value={toggleRun}>
+    <TimelineContext.Provider value={actions}>
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
@@ -313,6 +336,6 @@ export function ThreadScreen() {
           }
         />
       </KeyboardInset>
-    </ToggleRunContext.Provider>
+    </TimelineContext.Provider>
   );
 }

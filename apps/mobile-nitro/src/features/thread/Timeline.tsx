@@ -1,0 +1,977 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  formatSubagentDisplayTitle,
+  summarizeSubagentStatuses,
+} from "@t3tools/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  isJsonToolText,
+  toolCallLines,
+  turnItemDetailRevision,
+  turnItemOutputText,
+} from "@t3tools/client-runtime/work-log/item-detail";
+import {
+  formatItemFullDetail,
+  isContextCompactionActivityGroup,
+  type ThreadFeedActivity,
+  type ThreadFeedEntry,
+  workEntryRowLabel,
+} from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  resolveWorkEntryToolPresentation,
+  type ToolGroupSummaryKind,
+  toolGroupAction,
+} from "@t3tools/client-runtime/work-log/presentation";
+import type {
+  ChatAttachment,
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  RunId,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { AsyncResult, type Atom } from "effect/reactivity";
+import { createContext, useContext, useState } from "react";
+import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+import { Image, Text, View } from "react-nitro-renderer";
+
+import { t3Platform } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { useAssetUrl } from "../../state/assets.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { Markdown } from "../markdown/Markdown.tsx";
+
+/** What a row needs from the screen besides its own entry: toggles, copy and history. */
+export interface TimelineActions {
+  readonly threadRef: ScopedThreadRef;
+  readonly toggleRow: (rowId: string, groupId?: string) => void;
+  readonly toggleGroup: (groupId: string) => void;
+  readonly toggleFold: (runId: RunId) => void;
+  readonly loadEarlier: () => void;
+}
+
+export const TimelineContext = createContext<TimelineActions | null>(null);
+
+function useActions(): TimelineActions {
+  const actions = useContext(TimelineContext);
+  if (actions === null) throw new Error("Timeline rows render inside TimelineContext");
+  return actions;
+}
+
+/** One feed entry as a list cell, with the screen state that changes how it draws. */
+export interface TimelineRow {
+  readonly entry: ThreadFeedEntry;
+  /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
+  readonly expandedRowIds: ReadonlyArray<string>;
+  readonly showAssistantMeta: boolean;
+  readonly compactionActive: boolean;
+  /** The clock a working run fold counts from, so it redraws each second; 0 elsewhere. */
+  readonly nowMs: number;
+}
+
+export function formatMessageTime(iso: string): string {
+  const date = new Date(iso);
+  const hours = date.getHours();
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours % 12 === 0 ? 12 : hours % 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+}
+
+// apps/mobile's workRowSymbolName.
+const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
+  agent: "cpu",
+  alert: "exclamationmark.triangle",
+  browser: "safari",
+  check: "checkmark",
+  command: "terminal",
+  computer: "desktopcomputer",
+  code: "chevron.left.forwardslash.chevron.right",
+  edit: "square.and.pencil",
+  eye: "eye",
+  globe: "globe",
+  search: "magnifyingglass",
+  stop: "stop.fill",
+  hammer: "hammer",
+  lock: "lock",
+  message: "bubble.left",
+  warning: "xmark",
+  wrench: "wrench",
+  zap: "bolt",
+};
+
+const SUMMARY_TOOL_SYMBOL = {
+  browser: "safari",
+  device: "iphone",
+  "pull-request": "arrow.triangle.pull",
+  "t3-code": "sparkles",
+} as const;
+
+// apps/mobile's toolGroupSummarySymbolName.
+function summarySymbol(kind: ToolGroupSummaryKind): string {
+  switch (kind) {
+    case "pull-request":
+    case "link-pr":
+    case "unlink-pr":
+    case "list-prs":
+    case "watch-pr":
+    case "unwatch-pr":
+      return "arrow.triangle.pull";
+    case "read":
+      return "eye";
+    case "edit":
+      return "square.and.pencil";
+    case "thread-create":
+      return "bubble.left";
+    case "command":
+      return "terminal";
+    case "device":
+      return "iphone";
+    case "browser":
+    case "search":
+      return "globe";
+    case "code-search":
+      return "magnifyingglass";
+    case "other":
+      return "wrench";
+    case "reasoning":
+      return "brain";
+    case "agent-tool":
+      return "cpu";
+    case "tone-tool":
+      return "bolt";
+    case "dynamic-tool":
+    case "update":
+    case "mixed":
+      return "hammer";
+  }
+}
+
+const COPY_FEEDBACK_MS = 1200;
+
+/** apps/mobile's CopyTextButton: copies with a haptic and shows a checkmark for a moment. */
+export function CopyButton(props: { readonly text: string; readonly size?: number }) {
+  const theme = useTheme();
+  const [copied, setCopied] = useState(false);
+  const size = props.size ?? 28;
+  return (
+    <Pressable
+      onPress={() => {
+        if (props.text.length === 0) return;
+        t3Platform().copyText(props.text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+      }}
+      layout={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}
+    >
+      <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
+    </Pressable>
+  );
+}
+
+function attachmentResource(attachment: ChatAttachment) {
+  return {
+    _tag: "attachment",
+    attachmentId: attachment.id,
+    fileName: attachment.name,
+    mimeType: attachment.mimeType,
+    disposition: "inline",
+  } as const;
+}
+
+function AttachmentImage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: ChatAttachment;
+  readonly width: number;
+  readonly height: number;
+}) {
+  const theme = useTheme();
+  const url = useAssetUrl(props.environmentId, attachmentResource(props.attachment));
+  return url === null ? (
+    <View
+      layout={{ width: props.width, height: props.height }}
+      style={{ background: theme.subtle, cornerRadius: 14 }}
+    />
+  ) : (
+    <Image
+      image={imageLoaderFor(url)}
+      resizeMode="cover"
+      layout={{ width: props.width, height: props.height }}
+      style={{ cornerRadius: 14 }}
+    />
+  );
+}
+
+function AttachmentFile(props: {
+  readonly attachment: ChatAttachment;
+  readonly onBubble: boolean;
+}) {
+  const theme = useTheme();
+  const color = props.onBubble ? theme.userBubbleForeground : theme.foreground;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 10,
+        paddingRight: 12,
+        paddingTop: 8,
+        paddingBottom: 8,
+      }}
+      style={{
+        background: props.onBubble ? `${theme.userBubbleForeground}26` : theme.subtle,
+        cornerRadius: 12,
+      }}
+    >
+      <Icon name="doc" size={14} color={color} />
+      <Text fontSize={14} color={color} numberOfLines={1} layout={{ flexShrink: 1 }}>
+        {props.attachment.name}
+      </Text>
+    </View>
+  );
+}
+
+function isImage(attachment: ChatAttachment): boolean {
+  return attachment.type === "image" || attachment.mimeType.startsWith("image/");
+}
+
+function UserMessage(props: { readonly entry: Extract<ThreadFeedEntry, { type: "message" }> }) {
+  const theme = useTheme();
+  const { threadRef } = useActions();
+  const { message } = props.entry;
+  const presentation = resolveUserMessagePresentation(message);
+  const text = presentation.text.trim();
+  const attachments = message.attachments ?? [];
+  const images = attachments.filter(isImage);
+  const files = attachments.filter((attachment) => !isImage(attachment));
+  return (
+    <View
+      layout={{ paddingLeft: 56, paddingRight: 16, paddingTop: 14, alignItems: "flex-end", gap: 6 }}
+    >
+      {presentation.attribution === "t3code" ? (
+        <Text fontSize={11} fontWeight="medium" color={theme.muted} layout={{ marginRight: 4 }}>
+          Sent by T3 Code
+        </Text>
+      ) : null}
+      {images.length > 0 ? (
+        <View
+          layout={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}
+        >
+          {images.map((attachment) => (
+            <AttachmentImage
+              key={attachment.id}
+              environmentId={threadRef.environmentId}
+              attachment={attachment}
+              width={180}
+              height={140}
+            />
+          ))}
+        </View>
+      ) : null}
+      {text.length > 0 || files.length > 0 ? (
+        <View
+          layout={{ gap: 8, paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
+          style={{ background: theme.userBubble, cornerRadius: 20 }}
+        >
+          {files.map((attachment) => (
+            <AttachmentFile key={attachment.id} attachment={attachment} onBubble />
+          ))}
+          {text.length > 0 ? (
+            <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+              {presentation.text}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 2 }}>
+        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          {formatMessageTime(message.createdAt)}
+        </Text>
+        {text.length > 0 ? <CopyButton text={presentation.text} /> : null}
+      </View>
+    </View>
+  );
+}
+
+function AssistantMessage(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+  readonly showMeta: boolean;
+}) {
+  const theme = useTheme();
+  const { threadRef } = useActions();
+  const { message } = props.entry;
+  const attachments = message.attachments ?? [];
+  if (message.text.trim().length === 0 && attachments.length === 0) return null;
+  return (
+    <View
+      layout={{
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 8,
+        paddingBottom: props.showMeta ? 16 : 4,
+        gap: 8,
+      }}
+    >
+      {message.text.trim().length > 0 ? (
+        <Markdown text={message.text} streaming={message.streaming} />
+      ) : null}
+      {attachments.map((attachment) =>
+        isImage(attachment) ? (
+          <AttachmentImage
+            key={attachment.id}
+            environmentId={threadRef.environmentId}
+            attachment={attachment}
+            width={220}
+            height={170}
+          />
+        ) : (
+          <AttachmentFile key={attachment.id} attachment={attachment} onBubble={false} />
+        ),
+      )}
+      {props.showMeta ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <CopyButton text={message.text} size={30} />
+          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+            {formatMessageTime(message.updatedAt)}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function Chevron(props: {
+  readonly expanded: boolean;
+  readonly collapsed: "right" | "down";
+  readonly size: number;
+}) {
+  const theme = useTheme();
+  return (
+    <Icon
+      name={
+        props.expanded
+          ? props.collapsed === "right"
+            ? "chevron.down"
+            : "chevron.up"
+          : `chevron.${props.collapsed}`
+      }
+      size={props.size}
+      color={theme.iconSubtle}
+    />
+  );
+}
+
+function RunFold(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
+  readonly nowMs: number;
+}) {
+  const theme = useTheme();
+  const { toggleFold } = useActions();
+  const { entry } = props;
+  const working = entry.workingSince !== undefined;
+  const label = working
+    ? `Working for ${formatDuration(Math.max(0, props.nowMs - Date.parse(entry.workingSince!)))}`
+    : entry.label;
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4 }}>
+      <Pressable
+        onPress={() => {
+          if (!working) toggleFold(entry.runId);
+        }}
+        layout={{
+          minHeight: 40,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 8,
+          paddingRight: 8,
+        }}
+      >
+        <Text
+          fontSize={14}
+          fontWeight="medium"
+          color={theme.muted}
+          numberOfLines={1}
+          layout={{ flexShrink: 1 }}
+        >
+          {label}
+        </Text>
+        {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
+      </Pressable>
+      <View layout={{ height: 1, marginBottom: 4 }} style={{ background: theme.borderSubtle }} />
+    </View>
+  );
+}
+
+function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
+  const theme = useTheme();
+  const label = props.entry.providerStartingLabel ?? props.entry.label ?? "Thinking";
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 32,
+        paddingLeft: 22,
+        paddingRight: 16,
+      }}
+    >
+      <Icon name="brain" size={14} color={theme.iconSubtle} />
+      <Text fontSize={14} color={theme.working} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+function WorkToggle(props: { readonly entry: Extract<ThreadFeedEntry, { type: "work-toggle" }> }) {
+  const theme = useTheme();
+  const { toggleGroup } = useActions();
+  const { entry } = props;
+  const icon = entry.toolSurface
+    ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
+      summarySymbol(entry.summaryKind))
+    : summarySymbol(entry.summaryKind);
+  return (
+    <View layout={{ paddingLeft: 20, paddingRight: 16, gap: 2 }}>
+      {entry.thought ? (
+        <Pressable
+          onPress={() => toggleGroup(entry.groupId)}
+          layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}
+        >
+          <View layout={{ width: 20, paddingTop: 3 }}>
+            <Icon name="brain" size={14} color={theme.iconSubtle} />
+          </View>
+          <Text fontSize={14} color={theme.muted} numberOfLines={4} layout={{ flex: 1 }}>
+            {entry.thought}
+          </Text>
+        </Pressable>
+      ) : null}
+      <Pressable
+        onPress={() => toggleGroup(entry.groupId)}
+        layout={{ minHeight: 32, flexDirection: "row", alignItems: "center", gap: 6 }}
+      >
+        <View layout={{ width: 20 }}>
+          <Icon
+            name={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
+            size={14}
+            color={theme.iconSubtle}
+          />
+        </View>
+        <Text
+          fontSize={14}
+          color={entry.shimmer ? theme.working : theme.secondary}
+          numberOfLines={1}
+          layout={{ flexShrink: 1 }}
+        >
+          {entry.summary}
+        </Text>
+        <Chevron expanded={entry.expanded} collapsed="down" size={11} />
+      </Pressable>
+    </View>
+  );
+}
+
+function detailTarget(environmentId: EnvironmentId, row: OrchestrationV2ProjectedTurnItem) {
+  return orchestrationEnvironment.turnItem({
+    environmentId,
+    input: {
+      threadId: row.sourceThreadId,
+      itemId: row.sourceItemId,
+      revision: turnItemDetailRevision(row.item),
+    },
+  });
+}
+
+// The list cell grows with its text; the tail keeps long output from taking the screen.
+const OUTPUT_TAIL_LINES = 40;
+
+function tail(text: string): string {
+  const lines = text.split("\n");
+  return lines.length <= OUTPUT_TAIL_LINES
+    ? text
+    : `…\n${lines.slice(-OUTPUT_TAIL_LINES).join("\n")}`;
+}
+
+function DetailText(props: {
+  readonly text: string;
+  readonly tone?: "muted" | "foreground" | "danger";
+}) {
+  const theme = useTheme();
+  const color =
+    props.tone === "danger"
+      ? theme.danger
+      : props.tone === "foreground"
+        ? theme.foreground
+        : theme.muted;
+  return (
+    <Text fontSize={12} lineHeight={17} color={color}>
+      {tail(props.text)}
+    </Text>
+  );
+}
+
+type DetailResult = ReturnType<typeof detailTarget> extends Atom.Atom<infer R> ? R : never;
+
+/** Reads the row's settled detail from the server while it is open. */
+function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
+  const { threadRef } = useActions();
+  const fetched = useAtomValue(detailTarget(threadRef.environmentId, props.row.projectedItem));
+  return <WorkRowDetail row={props.row} fetched={fetched} />;
+}
+
+/** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
+function WorkRowDetail(props: {
+  readonly row: ThreadFeedActivity;
+  readonly fetched: DetailResult | null;
+}) {
+  const { row } = props;
+  const fetched = props.fetched ?? AsyncResult.initial();
+  const fetchedItem =
+    AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
+  const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
+  if (reasoning) {
+    return (
+      <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
+        <Markdown text={reasoning.text} />
+      </View>
+    );
+  }
+  const isRead = toolGroupAction(row.workEntry) === "read";
+  const shown = fetchedItem ?? row.projectedItem.item;
+  const call =
+    !isRead && shown.type === "command_execution"
+      ? toolCallLines({ command: shown.input })
+      : !isRead && shown.type === "dynamic_tool"
+        ? toolCallLines({ args: shown.input })
+        : shown.type === "file_search"
+          ? toolCallLines({ args: { pattern: shown.pattern } })
+          : shown.type === "web_search"
+            ? toolCallLines({ args: { query: shown.patterns?.join(", ") } })
+            : null;
+  const fullDetail =
+    !call && !row.workEntry.questionAnswer
+      ? fetchedItem && !isRead
+        ? formatItemFullDetail(row.projectedItem, fetchedItem)
+        : row.getFullDetail()
+      : null;
+  const output =
+    shown.type === "file_search" || shown.type === "web_search"
+      ? turnItemOutputText(shown)
+      : fetchedItem
+        ? (turnItemOutputText(fetchedItem) ?? "No output.")
+        : AsyncResult.isFailure(fetched)
+          ? "Couldn't load output."
+          : row.fetchesDetail
+            ? AsyncResult.isSuccess(fetched)
+              ? "Output is no longer available."
+              : "Loading output…"
+            : null;
+  const exitCode =
+    call && shown.type === "command_execution" && shown.exitCode ? shown.exitCode : null;
+  const lines = call
+    ? [
+        call.command,
+        ...(call.args ?? []).map(([key, value]) =>
+          isJsonToolText(value) ? `${key}\n${value}` : `${key} ${value}`,
+        ),
+        call.argsText,
+      ].filter((line): line is string => Boolean(line))
+    : [];
+  return (
+    <View layout={{ paddingLeft: 28, paddingTop: 2, paddingBottom: 4, gap: 6 }}>
+      {lines.map((line) => (
+        <DetailText key={line} text={line} tone="foreground" />
+      ))}
+      {fullDetail ? <DetailText text={fullDetail} /> : null}
+      {output ? <DetailText text={output} /> : null}
+      {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
+    </View>
+  );
+}
+
+function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
+  const theme = useTheme();
+  const item = props.row.projectedItem.item;
+  if (item.type !== "error") return null;
+  const warning = item.failure.class === "usage_limit";
+  const resetAt = item.failure.resetAt;
+  const resetTime = resetAt
+    ? `${new Date(resetAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
+    : null;
+  const label = warning
+    ? resetTime
+      ? `Usage limit reached. Retry after ${resetTime}.`
+      : "Usage limit reached."
+    : props.row.summary;
+  const color = warning ? theme.warningForeground : theme.danger;
+  return (
+    <Pressable
+      onPress={() => {}}
+      onLongPress={() => t3Platform().copyText(props.row.getCopyText())}
+      layout={{ paddingTop: 4, paddingBottom: 4, gap: 2 }}
+    >
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View layout={{ width: 20 }}>
+          <Icon name="exclamationmark.circle" size={14} color={color} />
+        </View>
+        <Text fontSize={14} fontWeight="medium" color={color} layout={{ flex: 1 }}>
+          {label}
+        </Text>
+        <Text fontSize={12} color={theme.muted}>
+          {new Date(props.row.createdAt).toLocaleString(undefined, {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })}
+        </Text>
+      </View>
+      {warning ? null : (
+        <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 26 }}>
+          {item.failure.message}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+function WorkRow(props: { readonly row: ThreadFeedActivity; readonly expanded: boolean }) {
+  const theme = useTheme();
+  const { toggleRow } = useActions();
+  const { row, expanded } = props;
+  const [copied, setCopied] = useState(false);
+  const item = row.projectedItem.item;
+  if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
+  const tool = resolveWorkEntryToolPresentation(row.workEntry);
+  const label = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded);
+  const usageLimit =
+    item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";
+  const destructive =
+    item.type !== "system_notice" &&
+    !usageLimit &&
+    (row.icon === "alert" || row.icon === "warning");
+  const failed = row.status === "failure";
+  const toolIcon = tool?.icon;
+  const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
+  const tone = usageLimit ? theme.warningForeground : destructive ? theme.danger : undefined;
+  return (
+    <View>
+      <Pressable
+        onPress={() => {
+          if (row.canExpand) toggleRow(row.id, row.groupStandIn?.groupId);
+        }}
+        onLongPress={() => {
+          t3Platform().copyText(row.getCopyText());
+          setCopied(true);
+          setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+        }}
+        layout={{ minHeight: 32, flexDirection: "row", alignItems: "center", gap: 6 }}
+      >
+        <View layout={{ width: 20 }}>
+          <Icon
+            name={icon}
+            size={14}
+            color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+          />
+        </View>
+        <Text
+          fontSize={14}
+          color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
+          numberOfLines={expanded ? 0 : 1}
+          layout={{ flex: 1 }}
+        >
+          {label}
+        </Text>
+        {copied ? (
+          <Text fontSize={10} fontWeight="medium" color={theme.done}>
+            Copied
+          </Text>
+        ) : null}
+        {failed ? <Icon name="xmark" size={11} color={`${theme.danger}66`} /> : null}
+        <View layout={{ width: 16, alignItems: "center" }}>
+          {row.canExpand ? <Chevron expanded={expanded} collapsed="down" size={11} /> : null}
+        </View>
+      </Pressable>
+      {!expanded ? null : row.fetchesDetail ? (
+        <FetchedWorkRowDetail row={row} />
+      ) : (
+        <WorkRowDetail row={row} fetched={null} />
+      )}
+    </View>
+  );
+}
+
+function ProposedPlan(props: { readonly markdown: string }) {
+  const theme = useTheme();
+  const contents = `${props.markdown.trimEnd()}\n`;
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
+      <View
+        layout={{ gap: 12, padding: 16, borderWidth: 1 }}
+        style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
+      >
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
+            {proposedPlanTitle(props.markdown) ?? "Proposed plan"}
+          </Text>
+          <CopyButton text={contents} size={30} />
+        </View>
+        <Markdown text={stripDisplayedPlanMarkdown(props.markdown)} />
+      </View>
+    </View>
+  );
+}
+
+function Subagents(props: {
+  readonly activities: ReadonlyArray<ThreadFeedActivity>;
+  readonly expanded: boolean;
+  readonly anchorId: string;
+}) {
+  const theme = useTheme();
+  const { toggleRow, threadRef } = useActions();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const agents = props.activities.flatMap(({ projectedItem }) =>
+    projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
+  );
+  const grouped = agents.length > 1;
+  const summary = summarizeSubagentStatuses(agents.map((agent) => agent.status));
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 4, gap: 4 }}>
+      {grouped ? (
+        <Pressable
+          onPress={() => toggleRow(props.anchorId)}
+          layout={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12 }}
+        >
+          <Icon name="person.2" size={16} color={theme.iconMuted} />
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+              {`${agents.length} subagents`}
+            </Text>
+            <Text
+              fontSize={11}
+              color={
+                agents.some((agent) => isActiveSubagentStatus(agent.status))
+                  ? theme.working
+                  : theme.muted
+              }
+              numberOfLines={1}
+            >
+              {summary}
+            </Text>
+          </View>
+          <Icon
+            name={props.expanded ? "chevron.up" : "chevron.down"}
+            size={11}
+            color={theme.iconSubtle}
+          />
+        </Pressable>
+      ) : null}
+      {!grouped || props.expanded ? (
+        <View
+          layout={{ gap: 1, padding: 4, borderWidth: 1 }}
+          style={{ cornerRadius: 12, borderColor: theme.border }}
+        >
+          {agents.map((agent) => {
+            const childThreadId = agent.childThreadId;
+            const live = isActiveSubagentStatus(agent.status);
+            return (
+              <Pressable
+                key={agent.id}
+                onPress={() => {
+                  if (childThreadId == null) return;
+                  navigation.push("Thread", {
+                    environmentId: threadRef.environmentId,
+                    threadId: childThreadId,
+                    title: formatSubagentDisplayTitle(agent.title || "Subagent"),
+                    subtitle: "",
+                  });
+                }}
+                layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12 }}
+              >
+                <View
+                  layout={{ width: 8, height: 8 }}
+                  style={{
+                    background: live
+                      ? theme.working
+                      : agent.status === "failed"
+                        ? theme.danger
+                        : agent.status === "completed"
+                          ? theme.done
+                          : theme.muted,
+                    cornerRadius: 4,
+                  }}
+                />
+                <Text
+                  fontSize={14}
+                  fontWeight="medium"
+                  color={theme.foreground}
+                  numberOfLines={1}
+                  layout={{ flexShrink: 1 }}
+                >
+                  {formatSubagentDisplayTitle(agent.title || "Subagent")}
+                </Text>
+                <Text
+                  fontSize={12}
+                  color={live ? theme.working : theme.muted}
+                  layout={{ flex: 1 }}
+                  numberOfLines={1}
+                >
+                  {summarizeSubagentStatuses([agent.status])}
+                </Text>
+                {childThreadId == null ? null : (
+                  <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ContextDivider(props: {
+  readonly label: string;
+  readonly failed: boolean;
+  readonly active: boolean;
+}) {
+  const theme = useTheme();
+  const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 8,
+        paddingBottom: 8,
+      }}
+    >
+      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <Icon
+        name={props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
+        size={12}
+        color={color}
+      />
+      <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
+        {props.label}
+      </Text>
+      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+    </View>
+  );
+}
+
+function ActivityGroup(props: {
+  readonly row: TimelineRow;
+  readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
+}) {
+  const { entry } = props;
+  const first = entry.activities[0];
+  if (first === undefined) return null;
+  const expanded = new Set(props.row.expandedRowIds);
+  const item = first.projectedItem.item;
+  if (item.type === "proposed_plan") return <ProposedPlan markdown={item.markdown} />;
+  if (item.type === "subagent") {
+    return (
+      <Subagents
+        activities={entry.activities}
+        expanded={expanded.has(entry.id)}
+        anchorId={entry.id}
+      />
+    );
+  }
+  if (isContextCompactionActivityGroup(entry)) {
+    const failure =
+      item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
+    return (
+      <ContextDivider
+        label={
+          failure
+            ? `${first.summary} · ${failure}`
+            : props.row.compactionActive
+              ? "Compacting…"
+              : first.summary
+        }
+        failed={item.status === "failed"}
+        active={props.row.compactionActive}
+      />
+    );
+  }
+  return (
+    <View
+      layout={{ paddingLeft: 20, paddingRight: 16, paddingBottom: entry.continuesWorkLog ? 0 : 4 }}
+    >
+      {entry.activities.map((activity) => (
+        <WorkRow key={activity.id} row={activity} expanded={expanded.has(activity.id)} />
+      ))}
+    </View>
+  );
+}
+
+/** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
+export function TimelineEntry(props: { readonly row: TimelineRow }) {
+  const { entry } = props.row;
+  switch (entry.type) {
+    case "message":
+      return entry.message.role === "user" ? (
+        <UserMessage entry={entry} />
+      ) : (
+        <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
+      );
+    case "run-fold":
+      return <RunFold entry={entry} nowMs={props.row.nowMs} />;
+    case "thinking":
+      return <ThinkingRow entry={entry} />;
+    case "work-toggle":
+      return <WorkToggle entry={entry} />;
+    case "activity-group":
+      return <ActivityGroup row={props.row} entry={entry} />;
+    case "sent-message":
+      return (
+        <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 4 }}>
+          <Markdown text={entry.text} />
+        </View>
+      );
+    case "viewed-images":
+    case "html-render":
+    case "mcp-app":
+      return null;
+  }
+}
+
+/** apps/mobile's ThreadFeedLoadEarlierControl. */
+export function LoadEarlier(props: {
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly hasMore: boolean;
+}) {
+  const theme = useTheme();
+  const { loadEarlier } = useActions();
+  return (
+    <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
+      {props.hasMore ? (
+        <Button
+          label={props.loading ? "Loading earlier activity…" : "Load earlier activity"}
+          icon="chevron.up"
+          disabled={props.loading}
+          onPress={loadEarlier}
+        />
+      ) : null}
+      {props.error === null ? null : (
+        <Text fontSize={12} color={theme.iconSubtle} textAlign="center">
+          {props.error}
+        </Text>
+      )}
+    </View>
+  );
+}
