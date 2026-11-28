@@ -254,12 +254,15 @@ async fn open_file(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     }
     // Switching an existing database from `auto_vacuum = NONE` to `INCREMENTAL` only takes
     // effect after a one-time `VACUUM`; brand-new files are already in mode 2 (`INCREMENTAL`).
-    let auto_vacuum: i64 = sqlx::query_scalar("PRAGMA auto_vacuum")
+    // Best-effort: a nearly full device or busy lock must never prevent the cache from opening.
+    if let Ok(auto_vacuum) = sqlx::query_scalar::<_, i64>("PRAGMA auto_vacuum")
         .fetch_one(&pool)
-        .await?;
-    if auto_vacuum != 2 {
-        pool.execute("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
-            .await?;
+        .await
+        && auto_vacuum != 2
+    {
+        let _ = pool
+            .execute("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
+            .await;
     }
     Ok(pool)
 }

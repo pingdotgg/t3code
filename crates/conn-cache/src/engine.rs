@@ -890,7 +890,6 @@ impl Engine {
 
         let mut background: Vec<(u8, std::cmp::Reverse<i64>, String)> = want
             .into_iter()
-            .filter(|(id, _)| !open_set.contains(id.as_str()))
             .map(|(id, (tier, at))| (tier, std::cmp::Reverse(at), id))
             .collect();
         background.sort();
@@ -904,7 +903,11 @@ impl Engine {
         for id in &open_live {
             ranked.push((id.clone(), 0));
         }
-        for (idx, (_, _, id)) in background.into_iter().enumerate() {
+        for (idx, (_, _, id)) in background
+            .into_iter()
+            .filter(|(_, _, id)| !open_set.contains(id.as_str()))
+            .enumerate()
+        {
             // Rank 0 never waits for an opening slot: only a thread on screen gets it.
             let rank = u32::try_from(idx + 1).unwrap_or(u32::MAX);
             ranked.push((id, rank));
