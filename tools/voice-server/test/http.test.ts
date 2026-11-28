@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -16,6 +17,7 @@ let created = 0;
 let warmed = 0;
 const liveChunks = new Map<string, string>();
 const endedLive: string[] = [];
+const livePath = (id: string) => NodePath.join(root, `live-${id}.aac`);
 const server = createHttpServer({
   store,
   token,
@@ -30,7 +32,12 @@ const server = createHttpServer({
       }
       const next = current + Buffer.from(bytes).toString("utf8");
       liveChunks.set(id, next);
+      await NodeFSP.writeFile(livePath(id), next);
       return { accepted: true, received: next.length, text: `heard ${next}` };
+    },
+    recorded: (id) => {
+      const audio = liveChunks.get(id);
+      return audio === undefined ? null : { path: livePath(id), received: audio.length };
     },
     end: async (id) => void endedLive.push(id),
   },
@@ -185,4 +192,34 @@ NodeTest.test("streams live audio and tells a phone that lost track where to res
   NodeAssert.equal(upload.status, 201);
   NodeAssert.ok(endedLive.includes("job-00010"));
   NodeAssert.equal((await live("job-00010", 2, "late")).status, 410);
+});
+
+NodeTest.test("resumes the upload after the audio the live preview already holds", async () => {
+  const live = (id: string, audio: string) =>
+    fetch(`${base}/v1/live/${id}?offset=0&language=de`, { method: "PUT", headers: auth, body: audio });
+  const streamed = (id: string) => fetch(`${base}/v1/live/${id}`, { headers: auth });
+  const digest = (audio: string) => NodeCrypto.createHash("sha256").update(audio).digest("hex");
+  const upload = (id: string, query: string, audio: string) =>
+    fetch(`${base}/v1/jobs/${id}?${query}`, { method: "PUT", headers: auth, body: body(audio) });
+  const whole = "hello world";
+  const resume = `from=6&size=${whole.length}&sha256=${digest(whole)}`;
+
+  await live("job-00011", "hello ");
+  NodeAssert.deepEqual(await (await streamed("job-00011")).json(), { received: 6 });
+  NodeAssert.equal((await upload("job-00011", resume, "world")).status, 201);
+  NodeAssert.equal(await NodeFSP.readFile(store.audioPath("job-00011"), "utf8"), whole);
+  NodeAssert.equal((await streamed("job-00011")).status, 404);
+
+  // The preview heard different bytes: nothing is stored, and the whole recording is welcome.
+  await live("job-00012", "hellx ");
+  NodeAssert.equal((await upload("job-00012", resume, "world")).status, 409);
+  NodeAssert.equal(store.get("job-00012"), undefined);
+  NodeAssert.equal((await upload("job-00012", "", whole)).status, 201);
+  NodeAssert.equal(await NodeFSP.readFile(store.audioPath("job-00012"), "utf8"), whole);
+
+  NodeAssert.equal((await streamed("job-00013")).status, 404);
+  NodeAssert.equal((await upload("job-00013", resume, "world")).status, 409);
+  NodeAssert.equal((await upload("job-00013", "from=6", "world")).status, 400);
+  NodeAssert.equal((await upload("job-00013", `size=3&sha256=${digest(whole)}`, whole)).status, 400);
+  NodeAssert.equal(store.get("job-00013"), undefined);
 });

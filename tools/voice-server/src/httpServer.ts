@@ -15,6 +15,7 @@ const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const MAX_META_BYTES = 256 * 1024;
 const MAX_LIVE_CHUNK_BYTES = 4 * 1024 * 1024;
 const LANGUAGE_PATTERN = /^[a-z]{2,3}$|^auto$/;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const NEWLINE = 10;
 
 export type LiveStream = {
@@ -24,6 +25,7 @@ export type LiveStream = {
     bytes: Uint8Array,
     language: string,
   ): Promise<{ readonly accepted: boolean; readonly received: number; readonly text: string }>;
+  recorded(id: string): { readonly path: string; readonly received: number } | null;
   end(id: string): Promise<void>;
 };
 
@@ -37,6 +39,7 @@ export type HttpOptions = {
   readonly warm: () => void;
   readonly live: LiveStream;
   readonly now?: () => number;
+  readonly log?: (message: string) => void;
 };
 
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest();
@@ -102,23 +105,61 @@ function publicJob(store: JobStore, job: Job) {
   };
 }
 
+/** What the phone says about the whole recording, so a resumed upload can be checked. */
+type UploadCheck = { readonly from: number; readonly size?: number; readonly sha256?: string };
+
+function parseUploadCheck(query: URLSearchParams): UploadCheck | null {
+  const from = Number(query.get("from") ?? "0");
+  const size = query.has("size") ? Number(query.get("size")) : undefined;
+  const sha256 = query.get("sha256") ?? undefined;
+  if (!Number.isSafeInteger(from) || from < 0) return null;
+  if (size !== undefined && (!Number.isSafeInteger(size) || size < from)) return null;
+  if (sha256 !== undefined && !SHA256_PATTERN.test(sha256)) return null;
+  // Joining audio from two sources is only safe when the result can be verified.
+  if (from > 0 && (size === undefined || sha256 === undefined)) return null;
+  return { from, ...(size === undefined ? {} : { size }), ...(sha256 ? { sha256 } : {}) };
+}
+
 /**
  * Body of PUT /v1/jobs/:id is one line of JSON metadata, then the raw audio.
  * Metadata stays out of headers because a typed draft can exceed proxy limits.
+ * With `from`, the audio before it is taken from the live preview stream and the body
+ * carries only the rest; "resume-mismatch" asks the phone for the whole recording.
  * The response is sent only after the audio is durably on disk.
  */
 async function receiveUpload(
   request: NodeHttp.IncomingMessage,
   id: string,
+  check: UploadCheck,
   options: HttpOptions,
-): Promise<Job | "invalid" | "too-large"> {
+): Promise<Job | "invalid" | "too-large" | "resume-mismatch"> {
   const { store } = options;
+  const recorded = check.from > 0 ? options.live.recorded(id) : null;
+  if (check.from > 0 && (!recorded || recorded.received < check.from)) return "resume-mismatch";
   const partial = await store.partialAudioPath(id);
   const output = NodeFS.createWriteStream(partial);
+  const hash = NodeCrypto.createHash("sha256");
+  let audioBytes = 0;
+  const write = async (audio: Buffer) => {
+    hash.update(audio);
+    audioBytes += audio.length;
+    if (!output.write(audio)) {
+      await new Promise<void>((resolve) => output.once("drain", () => resolve()));
+    }
+  };
   let header = Buffer.alloc(0);
   let meta: ReturnType<typeof parseMeta> = null;
   let received = 0;
   try {
+    if (recorded) {
+      const prefix = NodeFS.createReadStream(recorded.path, { start: 0, end: check.from - 1 });
+      try {
+        for await (const chunk of prefix as AsyncIterable<Buffer>) await write(chunk);
+      } catch {
+        // Purged or restarted between the phone's question and this upload.
+        return "resume-mismatch";
+      }
+    }
     for await (const chunk of request as AsyncIterable<Buffer>) {
       received += chunk.length;
       if (received > MAX_UPLOAD_BYTES) return "too-large";
@@ -134,11 +175,15 @@ async function receiveUpload(
         if (!meta) return "invalid";
         audio = header.subarray(newline + 1);
       }
-      if (!output.write(audio)) {
-        await new Promise<void>((resolve) => output.once("drain", () => resolve()));
-      }
+      await write(audio);
     }
     if (!request.complete || !meta) return "invalid";
+    if (
+      (check.size !== undefined && audioBytes !== check.size) ||
+      (check.sha256 !== undefined && hash.digest("hex") !== check.sha256)
+    ) {
+      return check.from > 0 ? "resume-mismatch" : "invalid";
+    }
     await new Promise<void>((resolve, reject) =>
       output.end((error?: Error | null) => (error ? reject(error) : resolve())),
     );
@@ -151,7 +196,8 @@ async function receiveUpload(
     const { speaker, ...jobMeta } = meta;
     return await store.create(id, jobMeta, partial, (options.now ?? Date.now)(), speaker);
   } finally {
-    output.destroy();
+    // Destroying it with writes still queued, as a rejected upload can have, throws later.
+    if (!output.writableEnded) await new Promise<void>((resolve) => output.end(() => resolve()));
     await NodeFSP.rm(partial, { force: true });
   }
 }
@@ -216,6 +262,12 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
     if (request.method === "PUT" && liveId && isValidJobId(liveId)) {
       return receiveLiveAudio(request, response, liveId, searchParams, options);
     }
+    // How much of a recording the preview holds; the final upload starts after it.
+    if (request.method === "GET" && liveId && isValidJobId(liveId)) {
+      const recorded = store.get(liveId) ? null : options.live.recorded(liveId);
+      if (!recorded) return sendJson(response, 404, { error: "not-found" });
+      return sendJson(response, 200, { received: recorded.received });
+    }
     const match = /^\/v1\/jobs\/([^/]+)(\/ack|\/retry|\/claim|\/send)?$/.exec(pathname);
     const id = match?.[1];
     if (!id || !isValidJobId(id)) {
@@ -231,10 +283,26 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
         sendJson(response, 200, publicJob(store, existing));
         return;
       }
+      const check = parseUploadCheck(searchParams);
+      if (!check) {
+        request.resume();
+        return sendJson(response, 400, { error: "invalid-upload" });
+      }
       options.warm();
-      const job = await receiveUpload(request, id, options);
+      const started = (options.now ?? Date.now)();
+      const job = await receiveUpload(request, id, check, options);
       if (job === "invalid") return sendJson(response, 400, { error: "invalid-upload" });
       if (job === "too-large") return sendJson(response, 413, { error: "too-large" });
+      if (job === "resume-mismatch") {
+        request.resume();
+        return sendJson(response, 409, { error: "resume-mismatch" });
+      }
+      const size = (await NodeFSP.stat(store.audioPath(id))).size;
+      options.log?.(
+        `received ${id}: ${size} bytes, ${check.from} of them from the live preview, in ${
+          (options.now ?? Date.now)() - started
+        } ms`,
+      );
       await options.live.end(id);
       options.onJobCreated();
       sendJson(response, 201, publicJob(store, job));
