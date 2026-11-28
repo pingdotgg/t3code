@@ -34,6 +34,18 @@
     "./mcp/system": {
       "types": "./src/mcp/BotSystemMcp.ts",
       "import": "./src/mcp/BotSystemMcp.ts"
+    },
+    "./registry/schema": {
+      "types": "./src/registry/schema.ts",
+      "import": "./src/registry/schema.ts"
+    },
+    "./registry/BotRegistryService": {
+      "types": "./src/registry/BotRegistryService.ts",
+      "import": "./src/registry/BotRegistryService.ts"
+    },
+    "./sessions/BotSessionService": {
+      "types": "./src/sessions/BotSessionService.ts",
+      "import": "./src/sessions/BotSessionService.ts"
     }
   },
   "scripts": {
