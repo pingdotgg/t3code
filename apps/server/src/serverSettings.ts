@@ -62,6 +62,12 @@ import {
   readSecretFieldValues,
   sourceControlHostSecretName,
 } from "./sourceControl/sourceControlHostSecrets.ts";
+import {
+  materializeMcpServerSecrets,
+  mcpServerSecretNames,
+  planMcpServerSecrets,
+  redactMcpServerSecrets,
+} from "./mcpServerSecrets.ts";
 
 import {
   mapSettingsSecrets,
@@ -161,7 +167,7 @@ export function redactServerSettingsForClient(
     : mapSettingsSecretValues(redacted, (value) =>
         isSecretReference(value) ? SECRET_REDACTED : value,
       );
-  return {
+  return redactMcpServerSecrets({
     ...shaped,
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
@@ -172,7 +178,7 @@ export function redactServerSettingsForClient(
             ([, source]) => source.kind === "cliproxy",
           ),
         ),
-  };
+  });
 }
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
@@ -1006,13 +1012,27 @@ const make = Effect.gen(function* () {
           Option.isSome(value) ? textDecoder.decode(value.value) : "",
         );
       }
-      return mapSettingsSecrets(settings, (secret) => ({
-        value:
-          secret.sensitive && secret.redacted
-            ? (storedSecrets.get(secret.secretName) ?? "")
-            : secret.value,
-        redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
-      }));
+      const mcpSecrets = new Map<string, string>();
+      for (const secretName of mcpServerSecretNames(settings)) {
+        const value = yield* secretStore
+          .get(secretName)
+          .pipe(
+            Effect.mapError(
+              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
+            ),
+          );
+        if (Option.isSome(value)) mcpSecrets.set(secretName, textDecoder.decode(value.value));
+      }
+      return materializeMcpServerSecrets(
+        mapSettingsSecrets(settings, (secret) => ({
+          value:
+            secret.sensitive && secret.redacted
+              ? (storedSecrets.get(secret.secretName) ?? "")
+              : secret.value,
+          redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
+        })),
+        mcpSecrets,
+      );
     },
   );
 
@@ -1064,6 +1084,8 @@ const make = Effect.gen(function* () {
     readonly environmentVariable?: string;
   } & (
     | { readonly kind: "write"; readonly value: Uint8Array }
+    // A renamed MCP server or variable: the value moves to the new name.
+    | { readonly kind: "copy"; readonly from: string }
     | { readonly kind: "remove"; readonly operation: "remove-secret" | "remove-stale-secret" }
   );
 
@@ -1140,13 +1162,26 @@ const make = Effect.gen(function* () {
             : {}),
         });
       }
-      return {
-        settings,
-        // A redacted row still claims its stored secret, so a duplicate row must not remove it.
-        changes: changes.filter(
-          (change) => change.kind === "write" || !keptSecretNames.has(change.secretName),
-        ),
-      };
+      // A redacted row still claims its stored secret, so a duplicate row must not remove it.
+      const kept = changes.filter(
+        (change) => change.kind === "write" || !keptSecretNames.has(change.secretName),
+      );
+      // MCP server variables keep their own secret names, which follow a rename.
+      const mcp = planMcpServerSecrets(current, settings);
+      for (const change of mcp.changes) {
+        kept.push(
+          change.kind === "write"
+            ? {
+                kind: "write",
+                secretName: change.secretName,
+                value: textEncoder.encode(change.value),
+              }
+            : change.kind === "copy"
+              ? { kind: "copy", secretName: change.secretName, from: change.from }
+              : { kind: "remove", secretName: change.secretName, operation: "remove-secret" },
+        );
+      }
+      return { settings: mcp.settings, changes: kept };
     });
 
   const rollbackSettingsSecretWrites = (
@@ -1183,43 +1218,63 @@ const make = Effect.gen(function* () {
       readonly environmentVariable?: string;
     }> = [];
     const rollback = Effect.suspend(() => rollbackSettingsSecretWrites(applied));
+    const readSecret = (change: SecretChange, secretName: string) =>
+      secretStore.get(secretName).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({
+              settingsPath,
+              operation: "read-secret",
+              providerInstanceId: change.providerInstanceId,
+              environmentVariable: change.environmentVariable,
+              cause,
+            }),
+        ),
+      );
+    const apply = (copied: ReadonlyMap<string, Option.Option<Uint8Array>>) =>
+      Effect.forEach(
+        changes,
+        (change) =>
+          Effect.gen(function* () {
+            let value: Uint8Array | undefined;
+            if (change.kind === "write") value = change.value;
+            if (change.kind === "copy") {
+              const source = copied.get(change.secretName) ?? Option.none();
+              if (Option.isNone(source)) return;
+              value = source.value;
+            }
+            const previousValue = yield* readSecret(change, change.secretName);
+            // A store operation may mutate before reporting an error (for example chmod after rename).
+            applied.push({ ...change, previousValue });
+            yield* (
+              value !== undefined
+                ? secretStore.set(change.secretName, value)
+                : secretStore.remove(change.secretName)
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ServerSettingsError({
+                    settingsPath,
+                    operation: change.kind === "remove" ? change.operation : "write-secret",
+                    providerInstanceId: change.providerInstanceId,
+                    environmentVariable: change.environmentVariable,
+                    cause,
+                  }),
+              ),
+            );
+          }),
+        { discard: true },
+      );
+    // Every copy reads its source before anything is written or removed, so a
+    // rename that swaps two names, or drops the old one, still moves both values.
     return Effect.forEach(
-      changes,
+      changes.filter((change) => change.kind === "copy"),
       (change) =>
-        Effect.gen(function* () {
-          const previousValue = yield* secretStore.get(change.secretName).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ServerSettingsError({
-                  settingsPath,
-                  operation: "read-secret",
-                  providerInstanceId: change.providerInstanceId,
-                  environmentVariable: change.environmentVariable,
-                  cause,
-                }),
-            ),
-          );
-          // A store operation may mutate before reporting an error (for example chmod after rename).
-          applied.push({ ...change, previousValue });
-          yield* (
-            change.kind === "write"
-              ? secretStore.set(change.secretName, change.value)
-              : secretStore.remove(change.secretName)
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ServerSettingsError({
-                  settingsPath,
-                  operation: change.kind === "write" ? "write-secret" : change.operation,
-                  providerInstanceId: change.providerInstanceId,
-                  environmentVariable: change.environmentVariable,
-                  cause,
-                }),
-            ),
-          );
-        }),
-      { discard: true },
+        readSecret(change, change.from).pipe(
+          Effect.map((source) => [change.secretName, source] as const),
+        ),
     ).pipe(
+      Effect.flatMap((sources) => apply(new Map(sources))),
       Effect.tapError(() => rollback),
       Effect.as(rollback),
     );
