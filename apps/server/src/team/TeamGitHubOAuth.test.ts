@@ -8,6 +8,7 @@ import {
   AuthSessionId,
   EnvironmentId,
   IsoDateTime,
+  ScheduledTaskId,
   ProviderSessionId,
   TeamEnvironmentRecordId,
   ThreadId,
@@ -1264,6 +1265,23 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
 
         mockGitHub.setNextExpiresIn(28_800);
 
+        const offlineTaskId = ScheduledTaskId.make("offline-alice-schedule");
+        yield* team.saveScheduledTaskMeta({
+          taskId: offlineTaskId,
+          teamId: init.team.id,
+          environmentId: remoteEnvId,
+          viewId: init.team.defaultViewId,
+          ownerKind: "member",
+          ownerMemberId: init.owner.id,
+          actorMemberId: init.owner.id,
+          locked: false,
+          mcpAccessLevel: "minimal",
+        });
+        expect(
+          yield* team.authorizeMemberScheduledRun({ taskId: offlineTaskId, threadId: null }),
+        ).toBe(init.owner.id);
+        expect(mockGitHub.refreshHits()).toBe(1);
+
         const threadId = ThreadId.make("thread-concurrent-refresh");
         const issued = yield* broker.issueRemoteTurnLease({
           teamId: init.team.id,
@@ -1273,7 +1291,7 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
           authorKind: "member",
           authorMemberId: init.owner.id,
         });
-        // Proactively refreshed once on issueRemoteTurnLease!
+        // Issuance reuses the access token refreshed during offline schedule authorization.
         expect(issued.hasCredential).toBe(true);
         expect(mockGitHub.refreshHits()).toBe(1);
 
@@ -1406,6 +1424,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
           ...latestSecret!,
           expiresAt: pastIso,
         });
+
+        const offlineRunFailure = yield* Effect.flip(
+          team.authorizeMemberScheduledRun({ taskId: offlineTaskId, threadId: null }),
+        );
+        expect(offlineRunFailure.message).toBe("GitHub reconnect required");
 
         const failedResolve = yield* broker.resolveRemoteTurnLease({
           leaseId: issued.leaseId!,

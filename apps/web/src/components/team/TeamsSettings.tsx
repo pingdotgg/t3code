@@ -83,6 +83,7 @@ import { TeamMobileCompatSection } from "./TeamMobileCompatSection";
 import { TeamNotificationSoundRow } from "./TeamNotificationSoundSettings";
 import { TeamProvidersSettingsSection } from "./TeamProvidersSettingsSection";
 import { TeamSkillsAndPrepromptsSettingsSection } from "./TeamSkillsAndPrepromptsSettingsSection";
+import { PersonalWorkspaceIconSettings, TeamWorkspaceIconSettings } from "./WorkspaceIconSettings";
 import { TeamViewsSettingsSection } from "./TeamViewsSettingsSection";
 
 type TeamsSettingsTab = "overview" | "access" | "providers" | "skills";
@@ -823,6 +824,14 @@ export function TeamsSettings() {
                   }
                 />
 
+                {selectedEnvironmentId ? (
+                  <TeamWorkspaceIconSettings
+                    team={teamState.team}
+                    member={currentMember}
+                    environmentId={selectedEnvironmentId}
+                  />
+                ) : null}
+                <PersonalWorkspaceIconSettings />
                 {currentMember ? (
                   <SettingsRow
                     id="teams-pseudo"

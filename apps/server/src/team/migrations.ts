@@ -761,6 +761,27 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 13,
+    name: "workspace_icons_and_scheduled_ownership",
+    up: Effect.fn("TeamMigrations.workspaceIconsAndScheduledOwnership")(function* (sql) {
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN icon_json TEXT`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN owner_kind TEXT NOT NULL DEFAULT 'team'`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN owner_member_id TEXT`;
+      yield* sql`ALTER TABLE team_thread_meta ADD COLUMN is_scheduled INTEGER NOT NULL DEFAULT 0`;
+      yield* sql`UPDATE team_thread_meta SET is_scheduled = 1 WHERE owner_kind = 'team'`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0`;
+      yield* sql`
+        CREATE TRIGGER team_member_schedule_revoke_lease_on_pause
+        AFTER UPDATE OF enabled ON scheduled_tasks
+        WHEN OLD.enabled = 1 AND NEW.enabled = 0
+        BEGIN
+          UPDATE team_scheduled_task_meta SET lease_generation = lease_generation + 1
+          WHERE task_id = NEW.task_id AND owner_kind = 'member';
+        END
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

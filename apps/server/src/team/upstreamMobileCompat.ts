@@ -27,6 +27,7 @@ import { makeThreadSnoozeOverlay, overlayCompatRecoverySnooze } from "./threadSn
 import type * as SqlClient from "effect/sql/SqlClient";
 
 export interface TeamThreadTitlePrefixContext {
+  readonly isScheduled?: boolean;
   readonly ownerKind?: "member" | "team";
   readonly creatorPseudo?: string | null;
 }
@@ -62,7 +63,7 @@ export function resolveTeamThreadTitlePrefix(
   if (!context) return null;
   if (context.ownerKind === "team") return TEAM_SCHEDULED_THREAD_PREFIX;
   const trimmed = context.creatorPseudo?.trim() ?? "";
-  return trimmed.length > 0 ? trimmed : null;
+  return trimmed.length > 0 ? (context.isScheduled ? `${trimmed} (scheduled)` : trimmed) : null;
 }
 
 function hasLeadingPrefixColon(value: string, prefix: string, lowerPrefix: string): boolean {

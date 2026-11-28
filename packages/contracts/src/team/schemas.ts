@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema";
+import * as Effect from "effect/Effect";
+import { WorkspaceIcon } from "./workspaceIcon.ts";
 import {
   AuthClientMetadataDeviceType,
   AuthEnvironmentScope,
@@ -178,9 +180,9 @@ export function canManageTeamGitHubAppConfig(role: TeamRole): boolean {
   return isTeamAdminRole(role);
 }
 
-/** Creating/editing/toggling/deleting/running minimal unlocked team scheduled tasks starts at modo. */
+/** Managing team-owned scheduled tasks requires owner or admin. */
 export function canManageTeamScheduledTasks(role: TeamRole): boolean {
-  return TEAM_ROLE_RANK[role] >= TEAM_ROLE_RANK.modo;
+  return isTeamAdminRole(role);
 }
 
 /** Creating/editing/deleting locked or elevated-MCP team scheduled tasks is restricted to owner/admin. */
@@ -242,8 +244,18 @@ export type TeamPseudo = typeof TeamPseudo.Type;
 
 export const TEAM_SCHEDULED_THREAD_PREFIX = "scheduled";
 
+export {
+  WorkspaceIcon,
+  WORKSPACE_IMAGE_MAX_BYTES,
+  sanitizeWorkspaceImage,
+} from "./workspaceIcon.ts";
+
+export const TeamUpdateIconInput = Schema.Struct({ icon: Schema.NullOr(WorkspaceIcon) });
+export type TeamUpdateIconInput = typeof TeamUpdateIconInput.Type;
+
 export const TeamWorkspace = Schema.Struct({
   id: TeamId,
+  icon: Schema.optionalKey(Schema.NullOr(WorkspaceIcon)),
   name: TrimmedNonEmptyString,
   defaultViewId: TeamViewId,
   createdAt: IsoDateTime,
@@ -453,6 +465,8 @@ export const TeamScheduledTaskMeta = Schema.Struct({
   teamId: TeamId,
   environmentId: EnvironmentId,
   viewId: TeamViewId,
+  ownerKind: TeamThreadOwnerKind.pipe(Schema.withDecodingDefault(Effect.succeed("team" as const))),
+  ownerMemberId: Schema.NullOr(TeamMemberId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   locked: Schema.Boolean,
   mcpAccessLevel: TeamScheduledTaskMcpAccessLevel,
   createdByMemberId: Schema.NullOr(TeamMemberId),
@@ -470,6 +484,8 @@ export type TeamScheduledTaskMetaDeletedPayload = typeof TeamScheduledTaskMetaDe
 export const TeamScheduledTaskUpsertMetaInput = Schema.Struct({
   environmentId: Schema.optionalKey(EnvironmentId),
   viewId: Schema.optionalKey(TeamViewId),
+  ownerKind: Schema.optionalKey(TeamThreadOwnerKind),
+  ownerMemberId: Schema.optionalKey(Schema.NullOr(TeamMemberId)),
   locked: Schema.optionalKey(Schema.Boolean),
   mcpAccessLevel: Schema.optionalKey(TeamScheduledTaskMcpAccessLevel),
 });
@@ -492,39 +508,41 @@ export function canMemberReadTeamScheduledTask(input: {
   return canMemberReadTeamView(input.member, input.view);
 }
 
+export type TeamScheduledTaskAction = "manage" | "pause" | "delete";
+
+type ScheduledTaskOwner = Partial<Pick<TeamScheduledTaskMeta, "ownerKind" | "ownerMemberId">>;
+
 export function canMemberMutateTeamScheduledTask(input: {
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
   readonly view: Pick<TeamView, "readRule"> | null | undefined;
-  readonly existingMeta?: Pick<TeamScheduledTaskMeta, "locked" | "mcpAccessLevel"> | null;
+  readonly existingMeta?:
+    | (ScheduledTaskOwner & Pick<TeamScheduledTaskMeta, "locked" | "mcpAccessLevel">)
+    | null;
   readonly nextLocked?: boolean;
   readonly nextMcpAccessLevel?: TeamScheduledTaskMcpAccessLevel;
+  readonly action?: TeamScheduledTaskAction;
 }): boolean {
-  const { member, environment, view, existingMeta, nextLocked, nextMcpAccessLevel } = input;
-  if (!member || member.status !== "active") return false;
-  if (!canManageTeamScheduledTasks(member.role)) return false;
-  if (!canMemberReadTeamScheduledTask({ member, environment, view })) return false;
-  const existingPrivileged =
-    existingMeta != null && (existingMeta.locked || existingMeta.mcpAccessLevel === "elevated");
-  const nextPrivileged = nextLocked === true || nextMcpAccessLevel === "elevated";
-  if (
-    (existingPrivileged || nextPrivileged) &&
-    !canManagePrivilegedTeamScheduledTasks(member.role)
-  ) {
-    return false;
+  const { member, existingMeta, action = "manage" } = input;
+  if (!member || !canMemberReadTeamScheduledTask(input)) return false;
+  const admin = canManageTeamScheduledTasks(member.role);
+  if (existingMeta?.ownerKind === "member") {
+    if (existingMeta.ownerMemberId !== member.id) {
+      return action !== "manage" && (admin || member.role === "modo");
+    }
+    return input.nextMcpAccessLevel !== "elevated" && (input.nextLocked !== true || admin);
   }
-  return true;
+  return admin || (action === "pause" && member.role === "modo" && existingMeta != null);
 }
 
-/**
- * Webhook URLs/tokens can trigger automation runs, so they are redacted for `regular`
- * members and for `modo` on `elevated` or `locked` tasks.
- */
 export function canMemberSeeTeamScheduledTaskWebhook(input: {
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
   readonly view: Pick<TeamView, "readRule"> | null | undefined;
-  readonly meta: Pick<TeamScheduledTaskMeta, "locked" | "mcpAccessLevel"> | null | undefined;
+  readonly meta:
+    | (ScheduledTaskOwner & Pick<TeamScheduledTaskMeta, "locked" | "mcpAccessLevel">)
+    | null
+    | undefined;
 }): boolean {
   return canMemberMutateTeamScheduledTask({
     member: input.member,
@@ -829,6 +847,7 @@ export const TeamThreadAttribution = Schema.Struct({
   threadId: ThreadId,
   teamId: TeamId,
   ownerKind: Schema.optionalKey(TeamThreadOwnerKind),
+  isScheduled: Schema.optionalKey(Schema.Boolean),
   creatorMemberId: Schema.NullOr(TeamMemberId),
   creatorPseudo: Schema.NullOr(TeamPseudo),
   viewId: TeamViewId,
@@ -1292,6 +1311,14 @@ export const TeamGitHubRemoteLeaseIssueRequest = Schema.Struct({
   authorMemberId: Schema.optionalKey(Schema.NullOr(TeamMemberId)),
 });
 export type TeamGitHubRemoteLeaseIssueRequest = typeof TeamGitHubRemoteLeaseIssueRequest.Type;
+
+export const TeamGitHubScheduledLeaseIssueRequest = Schema.Struct({
+  taskId: ScheduledTaskId,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  turnId: TrimmedNonEmptyString,
+});
+export type TeamGitHubScheduledLeaseIssueRequest = typeof TeamGitHubScheduledLeaseIssueRequest.Type;
 
 export const TeamGitHubRemoteLeaseIssueResponse = Schema.Struct({
   hasCredential: Schema.Boolean,

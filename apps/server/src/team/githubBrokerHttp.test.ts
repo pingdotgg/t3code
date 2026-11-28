@@ -6,9 +6,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthSessionId,
   EnvironmentId,
+  ScheduledTaskId,
+  TeamGitHubRemoteLeaseIssueResponse,
   TeamEnvironmentRecordId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -23,6 +27,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
@@ -30,6 +35,8 @@ import * as TeamGitHubHttp from "./githubBrokerHttp.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
+
+const decodeLease = Schema.decodeUnknownSync(TeamGitHubRemoteLeaseIssueResponse);
 
 function startMockGitHubApi() {
   return new Promise<{ readonly baseUrl: string; readonly close: () => Promise<void> }>(
@@ -184,7 +191,7 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
           environmentId: adminOnlyEnvId,
           name: "Admin Runner",
           isDefault: false,
-          peerLinkId: null,
+          peerLinkId: adminOnlyEnvId,
           accessRule: { roles: ["owner", "admin"], memberIds: [] },
           createdAt: "2026-11-26T12:00:00.000Z",
           updatedAt: "2026-11-26T12:00:00.000Z",
@@ -225,11 +232,34 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
           | TeamRepository.TeamRepository
           | TeamAssetsRepository.TeamAssetsRepository
           | TeamGitHubBroker.TeamGitHubBroker
+          | TeamGitHubRepository.TeamGitHubRepository
           | AuthSessions.AuthSessionRepository
           | EnvironmentAuth.EnvironmentAuth
         >();
+        const runnerToken = "runner-peer-token";
+        const now = yield* DateTime.now;
         const routerLayer = TeamGitHubHttp.layer.pipe(
           Layer.provideMerge(Layer.succeedContext(testContext)),
+          Layer.provideMerge(
+            Layer.mock(PeerLinks.PeerLinks)({
+              resolve: (environmentId) =>
+                Effect.succeed({
+                  link: {
+                    environmentId,
+                    label: "Admin Runner",
+                    urls: ["http://127.0.0.1:0"],
+                    access: "read-only" as const,
+                    linkedAt: now,
+                    expiresAt: DateTime.add(now, { hours: 1 }),
+                    lastReachedAt: now,
+                    lastError: null,
+                  },
+                  url: "http://127.0.0.1:0",
+                  token: runnerToken,
+                  capabilities: { repositoryIdentity: false },
+                }),
+            }),
+          ),
         );
         const { handler, dispose } = HttpRouter.toWebHandler(routerLayer, {
           disableLogger: true,
@@ -249,6 +279,105 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
           );
 
         try {
+          const scheduledTaskId = ScheduledTaskId.make("scheduled-remote-member");
+          const scheduledThreadId = ThreadId.make("scheduled-remote-thread");
+          const scheduledRunId = "scheduled-remote-run";
+          const scheduledMessageId = "scheduled-remote-message";
+          const createdAt = DateTime.formatIso(now);
+          yield* team.saveScheduledTaskMeta({
+            taskId: scheduledTaskId,
+            teamId: init.team.id,
+            environmentId: adminOnlyEnvId,
+            viewId: init.team.defaultViewId,
+            ownerKind: "member",
+            ownerMemberId: init.owner.id,
+            actorMemberId: init.owner.id,
+            locked: false,
+            mcpAccessLevel: "minimal",
+          });
+          yield* sql`
+            INSERT INTO scheduled_tasks (
+              task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json,
+              model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
+              created_at, updated_at, last_run_status, run_count
+            ) VALUES (
+              ${scheduledTaskId}, 'Scheduled check', 'Check', 1, '{}', 'project', '{}',
+              '{}', 'full-access', 'default', 'user', 'web', ${createdAt}, ${createdAt}, 'never', 0
+            )
+          `;
+          yield* seedAttributedTurn({
+            threadId: scheduledThreadId,
+            environmentId: adminOnlyEnvId,
+            turnId: scheduledRunId,
+            creatorMemberId: init.owner.id,
+            authorMemberId: init.owner.id,
+          });
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_runs
+              (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+            VALUES (${scheduledRunId}, ${scheduledThreadId}, 0, 'devReplay', 'running', ${createdAt},
+              json_object('userMessageId', ${scheduledMessageId}))
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages
+              (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+            VALUES (${scheduledMessageId}, ${scheduledThreadId}, 'user', 0, ${createdAt}, ${createdAt},
+              json_object('scheduledTaskId', ${scheduledTaskId}))
+          `;
+          const scheduledRequest = {
+            taskId: scheduledTaskId,
+            environmentId: adminOnlyEnvId,
+            threadId: scheduledThreadId,
+            turnId: scheduledRunId,
+          };
+          const scheduledEndpoint = "http://team.local/api/team/github-lease/issue-scheduled";
+          expect((yield* callHandler(scheduledEndpoint, scheduledRequest, aliceToken)).status).toBe(
+            403,
+          );
+          expect(
+            (yield* callHandler(
+              "http://team.local/api/team/github-lease/issue",
+              scheduledRequest,
+              aliceToken,
+            )).status,
+          ).toBe(403);
+          expect(
+            (yield* callHandler(
+              scheduledEndpoint,
+              { ...scheduledRequest, turnId: "wrong-run" },
+              runnerToken,
+            )).status,
+          ).toBe(403);
+          const grant = yield* callHandler(scheduledEndpoint, scheduledRequest, runnerToken);
+          expect(grant.status).toBe(200);
+          const scheduledLease = decodeLease(yield* Effect.promise(() => grant.json()));
+          expect(scheduledLease.identity?.githubLogin).toBe("alice-gh");
+          const leaseRequest = {
+            ...scheduledRequest,
+            leaseId: scheduledLease.leaseId,
+            leaseToken: scheduledLease.leaseToken,
+          };
+          const resolveEndpoint = "http://team.local/api/team/github-lease/resolve";
+          expect((yield* callHandler(resolveEndpoint, leaseRequest)).status).toBe(200);
+          yield* sql`UPDATE scheduled_tasks SET enabled = 0 WHERE task_id = ${scheduledTaskId}`;
+          expect(
+            (yield* callHandler(scheduledEndpoint, scheduledRequest, runnerToken)).status,
+          ).toBe(403);
+          yield* sql`UPDATE scheduled_tasks SET enabled = 1 WHERE task_id = ${scheduledTaskId}`;
+          expect((yield* callHandler(resolveEndpoint, leaseRequest)).status).toBe(403);
+          const resumedGrant = yield* callHandler(scheduledEndpoint, scheduledRequest, runnerToken);
+          expect(resumedGrant.status).toBe(200);
+          const resumedLease = decodeLease(yield* Effect.promise(() => resumedGrant.json()));
+          const resumedRequest = {
+            ...scheduledRequest,
+            leaseId: resumedLease.leaseId,
+            leaseToken: resumedLease.leaseToken,
+          };
+          const renewEndpoint = "http://team.local/api/team/github-lease/renew";
+          expect((yield* callHandler(renewEndpoint, resumedRequest)).status).toBe(200);
+          yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = ${scheduledRunId}`;
+          expect((yield* callHandler(renewEndpoint, resumedRequest)).status).toBe(403);
+
           // Unknown hub-local turn is rejected (P1-2)
           const missingTupleRes = yield* callHandler(
             "http://team.local/api/team/github-lease/issue",

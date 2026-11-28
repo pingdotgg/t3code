@@ -12,7 +12,12 @@ import {
   type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
-import { canCurrentMemberMutateTeamScheduledTask } from "@t3tools/client-runtime/team";
+import {
+  TeamScheduledTaskOwnerBadge,
+  teamScheduledTaskActions,
+} from "../team/TeamScheduledTaskControls";
+import { Button } from "../ui/button";
+import { confirmTeamDestructiveAction } from "../team/confirmTeamDestructiveAction";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   isAtomCommandInterrupted,
@@ -107,6 +112,7 @@ function ThreadAutomationsPanelContent(props: {
   const runTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     label: "thread automation run now",
   });
+  const deleteTask = useAtomCommand(serverEnvironment.deleteScheduledTask);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const navigate = useNavigate();
   const gt = useGT();
@@ -129,19 +135,12 @@ function ThreadAutomationsPanelContent(props: {
     );
   };
 
-  const canMutateTask = (task: ScheduledTask) =>
-    canOperate &&
-    canCurrentMemberMutateTeamScheduledTask({
-      teamState,
-      taskId: task.id,
-      environmentId: props.environmentId,
-      boundThreadId: task.threadId,
-    });
-
+  const actionsFor = (task: ScheduledTask) =>
+    teamScheduledTaskActions(teamState, props.environmentId, task, canOperate);
   const toggleEnabled = async (task: ScheduledTask, enabled: boolean) => {
     if (
       busyTaskId !== null ||
-      !canMutateTask(task) ||
+      !(enabled ? actionsFor(task).manage : actionsFor(task).pause) ||
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
     )
       return;
@@ -159,7 +158,7 @@ function ThreadAutomationsPanelContent(props: {
   const runNow = async (task: ScheduledTask) => {
     if (
       busyTaskId !== null ||
-      !canMutateTask(task) ||
+      !actionsFor(task).manage ||
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
     )
       return;
@@ -172,6 +171,20 @@ function ThreadAutomationsPanelContent(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       reportFailure(gt("Could not run automation"), squashAtomCommandFailure(result));
     }
+  };
+
+  const remove = async (task: ScheduledTask) => {
+    if (
+      busyTaskId !== null ||
+      !actionsFor(task).delete ||
+      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
+    if (!(await confirmTeamDestructiveAction(gt('Delete "{title}"?', { title: task.title }))))
+      return;
+    setBusyTaskId(task.id);
+    await deleteTask({ environmentId: props.environmentId, input: { id: task.id } });
+    setBusyTaskId(null);
   };
 
   return (
@@ -207,7 +220,8 @@ function ThreadAutomationsPanelContent(props: {
     >
       <ul className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0">
         {boundTasks.map((task) => {
-          const taskMutable = canMutateTask(task);
+          const actions = actionsFor(task);
+          const taskMutable = actions.manage;
           return (
             <li
               key={task.id}
@@ -241,6 +255,7 @@ function ThreadAutomationsPanelContent(props: {
                 <span className="block truncate text-sm font-medium text-foreground/80">
                   {task.title}
                 </span>
+                <TeamScheduledTaskOwnerBadge teamState={teamState} task={task} />
                 <p className="truncate text-2xs text-muted-foreground">
                   {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
                 </p>
@@ -269,7 +284,8 @@ function ThreadAutomationsPanelContent(props: {
                 label={taskMutable ? <T>Edit automation</T> : <T>View automation</T>}
               />
               {/* Webhook tasks need a request from their URL. */}
-              {task.schedule.type === "webhook" ? null : (
+              {task.schedule.type === "webhook" ||
+              (teamState.team !== null && !taskMutable) ? null : (
                 <SharedTooltipTrigger
                   render={
                     <ThreadDetailsControl
@@ -292,16 +308,37 @@ function ThreadAutomationsPanelContent(props: {
                   }
                 />
               )}
-              <Switch
-                checked={task.enabled}
-                disabled={!taskMutable || busyTaskId !== null}
-                aria-label={
-                  task.enabled
-                    ? gt("Pause {title}", { title: task.title })
-                    : gt("Resume {title}", { title: task.title })
-                }
-                onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
-              />
+              {!taskMutable && actions.pause ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busyTaskId !== null}
+                  onClick={() => void toggleEnabled(task, false)}
+                >
+                  {gt("Pause")}
+                </Button>
+              ) : taskMutable || teamState.team === null ? (
+                <Switch
+                  checked={task.enabled}
+                  disabled={!taskMutable || busyTaskId !== null}
+                  aria-label={
+                    task.enabled
+                      ? gt("Pause {title}", { title: task.title })
+                      : gt("Resume {title}", { title: task.title })
+                  }
+                  onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
+                />
+              ) : null}
+              {teamState.team !== null && actions.delete ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busyTaskId !== null}
+                  onClick={() => void remove(task)}
+                >
+                  {gt("Delete")}
+                </Button>
+              ) : null}
             </li>
           );
         })}

@@ -38,6 +38,7 @@ import {
   type TeamUpstreamClientThreadVisibility,
   type TeamView,
   type TeamWorkspace,
+  WorkspaceIcon,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -216,6 +217,7 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 });
 
 interface WorkspaceRow {
+  readonly icon_json: string | null;
   readonly id: string;
   readonly name: string;
   readonly default_view_id: string;
@@ -256,6 +258,7 @@ interface SessionMetaRow {
 }
 
 interface ThreadMetaRow {
+  readonly is_scheduled: number;
   readonly thread_id: string;
   readonly team_id: string;
   readonly owner_kind: TeamThreadOwnerKind;
@@ -338,6 +341,8 @@ interface TurnMetaRow {
 }
 
 interface ScheduledTaskMetaRow {
+  readonly owner_kind: TeamThreadOwnerKind;
+  readonly owner_member_id: string | null;
   readonly task_id: string;
   readonly team_id: string;
   readonly environment_id: string;
@@ -362,9 +367,14 @@ interface AutomationTurnScopeRow {
   readonly created_at: string;
 }
 
+const WorkspaceIconJson = Schema.fromJsonString(WorkspaceIcon);
+const decodeWorkspaceIcon = Schema.decodeUnknownOption(WorkspaceIconJson);
+const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
+
 const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
   id: TeamId.make(row.id),
   name: row.name,
+  icon: row.icon_json === null ? null : Option.getOrNull(decodeWorkspaceIcon(row.icon_json)),
   defaultViewId: TeamViewId.make(row.default_view_id),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -444,6 +454,7 @@ const mapThreadMetaRow = (row: ThreadMetaRow): TeamThreadAttribution => ({
   teamId: TeamId.make(row.team_id),
   ownerKind: row.owner_kind,
   creatorMemberId: row.creator_member_id !== null ? TeamMemberId.make(row.creator_member_id) : null,
+  isScheduled: row.is_scheduled === 1,
   creatorPseudo: row.creator_pseudo !== null ? (row.creator_pseudo as TeamPseudo) : null,
   viewId: TeamViewId.make(row.view_id),
   locked: row.locked === 1,
@@ -514,6 +525,8 @@ const mapTurnMetaRow = (row: TurnMetaRow): TeamTurnAttribution => ({
 
 const mapScheduledTaskMetaRow = (row: ScheduledTaskMetaRow): TeamScheduledTaskMeta => ({
   taskId: ScheduledTaskId.make(row.task_id),
+  ownerKind: row.owner_kind,
+  ownerMemberId: row.owner_member_id === null ? null : TeamMemberId.make(row.owner_member_id),
   teamId: TeamId.make(row.team_id),
   environmentId: EnvironmentId.make(row.environment_id),
   viewId: TeamViewId.make(row.view_id),
@@ -582,6 +595,9 @@ const extractRunUserMessageId = (payloadJson: string): string | null => {
 export class TeamRepository extends Context.Service<
   TeamRepository,
   {
+    readonly updateWorkspaceIcon: (
+      input: Pick<TeamWorkspace, "id" | "icon" | "updatedAt">,
+    ) => Effect.Effect<void, TeamRepositoryError>;
     readonly getWorkspace: () => Effect.Effect<Option.Option<TeamWorkspace>, TeamRepositoryError>;
     readonly initializeWorkspace: (input: {
       readonly team: TeamWorkspace;
@@ -727,6 +743,7 @@ export class TeamRepository extends Context.Service<
       readonly memberId: TeamMemberId;
     }) => Effect.Effect<void, TeamRepositoryError>;
     readonly recordThreadAttribution: (input: {
+      readonly isScheduled?: boolean;
       readonly threadId: ThreadId;
       readonly teamId: TeamId;
       readonly ownerKind?: TeamThreadOwnerKind;
@@ -1071,6 +1088,19 @@ export class TeamRepository extends Context.Service<
     readonly upsertScheduledTaskMeta: (
       meta: TeamScheduledTaskMeta,
     ) => Effect.Effect<TeamScheduledTaskMeta, TeamRepositoryError>;
+    readonly isScheduledMemberTurnActive: (input: {
+      readonly taskId?: ScheduledTaskId;
+      readonly threadId: ThreadId;
+      readonly turnId: string;
+      readonly memberId: TeamMemberId;
+    }) => Effect.Effect<boolean, TeamRepositoryError>;
+    readonly getScheduledMemberLeaseVersion: (
+      taskId: ScheduledTaskId,
+    ) => Effect.Effect<string | null, TeamRepositoryError>;
+    readonly isScheduledTaskEnabled: (
+      taskId: ScheduledTaskId,
+      expectedCreatedAt?: string,
+    ) => Effect.Effect<boolean, TeamRepositoryError>;
     readonly getScheduledTaskMeta: (
       taskId: ScheduledTaskId,
     ) => Effect.Effect<Option.Option<TeamScheduledTaskMeta>, TeamRepositoryError>;
@@ -1105,11 +1135,21 @@ const make = Effect.gen(function* () {
     effect.pipe(Effect.mapError((cause) => new TeamRepositoryError({ operation, cause })));
 
   return TeamRepository.of({
+    updateWorkspaceIcon: Effect.fn("TeamRepository.updateWorkspaceIcon")(function* (input) {
+      yield* runSql(
+        "updateWorkspaceIcon",
+        sql`
+        UPDATE team_workspaces SET icon_json = ${input.icon == null ? null : encodeWorkspaceIcon(input.icon)},
+          updated_at = ${input.updatedAt}
+        WHERE id = ${input.id}
+      `,
+      );
+    }),
     getWorkspace: Effect.fn("TeamRepository.getWorkspace")(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, default_view_id, created_at, updated_at
+          SELECT id, name, default_view_id, created_at, updated_at, icon_json
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1
@@ -2237,7 +2277,7 @@ const make = Effect.gen(function* () {
             const insertedRows = yield* sql<{ readonly thread_id: string }>`
               INSERT OR IGNORE INTO team_thread_meta (
                 thread_id, team_id, owner_kind, creator_member_id, view_id, locked, locked_by_member_id,
-                execution_environment_id, is_local_synced, created_at
+                execution_environment_id, is_local_synced, is_scheduled, created_at
               )
               VALUES (
                 ${input.threadId},
@@ -2249,6 +2289,7 @@ const make = Effect.gen(function* () {
                 ${input.locked === true ? (input.lockedByMemberId ?? creatorMemberId) : null},
                 ${input.executionEnvironmentId ?? null},
                 ${input.isLocalSynced === true ? 1 : 0},
+                ${input.isScheduled === true || ownerKind === "team" ? 1 : 0},
                 ${input.createdAt}
               )
               RETURNING thread_id
@@ -2286,7 +2327,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "recordThreadAttribution.select",
         sql<ThreadMetaRow>`
-          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo,
+          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                   t.view_id, t.locked, t.locked_by_member_id,
                  t.execution_environment_id, el.execution_environment_label,
                  t.is_local_synced, t.created_at
@@ -2363,7 +2404,7 @@ const make = Effect.gen(function* () {
               `;
             }
             const rows = yield* sql<ThreadMetaRow>`
-              SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo,
+              SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                           t.view_id, t.locked, t.locked_by_member_id,
                      t.execution_environment_id, el.execution_environment_label,
                      t.is_local_synced, t.created_at
@@ -2457,7 +2498,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "updateThreadView.select",
         sql<ThreadMetaRow>`
-          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo,
+          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                   t.view_id, t.locked, t.locked_by_member_id,
                  t.execution_environment_id, el.execution_environment_label,
                  t.is_local_synced, t.created_at
@@ -2489,7 +2530,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "updateThreadLocked.select",
         sql<ThreadMetaRow>`
-          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo,
+          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                   t.view_id, t.locked, t.locked_by_member_id,
                  t.execution_environment_id, el.execution_environment_label,
                  t.is_local_synced, t.created_at
@@ -2544,7 +2585,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "listThreadAttributions",
         sql<ThreadMetaRow>`
-          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo,
+          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                   t.view_id, t.locked, t.locked_by_member_id,
                  t.execution_environment_id, el.execution_environment_label,
                  t.is_local_synced, t.created_at
@@ -2563,7 +2604,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getThreadAttribution",
         sql<ThreadMetaRow>`
-          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo,
+          SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                   t.view_id, t.locked, t.locked_by_member_id,
                  t.execution_environment_id, el.execution_environment_label,
                  t.is_local_synced, t.created_at
@@ -4034,7 +4075,7 @@ const make = Effect.gen(function* () {
         "upsertScheduledTaskMeta",
         sql`
           INSERT INTO team_scheduled_task_meta (
-            task_id, team_id, environment_id, view_id, locked, mcp_access_level,
+            task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id,
             created_by_member_id, updated_by_member_id, created_at, updated_at
           )
           VALUES (
@@ -4044,6 +4085,8 @@ const make = Effect.gen(function* () {
             ${meta.viewId},
             ${meta.locked ? 1 : 0},
             ${meta.mcpAccessLevel},
+            ${meta.ownerKind},
+            ${meta.ownerMemberId},
             ${meta.createdByMemberId},
             ${meta.updatedByMemberId},
             ${meta.createdAt},
@@ -4061,7 +4104,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "upsertScheduledTaskMeta.select",
         sql<ScheduledTaskMetaRow>`
-          SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level,
+          SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id,
                  created_by_member_id, updated_by_member_id, created_at, updated_at
           FROM team_scheduled_task_meta
           WHERE task_id = ${meta.taskId}
@@ -4071,11 +4114,57 @@ const make = Effect.gen(function* () {
       return rows[0] ? mapScheduledTaskMetaRow(rows[0]) : meta;
     }),
 
+    isScheduledMemberTurnActive: Effect.fn("TeamRepository.isScheduledMemberTurnActive")(
+      function* (input) {
+        const rows = yield* runSql(
+          "isScheduledMemberTurnActive",
+          sql`
+        SELECT 1 FROM orchestration_v2_projection_runs run
+        JOIN team_turn_meta author ON author.turn_id = run.run_id AND author.thread_id = run.thread_id
+        JOIN orchestration_v2_projection_messages message
+          ON message.message_id = json_extract(run.payload_json, '$.userMessageId') AND message.thread_id = run.thread_id
+        WHERE run.run_id = ${input.turnId} AND run.thread_id = ${input.threadId}
+          AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+          AND author.author_kind = 'member' AND author.author_member_id = ${input.memberId}
+          AND message.role = 'user'
+          AND json_type(message.payload_json, '$.scheduledTaskId') = 'text'
+          AND (${input.taskId ?? null} IS NULL OR json_extract(message.payload_json, '$.scheduledTaskId') = ${input.taskId ?? null})
+      `,
+        );
+        return rows.length > 0;
+      },
+    ),
+    getScheduledMemberLeaseVersion: Effect.fn("TeamRepository.getScheduledMemberLeaseVersion")(
+      function* (taskId) {
+        const rows = yield* runSql(
+          "getScheduledMemberLeaseVersion",
+          sql<{ readonly version: string }>`
+        SELECT tasks.created_at || ':' || meta.lease_generation AS version
+        FROM team_scheduled_task_meta meta
+        JOIN scheduled_tasks tasks ON tasks.task_id = meta.task_id
+        WHERE meta.task_id = ${taskId} AND meta.owner_kind = 'member' AND tasks.enabled = 1
+      `,
+        );
+        return rows[0]?.version ?? null;
+      },
+    ),
+    isScheduledTaskEnabled: Effect.fn("TeamRepository.isScheduledTaskEnabled")(
+      function* (taskId, expectedCreatedAt) {
+        const rows = yield* runSql(
+          "isScheduledTaskEnabled",
+          sql`
+        SELECT 1 FROM scheduled_tasks WHERE task_id = ${taskId} AND enabled = 1
+          AND (${expectedCreatedAt ?? null} IS NULL OR created_at = ${expectedCreatedAt ?? null})
+      `,
+        );
+        return rows.length > 0;
+      },
+    ),
     getScheduledTaskMeta: Effect.fn("TeamRepository.getScheduledTaskMeta")(function* (taskId) {
       const rows = yield* runSql(
         "getScheduledTaskMeta",
         sql<ScheduledTaskMetaRow>`
-          SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level,
+          SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id,
                  created_by_member_id, updated_by_member_id, created_at, updated_at
           FROM team_scheduled_task_meta
           WHERE task_id = ${taskId}
@@ -4089,7 +4178,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "listScheduledTaskMetas",
         sql<ScheduledTaskMetaRow>`
-          SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level,
+          SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id,
                  created_by_member_id, updated_by_member_id, created_at, updated_at
           FROM team_scheduled_task_meta
           WHERE team_id = ${teamId}

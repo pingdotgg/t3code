@@ -338,6 +338,7 @@ import {
   recordTeamThreadLaunch,
   withTeamShellAccessUpdates,
 } from "./team/wsHandlers.ts";
+import { makeScheduledTaskMutationHandlers } from "./team/scheduledTaskWsHandlers.ts";
 import {
   adaptThreadProjectionForUpstreamCompat,
   adaptThreadShellsForUpstreamCompat,
@@ -3155,99 +3156,12 @@ export const layerWsRpc = (
               return Stream.merge(baseStream, accessRefreshStream, { haltStrategy: "left" });
             }),
           ),
-        [WS_METHODS.scheduledTasksUpsert]: Effect.fn("Ws.scheduledTasksUpsert")(function* (input) {
-          const targetId =
-            input.id ??
-            (input.commandId !== undefined
-              ? ScheduledTasks.scheduledTaskIdForCommand(input.commandId)
-              : undefined);
-          const existingTask =
-            targetId !== undefined
-              ? ((yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === targetId,
-                ) ?? null)
-              : null;
-          const teamMetaPlan = yield* teamService.authorizeScheduledTaskUpsert({
-            sessionId: currentSessionId,
-            input,
-            existingTask,
-          });
-          yield* assertTeamProviderAllowedForProject(
-            input.projectId,
-            input.modelSelection.instanceId,
-          );
-          const saved = yield* scheduledTasks.upsert(
-            input,
-            Option.isSome(teamMetaPlan) ? { teamMeta: teamMetaPlan.value } : undefined,
-          );
-          return saved;
+        ...makeScheduledTaskMutationHandlers({
+          teamService,
+          scheduledTasks,
+          currentSessionId,
+          assertTeamProviderAllowedForProject,
         }),
-        [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
-          Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const existing = (yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === input.id,
-                );
-                yield* teamService.assertCanMutateScheduledTask(
-                  currentSessionId,
-                  input.id,
-                  existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                );
-                return yield* scheduledTasks.setEnabled(input);
-              }),
-            ),
-          ),
-        [WS_METHODS.scheduledTasksDelete]: (input) =>
-          Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const existing = (yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === input.id,
-                );
-                yield* teamService.assertCanMutateScheduledTask(
-                  currentSessionId,
-                  input.id,
-                  existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                );
-                return yield* scheduledTasks.delete(input);
-              }),
-            ),
-          ),
-        [WS_METHODS.scheduledTasksRunNow]: (input) =>
-          Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(assertLocalAgentRpcExecutionAllowed),
-            Effect.andThen(
-              Effect.gen(function* () {
-                const existing = (yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === input.id,
-                );
-                yield* teamService.assertCanMutateScheduledTask(
-                  currentSessionId,
-                  input.id,
-                  existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                  { isRunNow: true },
-                );
-                return yield* scheduledTasks.runNow(input);
-              }),
-            ),
-          ),
-        [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
-          Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const existing = (yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === input.id,
-                );
-                yield* teamService.assertCanMutateScheduledTask(
-                  currentSessionId,
-                  input.id,
-                  existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                );
-                return yield* scheduledTasks.rotateWebhookToken(input);
-              }),
-            ),
-          ),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(teamService.assertCanCreateGuestShare(currentSessionId, input.threadId)),

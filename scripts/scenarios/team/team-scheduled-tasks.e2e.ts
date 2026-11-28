@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 
 import { rpcClient, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 // Dual-purpose ACP probe for Milestone 8: logs PID, injected T3 MCP credentials, and
 // GitHub broker state on every turn, optionally commits+pushes to Fake GitHub when prompted
@@ -290,6 +290,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(invitee.page);
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -403,6 +404,7 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
 
   // Alice starts a thread on Team Server and moves it into "Admin Secret" view.
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   await alice.page.getByRole("button", { name: "New thread" }).first().click();
   const aliceComposer = alice.page.locator('[contenteditable="true"]').first();
   await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
@@ -446,28 +448,29 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   expect(optionTexts.some((text) => /personal/i.test(text))).toBe(false);
   await charlie.page.keyboard.press("Escape");
 
-  // 4. Charlie (modo) creates a minimal team scheduled task on (team, env) ->
-  //    verifies modo sees Target view, does NOT see locked or elevated MCP controls.
-  await charlie.page.getByRole("button", { name: "New task" }).click();
-  const dialog = charlie.page.getByRole("dialog", { name: "New task" });
+  // 4. Alice (owner) creates a minimal team scheduled task on (team, env) ->
+  //    chooses team ownership and uses the minimal MCP defaults.
+  await alice.open("/settings/scheduled-tasks");
+  await alice.page.getByRole("button", { name: "New task" }).click();
+  const dialog = alice.page.getByRole("dialog", { name: "New task" });
   await dialog.waitFor({ state: "visible", timeout: 15_000 });
   // Ensure Team Server is selected in "Runs on".
   await dialog.locator("#scheduled-task-environment").click();
-  await charlie.page.getByRole("option", { name: /Automation Corp/ }).click();
+  await alice.page.getByRole("option", { name: /Automation Corp/ }).click();
 
   await dialog
     .getByTestId("scheduled-task-team-view")
     .waitFor({ state: "visible", timeout: 10_000 });
-  expect(await dialog.getByTestId("scheduled-task-team-locked").count()).toBe(0);
-  expect(await dialog.getByTestId("scheduled-task-team-mcp-access").count()).toBe(0);
+  await dialog.getByRole("combobox", { name: "Scheduled task ownership" }).click();
+  await alice.page.getByRole("option", { name: "Team scheduled task" }).click();
 
   await dialog.locator("#scheduled-task-title").fill("Daily Triage");
   await dialog.locator("#scheduled-task-workspace").click();
-  await charlie.page.getByRole("option", { name: "Use the project checkout" }).click();
+  await alice.page.getByRole("option", { name: "Use the project checkout" }).click();
   await dialog.locator("#scheduled-task-prompt").fill("Run daily triage DO_GIT_PUSH");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 15_000 });
-  await charlie.page
+  await alice.page
     .getByRole("heading", { name: "Daily Triage" })
     .waitFor({ state: "visible", timeout: 15_000 });
 
@@ -480,9 +483,7 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     .getByTestId("scheduled-task-team-readonly-badge")
     .first()
     .waitFor({ state: "visible", timeout: 10_000 });
-  expect(await bob.page.getByRole("switch", { name: "Enable Daily Triage" }).isDisabled()).toBe(
-    true,
-  );
+  expect(await bob.page.getByRole("switch", { name: "Enable Daily Triage" }).count()).toBe(0);
   await bob.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
   await bob.page
     .getByRole("menuitem", { name: "View" })
@@ -491,7 +492,7 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   expect(await bob.page.getByRole("menuitem", { name: "Delete" }).count()).toBe(0);
   await bob.page.keyboard.press("Escape");
 
-  // 6. Prepare notification watchers (unfocused windows) before Charlie runs "Daily Triage"
+  // 6. Prepare notification watchers (unfocused windows) before Alice runs "Daily Triage"
   //    with NO Team Automation GitHub account configured -> runs cleanly with zero GitHub creds,
   //    creates team-owned thread "scheduled: Daily Triage", hidden by default, zero notifications!
   await alice.open("/");
@@ -503,8 +504,9 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   fakeGitHub.reset();
 
   const recordsBeforeRun1 = readProbeRecords(probeLogPath).length;
-  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await charlie.page.getByRole("menuitem", { name: "Run now" }).click();
+  await alice.open("/settings/scheduled-tasks");
+  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await alice.page.getByRole("menuitem", { name: "Run now" }).click();
 
   await expect
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
@@ -573,21 +575,22 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     )
     .toContain("@acme-bot");
 
-  // 8. Charlie edits "Daily Triage" to hold open + git push, runs it ->
+  // 8. Alice edits "Daily Triage" to hold open + git push, runs it ->
   //    proves dedicated Team Automation GitHub PAT (never human PAT), mid-turn dashed queue for modo
   //    with NO Send now and NO Interrupt, and warm-session recycle when Charlie's follow-up turn runs!
   fakeGitHub.reset();
-  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await charlie.page.getByRole("menuitem", { name: "Edit" }).click();
-  const editDialog = charlie.page.getByRole("dialog", { name: "Edit task" });
+  await alice.open("/settings/scheduled-tasks");
+  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await alice.page.getByRole("menuitem", { name: "Edit" }).click();
+  const editDialog = alice.page.getByRole("dialog", { name: "Edit task" });
   await editDialog.waitFor({ state: "visible", timeout: 15_000 });
   await editDialog.locator("#scheduled-task-prompt").fill("Run triage HOLD_TURN:t2 DO_GIT_PUSH");
   await editDialog.getByRole("button", { name: "Save task" }).click();
   await editDialog.waitFor({ state: "hidden", timeout: 15_000 });
 
   const recordsBeforeRun2 = readProbeRecords(probeLogPath).length;
-  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await charlie.page.getByRole("menuitem", { name: "Run now" }).click();
+  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await alice.page.getByRole("menuitem", { name: "Run now" }).click();
   await expect
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
     .toBeGreaterThanOrEqual(recordsBeforeRun2 + 1);
@@ -648,6 +651,8 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   await ownerDialog
     .locator("#scheduled-task-prompt")
     .fill("Elevated release check HOLD_TURN:t4 DO_GIT_PUSH");
+  await ownerDialog.getByRole("combobox", { name: "Scheduled task ownership" }).click();
+  await alice.page.getByRole("option", { name: "Team scheduled task" }).click();
   await ownerDialog.getByTestId("scheduled-task-team-locked").click();
   await ownerDialog.getByTestId("scheduled-task-team-mcp-access").click();
   await alice.page.getByRole("option", { name: /Elevated/ }).click();
@@ -663,8 +668,8 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     .getByRole("heading", { name: "Admin Release" })
     .waitFor({ state: "visible", timeout: 20_000 });
   expect(
-    await charlie.page.getByRole("switch", { name: "Enable Admin Release" }).isDisabled(),
-  ).toBe(true);
+    await charlie.page.getByRole("button", { name: "Pause", exact: true }).count(),
+  ).toBeGreaterThan(0);
   await charlie.page.getByRole("button", { name: "Actions for Admin Release" }).click();
   await charlie.page
     .getByRole("menuitem", { name: "View" })
@@ -724,6 +729,13 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   await expect
     .poll(() => queryCapturedAskpass(elevAutoRecord, fakeGitHub.origin).status, { timeout: 15_000 })
     .not.toBe(0);
+
+  await charlie.open("/settings/scheduled-tasks");
+  const releaseTask = charlie.page
+    .locator('[data-slot="settings-row"]')
+    .filter({ has: charlie.page.getByRole("heading", { name: "Admin Release" }) });
+  await releaseTask.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect.poll(async () => (await releaseTask.textContent()) ?? "").toContain("Paused");
 
   // Release the held turn cleanly for process teardown.
   NodeFS.writeFileSync(NodePath.join(projectDir, "automation-probe-release-t4"), "go\n", "utf8");

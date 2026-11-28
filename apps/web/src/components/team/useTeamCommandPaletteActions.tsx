@@ -52,6 +52,7 @@ import {
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
+import { selectSidebarWorkspace, useWorkspaceTeams } from "./TeamWorkspaceBar";
 import { useTeamThreadAccessActions } from "./useTeamThreadAccessActions";
 import { useTeamThreadFollowToggle } from "./useTeamThreadFollowToggle";
 
@@ -100,6 +101,22 @@ export function useTeamCommandPaletteActions(
   });
 
   const items: CommandPaletteActionItem[] = [];
+  const workspaces = useWorkspaceTeams();
+  if (workspaces.length > 0) {
+    for (const workspace of [{ id: null, name: "me" }, ...workspaces]) {
+      items.push({
+        kind: "action",
+        value: `action:team-switch-workspace:${workspace.id ?? "me"}`,
+        searchTerms: ["workspace", workspace.name],
+        title: gt("Switch workspace: {name}", {
+          $id: "team.workspace.switch",
+          name: workspace.name,
+        }),
+        icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+        run: async () => selectSidebarWorkspace(workspace.id),
+      });
+    }
+  }
   if (canFollowActiveThread && canToggleActiveThreadFollow && activeThread) {
     items.push({
       kind: "action",

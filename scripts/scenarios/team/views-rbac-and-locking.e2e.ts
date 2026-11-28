@@ -7,7 +7,7 @@ import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 async function waitForAssistantTurnSettled(
   page: TeamMemberHandle["page"],
@@ -72,6 +72,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(invitee.page);
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -197,6 +198,7 @@ test("enforces team RBAC, server-side Views read/post rules, live revocation, an
   // 3. Enable colleagues view for Charlie and Bob on the main workspace.
   for (const member of [charlie, bob]) {
     await member.open("/");
+    await selectTeamWorkspace(member.page);
     await member.page
       .getByTestId("team-colleagues-toggle")
       .waitFor({ state: "visible", timeout: 15_000 });
@@ -205,6 +207,7 @@ test("enforces team RBAC, server-side Views read/post rules, live revocation, an
 
   // Alice starts a thread in Default View ("Secret roadmap").
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   await alice.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 15_000 });

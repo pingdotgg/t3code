@@ -58,6 +58,7 @@ import {
   DEFAULT_TEAM_NOTIFICATION_SOUND,
   TEAM_NOTIFICATION_SOUND_PRESETS,
   TeamNotificationSoundPreset,
+  WorkspaceIcon,
 } from "./team/schemas.ts";
 import {
   CloudSpeechModelId,
@@ -424,6 +425,7 @@ export const VoiceTranscriptionDestination = Schema.Union([
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
 export const ClientSettingsSchema = Schema.Struct({
+  personalWorkspaceIcon: Schema.optional(Schema.NullOr(WorkspaceIcon)),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
@@ -2139,6 +2141,7 @@ export function requiredScopesForProjectMutation(
 }
 
 export const ClientSettingsPatch = Schema.Struct({
+  personalWorkspaceIcon: Schema.optionalKey(Schema.NullOr(WorkspaceIcon)),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   teamNotificationSounds: Schema.optionalKey(

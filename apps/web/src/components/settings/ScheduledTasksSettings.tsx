@@ -1,3 +1,9 @@
+import {
+  TeamScheduledTaskOwnerBadge,
+  TeamScheduledTaskOwnerField,
+  teamScheduledTaskActions,
+} from "../team/TeamScheduledTaskControls";
+import { isTeamProviderInstanceIdForTeam, type TeamThreadOwnerKind } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -931,14 +937,11 @@ function ScheduledTaskRow({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
-  const canMutate =
-    canOperate &&
-    canCurrentMemberMutateTeamScheduledTask({
-      teamState,
-      taskId: task.id,
-      environmentId,
-      boundThreadId: task.threadId,
-    });
+  const {
+    manage: canMutate,
+    pause: canPause,
+    delete: canDelete,
+  } = teamScheduledTaskActions(teamState, environmentId, task, canOperate);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
@@ -953,7 +956,9 @@ function ScheduledTaskRow({
     label: "scheduled task delete",
   });
   const act = async (action: "toggle" | "run" | "delete") => {
-    if (busy || !canMutate || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    const allowed =
+      action === "delete" ? canDelete : action === "toggle" && task.enabled ? canPause : canMutate;
+    if (busy || !allowed || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
     if (action === "delete") {
       const message = `${gt('Delete "{title}"?', { title: task.title })}\n${gt("This cannot be undone.")}`;
@@ -1015,6 +1020,7 @@ function ScheduledTaskRow({
               {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
             </Badge>
           ) : null}
+          <TeamScheduledTaskOwnerBadge teamState={teamState} task={task} />
           {isTeamEnv && taskView ? (
             <Badge variant="outline" data-testid="scheduled-task-team-view-badge">
               {taskView.name}
@@ -1043,12 +1049,18 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
-          <Switch
-            checked={task.enabled}
-            disabled={busy || !canMutate}
-            aria-label={gt("Enable {title}", { title: task.title })}
-            onCheckedChange={() => void act("toggle")}
-          />
+          {!canMutate && canPause ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("toggle")}>
+              {gt("Pause")}
+            </Button>
+          ) : canMutate || !isTeamEnv ? (
+            <Switch
+              checked={task.enabled}
+              disabled={busy || !canMutate}
+              aria-label={gt("Enable {title}", { title: task.title })}
+              onCheckedChange={() => void act("toggle")}
+            />
+          ) : null}
           <Menu>
             <MenuTrigger
               render={
@@ -1080,7 +1092,7 @@ function ScheduledTaskRow({
                   <T>Run now</T>
                 </MenuItem>
               ) : null}
-              {canMutate ? (
+              {canDelete ? (
                 <>
                   <MenuSeparator />
                   <MenuItem onClick={() => void act("delete")}>
@@ -1688,6 +1700,7 @@ function ScheduledTaskEditorForm({
   const accessibleTeamViews = listAccessibleTeamViews(teamState);
   const defaultTeamView = resolveTeamDefaultView(teamState);
   const isPrivilegedTeamRole = canCurrentMemberConfigurePrivilegedTeamScheduledTask(teamState);
+  const [newOwnerKind, setNewOwnerKind] = useState<TeamThreadOwnerKind>("member");
   const initialTaskMeta = task ? resolveTeamScheduledTaskMeta(teamState, task.id) : null;
   const allProviders =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -1714,6 +1727,17 @@ function ScheduledTaskEditorForm({
   const taskMeta = draft.editingId
     ? resolveTeamScheduledTaskMeta(teamState, draft.editingId as ScheduledTaskId)
     : null;
+  const taskOwnerPseudo =
+    (taskMeta?.ownerMemberId
+      ? teamState?.memberById.get(taskMeta.ownerMemberId)
+      : teamState?.currentMember
+    )?.pseudo ?? "me";
+  const ownerKind =
+    draft.editingId !== null
+      ? (taskMeta?.ownerKind ?? "team")
+      : isPrivilegedTeamRole
+        ? newOwnerKind
+        : "member";
   const canMutateThisTask =
     canOperate &&
     (draft.editingId === null
@@ -1733,7 +1757,9 @@ function ScheduledTaskEditorForm({
       : (taskMeta?.viewId ?? defaultTeamView?.id ?? accessibleTeamViews[0]?.id ?? "");
   const effectiveTeamLocked = draft.teamLocked ?? taskMeta?.locked ?? false;
   const effectiveTeamMcpAccessLevel =
-    draft.teamMcpAccessLevel ?? taskMeta?.mcpAccessLevel ?? "minimal";
+    ownerKind === "member"
+      ? "minimal"
+      : (draft.teamMcpAccessLevel ?? taskMeta?.mcpAccessLevel ?? "minimal");
   const effectiveTeamView =
     teamState?.viewById.get(effectiveTeamViewId as TeamViewId) ??
     accessibleTeamViews.find((view) => view.id === effectiveTeamViewId) ??
@@ -1772,10 +1798,14 @@ function ScheduledTaskEditorForm({
   const selectedTeamAssignment = selectedProject
     ? resolveProjectTeamAssignment({ project: selectedProject, teamStates })
     : null;
-  const providers = filterProviderEntriesForTeamProject({
-    entries: allProviders,
-    teamAssignment: selectedTeamAssignment,
-  });
+  const teamId = teamState?.team?.id;
+  const providers =
+    teamId && ownerKind === "member"
+      ? allProviders.filter(({ instanceId }) => isTeamProviderInstanceIdForTeam(instanceId, teamId))
+      : filterProviderEntriesForTeamProject({
+          entries: allProviders,
+          teamAssignment: selectedTeamAssignment,
+        });
   const automaticBaseRef = draft.workspaceMode === "worktree" && !draft.baseRef.trim();
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
@@ -1934,6 +1964,7 @@ function ScheduledTaskEditorForm({
         ? {
             teamMeta: {
               environmentId,
+              ownerKind,
               ...((draft.editingId === null || taskMeta !== null || draft.teamViewId !== "") &&
               effectiveTeamViewId
                 ? { viewId: effectiveTeamViewId as TeamViewId }
@@ -1944,7 +1975,7 @@ function ScheduledTaskEditorForm({
                       ? { locked: draft.teamLocked ?? taskMeta!.locked }
                       : {}),
                     ...((draft.teamMcpAccessLevel ?? taskMeta?.mcpAccessLevel) !== undefined
-                      ? { mcpAccessLevel: draft.teamMcpAccessLevel ?? taskMeta!.mcpAccessLevel }
+                      ? { mcpAccessLevel: effectiveTeamMcpAccessLevel }
                       : {}),
                   }
                 : {}),
@@ -1991,6 +2022,7 @@ function ScheduledTaskEditorForm({
           ) : null}
           {isTeamEnv &&
           !isPrivilegedTeamRole &&
+          readOnly &&
           taskMeta !== null &&
           (taskMeta.locked || taskMeta.mcpAccessLevel === "elevated") ? (
             <p
@@ -2083,6 +2115,17 @@ function ScheduledTaskEditorForm({
               <T>This scheduled task no longer exists.</T>
             </p>
           ) : null}
+          {isTeamEnv ? (
+            <TeamScheduledTaskOwnerField
+              ownerKind={ownerKind}
+              pseudo={taskOwnerPseudo}
+              disabled={saving || readOnly}
+              {...(isPrivilegedTeamRole && draft.editingId === null
+                ? { onChange: setNewOwnerKind }
+                : {})}
+            />
+          ) : null}
+
           <Field label={gt("Name")} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
@@ -2678,40 +2721,42 @@ function ScheduledTaskEditorForm({
                       }
                     />
                   </div>
-                  <Field label={gt("MCP access level")} htmlFor="scheduled-task-team-mcp-access">
-                    <Select
-                      value={effectiveTeamMcpAccessLevel}
-                      disabled={saving || readOnly}
-                      onValueChange={(value) => {
-                        if (value === "minimal" || value === "elevated") {
-                          setDraft((current) => ({
-                            ...current,
-                            teamMcpAccessLevel: value as TeamScheduledTaskMcpAccessLevel,
-                          }));
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        id="scheduled-task-team-mcp-access"
-                        size="sm"
-                        data-testid="scheduled-task-team-mcp-access"
+                  {ownerKind === "team" ? (
+                    <Field label={gt("MCP access level")} htmlFor="scheduled-task-team-mcp-access">
+                      <Select
+                        value={effectiveTeamMcpAccessLevel}
+                        disabled={saving || readOnly}
+                        onValueChange={(value) => {
+                          if (value === "minimal" || value === "elevated") {
+                            setDraft((current) => ({
+                              ...current,
+                              teamMcpAccessLevel: value as TeamScheduledTaskMcpAccessLevel,
+                            }));
+                          }
+                        }}
                       >
-                        <SelectValue>
-                          {effectiveTeamMcpAccessLevel === "elevated"
-                            ? gt("Elevated (admin MCP access)")
-                            : gt("Minimal (scoped to view & project)")}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="minimal">
-                          <T>Minimal (scoped to view & project)</T>
-                        </SelectItem>
-                        <SelectItem value="elevated">
-                          <T>Elevated (admin MCP access)</T>
-                        </SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  </Field>
+                        <SelectTrigger
+                          id="scheduled-task-team-mcp-access"
+                          size="sm"
+                          data-testid="scheduled-task-team-mcp-access"
+                        >
+                          <SelectValue>
+                            {effectiveTeamMcpAccessLevel === "elevated"
+                              ? gt("Elevated (admin MCP access)")
+                              : gt("Minimal (scoped to view & project)")}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="minimal">
+                            <T>Minimal (scoped to view & project)</T>
+                          </SelectItem>
+                          <SelectItem value="elevated">
+                            <T>Elevated (admin MCP access)</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </Field>
+                  ) : null}
                 </>
               ) : null}
             </div>

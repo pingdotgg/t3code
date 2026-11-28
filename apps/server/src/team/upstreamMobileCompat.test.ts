@@ -106,6 +106,27 @@ const makeThreadProjection = (id: ThreadId, title: string): OrchestrationV2Threa
   }) as unknown as OrchestrationV2ThreadProjection;
 
 describe("upstreamMobileCompat pure helpers", () => {
+  it("formats and removes each scheduled and manual title prefix", () => {
+    const cases = [
+      { ownerKind: "member", creatorPseudo: "alice", prefix: "alice" },
+      {
+        ownerKind: "member",
+        creatorPseudo: "alice",
+        isScheduled: true,
+        prefix: "alice (scheduled)",
+      },
+      { ownerKind: "team", creatorPseudo: null, isScheduled: true, prefix: "scheduled" },
+    ] as const;
+    for (const context of cases) {
+      const title = formatUpstreamCompatThreadTitle("Nightly lint", context);
+      expect(title).toBe(`${context.prefix}: Nightly lint`);
+      expect(formatUpstreamCompatThreadTitle(title, context)).toBe(title);
+      expect(stripUpstreamCompatThreadTitlePrefix(`${context.prefix}: ${title}`, context)).toBe(
+        "Nightly lint",
+      );
+    }
+  });
+
   it("detects team-aware clients via HTTP header or WS query parameter", () => {
     expect(isTeamAwareClientRequest({ headers: {} })).toBe(false);
     expect(

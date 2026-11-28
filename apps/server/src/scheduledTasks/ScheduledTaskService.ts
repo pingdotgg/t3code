@@ -1134,11 +1134,31 @@ export const layer = Layer.effect(
             ? teamServiceOption.value
             : null;
 
+        const authorizeTeamRun =
+          teamServiceForRun === null
+            ? Effect.succeed(null)
+            : teamServiceForRun
+                .authorizeMemberScheduledRun({
+                  taskId: active.id,
+                  threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+                  providerInstanceId: active.modelSelection.instanceId,
+                  requireEnabled: true,
+                  expectedCreatedAt: active.createdAt,
+                })
+                .pipe(
+                  Effect.tapError((error) =>
+                    error.requiredPermission === "team:scheduled_owner_inactive"
+                      ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
+                      : Effect.void,
+                  ),
+                );
+
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result =
           active.threadId === null
             ? yield* Effect.exit(
                 Effect.gen(function* () {
+                  const memberId = yield* authorizeTeamRun;
                   let allocatedThreadId: ThreadId | undefined;
                   let preparedTeamThread = false;
                   if (teamServiceForRun !== null) {
@@ -1151,9 +1171,10 @@ export const layer = Layer.effect(
                         projectId: active.projectId,
                       });
                     yield* teamServiceForRun
-                      .requireTeamAutomationTurn({
+                      .recordScheduledTurn({
                         threadId: allocatedThreadId,
                         turnId: `msg:${messageId}`,
+                        memberId,
                         taskId: active.id,
                         projectId: active.projectId,
                       })
@@ -1189,7 +1210,18 @@ export const layer = Layer.effect(
                         preparedTeamThread &&
                         teamServiceForRun !== null &&
                         allocatedThreadId !== undefined
-                          ? teamServiceForRun.rollbackPreparedThreadAttribution(allocatedThreadId)
+                          ? teamServiceForRun
+                              .rollbackRecordedTurnAttribution({
+                                threadId: allocatedThreadId,
+                                turnId: `msg:${messageId}`,
+                              })
+                              .pipe(
+                                Effect.andThen(
+                                  teamServiceForRun.rollbackPreparedThreadAttribution(
+                                    allocatedThreadId,
+                                  ),
+                                ),
+                              )
                           : Effect.void,
                       ),
                     );
@@ -1206,11 +1238,13 @@ export const layer = Layer.effect(
               )
             : yield* Effect.exit(
                 Effect.gen(function* () {
+                  const memberId = yield* authorizeTeamRun;
                   const targetThreadId = ThreadId.make(active.threadId!);
                   if (teamServiceForRun !== null) {
-                    yield* teamServiceForRun.requireTeamAutomationTurn({
+                    yield* teamServiceForRun.recordScheduledTurn({
                       threadId: targetThreadId,
                       turnId: `msg:${messageId}`,
+                      memberId,
                       taskId: active.id,
                       projectId: active.projectId,
                     });

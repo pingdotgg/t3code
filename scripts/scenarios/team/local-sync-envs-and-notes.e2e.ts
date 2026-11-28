@@ -28,7 +28,7 @@ import { Socket } from "effect/socket";
 import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { rpcClient, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 // Minimal ACP agent that captures its injected member-bound T3 MCP endpoint and bearer token
 // so we can invoke real /mcp tools as a regular member against Team Server.
@@ -271,6 +271,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await input.invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(input.invitee.page);
   await input.invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -652,6 +653,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   // 6. Alice (owner) sees Bob's local-synced thread on the Team Server, sees the inaccessible-environment banner,
   //    cannot execute on Bob's laptop (enforced server-side for even owner/admin), and leaves a note via in-place Note Mode.
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   await alice.page.getByTestId("team-colleagues-toggle").click();
   await alice.open(`/${topology.teamServer.environmentId}/${bobThreadId}`);
   await alice.page

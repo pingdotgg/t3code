@@ -2,7 +2,7 @@ import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 import { startTeamTopology } from "./topology.ts";
-import { openTeamInviteForm } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm } from "./ui-helpers.ts";
 
 test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues thread filter across two live apps", async ({
   app,
@@ -37,6 +37,11 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
 
   // 2. Alice generates an invite for Bob with prefilled pseudo "bob".
+  await alice.page.getByRole("button", { name: "Change icon" }).first().click();
+  const iconPicker = alice.page.getByRole("dialog", { name: "Team workspace icon" });
+  await iconPicker.getByRole("button", { name: "Emoji", exact: true }).click();
+  await iconPicker.getByRole("textbox", { name: "Custom emoji" }).fill("🌿");
+  await iconPicker.getByRole("button", { name: "Save icon" }).click();
   await openTeamInviteForm(alice.page);
   await alice.page.getByTestId("team-invite-pseudo-input").fill("bob");
   await alice.page.getByTestId("team-invite-create").click();
@@ -64,6 +69,13 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
   );
   expect(await bob.page.getByTestId("team-join-pseudo-input").inputValue()).toBe("bob");
   await bob.page.getByTestId("team-join-submit").click();
+  await bob.page.getByTestId("workspace-personal").waitFor({ state: "visible" });
+  expect(await bob.page.getByTestId("workspace-personal").getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  expect(await bob.page.getByTestId("team-colleagues-toggle").count()).toBe(0);
+  expect(await bob.page.getByTestId("workspace-team").textContent()).toBe("🌿");
+  await selectTeamWorkspace(bob.page);
 
   await bob.page
     .getByTestId("team-colleagues-toggle")
@@ -74,6 +86,7 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
 
   // 4. Alice starts a thread on the Team Server through her browser UI.
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   await alice.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 15_000 });
@@ -93,6 +106,16 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
       { timeout: 20_000 },
     )
     .toContain("alice: Fix login bug");
+
+  const aliceThreadPath = new URL(alice.page.url()).pathname;
+  await alice.page.getByTestId("workspace-personal").click();
+  expect(
+    await alice.page.locator("aside, [data-sidebar='sidebar']").first().textContent(),
+  ).not.toContain("Fix login bug");
+  await alice.open(aliceThreadPath);
+  await expect
+    .poll(() => alice.page.getByTestId("workspace-team").getAttribute("aria-selected"))
+    .toBe("true");
 
   // 6. Bob starts his own thread on the Team Server to prove his live WS sync is caught up,
   //    then verifies his sidebar shows his own thread while hiding Alice's thread by default.

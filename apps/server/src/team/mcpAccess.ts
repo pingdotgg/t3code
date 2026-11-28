@@ -365,7 +365,9 @@ export const assertCanMutateScheduledTask = Effect.fn("TeamMcpAccess.assertCanMu
   function* (
     taskId: ScheduledTaskId,
     boundThreadId?: ThreadId | null,
-    options?: { readonly isRunNow?: boolean },
+    options?: Parameters<
+      TeamService.TeamService["Service"]["assertActorCanMutateScheduledTask"]
+    >[3],
   ) {
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) return;

@@ -1749,9 +1749,7 @@ describe("TeamService", () => {
           (yield* Effect.exit(team.assertCanUseWorkflows(bobVerifiedBefore.sessionId)))._tag,
         ).toBe("Failure");
         yield* team.assertCanUseWorkflows(aliceSession.sessionId);
-        expect(
-          (yield* Effect.exit(team.assertCanUseScheduledTasks(bobVerifiedBefore.sessionId)))._tag,
-        ).toBe("Failure");
+        yield* team.assertCanUseScheduledTasks(bobVerifiedBefore.sessionId);
         yield* team.assertCanUseScheduledTasks(aliceSession.sessionId);
 
         // 6. thread.delete restriction: colleague cannot delete Alice's thread even in Default View.
@@ -3808,9 +3806,33 @@ describe("TeamService", () => {
         });
         const regularSession = yield* sessions.verify(regularRedeemed.accessToken);
 
+        const changedIcon = yield* team.updateIcon({
+          sessionId: ownerSession.sessionId,
+          payload: { icon: { kind: "emoji", emoji: "🌿" } },
+        });
+        expect(changedIcon.icon).toEqual({ kind: "emoji", emoji: "🌿" });
+        for (const sessionId of [modoSession.sessionId, regularSession.sessionId]) {
+          expect(
+            (yield* Effect.exit(team.updateIcon({ sessionId, payload: { icon: null } })))._tag,
+          ).toBe("Failure");
+        }
+        const adminInvite = yield* team.createInvite({
+          sessionId: ownerSession.sessionId,
+          payload: { role: "admin", prefilledPseudo: "dana" },
+        });
+        const admin = yield* team.redeemInvite({
+          token: adminInvite.token,
+          pseudo: "dana",
+          client: testClient,
+        });
+        const adminSession = yield* sessions.verify(admin.accessToken);
+        yield* team.updateIcon({ sessionId: adminSession.sessionId, payload: { icon: null } });
+        expect(Option.getOrThrow(yield* repo.getWorkspace()).icon).toBeNull();
+
         const projectId = ProjectId.make("proj-m8");
         const baseTaskInput = {
           title: "Daily Triage",
+          teamMeta: { ownerKind: "team" as const },
           prompt: "Triage open issues",
           enabled: true,
           schedule: { type: "webhook" as const, signature: null },
@@ -3837,16 +3859,16 @@ describe("TeamService", () => {
           ))._tag,
         ).toBe("Failure");
 
-        // Modo can create a minimal unlocked task, but CANNOT set locked or elevated.
-        const modoAuthOpt = yield* team.authorizeScheduledTaskUpsert({
-          sessionId: modoSession.sessionId,
+        // Only admins can create a team-owned task. Modo can pause it.
+        const teamAuthOpt = yield* team.authorizeScheduledTaskUpsert({
+          sessionId: ownerSession.sessionId,
           input: baseTaskInput,
           existingTask: null,
         });
-        expect(Option.isSome(modoAuthOpt)).toBe(true);
+        expect(Option.isSome(teamAuthOpt)).toBe(true);
         const minTaskId = ScheduledTaskId.make("task-m8-min");
         yield* team.saveScheduledTaskMeta({
-          ...Option.getOrThrow(modoAuthOpt),
+          ...Option.getOrThrow(teamAuthOpt),
           taskId: minTaskId,
         });
 
@@ -3889,7 +3911,9 @@ describe("TeamService", () => {
           (yield* Effect.exit(team.assertCanMutateScheduledTask(modoSession.sessionId, elevTaskId)))
             ._tag,
         ).toBe("Failure");
-        yield* team.assertCanMutateScheduledTask(modoSession.sessionId, minTaskId);
+        yield* team.assertCanMutateScheduledTask(modoSession.sessionId, minTaskId, null, {
+          action: "pause",
+        });
         yield* team.assertCanMutateScheduledTask(ownerSession.sessionId, elevTaskId);
 
         const mkTask = (id: ScheduledTaskId, title: string): ScheduledTask => ({
@@ -3930,7 +3954,7 @@ describe("TeamService", () => {
           modoSession.sessionId,
           allTasks,
         );
-        expect(modoVisible.find((t) => t.id === minTaskId)?.webhook).toBeDefined();
+        expect(modoVisible.find((t) => t.id === minTaskId)?.webhook).toBeUndefined();
         expect(modoVisible.find((t) => t.id === elevTaskId)?.webhook).toBeUndefined();
 
         // Owner sees webhooks for both tasks.
@@ -3997,7 +4021,7 @@ describe("TeamService", () => {
         });
 
         // Webhook delivery logs follow the same visibility rules as the live webhook URL.
-        yield* team.assertCanReadScheduledTaskWebhooks(modoSession.sessionId, minTaskId);
+        yield* team.assertCanReadScheduledTaskWebhooks(ownerSession.sessionId, minTaskId);
         yield* team.assertCanReadScheduledTaskWebhooks(ownerSession.sessionId, elevTaskId);
         expect(
           (yield* Effect.exit(
@@ -4009,6 +4033,108 @@ describe("TeamService", () => {
             team.assertCanReadScheduledTaskWebhooks(modoSession.sessionId, elevTaskId),
           ))._tag,
         ).toBe("Failure");
+
+        const memberTaskId = ScheduledTaskId.make("task-m8-member");
+        const memberTaskInput = {
+          ...baseTaskInput,
+          id: memberTaskId,
+          teamMeta: { ownerKind: "member" as const },
+          modelSelection: {
+            ...baseTaskInput.modelSelection,
+            instanceId: ProviderInstanceId.make(`team:${init.team.id}:devReplay`),
+          },
+        };
+        const memberMeta = yield* team.authorizeScheduledTaskUpsert({
+          sessionId: regularSession.sessionId,
+          input: memberTaskInput,
+          existingTask: null,
+        });
+        yield* team.saveScheduledTaskMeta({
+          ...Option.getOrThrow(memberMeta),
+          taskId: memberTaskId,
+        });
+        const memberTask = {
+          ...mkTask(memberTaskId, "Member schedule"),
+          modelSelection: memberTaskInput.modelSelection,
+        };
+        for (const sessionId of [
+          ownerSession.sessionId,
+          adminSession.sessionId,
+          modoSession.sessionId,
+        ]) {
+          expect(
+            (yield* Effect.exit(
+              team.authorizeScheduledTaskUpsert({
+                sessionId,
+                input: { ...memberTaskInput, prompt: "Changed prompt" },
+                existingTask: memberTask,
+              }),
+            ))._tag,
+          ).toBe("Failure");
+          expect(
+            (yield* Effect.exit(
+              team.assertCanMutateScheduledTask(sessionId, memberTaskId, null, { isRunNow: true }),
+            ))._tag,
+          ).toBe("Failure");
+          yield* team.assertCanMutateScheduledTask(sessionId, memberTaskId, null, {
+            action: "pause",
+          });
+          yield* team.assertCanMutateScheduledTask(sessionId, memberTaskId, null, {
+            action: "delete",
+          });
+          expect(
+            (yield* team.filterReadableScheduledTasks(sessionId, [memberTask]))[0]?.webhook,
+          ).toBeUndefined();
+        }
+        yield* team.assertCanMutateScheduledTask(regularSession.sessionId, memberTaskId);
+        expect(
+          (yield* team.filterReadableScheduledTasks(regularSession.sessionId, [memberTask]))[0]
+            ?.webhook,
+        ).toBeDefined();
+        expect(
+          yield* team.authorizeMemberScheduledRun({
+            taskId: memberTaskId,
+            threadId: null,
+            providerInstanceId: memberTaskInput.modelSelection.instanceId,
+          }),
+        ).toBe(regularRedeemed.member.id);
+        const memberThread = ThreadId.make("member-schedule-thread");
+        yield* team.prepareTeamAutomationThreadAttribution({
+          threadId: memberThread,
+          taskId: memberTaskId,
+          projectId,
+        });
+        yield* team.recordScheduledTurn({
+          threadId: memberThread,
+          turnId: "member-scheduled-turn",
+          taskId: memberTaskId,
+          projectId,
+          memberId: regularRedeemed.member.id,
+        });
+        expect(Option.getOrThrow(yield* repo.getThreadAttribution(memberThread))).toMatchObject({
+          ownerKind: "member",
+          creatorMemberId: regularRedeemed.member.id,
+          isScheduled: true,
+        });
+        expect(
+          Option.getOrThrow(yield* repo.getTurnAttribution("member-scheduled-turn")),
+        ).toMatchObject({
+          authorKind: "member",
+          authorMemberId: regularRedeemed.member.id,
+        });
+        yield* team.updateMemberStatus({
+          sessionId: ownerSession.sessionId,
+          payload: { memberId: regularRedeemed.member.id, status: "suspended" },
+        });
+        expect(
+          (yield* Effect.exit(
+            team.authorizeMemberScheduledRun({ taskId: memberTaskId, threadId: null }),
+          ))._tag,
+        ).toBe("Failure");
+        yield* team.updateMemberStatus({
+          sessionId: ownerSession.sessionId,
+          payload: { memberId: regularRedeemed.member.id, status: "active" },
+        });
 
         // Unattributed scheduled tasks (missing sidecar meta) fail closed to owner/admin only.
         const legacyTaskId = ScheduledTaskId.make("task-m8-legacy-unattributed");
@@ -4043,7 +4169,7 @@ describe("TeamService", () => {
         });
         const boundTaskId = ScheduledTaskId.make("task-m8-bound");
         const boundAuth = yield* team.authorizeScheduledTaskUpsert({
-          sessionId: modoSession.sessionId,
+          sessionId: ownerSession.sessionId,
           input: { ...baseTaskInput, threadId: boundThreadId },
           existingTask: null,
         });
@@ -4271,6 +4397,8 @@ describe("TeamService", () => {
         const nowIso = "2026-01-02T00:00:00.000Z";
         const lockedOwnedMinTaskId = ScheduledTaskId.make("task-m8-locked-min-owned");
         yield* team.saveScheduledTaskMeta({
+          ownerKind: "team",
+          ownerMemberId: null,
           taskId: lockedOwnedMinTaskId,
           teamId: init.team.id,
           environmentId: hostEnvRecord!.environmentId,
@@ -4606,6 +4734,8 @@ describe("TeamService", () => {
         // Record a team scheduled task and a server-hosted team provider to verify deleteTeam cleans up both.
         const teamTaskId = ScheduledTaskId.make("sched-team-delete-1");
         yield* team.saveScheduledTaskMeta({
+          ownerKind: "team",
+          ownerMemberId: null,
           taskId: teamTaskId,
           teamId: init.team.id,
           environmentId: EnvironmentId.make("env-delete-1"),

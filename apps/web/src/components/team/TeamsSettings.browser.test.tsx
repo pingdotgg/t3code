@@ -193,6 +193,7 @@ vi.mock(import("../../state/team"), async (original) => ({
   useTeamEnvironmentState: (environmentId: EnvironmentId | null) =>
     environmentId === envC ? teamStateC : environmentId === envB ? teamStateB : teamStateA,
   teamEnvironment: {
+    updateIcon: { tag: "updateIcon", permissionAtom: () => alwaysAllowedAtom },
     initialize: { tag: "initialize", permissionAtom: () => alwaysAllowedAtom },
     updateMyPseudo: { tag: "updateMyPseudo", permissionAtom: () => alwaysAllowedAtom },
     leave: { tag: "leave", permissionAtom: () => alwaysAllowedAtom },

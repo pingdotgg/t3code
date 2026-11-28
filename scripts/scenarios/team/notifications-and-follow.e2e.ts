@@ -2,7 +2,7 @@ import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 import { startTeamTopology } from "./topology.ts";
-import { openTeamInviteForm } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm } from "./ui-helpers.ts";
 
 test("following and snoozing Charlie’s thread changes notifications only for the acting member", async ({
   app,
@@ -53,6 +53,7 @@ test("following and snoozing Charlie’s thread changes notifications only for t
       waitUntil: "domcontentloaded",
     });
     await member.page.getByTestId("team-join-submit").click();
+    await selectTeamWorkspace(member.page);
     await member.page.getByTestId("team-colleagues-toggle").waitFor({ state: "visible" });
   }
 
@@ -77,6 +78,7 @@ test("following and snoozing Charlie’s thread changes notifications only for t
 
   // 3. Charlie starts a thread and runs Turn 1 on the Team Server -> Bob must receive 0 notifications.
   await charlie.open("/");
+  await selectTeamWorkspace(charlie.page);
   await charlie.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 15_000 });

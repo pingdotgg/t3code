@@ -20,7 +20,7 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 | **Phase 7b**                    | GitHub OAuth / GitHub App User-to-Server Tokens & Device Flow                          | Merged (PR #14)     |
 | **Audit Follow-ups**            | Security/Multi-Env Hardening & Settings UX / Reverse States Polish                     | Merged (PR #15–#16) |
 | **Post-Audit UX**               | Remove `displayName` (`scheduled: ` Prefix), Universal Follow & Per-Member Snooze      | Merged (PR #17)     |
-| **Workspaces & Dual Schedules** | Sidebar `me`/Team Circle Bar + Logos, Team vs. Member Scheduled Tasks & Offline GitHub | Planned             |
+| **Workspaces & Dual Schedules** | Sidebar `me`/Team Circle Bar + Logos, Team vs. Member Scheduled Tasks & Offline GitHub | In progress         |
 
 ---
 
@@ -308,7 +308,7 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 >
 > **Active follow-up specification:**
 >
-> - **Sidebar Workspace Circle Bar (`me` + Teams), Customizable Logos & Dual Team/Member Scheduled Tasks _(Planned)_:**
+> - **Sidebar Workspace Circle Bar (`me` + Teams), Customizable Logos & Dual Team/Member Scheduled Tasks _(In progress)_:**
 >   1. **Sidebar workspace circle bar (`me` + Teams) & customizable logos:**
 >      - Compact horizontal bar of circular workspace avatars at the top of the left sidebar (hidden when 0 teams are configured so personal-only users stay 100% upstream-identical).
 >      - **`me`** selected by default (filters strictly to personal projects & threads; default `ME` monogram, customizable by user in Settings via monogram+color, emoji, Lucide icon, or small uploaded image ≤ 256 KB PNG/JPEG/WebP/sanitized SVG rendered via `<img src>`, persisted in `ClientSettings.personalWorkspaceIcon`).
