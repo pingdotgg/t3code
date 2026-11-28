@@ -778,6 +778,10 @@ describe("workflowOneLine", () => {
     [String.raw`See [Review \[draft\] \\ notes](one).`, String.raw`See Review [draft] \ notes.`],
     ["See [![CI](b)](c) now.", "See CI now."],
     ["See [Review ![draft](draft.png) notes](one).", "See Review draft notes."],
+    [String.raw`See [Review \![draft]](one).`, "See Review ![draft]."],
+    [String.raw`See [Wait \! now](one).`, "See Wait !"],
+    ["See ![Review [draft](one)](badge).", "See Review draft."],
+    ["See [before ![foo [bar](one)](badge) after](outer).", "See before foo bar after."],
   ])("keeps balanced brackets in the label of %s", (input, expected) => {
     expect(workflowOneLine(input)).toBe(expected);
   });

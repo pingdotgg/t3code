@@ -957,24 +957,33 @@ export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback)
 function stripMarkdownLinks(text: string): string {
   const scan = markdownLinkDestinationScanner(text);
   const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
-  const openers: Array<{ index: number; image: boolean }> = [];
+  const openers: Array<{ index: number; image: boolean; linkGeneration: number }> = [];
   const matchedOpeners = new Set<number>();
   const destinationEnds = new Map<number, number>();
+  let linkGeneration = 0;
   for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
     if (match[0].endsWith("[") && !match[0].startsWith("\\")) {
-      openers.push({ index: match.index, image: match[0] === "![" });
+      const image = match[0] === "![";
+      openers.push({ index: match.index, image, linkGeneration });
+      if (image) linkGeneration = 0;
       continue;
     }
     if (match[0] !== "]") continue;
     const opener = openers.pop();
     if (opener === undefined) continue;
+    if (!opener.image && opener.linkGeneration !== linkGeneration) continue;
     const dest = scan(match.index + 1);
+    // Links invalidate earlier link openers in the same label context. An image
+    // description has its own context if the image closes successfully.
+    if (opener.image) {
+      linkGeneration = opener.linkGeneration + (dest === null && linkGeneration > 0 ? 1 : 0);
+    } else if (dest !== null) {
+      linkGeneration += 1;
+    }
     if (dest === null) continue;
     matchedOpeners.add(opener.index);
     destinationEnds.set(match.index, dest.end);
     brackets.lastIndex = dest.end;
-    // A link label can contain an image, but it cannot contain another link.
-    if (!opener.image) openers.length = 0;
   }
   if (matchedOpeners.size === 0) return text;
 
@@ -993,7 +1002,7 @@ function stripMarkdownLinks(text: string): string {
       cursor = end;
       brackets.lastIndex = end;
       labelDepth -= 1;
-    } else if (labelDepth > 0 && match[0].startsWith("\\") && match[0] !== "\\!") {
+    } else if (labelDepth > 0 && match[0].startsWith("\\")) {
       out += text.slice(cursor, index) + match[0][1];
       cursor = brackets.lastIndex;
     }
