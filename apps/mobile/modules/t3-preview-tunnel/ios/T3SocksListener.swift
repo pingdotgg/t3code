@@ -1,6 +1,19 @@
 import Foundation
 import Network
 
+/// The username and password (RFC 1929) the app's own webviews present to the listener. Any app on
+/// the device can reach a loopback port, so a peer that cannot name the password gets no tunnel.
+struct T3ProxyCredential {
+  static let username = "t3"
+  let password: String
+
+  static func random() -> T3ProxyCredential {
+    var generator = SystemRandomNumberGenerator()
+    let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+    return T3ProxyCredential(password: bytes.map { String(format: "%02x", $0) }.joined())
+  }
+}
+
 /// A SOCKS5 listener on 127.0.0.1 that carries each loopback CONNECT over one WebSocket to the
 /// environment's /api/preview/tunnel. It never connects anywhere on this device, so a tunnel
 /// that fails is a connection error, never one of this device's own servers.
@@ -8,6 +21,7 @@ final class T3SocksListener {
   typealias AccessRequest = (@escaping (String?) -> Void) -> Void
 
   private let queue = DispatchQueue(label: "com.t3tools.preview-tunnel")
+  private let credential: T3ProxyCredential
   private let requestAccess: AccessRequest
   private var listener: NWListener?
   private var connections: [ObjectIdentifier: T3SocksConnection] = [:]
@@ -16,7 +30,8 @@ final class T3SocksListener {
   /// Why the latest tunnel failed, or nil once one opened. The page's error alone can't tell.
   var lastFailure: T3TunnelFailure? { queue.sync { failure } }
 
-  init(requestAccess: @escaping AccessRequest) {
+  init(credential: T3ProxyCredential, requestAccess: @escaping AccessRequest) {
+    self.credential = credential
     self.requestAccess = requestAccess
   }
 
@@ -49,6 +64,7 @@ final class T3SocksListener {
       let socks = T3SocksConnection(
         connection: connection,
         queue: queue,
+        password: Array(credential.password.utf8),
         requestAccess: requestAccess,
         onOutcome: { [weak self] failure in self?.failure = failure },
         onClose: { [weak self] socks in
@@ -104,6 +120,37 @@ private func isLoopbackName(_ name: String) -> Bool {
   return false
 }
 
+private let usernamePasswordMethod: UInt8 = 2
+private let noAcceptableMethods = Data([5, 0xff])
+private let authFailed = Data([1, 1])
+
+/// The number of greeting bytes when the peer offers username/password, the only method served;
+/// zero when it does not; nil until the whole greeting has arrived.
+private func parseGreeting(_ data: [UInt8]) -> Int? {
+  guard data.count >= 2, data.count >= 2 + Int(data[1]) else { return nil }
+  let methods = data[2..<(2 + Int(data[1]))]
+  return data[0] == 5 && methods.contains(usernamePasswordMethod) ? 2 + Int(data[1]) : 0
+}
+
+/// The number of RFC 1929 request bytes when they name `password`, zero when they don't, nil
+/// until the whole request has arrived.
+private func parseAuth(_ data: [UInt8], password: [UInt8]) -> Int? {
+  guard data.count >= 2 else { return nil }
+  let userEnd = 2 + Int(data[1])
+  guard data.count > userEnd else { return nil }
+  let end = userEnd + 1 + Int(data[userEnd])
+  guard data.count >= end else { return nil }
+  let userMatches = matches(data[2..<userEnd], Array(T3ProxyCredential.username.utf8))
+  let passwordMatches = matches(data[(userEnd + 1)..<end], password)
+  return data[0] == 1 && userMatches && passwordMatches ? end : 0
+}
+
+/// Takes as long for a wrong guess as for a right one, so timing never reveals a prefix.
+private func matches(_ given: ArraySlice<UInt8>, _ expected: [UInt8]) -> Bool {
+  guard given.count == expected.count else { return false }
+  return zip(given, expected).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+}
+
 private enum SocksRequest {
   case connect(port: UInt16, consumed: Int)
   case refuse(UInt8)
@@ -135,13 +182,16 @@ private func parseConnect(_ data: [UInt8]) -> SocksRequest? {
 }
 
 private final class T3SocksConnection {
+  private enum Stage { case greeting, auth, request }
+
   private let connection: NWConnection
   private let queue: DispatchQueue
+  private let password: [UInt8]
   private let requestAccess: T3SocksListener.AccessRequest
   private let onOutcome: (T3TunnelFailure?) -> Void
   private let onClose: (T3SocksConnection) -> Void
   private var received: [UInt8] = []
-  private var greeted = false
+  private var stage = Stage.greeting
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
   // Plain HTTP only: the page names the stand-in host, the environment's servers expect localhost.
@@ -151,12 +201,14 @@ private final class T3SocksConnection {
   init(
     connection: NWConnection,
     queue: DispatchQueue,
+    password: [UInt8],
     requestAccess: @escaping T3SocksListener.AccessRequest,
     onOutcome: @escaping (T3TunnelFailure?) -> Void,
     onClose: @escaping (T3SocksConnection) -> Void
   ) {
     self.connection = connection
     self.queue = queue
+    self.password = password
     self.requestAccess = requestAccess
     self.onOutcome = onOutcome
     self.onClose = onClose
@@ -194,19 +246,39 @@ private final class T3SocksConnection {
       [weak self] data, _, isComplete, error in
       guard let self, !closed else { return }
       if let data { received.append(contentsOf: data) }
-      if !greeted {
-        guard received.count >= 2, received.count >= 2 + Int(received[1]) else {
-          return isComplete || error != nil ? close() : readHandshake()
-        }
-        let methods = received[2..<(2 + Int(received[1]))]
-        guard received[0] == 5, methods.contains(0) else { return finish(Data([5, 0xff])) }
-        connection.send(content: Data([5, 0]), completion: .idempotent)
-        received.removeFirst(2 + Int(received[1]))
-        greeted = true
+      advanceHandshake(ended: isComplete || error != nil)
+    }
+  }
+
+  /// Handles every handshake step that has fully arrived, then reads more if one has not.
+  private func advanceHandshake(ended: Bool) {
+    switch stage {
+    case .greeting:
+      guard let consumed = parseGreeting(received) else { return ended ? close() : readHandshake() }
+      guard consumed > 0 else {
+        T3TunnelDiagnostics.shared.note { $0.refused = "no credential" }
+        return finish(noAcceptableMethods)
       }
+      received.removeFirst(consumed)
+      connection.send(content: Data([5, usernamePasswordMethod]), completion: .idempotent)
+      stage = .auth
+      advanceHandshake(ended: ended)
+    case .auth:
+      guard let consumed = parseAuth(received, password: password) else {
+        return ended ? close() : readHandshake()
+      }
+      guard consumed > 0 else {
+        T3TunnelDiagnostics.shared.note { $0.refused = "wrong credential" }
+        return finish(authFailed)
+      }
+      received.removeFirst(consumed)
+      connection.send(content: Data([1, 0]), completion: .idempotent)
+      stage = .request
+      advanceHandshake(ended: ended)
+    case .request:
       switch parseConnect(received) {
       case nil:
-        if isComplete || error != nil { close() } else { readHandshake() }
+        if ended { close() } else { readHandshake() }
       case .refuse(let code):
         T3TunnelDiagnostics.shared.note { $0.refused = "\(code)" }
         finish(socksReply(code))

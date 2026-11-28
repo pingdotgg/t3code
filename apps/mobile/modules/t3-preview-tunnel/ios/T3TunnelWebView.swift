@@ -242,7 +242,8 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
 /// Each environment keeps one listener on one port for the app's life, restarted there if iOS tore
 /// it down, and one in-memory data store pointed at it, so cookies survive closing or maximizing a
 /// page and never reach another environment's pages. A store saved on disk kept an old launch's
-/// proxy port on devices. Access requests go to the newest live view. Main thread only.
+/// proxy port on devices. The store presents one credential that every restarted listener checks.
+/// Access requests go to the newest live view. Main thread only.
 private final class T3EnvironmentProxy {
   nonisolated(unsafe) private static var proxies: [String: T3EnvironmentProxy] = [:]
 
@@ -261,6 +262,7 @@ private final class T3EnvironmentProxy {
     return proxy
   }
 
+  private let credential = T3ProxyCredential.random()
   private var views: [WeakView] = []
   private var listener: T3SocksListener?
   private var port: UInt16?
@@ -276,6 +278,7 @@ private final class T3EnvironmentProxy {
     // Only the stand-in host belongs to the environment; everything else loads directly.
     proxy.matchDomains = [T3Loopback.standInHost]
     proxy.allowFailover = false
+    proxy.applyCredential(username: T3ProxyCredential.username, password: credential.password)
     store.proxyConfigurations = [proxy]
     dataStore = store
     return store
@@ -296,7 +299,7 @@ private final class T3EnvironmentProxy {
 
   private func startListener(attempt: Int) {
     listener?.stop()
-    let listener = T3SocksListener { [weak self] completion in
+    let listener = T3SocksListener(credential: credential) { [weak self] completion in
       T3TunnelAccess.shared.request(
         ask: { requestId in
           DispatchQueue.main.async {
