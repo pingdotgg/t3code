@@ -602,15 +602,24 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
       try: () => encodePngIco(renditions),
       catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
     });
-  // Icon Composer renders 16 bits per channel. Browsers draw icons at 8, and every visit
-  // downloads the web set, so those copies keep only 8 (and the ICC profile, so pixels match).
+  // Every visit downloads the web set, and the boot screen draws the touch icon, so those
+  // copies drop Icon Composer's 16-bit color to a 256-color palette: indistinguishable at icon
+  // sizes and under half the bytes. A 16px frame is smaller than its own palette, so it stays
+  // 8-bit truecolor. The ICC profile keeps colors matching either way.
   const toWebPng = (contents: Buffer) =>
     Effect.tryPromise({
-      try: () =>
-        sharp(contents)
-          .keepIccProfile()
-          .png({ compressionLevel: 9, adaptiveFiltering: true })
-          .toBuffer(),
+      try: async () => {
+        const image = sharp(contents).keepIccProfile();
+        const options = { compressionLevel: 9, adaptiveFiltering: true } as const;
+        const [truecolor, palette] = await Promise.all([
+          image.clone().png(options).toBuffer(),
+          image
+            .clone()
+            .png({ ...options, palette: true, effort: 10 })
+            .toBuffer(),
+        ]);
+        return palette.length < truecolor.length ? palette : truecolor;
+      },
       catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
     });
   const webRender = (size: number) => render("iOS", size).pipe(Effect.flatMap(toWebPng));

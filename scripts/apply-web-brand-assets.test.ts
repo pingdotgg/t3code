@@ -82,7 +82,7 @@ it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
     }),
   );
 
-  it.effect("ships web icons at 8 bits per channel", () =>
+  it.effect("ships web icons at 8 bits, with the large ones as palette PNGs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -98,8 +98,14 @@ it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
                 contents.subarray(contents.readUInt32LE(6 + index * 16 + 12)),
               )
             : [contents];
-          // IHDR bit depth sits after the signature, chunk header, width and height.
-          for (const png of pngs) assert.strictEqual(png.readUInt8(24), 8, `${brand} ${filename}`);
+          // IHDR bit depth and color type sit after the signature, chunk header, width and height.
+          for (const png of pngs) {
+            assert.strictEqual(png.readUInt8(24), 8, `${brand} ${filename} bit depth`);
+            // Palette chunks outweigh a 16px frame, so only the large icons must be indexed.
+            if (png.readUInt32BE(16) >= 180) {
+              assert.strictEqual(png.readUInt8(25), 3, `${brand} ${filename} color type`);
+            }
+          }
         }
       }
     }),
