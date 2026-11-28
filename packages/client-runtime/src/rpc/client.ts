@@ -14,6 +14,9 @@ import {
   type EnvironmentId,
   type ClientGuardedRpcTag,
   ORCHESTRATION_V2_WS_METHODS,
+  // BEGIN LILBOT-HOOK: bot-platform-subscription-tag
+  BOT_PLATFORM_WS_METHODS,
+  // END LILBOT-HOOK
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -87,7 +90,11 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeWorktreeSetup
   | typeof WS_METHODS.subscribeProjectClones
   | typeof WS_METHODS.terminalAttach
-  | typeof WS_METHODS.terminalObserve;
+  | typeof WS_METHODS.terminalObserve
+  // BEGIN LILBOT-HOOK: bot-platform-subscription-tag — union members cannot be extended
+  // from outside this upstream type, so the fork's push channel joins here.
+  | typeof BOT_PLATFORM_WS_METHODS.subscribe;
+// END LILBOT-HOOK
 
 export type EnvironmentStreamCommandRpcTag =
   | typeof WS_METHODS.chatGptHandoffSubscribe
