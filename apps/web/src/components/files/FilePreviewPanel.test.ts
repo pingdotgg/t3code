@@ -723,7 +723,7 @@ Third}`;
     ).toThrow(expect.objectContaining({ code: "notebook-unsupported" }));
   });
 
-  it("removes saved terminal cursor and erase sequences from notebook output", () => {
+  it("applies saved stream cursor moves before erasing the line", () => {
     const result = openNotebook(
       bytes(
         JSON.stringify({
@@ -753,10 +753,7 @@ Third}`;
       ),
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
-    expect(result.cells[0]!.outputs).toEqual([
-      { kind: "text", text: "epoch 1\nepoch 2\n" },
-      { kind: "text", text: "ready" },
-    ]);
+    expect(result.cells[0]!.outputs).toEqual([{ kind: "text", text: "ready" }]);
   });
 
   it("counts a run of saved stream records as one notebook output", () => {

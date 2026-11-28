@@ -1,12 +1,9 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
-import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
+import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
-import {
-  terminalOutputRenderRedraws,
-  terminalOutputPlainText,
-} from "@t3tools/shared/terminalOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
@@ -22,6 +19,7 @@ import {
   type XmlNode,
 } from "./documentPreviewXml";
 
+const NOTEBOOK_MAX_BYTES = 8 * 1024 * 1024;
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
 
@@ -509,7 +507,7 @@ function tracebackLines(value: unknown): unknown {
   );
 }
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "notebook-too-large" });
+  if (bytes.byteLength > NOTEBOOK_MAX_BYTES) throw new PreviewError({ code: "notebook-too-large" });
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
     throw new PreviewError({ code: "notebook-unsupported" });
@@ -541,7 +539,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: terminalOutputRenderRedraws(group.text),
+            text: notebookStreamText(group.text, NOTEBOOK_MAX_BYTES),
           };
         }
         const output = record(group.output);
@@ -563,7 +561,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         );
         const text =
           output.output_type === "stream"
-            ? terminalOutputRenderRedraws(raw)
+            ? notebookStreamText(raw, NOTEBOOK_MAX_BYTES)
             : terminalOutputPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]

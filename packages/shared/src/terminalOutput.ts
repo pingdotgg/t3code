@@ -65,6 +65,7 @@ function lineLength(line: Line): number {
 const lineWidths = new WeakMap<Line, number>();
 const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
+const PRINTABLE_ASCII = /^[\x20-\x7e]+$/u;
 
 const DETACHED_MARK = /[\p{Mark}\p{Default_Ignorable_Code_Point}\uDC00-\uDFFF]/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
@@ -675,7 +676,19 @@ class Terminal {
       if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
         continue;
       }
-      flush(index);
+      const width = index - printable;
+      // The next CR frame supersedes this ASCII prefix. Skip the write so each
+      // redraw does not rescan the untouched suffix of a long Unicode row.
+      const overwritten =
+        code === 0x0d &&
+        this.col === 0 &&
+        width > 0 &&
+        input.charCodeAt(printable - 1) === 0x0d &&
+        index + 1 + width <= input.length &&
+        PRINTABLE_ASCII.test(input.slice(printable, index)) &&
+        PRINTABLE_ASCII.test(input.slice(index + 1, index + 1 + width)) &&
+        lineLength(this.lines[this.row]!) + width <= this.maxChars;
+      if (!overwritten) flush(index);
       printable = index + 1;
       if (code === 0x1b) {
         let start = index + 1;
@@ -1094,81 +1107,4 @@ const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
   return text.replace(CSI_PATTERN, "");
-}
-
-// tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
-// redraws leave on the line. Walking the frames from the last keeps this linear.
-function lastFrame(line: string): string {
-  const frames = line.split("\r");
-  let row = frames.pop()!;
-  if (frames.length === 0) return row;
-  let width = textWidth(row);
-  for (const frame of frames.reverse()) {
-    const frameWidth = textWidth(frame);
-    if (frameWidth <= width) continue;
-    row += sliceLine([{ pen: "", text: frame }], width, frameWidth)[0]?.text ?? "";
-    width = frameWidth;
-  }
-  return row;
-}
-
-export function terminalOutputCollapseRedraws(text: string): string {
-  return /\r(?!\n)/.test(text)
-    ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
-    : text;
-}
-
-const ERASE_IN_LINE = /\u001b\[(0*[012]?)K/u;
-const REDRAW_CONTROL = new RegExp(`\\r|${ERASE_IN_LINE.source}`, "gu");
-
-/** Render a saved stream's carriage returns and line erases as plain text. */
-export function terminalOutputRenderRedraws(
-  text: string,
-  stripControls = terminalOutputPlainText,
-): string {
-  if (!ERASE_IN_LINE.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
-
-  // Strip other controls in intact spans so an erase inside a control string stays part of it.
-  const parts: string[] = [];
-  let start = 0;
-  for (let index = text.indexOf(ESC); index !== -1;) {
-    const length = escapeLength(text, index);
-    if (length < 0) break;
-    const sequence = text.slice(index, index + length);
-    const erase = ERASE_IN_LINE.exec(sequence);
-    if (erase?.[0] === sequence) {
-      parts.push(stripControls(text.slice(start, index)), sequence);
-      start = index + length;
-    }
-    index = text.indexOf(ESC, index + length);
-  }
-  parts.push(stripControls(text.slice(start)));
-  const plain = parts.join("");
-  const lines = /\r(?!\n)/.test(plain) ? plain.replaceAll("\r\n", "\n") : plain;
-
-  return lines
-    .split(/(\r?\n)/)
-    .map((line) => {
-      if (!ERASE_IN_LINE.test(line)) return line.endsWith("\n") ? line : lastFrame(line);
-      let row: Line = [];
-      let col = 0;
-      const write = (chunk: string) => {
-        if (!chunk) return;
-        row = writeLine(row, col, chunk, "");
-        col += textWidth(chunk);
-      };
-      let offset = 0;
-      for (const match of line.matchAll(REDRAW_CONTROL)) {
-        write(line.slice(offset, match.index));
-        if (match[0] === "\r") col = 0;
-        else {
-          const mode = Number(match[1]);
-          if (mode !== 0 || col < lineWidth(row)) row = eraseLine(row, col, mode);
-        }
-        offset = match.index + match[0].length;
-      }
-      write(line.slice(offset));
-      return serializeLine(row);
-    })
-    .join("");
 }

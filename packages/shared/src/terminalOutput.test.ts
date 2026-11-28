@@ -6,9 +6,7 @@ import {
   normalizeTerminalOutput,
   TERMINAL_OUTPUT_TAIL_CHARS,
   TERMINAL_PALETTES,
-  terminalOutputCollapseRedraws,
   terminalOutputPlainText,
-  terminalOutputRenderRedraws,
   terminalOutputResumeText,
   terminalOutputSpans,
   terminalOutputTail,
@@ -22,25 +20,28 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
   );
 }
 
-describe("terminalOutputCollapseRedraws", () => {
+describe("plain terminal redraws", () => {
   it.each([
     ["12345\r进度", "进度5"],
     ["a界b\rXY", "XY b"],
     ["e\u0301a\rZ", "Za"],
-  ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
-    expect(terminalOutputCollapseRedraws(input)).toBe(expected);
-  });
-});
-
-describe("terminalOutputRenderRedraws", () => {
-  it.each([
     ["12345\rX\u001b[K", "X"],
     ["12345\rX\u001b[1KY", " Y345"],
-    ["previous\r\n123\u001b[2KZ\r\nnext", "previous\r\n   Z\r\nnext"],
+    ["previous\r\n123\u001b[2KZ\r\nnext", "previous\n   Z\nnext"],
     ["123\r\u001b[2K", ""],
     ["12345\r\u001b[31mX\u001b[0K\u001b[0m", "X"],
-  ])("applies line erasure at the saved cursor: %j", (input, expected) => {
-    expect(terminalOutputRenderRedraws(input)).toBe(expected);
+    ["12345\u001b[3G\u001b[K", "12"],
+    ["12345\u001b[3D\u001b[K", "12"],
+    ["first\nold\n\u001b[1A\r\u001b[2Kdone", "first\ndone\n"],
+    ["a: 10%\nb: 10%\n\u001b[2A\u001b[2Ka: done\n\u001b[2Kb: done\n", "a: done\nb: done\n"],
+    ["界界\rX\rY", "Y 界"],
+  ])("applies saved cursor movement and erasure: %j", (input, expected) => {
+    expect(terminalOutputPlainText(normalizeTerminalOutput(input).text)).toBe(expected);
+  });
+
+  it("clears a long Unicode line after many short redraws", () => {
+    const input = `${"界".repeat(16_000)}${"\rX".repeat(16_000)}\r\u001b[2KDone`;
+    expect(normalizeTerminalOutput(input, 256_000).text).toBe("Done");
   });
 });
 

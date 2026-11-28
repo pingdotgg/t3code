@@ -1,3 +1,9 @@
+import { normalizeTerminalOutput, terminalOutputPlainText } from "./terminalOutput.ts";
+
+export function notebookStreamText(text: string, maxChars: number): string {
+  return terminalOutputPlainText(normalizeTerminalOutput(text, maxChars).text);
+}
+
 function notebookStream(output: unknown) {
   if (
     !output ||
