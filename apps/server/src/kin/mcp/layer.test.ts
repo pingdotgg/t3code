@@ -2543,8 +2543,8 @@ it.effect("measures the combined agent tool list separately from ordinary thread
         kinToolListJsonBytes: Buffer.byteLength(JSON.stringify(kinTools), "utf8"),
         // The system prompt every lead turn sends, by seat.
         kinInstructionsBytes: {
-          owner: Buffer.byteLength(kinInstructions("owner", "claudeAgent"), "utf8"),
-          confined: Buffer.byteLength(kinInstructions("confined", "claudeAgent"), "utf8"),
+          owner: Buffer.byteLength(kinInstructions("owner", "claudeAgent").text, "utf8"),
+          confined: Buffer.byteLength(kinInstructions("confined", "claudeAgent").text, "utf8"),
         },
         // Every agent's cached prefix holds these: any edit is a cache reset a reviewer sees here.
         kinSharedInstructionsHash: instructionsHash,

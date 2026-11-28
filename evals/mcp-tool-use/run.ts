@@ -959,6 +959,7 @@ type Base = ReturnType<typeof buildBase> & {
   /** What T3's SubagentStart hooks give a native subagent. */
   readonly subagentContext?: string;
   readonly kinClaude?: true;
+  readonly leadingInstructions?: string | undefined;
   readonly deferredAnnouncement?: string;
 };
 
@@ -1461,7 +1462,15 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
   }
   let firstWake = true;
   const pushPrompt = (prompt: string, files?: KinTurnFiles, context?: string) => {
-    push("user", ...kinTurnBlocks(files, prompt, base.codex !== undefined));
+    const leading = firstWake ? base.leadingInstructions : undefined;
+    const blocks = kinTurnBlocks(files, prompt, base.codex !== undefined);
+    if (leading === undefined) push("user", ...blocks);
+    else if (session?.summary === undefined)
+      push("user", { ...text(leading), cache_control: KIN_SESSION_CACHE }, ...blocks);
+    else {
+      push("system", text(`SessionStart hook additional context: ${leading}`));
+      push("user", ...blocks);
+    }
     if (firstWake && base.kinClaude && !appServer && kinSeatOf(testCase) === undefined) {
       const { cwd, platform, date } = base.environment;
       const environment = [
@@ -3136,22 +3145,25 @@ export const requestBody = (
   messages: ReadonlyArray<ApiMessage>,
   gateway = false,
   session = false,
-) => ({
-  model: base.model,
-  max_tokens: 16_000,
-  thinking: { type: "adaptive", display: "summarized" },
-  output_config: { effort },
-  // The Anthropic gateway marks the last message for a 1h cache itself and rejects a second mark.
-  ...(gateway || session ? {} : { cache_control: { type: "ephemeral" } }),
-  // Like Claude Code, cache the shared system prompt so every sample reuses it.
-  system: base.system.map((block, i) =>
-    i === base.system.length - 1
-      ? { ...block, cache_control: session ? KIN_SESSION_CACHE : { type: "ephemeral" } }
-      : block,
-  ),
-  tools: claudeToolDefinitions(tools),
-  messages: session ? kinSessionWireMessages(messages) : messages,
-});
+) => {
+  const markedTail = session || base.leadingInstructions !== undefined;
+  return {
+    model: base.model,
+    max_tokens: 16_000,
+    thinking: { type: "adaptive", display: "summarized" },
+    output_config: { effort },
+    // The Anthropic gateway marks the last message for a 1h cache itself and rejects a second mark.
+    ...(gateway || markedTail ? {} : { cache_control: { type: "ephemeral" } }),
+    // Like Claude Code, cache the shared system prompt so every sample reuses it.
+    system: base.system.map((block, i) =>
+      i === base.system.length - 1
+        ? { ...block, cache_control: session ? KIN_SESSION_CACHE : { type: "ephemeral" } }
+        : block,
+    ),
+    tools: claudeToolDefinitions(tools),
+    messages: markedTail ? kinSessionWireMessages(messages) : messages,
+  };
+};
 
 const codexRequest = (base: Base, input: ReadonlyArray<Block>) => ({
   model: base.model,

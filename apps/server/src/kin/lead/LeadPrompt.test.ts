@@ -4992,7 +4992,7 @@ it.effect(
           subject: { type: "reminder", itemId: "rem" },
           lateByMs: 0,
         });
-      const owners = kinInstructions("owner", "claudeAgent");
+      const owners = kinInstructions("owner", "claudeAgent").text;
 
       // A reply, then two messages steered into the same session.
       const asked = yield* turn([event("asked")], "reply");
@@ -5075,7 +5075,7 @@ it.effect(
         leftAt: null,
         mutedUntil: null,
       });
-      const confined = kinInstructions("confined", "claudeAgent");
+      const confined = kinInstructions("confined", "claudeAgent").text;
       expect(repeatedGuidance(confined, [(yield* turn([event("group")], "reply")).text])).toEqual(
         [],
       );

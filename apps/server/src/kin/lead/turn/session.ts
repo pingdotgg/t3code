@@ -21,7 +21,8 @@ import {
 } from "../outsideTriage.ts";
 import { REVIEW_THREAD_PREFIX } from "../outsideReview.ts";
 import { KIN_ALWAYS_LOADED, KIN_CLAUDE_ALWAYS_LOADED } from "../deferredTools.ts";
-import { instructions } from "../instructions.ts";
+import { renderInstructions } from "../instructions.ts";
+import { instructionPlacement, type InstructionPlacement } from "./providers/provider.ts";
 import { KinAgentSessionPolicy } from "../sessionPolicy.ts";
 
 /** Where an agent's `gh`, `git` and `kin-as-owner` (`ghSign.ts`) live under Kin's state folder. */
@@ -51,8 +52,8 @@ export interface KinSessionPlan {
   /** Kin tools listed in full; the rest are found by name where the provider supports lookup. */
   readonly kinUpFront: ReadonlySet<string>;
   readonly thread: ThreadId;
-  /** The whole system prompt for `owner` and `confined`; the provider's own otherwise. */
-  readonly instructions: string | undefined;
+  /** A stable, cacheable instruction block the provider may place where its cache reads it. */
+  readonly instructions: KinInstructions | undefined;
   /**
    * The provider can defer tools behind lookup; false where the model can't look a tool up,
    * so every tool it may use loads up front.
@@ -114,15 +115,25 @@ const sessionNote = (
   return `${owner.join(" ")}\n${ALL_MODELS_NOTE}`;
 };
 
-/**
- * Kin's instructions are the whole system prompt on every provider, then what this seat has; a
- * confined seat searches the web only where its provider's own search runs and isn't turned off.
- */
+interface KinInstructions {
+  readonly text: string;
+  readonly placement: InstructionPlacement;
+}
+
+const systemInstructions = (text: string): KinInstructions => ({ text, placement: "system" });
+
+/** The standing instructions followed by the note for this seat's abilities. */
 export const kinInstructions = (
   seat: "owner" | "confined",
   driver: string,
   search = CONFINED_WEB_SEARCH.has(driver),
-) => `${instructions}\n\n${sessionNote(seat, kinProviderFacts(driver)?.lacks ?? [], search)}`;
+): KinInstructions => {
+  const placement = instructionPlacement(driver);
+  return {
+    text: `${renderInstructions(placement)}\n\n${sessionNote(seat, kinProviderFacts(driver)?.lacks ?? [], search)}`,
+    placement,
+  };
+};
 
 /** What a lead's own thread is told, as `plan` decides it for that thread. */
 export const leadThreadInstructions = (threadId: ThreadId, driver: string) =>
@@ -132,7 +143,8 @@ export const leadThreadInstructions = (threadId: ThreadId, driver: string) =>
       ? REVIEW_SEAT_INSTRUCTIONS
       : threadId.startsWith(BILLS_THREAD_PREFIX)
         ? BILLS_SEAT_INSTRUCTIONS
-        : kinInstructions(threadId.startsWith(SHARED_THREAD_PREFIX) ? "confined" : "owner", driver);
+        : kinInstructions(threadId.startsWith(SHARED_THREAD_PREFIX) ? "confined" : "owner", driver)
+            .text;
 
 /**
  * Decides, once and for every provider, what a Kin session is: which turn it serves, what it may
@@ -285,7 +297,7 @@ export class KinSessions extends Context.Service<
         if (bills)
           return {
             ...confined,
-            instructions: BILLS_SEAT_INSTRUCTIONS,
+            instructions: systemInstructions(BILLS_SEAT_INSTRUCTIONS),
             refusal: Effect.succeed(BILLS_REFUSAL),
             webSearch: Effect.succeed(BILLS_REFUSAL),
             webRead: () => Effect.succeed(BILLS_REFUSAL),
@@ -293,7 +305,7 @@ export class KinSessions extends Context.Service<
         if (triage)
           return {
             ...confined,
-            instructions: TRIAGE_SEAT_INSTRUCTIONS,
+            instructions: systemInstructions(TRIAGE_SEAT_INSTRUCTIONS),
             refusal: Effect.succeed(TRIAGE_REFUSAL),
             webSearch: Effect.succeed(TRIAGE_REFUSAL),
             webRead: () => Effect.succeed(TRIAGE_REFUSAL),
@@ -301,7 +313,7 @@ export class KinSessions extends Context.Service<
         if (review)
           return {
             ...confined,
-            instructions: REVIEW_SEAT_INSTRUCTIONS,
+            instructions: systemInstructions(REVIEW_SEAT_INSTRUCTIONS),
             refusal: Effect.succeed(SESSION_REFUSAL.shared),
             webSearch: Effect.succeed(REVIEW_SEARCH_REFUSAL),
             webRead: () => Effect.succeed(REVIEW_SEARCH_REFUSAL),

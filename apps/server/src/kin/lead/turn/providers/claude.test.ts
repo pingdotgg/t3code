@@ -423,7 +423,7 @@ it.effect.each([
         // The instructions alone: no coding-agent preset, no T3 thread guidance.
         systemPrompt: {
           type: "custom",
-          prompt: kinInstructions("confined", "claudeAgent"),
+          prompt: kinInstructions("confined", "claudeAgent").text,
           snapshot: false,
         },
         // No settings file: user settings carry hooks, plugins and env a lead must not inherit.
@@ -668,7 +668,7 @@ it.effect(
         ...leadRequest,
         systemPrompt: {
           type: "custom",
-          prompt: kinInstructions("owner", "claudeAgent"),
+          prompt: kinInstructions("owner", "claudeAgent").text,
           snapshot: false,
         },
         settingSources: [],
@@ -768,7 +768,7 @@ it.effect(
       assert.deepStrictEqual(full?.settingSources, []);
       assert.deepStrictEqual(full?.systemPrompt, {
         type: "custom",
-        prompt: kinInstructions("owner", "claudeAgent"),
+        prompt: kinInstructions("owner", "claudeAgent").text,
         snapshot: false,
       });
       const allows = (tool: string, input: unknown) =>
@@ -995,8 +995,8 @@ it.effect(
         );
       }
       assert.deepStrictEqual(prompts, [
-        kinInstructions("owner", "claudeAgent"),
-        kinInstructions("confined", "claudeAgent"),
+        kinInstructions("owner", "claudeAgent").text,
+        kinInstructions("confined", "claudeAgent").text,
       ]);
       // The instructions name no time, id or path: they are the same for every agent and wake-up.
       for (const [index, text] of prompts.entries()) {

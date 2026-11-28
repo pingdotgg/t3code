@@ -170,7 +170,13 @@ const apply = (
     settingSources: [],
     ...(plan.instructions === undefined
       ? {}
-      : { systemPrompt: { type: "custom" as const, prompt: plan.instructions, snapshot: false } }),
+      : {
+          systemPrompt: {
+            type: "custom" as const,
+            prompt: plan.instructions.text,
+            snapshot: false,
+          },
+        }),
     ...(tools === undefined ? {} : { tools }),
     ...(confined
       ? {

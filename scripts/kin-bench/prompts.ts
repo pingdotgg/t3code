@@ -5,6 +5,7 @@
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { instructions } from "../../apps/server/src/kin/lead/instructions.ts";
 
 import { agentOf, directChat, rpcAs, runTurn } from "../kin-verify/actors.ts";
 import { type Instance, ORG, ROOT, readSeed, sleep } from "../kin-verify/instance.ts";
@@ -315,13 +316,7 @@ export async function capturePrompts(
   }
   NodeFS.rmSync(flag, { force: true });
 
-  // The Claude lead's system prompt is Kin's instructions alone (`lead/turn/session.ts`).
-  const instructions = NodeFS.readFileSync(
-    NodePath.join(ROOT, "apps/server/src/kin/lead/instructions.ts"),
-    "utf8",
-  );
-  const systemText = /export const instructions = `([\s\S]*?)`;/.exec(instructions)?.[1] ?? "";
-  const systemTokens = tokensOf(systemText);
+  const systemTokens = tokensOf(instructions);
   const anyTools =
     results.find((one) => one.captured?.tools?.result?.tools !== undefined)?.captured?.tools?.result
       ?.tools ?? [];
