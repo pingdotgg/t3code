@@ -3,7 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.23.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -16,5 +15,6 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.1",
     "wrangler": "^4.168.0"
-  }
+  },
+  "packageManager": "pnpm@10.23.0"
 }

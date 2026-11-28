@@ -59,6 +59,9 @@ export function run(
       if (code === 0) resolve({ stdout });
       else reject(new Error(`${command} exited with ${code}: ${stderr.slice(-400)}`));
     });
+    // A child that exits before reading stdin (missing library, bad flag) must fail the call, not
+    // crash the service with an unhandled EPIPE; "close" above reports its exit code.
+    child.stdin.on("error", () => {});
     child.stdin.end(options.stdin ?? "");
   });
 }
@@ -172,7 +175,13 @@ export class WhisperTranscriber implements Transcriber {
       if (await isSilent(this.config, wav)) return "";
       const recognition = await recognizeInOrder(
         this.engines,
-        { wav, language: job.language, prompt: readVocabulary().prompt, audioSeconds, timeoutMillis },
+        {
+          wav,
+          language: job.language,
+          prompt: readVocabulary().prompt,
+          audioSeconds,
+          timeoutMillis,
+        },
         this.log,
       );
       this.log(

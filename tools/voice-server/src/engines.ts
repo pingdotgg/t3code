@@ -74,7 +74,9 @@ export class CloudEngine implements Engine {
     if (this.capReachedOn === utcDay(this.now())) {
       throw new CloudRefusedError("cap-reached", 429);
     }
-    const token = (await NodeFSP.readFile(this.cloud.tokenFile ?? defaultTokenFile(), "utf8")).trim();
+    const token = (
+      await NodeFSP.readFile(this.cloud.tokenFile ?? defaultTokenFile(), "utf8")
+    ).trim();
     const encoded = `${request.wav}.ogg`;
     try {
       await this.run(
@@ -105,7 +107,10 @@ export class CloudEngine implements Engine {
         throw new CloudRefusedError(code, response.status);
       }
       const segments = body.segments ?? [];
-      return { text: segments.map((segment) => segment.text).join("") || (body.text ?? ""), segments };
+      return {
+        text: segments.map((segment) => segment.text).join("") || (body.text ?? ""),
+        segments,
+      };
     } finally {
       await NodeFSP.rm(encoded, { force: true });
     }
@@ -120,12 +125,7 @@ export class LocalEngine implements Engine {
   private readonly run: Run;
   private readonly log: (message: string) => void;
 
-  constructor(
-    config: Config,
-    server: WhisperServer,
-    run: Run,
-    log: (message: string) => void,
-  ) {
+  constructor(config: Config, server: WhisperServer, run: Run, log: (message: string) => void) {
     this.config = config;
     this.server = server;
     this.run = run;

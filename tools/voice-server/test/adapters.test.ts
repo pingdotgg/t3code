@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
-import { spawnArgs } from "../src/adapters.ts";
+import { run, spawnArgs } from "../src/adapters.ts";
 
 const onlyWindows = { skip: NodePath.sep !== "\\" && "cmd.exe only exists on Windows" };
 
@@ -27,3 +27,15 @@ NodeTest.test("arguments that quotes cannot protect from cmd.exe are refused", (
   }
   NodeAssert.deepEqual(spawnArgs("t3", ['say "hi"']).args, ['say "hi"']);
 });
+
+NodeTest.test(
+  "a command that exits before reading its input fails instead of crashing",
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- `false` is a POSIX command; the service has no Effect runtime.
+  { skip: process.platform === "win32" },
+  async () => {
+    await NodeAssert.rejects(
+      run("false", [], { timeoutMillis: 10_000, stdin: "x".repeat(8 * 1024 * 1024) }),
+      /exited with 1/,
+    );
+  },
+);

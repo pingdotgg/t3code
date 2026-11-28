@@ -7,14 +7,14 @@ Cloudflare Worker `gils-voice` on the shared Gils account, https://gils-voice.gi
 - **Vocabulary:** the shared copy every host caches (`GET/PUT /v1/vocabulary`, revisions with optimistic concurrency, last 50 kept).
 - **Auth:** `Authorization: Bearer <gils-hosts token>`. The Worker asks gils-hosts (service binding) whether the token is valid and caches a yes for 10 minutes, so there is no second secret and a rotation of `HOSTS_TOKEN` reaches it on its own. gils-hosts down means 503 `auth-unavailable`, and hosts transcribe locally.
 
-| Call | Body | Answer |
-| --- | --- | --- |
-| `GET /health` (public) | | `{ ok }` |
-| `POST /v1/transcribe` | `{ audio: base64, seconds, language?, prompt? }` | `{ text, segments: [{ start, end, text, avg_logprob, no_speech_prob }], duration, durationAfterVad, language, budget }`; 429 `cap-reached` |
-| `GET /v1/budget` | | `{ day, usedSeconds, capSeconds }` |
-| `GET /v1/vocabulary` | | `{ revision, prompt, corrections, author, savedAt }` (revision 0: none saved yet) |
-| `PUT /v1/vocabulary` | `{ baseRevision, prompt, corrections, author }` | the saved revision; 409 with the current one when `baseRevision` is stale |
-| `GET /v1/vocabulary/history`, `GET /v1/vocabulary/:revision` | | earlier revisions |
+| Call                                                         | Body                                             | Answer                                                                                                                                     |
+| ------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /health` (public)                                       |                                                  | `{ ok }`                                                                                                                                   |
+| `POST /v1/transcribe`                                        | `{ audio: base64, seconds, language?, prompt? }` | `{ text, segments: [{ start, end, text, avg_logprob, no_speech_prob }], duration, durationAfterVad, language, budget }`; 429 `cap-reached` |
+| `GET /v1/budget`                                             |                                                  | `{ day, usedSeconds, capSeconds }`                                                                                                         |
+| `GET /v1/vocabulary`                                         |                                                  | `{ revision, prompt, corrections, author, savedAt }` (revision 0: none saved yet)                                                          |
+| `PUT /v1/vocabulary`                                         | `{ baseRevision, prompt, corrections, author }`  | the saved revision; 409 with the current one when `baseRevision` is stale                                                                  |
+| `GET /v1/vocabulary/history`, `GET /v1/vocabulary/:revision` |                                                  | earlier revisions                                                                                                                          |
 
 ## Commands
 

@@ -33,7 +33,9 @@ export class VocabularyClient {
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
-    const token = (await NodeFSP.readFile(this.cloud.tokenFile ?? defaultTokenFile(), "utf8")).trim();
+    const token = (
+      await NodeFSP.readFile(this.cloud.tokenFile ?? defaultTokenFile(), "utf8")
+    ).trim();
     return fetch(`${this.cloud.url ?? DEFAULT_CLOUD_URL}${path}`, {
       ...init,
       headers: {

@@ -17,7 +17,7 @@
   "vars": {
     // Workers AI's 10,000 free neurons a day are the whole account's (regie uses them too).
     // At 46.63 neurons per audio minute: 100 min = 4,663 neurons. See README before raising it.
-    "DAILY_CAP_SECONDS": "6000"
+    "DAILY_CAP_SECONDS": "6000",
   },
   "observability": { "enabled": true },
 }

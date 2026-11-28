@@ -30,6 +30,7 @@ const ENCODER_SPARE_FRAMES = 64;
 
 /** What runs under `pid` now, lowercased; empty when nothing does. */
 async function processCommand(pid: number): Promise<string> {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- The voice server is a plain Node service without an Effect runtime.
   if (process.platform === "win32") {
     return NodeChildProcess.execFileSync("tasklist", ["/FI", `PID eq ${pid}`], {
       encoding: "utf8",

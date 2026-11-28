@@ -9,6 +9,8 @@
 set -euo pipefail
 
 WHISPER_VERSION="v1.9.6"
+# Bump when the build itself changes, so installed hosts rebuild on their next update.
+WHISPER_BUILD="$WHISPER_VERSION static"
 MODEL_NAME="ggml-large-v3-turbo-q5_0.bin"
 MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${MODEL_NAME}"
 VAD_NAME="ggml-silero-v6.2.0.bin"
@@ -60,18 +62,22 @@ build_whisper() {
   fi
   say "building whisper.cpp $WHISPER_VERSION for this CPU (a few minutes)"
   rm -rf "$whisper_dir.tmp"
-  git clone --quiet --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp "$whisper_dir.tmp"
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp "$whisper_dir.tmp"
   "${cmake[@]}" -S "$whisper_dir.tmp" -B "$whisper_dir.tmp/build" -DCMAKE_BUILD_TYPE=Release \
-    -DGGML_NATIVE=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON >/dev/null
+    -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON >/dev/null
   # Half the cores: the host keeps serving sessions while this builds.
   "${cmake[@]}" --build "$whisper_dir.tmp/build" --config Release -j "$(( ($(nproc) + 1) / 2 ))" \
     --target whisper-cli whisper-server whisper-vad-speech-segments >/dev/null
-  printf '%s\n' "$WHISPER_VERSION" > "$whisper_dir.tmp/VERSION"
+  printf '%s\n' "$WHISPER_BUILD" > "$whisper_dir.tmp/VERSION"
   rm -rf "$whisper_dir"
   mv "$whisper_dir.tmp" "$whisper_dir"
+  # Static on purpose: shared libraries would carry the .tmp path as their RUNPATH.
+  local usage
+  usage="$("$whisper_dir/build/bin/whisper-cli" --help 2>&1 || true)"
+  [[ "$usage" == *usage* ]] || fail "whisper-cli does not run after the build: ${usage:0:300}"
 }
 
-if [[ "$(cat "$whisper_dir/VERSION" 2>/dev/null || true)" != "$WHISPER_VERSION" ]]; then
+if [[ "$(cat "$whisper_dir/VERSION" 2>/dev/null || true)" != "$WHISPER_BUILD" ]]; then
   build_whisper
 fi
 
@@ -79,7 +85,7 @@ download() {
   local url="$1" target="$2"
   [[ -s "$target" ]] && return
   say "downloading $(basename "$target")"
-  curl -fL --retry 3 -o "$target.part" "$url"
+  curl -fsSL --retry 3 -o "$target.part" "$url"
   mv "$target.part" "$target"
 }
 download "$MODEL_URL" "$models/$MODEL_NAME"
@@ -153,7 +159,8 @@ StandardError=append:$home_dir/service.log
 [Install]
 WantedBy=default.target
 EOF
-log_lines_before="$(wc -l < "$home_dir/service.log" 2>/dev/null || echo 0)"
+touch "$home_dir/service.log"
+log_lines_before="$(wc -l < "$home_dir/service.log")"
 systemctl --user daemon-reload
 systemctl --user enable --quiet "$UNIT"
 systemctl --user restart "$UNIT"
