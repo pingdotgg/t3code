@@ -12553,6 +12553,7 @@
   "9166cedfed8aaf6b": "Optional for PKCE / Device Flow",
   "b58cb429595d4030": "Team automation GitHub account (optional)",
   "6929a16e3c0480ac": "Dedicated GitHub account used by team scheduled-task runs. Scheduled tasks never borrow a human member's token; when unconfigured, automation runs cleanly with no GitHub credentials.",
+  "18c40555cb4f6df9": "Reconnect with GitHub",
   "821cecadca691013": "Reconnect required",
   "a353fa63329261b6": "Auto-refresh",
   "aeec2d57940fdca9": "Sign in with your team's GitHub App",

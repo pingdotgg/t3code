@@ -17,6 +17,9 @@ export function teamScheduledTaskActions(
   const manage = canOperate && canCurrentMemberMutateTeamScheduledTask(input);
   return {
     manage,
+    run:
+      manage &&
+      (task.enabled || teamState?.scheduledTaskMetaByTaskId.get(task.id)?.ownerKind !== "member"),
     pause:
       task.enabled &&
       (manage ||

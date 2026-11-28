@@ -5749,7 +5749,34 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const effectiveBoundThreadId = resolveScheduledTaskEffectiveThreadId(
+      args.input,
+      args.existingTask,
+    );
+    const boundThreadId =
+      effectiveBoundThreadId === null ? null : ThreadId.make(effectiveBoundThreadId);
+    const boundThread =
+      ownerKind === "member" && boundThreadId !== null
+        ? yield* repository
+            .getThreadAttribution(boundThreadId)
+            .pipe(
+              Effect.mapError(() => teamPostAuthError("Could not verify scheduled task thread.")),
+            )
+        : Option.none<TeamThreadAttribution>();
+    if (
+      ownerKind === "member" &&
+      boundThreadId !== null &&
+      (Option.isNone(boundThread) ||
+        boundThread.value.teamId !== team.id ||
+        (boundThread.value.executionEnvironmentId ??
+          (targetEnv.isDefault ? targetEnv.environmentId : null)) !== targetEnv.environmentId)
+    ) {
+      return yield* teamPostAuthError(
+        "The scheduled task thread must belong to its team and environment.",
+      );
+    }
     const resolvedViewId =
+      Option.getOrUndefined(boundThread)?.viewId ??
       args.input.teamMeta?.viewId ??
       existingMeta?.viewId ??
       (yield* resolveDefaultViewIdForProject(team, args.input.projectId));
@@ -5790,6 +5817,7 @@ const make = Effect.gen(function* () {
     }
     if (
       ownerKind === "member" &&
+      boundThreadId === null &&
       !canMemberCreateThreadInTeamView(member, targetView, nextLocked)
     ) {
       return yield* teamPostAuthError("You do not have permission to create threads in this view.");
@@ -5801,12 +5829,7 @@ const make = Effect.gen(function* () {
       return yield* teamPostAuthError("Member-owned scheduled tasks must use a team provider.");
     }
 
-    const effectiveBoundThreadId = resolveScheduledTaskEffectiveThreadId(
-      args.input,
-      args.existingTask,
-    );
-    if (effectiveBoundThreadId !== null && effectiveBoundThreadId !== args.existingTask?.threadId) {
-      const boundThreadId = ThreadId.make(effectiveBoundThreadId);
+    if (boundThreadId !== null && boundThreadId !== args.existingTask?.threadId) {
       yield* assertActorCanReadThread(args.actor, boundThreadId);
       yield* assertActorCanPostInThread(args.actor, boundThreadId);
       yield* assertActorCanExecuteOnThreadEnvironment(args.actor, boundThreadId);

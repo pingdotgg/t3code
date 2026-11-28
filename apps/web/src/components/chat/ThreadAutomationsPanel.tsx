@@ -158,7 +158,7 @@ function ThreadAutomationsPanelContent(props: {
   const runNow = async (task: ScheduledTask) => {
     if (
       busyTaskId !== null ||
-      !actionsFor(task).manage ||
+      !actionsFor(task).run ||
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
     )
       return;
@@ -183,8 +183,11 @@ function ThreadAutomationsPanelContent(props: {
     if (!(await confirmTeamDestructiveAction(gt('Delete "{title}"?', { title: task.title }))))
       return;
     setBusyTaskId(task.id);
-    await deleteTask({ environmentId: props.environmentId, input: { id: task.id } });
+    const result = await deleteTask({ environmentId: props.environmentId, input: { id: task.id } });
     setBusyTaskId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));
+    }
   };
 
   return (
@@ -285,7 +288,7 @@ function ThreadAutomationsPanelContent(props: {
               />
               {/* Webhook tasks need a request from their URL. */}
               {task.schedule.type === "webhook" ||
-              (teamState.team !== null && !taskMutable) ? null : (
+              (teamState.team !== null && !actions.run) ? null : (
                 <SharedTooltipTrigger
                   render={
                     <ThreadDetailsControl

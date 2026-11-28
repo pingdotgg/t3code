@@ -12551,6 +12551,7 @@
   "9166cedfed8aaf6b": "Valfritt för PKCE / enhetsflöde",
   "b58cb429595d4030": "Teamets GitHub-konto för automatisering (valfritt)",
   "6929a16e3c0480ac": "Dedikerat GitHub-konto för teamets schemalagda uppgifter. Schemalagda uppgifter lånar aldrig en mänsklig medlems token; när det inte är konfigurerat körs automatisering rent utan GitHub-autentiseringsuppgifter.",
+  "18c40555cb4f6df9": "Anslut till GitHub igen",
   "821cecadca691013": "Återanslutning krävs",
   "a353fa63329261b6": "Autoförnyelse",
   "aeec2d57940fdca9": "Logga in med ditt teams GitHub App",

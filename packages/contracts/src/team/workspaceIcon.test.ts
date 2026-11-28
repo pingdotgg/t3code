@@ -18,13 +18,13 @@ describe("workspace images", () => {
 
   it("strips active SVG content, external references, and handlers", () => {
     const source = svg(
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="bad()"><script>bad()</script><foreignObject><iframe /></foreignObject><object/><embed/><g id="safe"><path d="M0 0" fill="url(https://evil.invalid/a)"/></g><use href="#safe"/><use xlink:href="javascript:bad()"/><use href="https://evil.invalid/file"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="bad()"><script>bad()</script><foreignObject><iframe /></foreignObject><object/><embed/><g id="safe"><path d="M0 0" fill="url(https://evil.invalid/a)" stroke="rgb(59, 130, 246)"/></g><use href="#safe"/><use xlink:href="javascript:bad()"/><use href="https://evil.invalid/file"/></svg>',
     );
     const sanitized = sanitizeWorkspaceImage(source);
     expect(sanitized).not.toBeNull();
     const xml = atob(sanitized!.split(",")[1]!);
     expect(xml).toBe(
-      '<svg xmlns="http://www.w3.org/2000/svg"><g id="safe"><path d="M0 0"></path></g><use href="#safe"></use><use></use><use></use></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><g id="safe"><path d="M0 0" stroke="rgb(59, 130, 246)"></path></g><use href="#safe"></use><use></use><use></use></svg>',
     );
     expect(sanitizeWorkspaceImage(sanitized!)).toBe(sanitized);
   });

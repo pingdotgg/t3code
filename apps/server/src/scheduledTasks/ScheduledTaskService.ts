@@ -1065,6 +1065,18 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        const teamServiceForRun =
+          Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())
+            ? teamServiceOption.value
+            : null;
+        if (trigger === "manual" && !active.enabled && teamServiceForRun !== null) {
+          const meta = yield* teamServiceForRun.getScheduledTaskMeta(active.id);
+          if (Option.isSome(meta) && meta.value.ownerKind === "member") {
+            return yield* taskError("Enable the member-owned task before running it.", {
+              taskId: active.id,
+            });
+          }
+        }
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1128,11 +1140,6 @@ export const layer = Layer.effect(
                       ),
               }),
             );
-
-        const teamServiceForRun =
-          Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())
-            ? teamServiceOption.value
-            : null;
 
         const authorizeTeamRun =
           teamServiceForRun === null

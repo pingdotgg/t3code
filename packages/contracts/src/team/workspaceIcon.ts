@@ -33,6 +33,8 @@ const svgAttributes = new Set(
 const svgNamespace = "http://www.w3.org/2000/svg";
 const localReference = /^#[\w.-]+$/;
 const localPaint = /^url\(#[\w.-]+\)$/;
+const colorAttributes = new Set(["fill", "stroke", "stop-color"]);
+const numericColor = /^(?:rgba?|hsla?)\([\d\s.,%/+-]+\)$/i;
 const escapeXml = (value: string) =>
   value
     .replaceAll("&", "&amp;")
@@ -70,6 +72,7 @@ function sanitizeStaticSvg(source: string): string | null {
       } else if (
         !/[()\\]/.test(value) ||
         localPaint.test(value) ||
+        (colorAttributes.has(name) && numericColor.test(value)) ||
         ((name === "transform" || name === "gradientTransform" || name === "patternTransform") &&
           /^[\w\s.,()+-]+$/.test(value))
       ) {

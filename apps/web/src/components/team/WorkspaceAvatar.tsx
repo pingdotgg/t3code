@@ -26,7 +26,8 @@ export function WorkspaceAvatar({
   readonly name: string;
   readonly icon?: WorkspaceIcon | null | undefined;
 }) {
-  const image = icon?.kind === "image" ? sanitizeWorkspaceImage(icon.dataUrl) : null;
+  const imageDataUrl = icon?.kind === "image" ? icon.dataUrl : null;
+  const image = imageDataUrl === null ? null : sanitizeWorkspaceImage(imageDataUrl);
   const lucide = icon?.kind === "lucide" ? lucideIconByName(icon.name) : null;
   return (
     <span

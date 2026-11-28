@@ -12545,6 +12545,7 @@
   "9166cedfed8aaf6b": "Optional für PKCE / Device Flow",
   "b58cb429595d4030": "Team-Automatisierungs-GitHub-Konto (optional)",
   "6929a16e3c0480ac": "Dediziertes GitHub-Konto für geplante Team-Aufgaben. Geplante Aufgaben leihen niemals den Token eines menschlichen Mitglieds; wenn unkonfiguriert, läuft die Automatisierung sauber ohne GitHub-Anmeldedaten.",
+  "18c40555cb4f6df9": "Erneut mit GitHub verbinden",
   "821cecadca691013": "Erneute Verbindung erforderlich",
   "a353fa63329261b6": "Auto-Erneuerung",
   "aeec2d57940fdca9": "Mit der GitHub App deines Teams anmelden",

@@ -12543,6 +12543,7 @@
   "9166cedfed8aaf6b": "Opcional para PKCE / fluxo de dispositivo",
   "b58cb429595d4030": "Conta GitHub de automação da equipe (opcional)",
   "6929a16e3c0480ac": "Conta dedicada do GitHub usada por tarefas agendadas da equipe. Tarefas agendadas nunca pegam emprestado o token de um membro humano; quando não configurada, a automação executa sem credenciais do GitHub.",
+  "18c40555cb4f6df9": "Reconectar ao GitHub",
   "821cecadca691013": "Reconexão necessária",
   "a353fa63329261b6": "Renovação automática",
   "aeec2d57940fdca9": "Entrar com o GitHub App da sua equipe",

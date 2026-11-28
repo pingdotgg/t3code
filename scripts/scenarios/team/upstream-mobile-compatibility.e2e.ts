@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
@@ -698,6 +699,23 @@ test("unmodified upstream mobile client inherits member identity via standard pa
             title: `${prefix}: ${prefix}: Nightly renamed`,
           });
           expect(yield* Effect.promise(getTitle)).toBe(`${prefix}: Nightly renamed`);
+          if (ownerKind === "member") {
+            const paused = yield* aliceWsClient["scheduledTasks.setEnabled"]({
+              id: task.id,
+              enabled: false,
+            });
+            expect(paused.task.enabled).toBe(false);
+            const runWhilePaused = yield* Effect.flip(
+              ownClient["scheduledTasks.runNow"]({ id: task.id }),
+            );
+            expect(runWhilePaused.message).toContain("Enable the member-owned task");
+            const state = yield* ownClient["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+            const unchanged = Option.getOrUndefined(state)?.tasks.find(
+              (candidate) => candidate.id === task.id,
+            );
+            expect(unchanged?.lastRunAt).toBe(paused.task.lastRunAt);
+            expect(unchanged?.lastRunStatus).toBe(paused.task.lastRunStatus);
+          }
         }
 
         yield* Fiber.interrupt(shellFiber);

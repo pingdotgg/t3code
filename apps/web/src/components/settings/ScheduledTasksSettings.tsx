@@ -939,6 +939,7 @@ function ScheduledTaskRow({
   );
   const {
     manage: canMutate,
+    run: canRun,
     pause: canPause,
     delete: canDelete,
   } = teamScheduledTaskActions(teamState, environmentId, task, canOperate);
@@ -957,7 +958,13 @@ function ScheduledTaskRow({
   });
   const act = async (action: "toggle" | "run" | "delete") => {
     const allowed =
-      action === "delete" ? canDelete : action === "toggle" && task.enabled ? canPause : canMutate;
+      action === "delete"
+        ? canDelete
+        : action === "run"
+          ? canRun
+          : task.enabled
+            ? canPause
+            : canMutate;
     if (busy || !allowed || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
     if (action === "delete") {
@@ -1086,7 +1093,7 @@ function ScheduledTaskRow({
                     <T>Deliveries</T>
                   </MenuItem>
                 ) : null
-              ) : canMutate ? (
+              ) : canRun ? (
                 <MenuItem onClick={() => void act("run")}>
                   <PlayIcon />
                   <T>Run now</T>
@@ -1751,10 +1758,15 @@ function ScheduledTaskEditorForm({
             : (task?.threadId ?? null),
         }));
   const readOnly = !canMutateThisTask;
+  const usesBoundThreadView = ownerKind === "member" && draft.threadId !== "";
+  const boundThreadViewId = usesBoundThreadView
+    ? teamState?.attributionByThreadId.get(draft.threadId as ThreadId)?.viewId
+    : undefined;
   const effectiveTeamViewId =
-    draft.teamViewId && accessibleTeamViews.some((view) => view.id === draft.teamViewId)
+    boundThreadViewId ??
+    (draft.teamViewId && accessibleTeamViews.some((view) => view.id === draft.teamViewId)
       ? draft.teamViewId
-      : (taskMeta?.viewId ?? defaultTeamView?.id ?? accessibleTeamViews[0]?.id ?? "");
+      : (taskMeta?.viewId ?? defaultTeamView?.id ?? accessibleTeamViews[0]?.id ?? ""));
   const effectiveTeamLocked = draft.teamLocked ?? taskMeta?.locked ?? false;
   const effectiveTeamMcpAccessLevel =
     ownerKind === "member"
@@ -2045,6 +2057,7 @@ function ScheduledTaskEditorForm({
                 const nextTeamState = teamStates.get(next.environmentId);
                 const nextDefaultView = resolveTeamDefaultView(nextTeamState);
                 setEnvironmentId(next.environmentId);
+                setNewOwnerKind("member");
                 setDraft((current) => ({
                   ...unbindDraftFromThread(current),
                   projectId: defaultScheduledTaskProjectId(projectsOn(next.environmentId), scope),
@@ -2677,7 +2690,7 @@ function ScheduledTaskEditorForm({
               <Field label={gt("Target view")} htmlFor="scheduled-task-team-view">
                 <Select
                   value={effectiveTeamViewId}
-                  disabled={saving || readOnly}
+                  disabled={saving || readOnly || usesBoundThreadView}
                   onValueChange={(value) => {
                     if (typeof value === "string") {
                       setDraft((current) => ({ ...current, teamViewId: value }));

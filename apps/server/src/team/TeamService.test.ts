@@ -4091,6 +4091,41 @@ describe("TeamService", () => {
           (yield* team.filterReadableScheduledTasks(regularSession.sessionId, [memberTask]))[0]
             ?.webhook,
         ).toBeDefined();
+        const memberView = yield* team.createView({
+          sessionId: ownerSession.sessionId,
+          payload: {
+            name: "Member schedules",
+            readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            postRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+          },
+        });
+        const boundMemberThreadId = ThreadId.make("member-schedule-bound-thread");
+        yield* team.recordThreadCreated({
+          sessionId: regularSession.sessionId,
+          threadId: boundMemberThreadId,
+          viewId: memberView.id,
+        });
+        const boundMemberTaskId = ScheduledTaskId.make("task-m8-member-bound");
+        const boundMemberMeta = Option.getOrThrow(
+          yield* team.authorizeScheduledTaskUpsert({
+            sessionId: regularSession.sessionId,
+            input: {
+              ...memberTaskInput,
+              id: boundMemberTaskId,
+              threadId: boundMemberThreadId,
+              teamMeta: { ...memberTaskInput.teamMeta, viewId: init.team.defaultViewId },
+            },
+            existingTask: null,
+          }),
+        );
+        expect(boundMemberMeta.viewId).toBe(memberView.id);
+        yield* team.saveScheduledTaskMeta({ ...boundMemberMeta, taskId: boundMemberTaskId });
+        expect(
+          yield* team.authorizeMemberScheduledRun({
+            taskId: boundMemberTaskId,
+            threadId: boundMemberThreadId,
+          }),
+        ).toBe(regularRedeemed.member.id);
         expect(
           yield* team.authorizeMemberScheduledRun({
             taskId: memberTaskId,

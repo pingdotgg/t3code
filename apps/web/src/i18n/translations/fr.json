@@ -12543,6 +12543,7 @@
   "9166cedfed8aaf6b": "Optionnel pour PKCE / flux d'appareil",
   "b58cb429595d4030": "Compte GitHub d’automatisation de l’équipe (facultatif)",
   "6929a16e3c0480ac": "Compte GitHub dédié utilisé par les tâches planifiées de l’équipe. Les tâches planifiées n’empruntent jamais le jeton d’un membre humain ; sans configuration, l’automatisation s’exécute proprement sans identifiants GitHub.",
+  "18c40555cb4f6df9": "Reconnecter GitHub",
   "821cecadca691013": "Reconnexion requise",
   "a353fa63329261b6": "Renouvellement auto",
   "aeec2d57940fdca9": "Se connecter avec la GitHub App de votre équipe",

@@ -22,6 +22,7 @@ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { TeamForkThreadDialogHost } from "../components/team/TeamForkThreadDialog";
 import { TeamJoinDialogHost } from "../components/team/TeamJoinDialog";
 import { TeamLocalThreadSyncCoordinator } from "../components/team/TeamLocalThreadSyncCoordinator";
+import { TeamGitHubReconnectNotice } from "../components/team/TeamGitHubReconnectNotice";
 import { TeamShortcutCoordinator } from "../components/team/TeamShortcutCoordinator";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
@@ -216,6 +217,7 @@ function RootRouteBranch() {
       <TeamJoinDialogHost />
       <TeamForkThreadDialogHost />
       <TeamLocalThreadSyncCoordinator />
+      <TeamGitHubReconnectNotice />
       <TeamShortcutCoordinator />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />

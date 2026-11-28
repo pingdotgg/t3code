@@ -70,6 +70,32 @@ const fixture = Effect.gen(function* () {
 
 const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
 
+it.effect("MCP disable-only requests use the pause path with omitted tool fields", () =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const pauseOnly = {
+      ...schedules,
+      upsert: () => Effect.die("A disable-only request must not edit the task."),
+    };
+    yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) =>
+        mcp.updateScheduledTask(client, {
+          scheduledTaskId: id,
+          enabled: false,
+          prompt: undefined,
+          title: undefined,
+          schedule: undefined,
+          freshSession: undefined,
+          bindToCurrentThread: undefined,
+        }),
+      ),
+      Effect.provide(Mcp.layer),
+      Effect.provideService(Schedules.ScheduledTaskService, pauseOnly),
+    );
+    expect((yield* schedules.list()).tasks[0]?.enabled).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {
     const { schedules, id } = yield* fixture;
@@ -79,7 +105,15 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     };
     const result = yield* Mcp.OrchestratorMcpService.pipe(
       Effect.flatMap((mcp) =>
-        mcp.updateScheduledTask(client, { scheduledTaskId: id, enabled: false }),
+        mcp.updateScheduledTask(client, {
+          scheduledTaskId: id,
+          enabled: false,
+          prompt: undefined,
+          title: undefined,
+          schedule: undefined,
+          freshSession: undefined,
+          bindToCurrentThread: undefined,
+        }),
       ),
       Effect.provide(Mcp.layer),
       Effect.provideService(Schedules.ScheduledTaskService, editing),

@@ -2633,7 +2633,9 @@ const make = Effect.gen(function* () {
         if (
           existing.enabled &&
           input.enabled === false &&
-          Object.keys(input).every((key) => key === "scheduledTaskId" || key === "enabled")
+          Object.entries(input).every(
+            ([key, value]) => value === undefined || key === "scheduledTaskId" || key === "enabled",
+          )
         ) {
           yield* TeamMcpAccess.assertCanMutateScheduledTask(existing.id, existing.threadId, {
             action: "pause",
