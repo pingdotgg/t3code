@@ -465,6 +465,31 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
+  // A checkout's settings can run its apiKeyHelper and point Claude, with the diff, at its own endpoint.
+  it.effect("writes a commit message without loading the checkout's Claude settings", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { subject: "Fix it", body: "" } }),
+        argsMustContain: "--tools  --setting-sources user --disable-slash-commands",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generated = yield* textGeneration.generateCommitMessage({
+            cwd: process.cwd(),
+            branch: "feature/claude",
+            stagedSummary: "M README.md",
+            stagedPatch: "diff --git a/README.md b/README.md",
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("claudeAgent"),
+              SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            ),
+          });
+
+          expect(generated.subject).toBe("Fix it");
+        }),
+    ),
+  );
+
   it.effect("retries without --no-session-persistence when the Claude CLI rejects it", () =>
     withFakeClaudeEnv(
       {
