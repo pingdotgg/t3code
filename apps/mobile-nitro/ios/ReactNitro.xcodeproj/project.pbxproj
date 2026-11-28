@@ -177,8 +177,11 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 1;
@@ -208,8 +211,11 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 1;
