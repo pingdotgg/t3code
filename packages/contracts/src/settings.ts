@@ -1,4 +1,13 @@
 import { InferenceServerId } from "./inference.ts";
+import {
+  AgentProfile,
+  AgentProfileId,
+  AgentSafetyConfig,
+  DEFAULT_AGENT_SAFETY_CONFIG,
+  DEFAULT_MCP_POLICY_CONFIG,
+  McpPolicyConfig,
+  ProviderQuotaPools,
+} from "./controlPlane.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1714,6 +1723,24 @@ export const ServerSettings = Schema.Struct({
 
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
+
+  /** Server-authoritative provider account pools for delegation and quota failover (Pillar 1). */
+  providerQuotaPools: ProviderQuotaPools.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+
+  /** Harness-enforced delegation, stretch, stuck, and scheduled-task bounds (Pillar 2). */
+  agentSafety: AgentSafetyConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_SAFETY_CONFIG)),
+  ),
+
+  /** Named agent profiles with instructions, sandbox profile, and tool groups (Pillar 3). */
+  agentProfiles: Schema.Record(AgentProfileId, AgentProfile).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+
+  /** Fail-closed MCP tool action policy configuration (Pillar 4). */
+  mcpPolicy: McpPolicyConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MCP_POLICY_CONFIG)),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2118,6 +2145,11 @@ export const ServerSettingsPatch = Schema.Struct({
   usageModelAliases: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
   ),
+
+  providerQuotaPools: Schema.optionalKey(ProviderQuotaPools),
+  agentSafety: Schema.optionalKey(AgentSafetyConfig),
+  agentProfiles: Schema.optionalKey(Schema.Record(AgentProfileId, Schema.NullOr(AgentProfile))),
+  mcpPolicy: Schema.optionalKey(McpPolicyConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2150,11 +2182,18 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "mcpPolicy" ||
+      key === "agentSafety" ||
+      key === "agentProfiles"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||
       key === "providerInstances" ||
+      key === "providerQuotaPools" ||
       key === "usageLimitSources" ||
       key === "inferenceServers" ||
       key === "textGenerators" ||

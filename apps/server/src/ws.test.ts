@@ -165,6 +165,7 @@ import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts
 import * as InferenceStops from "./inference/InferenceStops.ts";
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import * as TrainingService from "./training/TrainingService.ts";
+import * as ControlPlaneLayer from "./controlPlane/ControlPlaneLayer.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
@@ -932,6 +933,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(InferenceImageChecks.InferenceImageChecks)({}),
   Layer.mock(InferenceRequests.InferenceRequestLog)({}),
   Layer.mock(TrainingService.TrainingService)({}),
+  ControlPlaneLayer.layerMock,
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
   Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),

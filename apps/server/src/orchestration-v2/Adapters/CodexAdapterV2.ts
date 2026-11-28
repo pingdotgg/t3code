@@ -1,4 +1,6 @@
 import { pipe } from "effect/Function";
+import { buildCodexGovernanceAdditions } from "./AdapterGovernance.ts";
+import type { AgentSafetyConfig, AgentSandboxProfile } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
@@ -933,16 +935,39 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
+    readonly sandboxProfile?: AgentSandboxProfile;
   }) {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
+    const governanceSandbox = buildCodexGovernanceAdditions(
+      input.sandboxProfile === undefined ? {} : { sandboxProfile: input.sandboxProfile },
+    ).sandboxPolicy;
     const approvalPolicy =
       input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
+    const policySandbox =
+      input.runtimePolicy.sandboxPolicy !== undefined
+        ? yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy)
+        : runtimeModeDefaults.sandboxPolicy;
+    // Most restrictive sandbox wins: never widen readOnly or relax workspace-isolated networkAccess: false.
     const baseSandboxPolicy =
-      input.runtimePolicy.sandboxPolicy === undefined
-        ? runtimeModeDefaults.sandboxPolicy
-        : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
+      governanceSandbox === undefined
+        ? policySandbox
+        : policySandbox?.type === "readOnly"
+          ? policySandbox
+          : governanceSandbox.type === "workspaceWrite"
+            ? {
+                ...governanceSandbox,
+                ...(policySandbox?.type === "workspaceWrite" &&
+                policySandbox.networkAccess === false
+                  ? { networkAccess: false }
+                  : {}),
+                ...(policySandbox?.type === "workspaceWrite" &&
+                policySandbox.writableRoots !== undefined
+                  ? { writableRoots: policySandbox.writableRoots }
+                  : {}),
+              }
+            : policySandbox;
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
     const sandboxPolicy =
       baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0
@@ -1737,12 +1762,16 @@ function codexThreadRuntimeParams(input: {
   readonly stdioMcpServers?: ReadonlyArray<string>;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly agentSafety?: Pick<AgentSafetyConfig, "maxLiveDelegatesPerStretch">;
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const governanceConfig = buildCodexGovernanceAdditions(
+    input.agentSafety === undefined ? {} : { safety: input.agentSafety },
+  ).config;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1756,6 +1785,7 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...governanceConfig,
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}

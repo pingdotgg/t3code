@@ -212,6 +212,7 @@ import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
+import * as ControlPlaneLayer from "./controlPlane/ControlPlaneLayer.ts";
 import {
   MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER,
   makeManagedTunnelRecovery,
@@ -836,6 +837,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         InferenceImageChecks.layer,
         InferenceGatewayAccess.layerRefreshLinkedInstances,
         TrainingLayer,
+        ControlPlaneLayer.layer.pipe(
+          Layer.provide(layerServerSettings),
+          Layer.provide(layerPersistence),
+        ),
       ),
     ),
     Layer.provideMerge(ProviderRegistry.layer),

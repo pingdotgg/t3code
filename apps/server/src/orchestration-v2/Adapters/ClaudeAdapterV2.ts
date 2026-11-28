@@ -1,4 +1,6 @@
 import * as DocumentText from "../../provider/DocumentText.ts";
+import { buildClaudeGovernanceAdditions } from "./AdapterGovernance.ts";
+import type { AgentSafetyConfig, AgentSandboxProfile } from "@t3tools/contracts";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
@@ -2609,7 +2611,18 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  readonly agentSafety?: Pick<AgentSafetyConfig, "maxDepth" | "maxLiveDelegatesPerStretch">;
+  readonly sandboxProfile?: AgentSandboxProfile;
 }): ClaudeAgentSdkQueryOptions {
+  const governance = buildClaudeGovernanceAdditions({
+    ...(input.agentSafety === undefined ? {} : { safety: input.agentSafety }),
+    ...(input.sandboxProfile === undefined ? {} : { sandboxProfile: input.sandboxProfile }),
+    allowAutoBash: input.permissionMode === "bypassPermissions",
+    ...(input.environment === undefined ? {} : { existingEnv: input.environment }),
+    ...(input.disallowedTools === undefined
+      ? {}
+      : { existingDisallowedTools: input.disallowedTools }),
+  });
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
     // claudeLaunchArgDirectories reads every --add-dir into additionalDirectories.
@@ -2677,11 +2690,21 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
+  const governanceSettingsEnv =
+    input.agentSafety === undefined
+      ? undefined
+      : {
+          CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(input.agentSafety.maxDepth),
+          CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: String(
+            input.agentSafety.maxLiveDelegatesPerStretch,
+          ),
+        };
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
+      autoCompactWindow === undefined &&
+      governanceSettingsEnv === undefined) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
@@ -2689,6 +2712,7 @@ export function makeClaudeQueryOptions(input: {
           env: {
             ...compactQuerySettings?.env,
             ...aliasOverrideEnv,
+            ...governanceSettingsEnv,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
               ? {}
@@ -2747,7 +2771,13 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined ? {} : { env: input.environment }),
+    ...(input.environment === undefined && Object.keys(governance.env).length === 0
+      ? {}
+      : { env: governance.env }),
+    ...(governance.sandbox === undefined ? {} : { sandbox: governance.sandbox }),
+    ...(governance.disallowedTools === undefined
+      ? {}
+      : { disallowedTools: [...governance.disallowedTools] }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     systemPrompt: {
       type: "preset" as const,

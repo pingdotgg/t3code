@@ -302,6 +302,20 @@ const RPC_AGGREGATES = {
   [WS_METHODS.trainingGetEval]: "training",
   [WS_METHODS.trainingListArtifacts]: "training",
   [WS_METHODS.trainingListEvals]: "training",
+  [WS_METHODS.controlPlaneTreeUsage]: "controlPlane",
+  [WS_METHODS.controlPlaneAttentionList]: "controlPlane",
+  [WS_METHODS.controlPlaneAgentProfiles]: "controlPlane",
+  [WS_METHODS.controlPlaneStretchContinue]: "controlPlane",
+  [WS_METHODS.controlPlaneMcpApprovalsList]: "controlPlane",
+  [WS_METHODS.controlPlaneMcpApprovalDecide]: "controlPlane",
+  [WS_METHODS.controlPlaneMcpAuditList]: "controlPlane",
+  [WS_METHODS.controlPlaneMemorySearch]: "controlPlane",
+  [WS_METHODS.controlPlaneMemoryNote]: "controlPlane",
+  [WS_METHODS.controlPlaneMemoryRetract]: "controlPlane",
+  [WS_METHODS.controlPlaneMemoryRestore]: "controlPlane",
+  [WS_METHODS.controlPlanePreviewControlGet]: "controlPlane",
+  [WS_METHODS.controlPlanePreviewControlTake]: "controlPlane",
+  [WS_METHODS.controlPlanePreviewControlRelease]: "controlPlane",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

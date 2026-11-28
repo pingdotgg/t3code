@@ -1,0 +1,715 @@
+// @effect-diagnostics nodeBuiltinImport:off -- pure synchronous SHA-256 actionHash and approval UUIDs
+import * as NodeCrypto from "node:crypto";
+
+import {
+  AgentProfileId,
+  type McpApprovalRecord,
+  McpApprovalStatus,
+  StretchInitiator,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as McpAuditStore from "./McpAuditStore.ts";
+
+const DEFAULT_APPROVAL_TTL_MS = 24 * 3600_000;
+
+export class McpApprovalValidationError extends Schema.TaggedError<McpApprovalValidationError>()(
+  "McpApprovalValidationError",
+  {
+    field: Schema.String,
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Invalid approval request field "${this.field}": ${this.reason}.`;
+  }
+}
+
+export class McpApprovalNotFoundError extends Schema.TaggedError<McpApprovalNotFoundError>()(
+  "McpApprovalNotFoundError",
+  {
+    approvalId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `MCP approval "${this.approvalId}" was not found.`;
+  }
+}
+
+export class McpApprovalStateError extends Schema.TaggedError<McpApprovalStateError>()(
+  "McpApprovalStateError",
+  {
+    approvalId: Schema.String,
+    status: Schema.String,
+    reason: Schema.Literals([
+      "expired",
+      "already_decided",
+      "not_approved",
+      "hash_mismatch",
+      "scope_revoked",
+      "already_executed",
+      "invalid_stored_params",
+    ]),
+  },
+) {
+  override get message(): string {
+    return `MCP approval "${this.approvalId}" cannot proceed (${this.reason}, status=${this.status}).`;
+  }
+}
+
+export class McpApprovalPersistenceError extends Schema.TaggedError<McpApprovalPersistenceError>()(
+  "McpApprovalPersistenceError",
+  {
+    operation: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `MCP approval persistence failed during ${this.operation}.`;
+  }
+}
+
+export type McpApprovalError =
+  | McpApprovalValidationError
+  | McpApprovalNotFoundError
+  | McpApprovalStateError
+  | McpApprovalPersistenceError
+  | McpAuditStore.McpAuditStoreError;
+
+export interface CreateApprovalRequestInput {
+  readonly threadId: ThreadId | null;
+  readonly agentProfileId: AgentProfileId | null;
+  readonly initiator: StretchInitiator;
+  readonly toolName: string;
+  readonly scopeKey: string;
+  readonly params: unknown;
+  readonly why: string;
+  readonly counterArgument: string;
+  readonly matchedRuleId?: string | null;
+  readonly nowMs?: number;
+  readonly ttlMs?: number;
+}
+
+export interface DecideApprovalInput {
+  readonly approvalId: string;
+  readonly decision: "approve" | "deny";
+  readonly note?: string | null;
+  readonly nowMs?: number;
+}
+
+export interface ConsumeAndExecuteInput<A, E, R> {
+  readonly approvalId: string;
+  readonly expectedHash?: string;
+  readonly verifyLiveScope: (approval: McpApprovalRecord) => Effect.Effect<boolean, E, R>;
+  readonly executeStoredParams: (
+    params: unknown,
+    approval: McpApprovalRecord,
+  ) => Effect.Effect<A, E, R>;
+  readonly nowMs?: number;
+}
+
+function canonicalizeValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (seen.has(value)) {
+    throw new Error("Cannot canonicalize circular structure.");
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    const out = value.map((item) => (item === undefined ? null : canonicalizeValue(item, seen)));
+    seen.delete(value);
+    return out;
+  }
+
+  const sorted = Object.create(null) as Record<string, unknown>;
+  for (const key of Object.keys(value).toSorted()) {
+    const entry = (value as Record<string, unknown>)[key];
+    if (entry !== undefined) {
+      sorted[key] = canonicalizeValue(entry, seen);
+    }
+  }
+  seen.delete(value);
+  return sorted;
+}
+
+function canonicalJson(value: unknown): string {
+  const canonical = canonicalizeValue(value, new WeakSet<object>());
+  return JSON.stringify(canonical) ?? "null";
+}
+
+export function computeActionHash(input: {
+  readonly toolName: string;
+  readonly scopeKey: string;
+  readonly params: unknown;
+}): string {
+  const payload = canonicalJson({
+    toolName: input.toolName,
+    scopeKey: input.scopeKey,
+    params: input.params,
+  });
+  return NodeCrypto.createHash("sha256").update(payload).digest("hex");
+}
+
+const McpApprovalRow = Schema.Struct({
+  approval_id: Schema.String,
+  thread_id: Schema.NullOr(ThreadId),
+  agent_profile_id: Schema.NullOr(AgentProfileId),
+  initiator: StretchInitiator,
+  tool_name: Schema.String,
+  scope_key: Schema.String,
+  action_hash: Schema.String,
+  canonical_params_json: Schema.String,
+  redacted_args_preview: Schema.String,
+  why: Schema.String,
+  counter_argument: Schema.String,
+  matched_rule_id: Schema.NullOr(Schema.String),
+  status: McpApprovalStatus,
+  created_at: Schema.String,
+  expires_at: Schema.String,
+  decided_at: Schema.NullOr(Schema.String),
+  executed_at: Schema.NullOr(Schema.String),
+  decision_note: Schema.NullOr(Schema.String),
+});
+
+const decodeApprovalRows = Schema.decodeUnknownEffect(Schema.Array(McpApprovalRow));
+const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const isoAt = (millis: number): string => DateTime.formatIso(DateTime.makeUnsafe(millis));
+const epochMsOfIso = (iso: string): number => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
+
+const rowToRecord = (row: typeof McpApprovalRow.Type): McpApprovalRecord => ({
+  approvalId: row.approval_id,
+  threadId: row.thread_id,
+  agentProfileId: row.agent_profile_id,
+  initiator: row.initiator,
+  toolName: row.tool_name,
+  scopeKey: row.scope_key,
+  actionHash: row.action_hash,
+  redactedArgsPreview: row.redacted_args_preview,
+  why: row.why,
+  counterArgument: row.counter_argument,
+  matchedRuleId: row.matched_rule_id,
+  status: row.status,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+  decidedAt: row.decided_at,
+  executedAt: row.executed_at,
+  decisionNote: row.decision_note,
+});
+
+export class McpApprovalService extends Context.Service<
+  McpApprovalService,
+  {
+    readonly createApprovalRequest: (
+      input: CreateApprovalRequestInput,
+    ) => Effect.Effect<McpApprovalRecord, McpApprovalValidationError | McpApprovalPersistenceError>;
+    readonly getApproval: (
+      approvalId: string,
+    ) => Effect.Effect<McpApprovalRecord | null, McpApprovalPersistenceError>;
+    readonly listPendingApprovals: (
+      limit?: number,
+    ) => Effect.Effect<ReadonlyArray<McpApprovalRecord>, McpApprovalPersistenceError>;
+    readonly decideApproval: (
+      input: DecideApprovalInput,
+    ) => Effect.Effect<
+      McpApprovalRecord,
+      McpApprovalNotFoundError | McpApprovalStateError | McpApprovalPersistenceError
+    >;
+    readonly consumeAndExecute: <A, E, R>(
+      input: ConsumeAndExecuteInput<A, E, R>,
+    ) => Effect.Effect<
+      A,
+      | E
+      | McpApprovalNotFoundError
+      | McpApprovalStateError
+      | McpApprovalPersistenceError
+      | McpAuditStore.McpAuditStoreError,
+      R
+    >;
+  }
+>()("t3/mcpGovernance/McpApprovalService") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const auditStore = yield* McpAuditStore.McpAuditStore;
+
+  const getApprovalRow = Effect.fn("McpApprovalService.getApprovalRow")(
+    function* (approvalId: string) {
+      const rawRows = yield* sql`
+        SELECT
+          approval_id,
+          thread_id,
+          agent_profile_id,
+          initiator,
+          tool_name,
+          scope_key,
+          action_hash,
+          canonical_params_json,
+          redacted_args_preview,
+          why,
+          counter_argument,
+          matched_rule_id,
+          status,
+          created_at,
+          expires_at,
+          decided_at,
+          executed_at,
+          decision_note
+        FROM mcp_approvals
+        WHERE approval_id = ${approvalId}
+        LIMIT 1
+      `;
+      const rows = yield* decodeApprovalRows(rawRows);
+      return rows[0] ?? null;
+    },
+    Effect.mapError(
+      (cause) => new McpApprovalPersistenceError({ operation: "getApproval", cause }),
+    ),
+  );
+
+  const getApproval = Effect.fn("McpApprovalService.getApproval")(function* (approvalId: string) {
+    const first = yield* getApprovalRow(approvalId);
+    return first === null ? null : rowToRecord(first);
+  });
+
+  const listPendingApprovals = Effect.fn("McpApprovalService.listPendingApprovals")(
+    function* (limit = 50) {
+      const effectiveLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+      const nowIso = isoAt(yield* Clock.currentTimeMillis);
+      const rawRows = yield* sql`
+        SELECT
+          approval_id,
+          thread_id,
+          agent_profile_id,
+          initiator,
+          tool_name,
+          scope_key,
+          action_hash,
+          canonical_params_json,
+          redacted_args_preview,
+          why,
+          counter_argument,
+          matched_rule_id,
+          status,
+          created_at,
+          expires_at,
+          decided_at,
+          executed_at,
+          decision_note
+        FROM mcp_approvals
+        WHERE status = 'pending'
+          AND expires_at > ${nowIso}
+        ORDER BY created_at DESC
+        LIMIT ${effectiveLimit}
+      `;
+      const rows = yield* decodeApprovalRows(rawRows);
+      return rows.map(rowToRecord);
+    },
+    Effect.mapError(
+      (cause) => new McpApprovalPersistenceError({ operation: "listPendingApprovals", cause }),
+    ),
+  );
+
+  const createApprovalRequest = Effect.fn("McpApprovalService.createApprovalRequest")(function* (
+    input: CreateApprovalRequestInput,
+  ) {
+    const why = input.why.trim();
+    if (why.length === 0) {
+      return yield* new McpApprovalValidationError({
+        field: "why",
+        reason: "must be non-empty",
+      });
+    }
+    const counterArgument = input.counterArgument.trim();
+    if (counterArgument.length === 0) {
+      return yield* new McpApprovalValidationError({
+        field: "counterArgument",
+        reason: "must be non-empty (anti-anchoring counterbalance required)",
+      });
+    }
+    const toolName = input.toolName.trim();
+    if (toolName.length === 0) {
+      return yield* new McpApprovalValidationError({
+        field: "toolName",
+        reason: "must be non-empty",
+      });
+    }
+    const scopeKey = input.scopeKey.trim();
+    if (scopeKey.length === 0) {
+      return yield* new McpApprovalValidationError({
+        field: "scopeKey",
+        reason: "must be non-empty",
+      });
+    }
+
+    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    const ttlMs = input.ttlMs ?? DEFAULT_APPROVAL_TTL_MS;
+    if (ttlMs <= 0) {
+      return yield* new McpApprovalValidationError({
+        field: "ttlMs",
+        reason: "must be positive",
+      });
+    }
+
+    const canonicalParamsJson = yield* Effect.try({
+      try: () => canonicalJson(input.params),
+      catch: () =>
+        new McpApprovalValidationError({
+          field: "params",
+          reason: "must be JSON-serializable without cycles",
+        }),
+    });
+
+    const parsedCanonicalParams = yield* decodeUnknownJson(canonicalParamsJson).pipe(
+      Effect.mapError(
+        () =>
+          new McpApprovalValidationError({
+            field: "params",
+            reason: "must be valid JSON",
+          }),
+      ),
+    );
+    const actionHash = computeActionHash({
+      toolName,
+      scopeKey,
+      params: parsedCanonicalParams,
+    });
+    const redactedArgsPreview = McpAuditStore.redactArgsPreview(parsedCanonicalParams);
+    const approvalId = NodeCrypto.randomUUID();
+    const createdAt = isoAt(nowMs);
+    const expiresAt = isoAt(nowMs + ttlMs);
+    const matchedRuleId = input.matchedRuleId ?? null;
+
+    yield* sql`
+      INSERT INTO mcp_approvals (
+        approval_id,
+        thread_id,
+        agent_profile_id,
+        initiator,
+        tool_name,
+        scope_key,
+        action_hash,
+        canonical_params_json,
+        redacted_args_preview,
+        why,
+        counter_argument,
+        matched_rule_id,
+        status,
+        created_at,
+        expires_at,
+        decided_at,
+        executed_at,
+        decision_note
+      ) VALUES (
+        ${approvalId},
+        ${input.threadId},
+        ${input.agentProfileId},
+        ${input.initiator},
+        ${toolName},
+        ${scopeKey},
+        ${actionHash},
+        ${canonicalParamsJson},
+        ${redactedArgsPreview},
+        ${why},
+        ${counterArgument},
+        ${matchedRuleId},
+        'pending',
+        ${createdAt},
+        ${expiresAt},
+        NULL,
+        NULL,
+        NULL
+      )
+    `.pipe(
+      Effect.mapError(
+        (cause) => new McpApprovalPersistenceError({ operation: "createApprovalRequest", cause }),
+      ),
+    );
+
+    return {
+      approvalId,
+      threadId: input.threadId,
+      agentProfileId: input.agentProfileId,
+      initiator: input.initiator,
+      toolName,
+      scopeKey,
+      actionHash,
+      redactedArgsPreview,
+      why,
+      counterArgument,
+      matchedRuleId,
+      status: "pending",
+      createdAt,
+      expiresAt,
+      decidedAt: null,
+      executedAt: null,
+      decisionNote: null,
+    } satisfies McpApprovalRecord;
+  });
+
+  const decideApproval = Effect.fn("McpApprovalService.decideApproval")(function* (
+    input: DecideApprovalInput,
+  ) {
+    const existing = yield* getApproval(input.approvalId);
+    if (existing === null) {
+      return yield* new McpApprovalNotFoundError({ approvalId: input.approvalId });
+    }
+    if (existing.status !== "pending") {
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: existing.status,
+        reason: existing.status === "expired" ? "expired" : "already_decided",
+      });
+    }
+
+    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    if (nowMs > epochMsOfIso(existing.expiresAt)) {
+      yield* sql`
+        UPDATE mcp_approvals
+        SET status = 'expired'
+        WHERE approval_id = ${input.approvalId}
+          AND status = 'pending'
+      `.pipe(
+        Effect.mapError(
+          (cause) => new McpApprovalPersistenceError({ operation: "decideApproval.expire", cause }),
+        ),
+      );
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: "expired",
+        reason: "expired",
+      });
+    }
+
+    const nextStatus = input.decision === "approve" ? "approved" : "denied";
+    const decidedAt = isoAt(nowMs);
+    const note = input.note ?? null;
+
+    const updatedRaw = yield* sql`
+      UPDATE mcp_approvals
+      SET status = ${nextStatus},
+          decided_at = ${decidedAt},
+          decision_note = ${note}
+      WHERE approval_id = ${input.approvalId}
+        AND status = 'pending'
+      RETURNING
+        approval_id,
+        thread_id,
+        agent_profile_id,
+        initiator,
+        tool_name,
+        scope_key,
+        action_hash,
+        canonical_params_json,
+        redacted_args_preview,
+        why,
+        counter_argument,
+        matched_rule_id,
+        status,
+        created_at,
+        expires_at,
+        decided_at,
+        executed_at,
+        decision_note
+    `.pipe(
+      Effect.mapError(
+        (cause) => new McpApprovalPersistenceError({ operation: "decideApproval", cause }),
+      ),
+    );
+
+    const updatedRows = yield* decodeApprovalRows(updatedRaw).pipe(
+      Effect.mapError(
+        (cause) => new McpApprovalPersistenceError({ operation: "decideApproval", cause }),
+      ),
+    );
+    const updated = updatedRows[0];
+    if (updated === undefined) {
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: "already_decided",
+        reason: "already_decided",
+      });
+    }
+    return rowToRecord(updated);
+  });
+
+  const markRefusedAtExecution = Effect.fn("McpApprovalService.markRefusedAtExecution")(function* (
+    approvalId: string,
+  ) {
+    yield* sql`
+      UPDATE mcp_approvals
+      SET status = 'refused_at_execution'
+      WHERE approval_id = ${approvalId}
+        AND status = 'approved'
+        AND executed_at IS NULL
+    `.pipe(
+      Effect.mapError(
+        (cause) => new McpApprovalPersistenceError({ operation: "markRefusedAtExecution", cause }),
+      ),
+    );
+  });
+
+  const consumeAndExecute = Effect.fn("McpApprovalService.consumeAndExecute")(function* <A, E, R>(
+    input: ConsumeAndExecuteInput<A, E, R>,
+  ) {
+    const rawRow = yield* getApprovalRow(input.approvalId);
+    if (rawRow === null) {
+      return yield* new McpApprovalNotFoundError({ approvalId: input.approvalId });
+    }
+    const row = rowToRecord(rawRow);
+    if (row.status === "executed" || row.executedAt !== null) {
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: row.status,
+        reason: "already_executed",
+      });
+    }
+    if (row.status !== "approved") {
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: row.status,
+        reason: row.status === "expired" ? "expired" : "not_approved",
+      });
+    }
+
+    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    if (nowMs > epochMsOfIso(row.expiresAt)) {
+      yield* sql`
+        UPDATE mcp_approvals
+        SET status = 'expired'
+        WHERE approval_id = ${input.approvalId}
+          AND status = 'approved'
+          AND executed_at IS NULL
+      `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new McpApprovalPersistenceError({ operation: "consumeAndExecute.expire", cause }),
+        ),
+      );
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: "expired",
+        reason: "expired",
+      });
+    }
+
+    const parsedParams = yield* decodeUnknownJson(rawRow.canonical_params_json).pipe(
+      Effect.catch(() =>
+        markRefusedAtExecution(input.approvalId).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new McpApprovalStateError({
+                approvalId: input.approvalId,
+                status: "refused_at_execution",
+                reason: "invalid_stored_params",
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const recomputedHash = computeActionHash({
+      toolName: row.toolName,
+      scopeKey: row.scopeKey,
+      params: parsedParams,
+    });
+    if (
+      recomputedHash !== row.actionHash ||
+      (input.expectedHash !== undefined && input.expectedHash !== recomputedHash)
+    ) {
+      yield* markRefusedAtExecution(input.approvalId);
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: "refused_at_execution",
+        reason: "hash_mismatch",
+      });
+    }
+
+    const scopeValid = yield* input.verifyLiveScope(row);
+    if (!scopeValid) {
+      yield* markRefusedAtExecution(input.approvalId);
+      return yield* new McpApprovalStateError({
+        approvalId: input.approvalId,
+        status: "refused_at_execution",
+        reason: "scope_revoked",
+      });
+    }
+
+    const executedAtIso = isoAt(nowMs);
+
+    // Atomic single-winner claim + audit-before-act in one SQLite transaction.
+    // Losing concurrent fibers write zero audit rows; audit write failure rolls back claim.
+    const isStateError = Schema.is(McpApprovalStateError);
+    const isAuditError = Schema.is(McpAuditStore.McpAuditStoreError);
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const claimed = yield* sql<{ readonly approval_id: string }>`
+            UPDATE mcp_approvals
+            SET executed_at = ${executedAtIso},
+                status = 'executed'
+            WHERE approval_id = ${input.approvalId}
+              AND status = 'approved'
+              AND executed_at IS NULL
+            RETURNING approval_id
+          `;
+          if (claimed.length === 0) {
+            return yield* new McpApprovalStateError({
+              approvalId: input.approvalId,
+              status: "executed",
+              reason: "already_executed",
+            });
+          }
+          yield* auditStore.recordAttempt({
+            attemptId: row.approvalId,
+            occurredAt: executedAtIso,
+            threadId: row.threadId,
+            agentProfileId: row.agentProfileId,
+            initiator: row.initiator,
+            toolName: row.toolName,
+            externalServer: false,
+            decision: "ask",
+            matchedRuleId: row.matchedRuleId,
+            outcome: "executed",
+            redactedArgsPreview: row.redactedArgsPreview,
+            reason: "approval_consumed",
+          });
+        }),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          isStateError(cause) || isAuditError(cause)
+            ? cause
+            : new McpApprovalPersistenceError({ operation: "consumeAndExecute.claim", cause }),
+        ),
+      );
+
+    return yield* input.executeStoredParams(parsedParams, {
+      ...row,
+      status: "executed",
+      executedAt: executedAtIso,
+    });
+  });
+
+  return McpApprovalService.of({
+    createApprovalRequest,
+    getApproval,
+    listPendingApprovals,
+    decideApproval,
+    consumeAndExecute,
+  });
+});
+
+export const layer = Layer.effect(McpApprovalService, make);

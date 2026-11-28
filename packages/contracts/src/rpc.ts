@@ -11,6 +11,31 @@ import {
   InferenceUsageWindow,
 } from "./inference.ts";
 import {
+  AgentMemoryEntry,
+  ControlPlaneAgentProfilesResult,
+  ControlPlaneAttentionListInput,
+  ControlPlaneAttentionListResult,
+  ControlPlaneMcpApprovalDecideInput,
+  ControlPlaneMcpApprovalsListInput,
+  ControlPlaneMcpApprovalsListResult,
+  ControlPlaneMcpAuditListInput,
+  ControlPlaneMcpAuditListResult,
+  ControlPlaneMemoryEntryIdInput,
+  ControlPlaneMemoryNoteInput,
+  ControlPlaneMemorySearchInput,
+  ControlPlaneMemorySearchResult,
+  ControlPlaneOperationError,
+  ControlPlanePreviewControlGetInput,
+  ControlPlanePreviewControlReleaseInput,
+  ControlPlanePreviewControlTakeInput,
+  ControlPlaneStretchContinueInput,
+  ControlPlaneStretchContinueResult,
+  ControlPlaneTreeUsageInput,
+  McpApprovalRecord,
+  PreviewControlState,
+  TreeUsageSummary,
+} from "./controlPlane.ts";
+import {
   TrainingArtifact,
   TrainingCancelJobInput,
   TrainingCapabilitiesResult,
@@ -736,6 +761,21 @@ export const WS_METHODS = {
   trainingGetEval: "training.getEval",
   trainingListArtifacts: "training.listArtifacts",
   trainingListEvals: "training.listEvals",
+
+  controlPlaneTreeUsage: "controlPlane.treeUsage",
+  controlPlaneAttentionList: "controlPlane.attentionList",
+  controlPlaneAgentProfiles: "controlPlane.agentProfiles",
+  controlPlaneStretchContinue: "controlPlane.stretchContinue",
+  controlPlaneMcpApprovalsList: "controlPlane.mcpApprovalsList",
+  controlPlaneMcpApprovalDecide: "controlPlane.mcpApprovalDecide",
+  controlPlaneMcpAuditList: "controlPlane.mcpAuditList",
+  controlPlaneMemorySearch: "controlPlane.memorySearch",
+  controlPlaneMemoryNote: "controlPlane.memoryNote",
+  controlPlaneMemoryRetract: "controlPlane.memoryRetract",
+  controlPlaneMemoryRestore: "controlPlane.memoryRestore",
+  controlPlanePreviewControlGet: "controlPlane.previewControlGet",
+  controlPlanePreviewControlTake: "controlPlane.previewControlTake",
+  controlPlanePreviewControlRelease: "controlPlane.previewControlRelease",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2664,6 +2704,93 @@ const WsTrainingListEvalsRpc = Rpc.make(WS_METHODS.trainingListEvals, {
   error: Schema.Union([TrainingOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsControlPlaneTreeUsageRpc = Rpc.make(WS_METHODS.controlPlaneTreeUsage, {
+  payload: ControlPlaneTreeUsageInput,
+  success: TreeUsageSummary,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneAttentionListRpc = Rpc.make(WS_METHODS.controlPlaneAttentionList, {
+  payload: ControlPlaneAttentionListInput,
+  success: ControlPlaneAttentionListResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneAgentProfilesRpc = Rpc.make(WS_METHODS.controlPlaneAgentProfiles, {
+  payload: Schema.Struct({}),
+  success: ControlPlaneAgentProfilesResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneStretchContinueRpc = Rpc.make(WS_METHODS.controlPlaneStretchContinue, {
+  payload: ControlPlaneStretchContinueInput,
+  success: ControlPlaneStretchContinueResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMcpApprovalsListRpc = Rpc.make(WS_METHODS.controlPlaneMcpApprovalsList, {
+  payload: ControlPlaneMcpApprovalsListInput,
+  success: ControlPlaneMcpApprovalsListResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMcpApprovalDecideRpc = Rpc.make(WS_METHODS.controlPlaneMcpApprovalDecide, {
+  payload: ControlPlaneMcpApprovalDecideInput,
+  success: McpApprovalRecord,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMcpAuditListRpc = Rpc.make(WS_METHODS.controlPlaneMcpAuditList, {
+  payload: ControlPlaneMcpAuditListInput,
+  success: ControlPlaneMcpAuditListResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMemorySearchRpc = Rpc.make(WS_METHODS.controlPlaneMemorySearch, {
+  payload: ControlPlaneMemorySearchInput,
+  success: ControlPlaneMemorySearchResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMemoryNoteRpc = Rpc.make(WS_METHODS.controlPlaneMemoryNote, {
+  payload: ControlPlaneMemoryNoteInput,
+  success: AgentMemoryEntry,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMemoryRetractRpc = Rpc.make(WS_METHODS.controlPlaneMemoryRetract, {
+  payload: ControlPlaneMemoryEntryIdInput,
+  success: AgentMemoryEntry,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneMemoryRestoreRpc = Rpc.make(WS_METHODS.controlPlaneMemoryRestore, {
+  payload: ControlPlaneMemoryEntryIdInput,
+  success: AgentMemoryEntry,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlanePreviewControlGetRpc = Rpc.make(WS_METHODS.controlPlanePreviewControlGet, {
+  payload: ControlPlanePreviewControlGetInput,
+  success: PreviewControlState,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlanePreviewControlTakeRpc = Rpc.make(WS_METHODS.controlPlanePreviewControlTake, {
+  payload: ControlPlanePreviewControlTakeInput,
+  success: PreviewControlState,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlanePreviewControlReleaseRpc = Rpc.make(
+  WS_METHODS.controlPlanePreviewControlRelease,
+  {
+    payload: ControlPlanePreviewControlReleaseInput,
+    success: PreviewControlState,
+    error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2879,6 +3006,20 @@ export const WsRpcGroup = RpcGroup.make(
   WsTrainingGetEvalRpc,
   WsTrainingListArtifactsRpc,
   WsTrainingListEvalsRpc,
+  WsControlPlaneTreeUsageRpc,
+  WsControlPlaneAttentionListRpc,
+  WsControlPlaneAgentProfilesRpc,
+  WsControlPlaneStretchContinueRpc,
+  WsControlPlaneMcpApprovalsListRpc,
+  WsControlPlaneMcpApprovalDecideRpc,
+  WsControlPlaneMcpAuditListRpc,
+  WsControlPlaneMemorySearchRpc,
+  WsControlPlaneMemoryNoteRpc,
+  WsControlPlaneMemoryRetractRpc,
+  WsControlPlaneMemoryRestoreRpc,
+  WsControlPlanePreviewControlGetRpc,
+  WsControlPlanePreviewControlTakeRpc,
+  WsControlPlanePreviewControlReleaseRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

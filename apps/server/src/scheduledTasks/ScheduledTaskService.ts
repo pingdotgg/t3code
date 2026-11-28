@@ -58,10 +58,12 @@ import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { evaluateRoutineFailureFatigue, validateRoutineCreationGuard } from "./RoutineGuards.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -527,6 +529,58 @@ export const layer = Layer.effect(
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
+    const consecutiveFailures = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
+    const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const readAgentSafety = Option.match(serverSettingsOption, {
+      onNone: () => Effect.undefined,
+      onSome: (settings) =>
+        settings.getSettings.pipe(
+          Effect.map((current) => current.agentSafety),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    });
+    const countEnabledTasksExcluding = (excludeId?: ScheduledTaskId) =>
+      sql<{ readonly cnt: number }>`
+        SELECT COUNT(*) AS cnt
+        FROM scheduled_tasks
+        WHERE enabled = 1
+          AND (${excludeId ?? null} IS NULL OR task_id != ${excludeId ?? null})
+      `.pipe(
+        Effect.map((rows) => Number(rows[0]?.cnt ?? 0)),
+        Effect.mapError((cause) => taskError("Could not count enabled schedule tasks.", { cause })),
+      );
+    const applyFailureFatigue = Effect.fn("ScheduledTaskService.applyFailureFatigue")(function* (
+      taskId: ScheduledTaskId,
+      status: "succeeded" | "failed",
+      updatedAtIso: string,
+    ) {
+      const safety = yield* readAgentSafety;
+      const prior = (yield* Ref.get(consecutiveFailures)).get(taskId) ?? 0;
+      const decision = evaluateRoutineFailureFatigue({
+        priorConsecutiveFailures: prior,
+        status,
+        ...(safety === undefined ? {} : { failureLimit: safety.scheduledTaskFailureLimit }),
+      });
+      yield* Ref.update(consecutiveFailures, (current) => {
+        const next = new Map(current);
+        if (decision.nextConsecutiveFailures === 0) {
+          next.delete(taskId);
+        } else {
+          next.set(taskId, decision.nextConsecutiveFailures);
+        }
+        return next;
+      });
+      if (decision.shouldAutoDisable && decision.disabledReason !== null) {
+        yield* sql`
+          UPDATE scheduled_tasks
+          SET enabled = 0,
+              next_run_at = NULL,
+              last_run_error = ${decision.disabledReason},
+              updated_at = ${updatedAtIso}
+          WHERE task_id = ${taskId}
+        `.pipe(Effect.ignore);
+      }
+    });
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
@@ -851,6 +905,7 @@ export const layer = Layer.effect(
               ) THEN 0 ELSE 1 END
           WHERE task_id = ${task.id} AND last_run_status = 'running'
         `;
+        yield* applyFailureFatigue(task.id, "failed", iso(now));
         yield* notifyChanged;
       },
       (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
@@ -932,6 +987,7 @@ export const layer = Layer.effect(
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
       if (run.status === "completed") {
+        yield* applyFailureFatigue(taskId, "succeeded", iso(yield* localNow));
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -971,7 +1027,10 @@ export const layer = Layer.effect(
             OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
         RETURNING task_id
       `;
-      if (updated.length > 0) yield* notifyChanged;
+      if (updated.length > 0) {
+        yield* applyFailureFatigue(taskId, "failed", iso(yield* localNow));
+        yield* notifyChanged;
+      }
     });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
@@ -1228,7 +1287,12 @@ export const layer = Layer.effect(
                   ),
             ),
           );
-        if (written) yield* notifyChanged;
+        if (written) {
+          if (lastRunStatus === "failed") {
+            yield* applyFailureFatigue(task.id, "failed", recorded.updatedAt);
+          }
+          yield* notifyChanged;
+        }
         if (written && threadId !== null) {
           yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
             Effect.catchCause((cause) =>
@@ -1518,6 +1582,24 @@ export const layer = Layer.effect(
           ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
           : undefined;
       if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
+      const guardActor = input.createdBy ?? existingTask?.createdBy ?? "user";
+      const safety = yield* readAgentSafety;
+      const enabledCount = yield* countEnabledTasksExcluding(id);
+      const guardViolation = validateRoutineCreationGuard({
+        createdBy: guardActor,
+        schedule: input.schedule,
+        enabled: input.enabled,
+        currentEnabledCount: enabledCount,
+        isEnablingExisting: existingTask === null || !existingTask.enabled,
+        ...(safety === undefined ? {} : { safety }),
+      });
+      if (guardViolation !== null) {
+        const message =
+          guardViolation.code === "agent_interval_below_floor"
+            ? `Agent-created routines require an interval of at least ${Math.round(guardViolation.minIntervalMs / 60_000)} minutes.`
+            : `Cannot enable more than ${guardViolation.maxEnabled} scheduled routines at once.`;
+        return yield* taskError(message, { taskId: id });
+      }
       // Keep the existing next_run_at when the schedule itself is untouched:
       // editing a title or prompt must not postpone (or resurrect) a due
       // run — only schedule/enabled changes restart the clock.
@@ -1655,6 +1737,28 @@ export const layer = Layer.effect(
           : undefined;
       if (modeDenial !== undefined) {
         return yield* taskError(modeDenial, { taskId: input.id });
+      }
+      if (input.enabled) {
+        const enabledCount = yield* countEnabledTasksExcluding(input.id);
+        const guardViolation = validateRoutineCreationGuard({
+          createdBy: existing.createdBy,
+          schedule: existing.schedule,
+          enabled: true,
+          currentEnabledCount: enabledCount,
+          isEnablingExisting: true,
+        });
+        if (guardViolation !== null) {
+          const message =
+            guardViolation.code === "agent_interval_below_floor"
+              ? `Agent-created routines require an interval of at least ${Math.round(guardViolation.minIntervalMs / 60_000)} minutes.`
+              : `Cannot enable more than ${guardViolation.maxEnabled} scheduled routines at once.`;
+          return yield* taskError(message, { taskId: input.id });
+        }
+        yield* Ref.update(consecutiveFailures, (current) => {
+          const next = new Map(current);
+          next.delete(input.id);
+          return next;
+        });
       }
       const now = yield* localNow;
       yield* requireFutureOnce(

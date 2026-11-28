@@ -106,6 +106,7 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  ControlPlaneOperationError,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -313,6 +314,14 @@ import * as InferenceStops from "./inference/InferenceStops.ts";
 import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts";
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import * as TrainingService from "./training/TrainingService.ts";
+import * as AgentProfileService from "./agentProfiles/AgentProfileService.ts";
+import * as AttentionProjectionService from "./attention/AttentionProjectionService.ts";
+import * as McpApprovalService from "./mcpGovernance/McpApprovalService.ts";
+import * as McpAuditStore from "./mcpGovernance/McpAuditStore.ts";
+import * as AgentMemoryService from "./memory/AgentMemoryService.ts";
+import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
+import * as StretchBudgetService from "./stretchBudgets/StretchBudgetService.ts";
+import * as TreeObservatoryService from "./usage/TreeObservatoryService.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -793,16 +802,20 @@ type SplitWsRpc = Extract<
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
 type TrainingWsRpc = Extract<ServerWsRpc, { readonly _tag: `training.${string}` }>;
-type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | TrainingWsRpc>;
+type ControlPlaneWsRpc = Extract<ServerWsRpc, { readonly _tag: `controlPlane.${string}` }>;
+type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | TrainingWsRpc | ControlPlaneWsRpc>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isTrainingWsRpc = (rpc: ServerWsRpc): rpc is TrainingWsRpc =>
   rpc._tag.startsWith("training.");
+const isControlPlaneWsRpc = (rpc: ServerWsRpc): rpc is ControlPlaneWsRpc =>
+  rpc._tag.startsWith("controlPlane.");
 const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
-  !isSplitWsRpc(rpc) && !isTrainingWsRpc(rpc);
+  !isSplitWsRpc(rpc) && !isTrainingWsRpc(rpc) && !isControlPlaneWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const TrainingWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isTrainingWsRpc));
+const ControlPlaneWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isControlPlaneWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1613,6 +1626,31 @@ export const layerWsRpc = (
       const inferenceImageChecks = yield* InferenceImageChecks.InferenceImageChecks;
       const inferenceRequests = yield* InferenceRequests.InferenceRequestLog;
       const trainingService = yield* TrainingService.TrainingService;
+      const treeObservatory = yield* TreeObservatoryService.TreeObservatoryService;
+      const attentionProjection = yield* AttentionProjectionService.AttentionProjectionService;
+      const agentProfiles = yield* AgentProfileService.AgentProfileService;
+      const stretchBudgets = yield* StretchBudgetService.StretchBudgetService;
+      const mcpApprovals = yield* McpApprovalService.McpApprovalService;
+      const mcpAuditStore = yield* McpAuditStore.McpAuditStore;
+      const agentMemory = yield* AgentMemoryService.AgentMemoryService;
+      const previewAutomationBroker = yield* Effect.serviceOption(
+        PreviewAutomationBroker.PreviewAutomationBroker,
+      );
+      const toControlPlaneError = (error: { readonly _tag?: string; readonly message?: string }) =>
+        new ControlPlaneOperationError({
+          code:
+            error._tag === "McpApprovalNotFoundError" || error._tag === "AgentMemoryNotFoundError"
+              ? "not_found"
+              : error._tag === "AgentMemoryUntrustedWriteError" ||
+                  error._tag === "AgentMemorySecretRejectedError"
+                ? "policy_denied"
+                : error._tag === "McpApprovalValidationError" ||
+                    error._tag === "McpApprovalStateError" ||
+                    error._tag === "AgentMemoryInvalidInputError"
+                  ? "invalid_request"
+                  : "internal_error",
+          message: error.message ?? "Control plane operation failed.",
+        });
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -3939,14 +3977,160 @@ export const layerWsRpc = (
         [WS_METHODS.trainingGetEval]: (input) => trainingService.getEval(input),
         [WS_METHODS.trainingListArtifacts]: (_input) => trainingService.listArtifacts,
         [WS_METHODS.trainingListEvals]: (input) => trainingService.listEvals(input),
+        [WS_METHODS.controlPlaneTreeUsage]: (input) =>
+          treeObservatory
+            .getTreeSummary(input.rootThreadId)
+            .pipe(Effect.mapError(toControlPlaneError)),
+        [WS_METHODS.controlPlaneAttentionList]: (input) =>
+          attentionProjection
+            .listAttentionItems(input.limit === undefined ? undefined : { limit: input.limit })
+            .pipe(
+              Effect.map((items) => ({ items: [...items] })),
+              Effect.mapError(toControlPlaneError),
+            ),
+        [WS_METHODS.controlPlaneAgentProfiles]: (_input) =>
+          agentProfiles.listProfiles().pipe(
+            Effect.map((profiles) => ({
+              profiles: [...profiles],
+              providerGovernance: AgentProfileService.PROVIDER_GOVERNANCE_CAPABILITIES,
+            })),
+            Effect.mapError(toControlPlaneError),
+          ),
+        [WS_METHODS.controlPlaneStretchContinue]: Effect.fn("ws.controlPlane.stretchContinue")(
+          function* (input) {
+            const newStretchId = input.newStretchId ?? `stretch:${yield* random.uuidV4()}`;
+            return yield* stretchBudgets.continuePausedStretch({
+              stretchId: input.stretchId,
+              pauseToken: input.pauseToken,
+              newStretchId,
+            });
+          },
+          Effect.mapError(toControlPlaneError),
+        ),
+        [WS_METHODS.controlPlaneMcpApprovalsList]: (input) =>
+          mcpApprovals.listPendingApprovals(input.limit).pipe(
+            Effect.map((approvals) => ({ approvals: [...approvals] })),
+            Effect.mapError(toControlPlaneError),
+          ),
+        [WS_METHODS.controlPlaneMcpApprovalDecide]: (input) =>
+          mcpApprovals
+            .decideApproval({
+              approvalId: input.approvalId,
+              decision: input.decision,
+              ...(input.note === undefined ? {} : { note: input.note }),
+            })
+            .pipe(Effect.mapError(toControlPlaneError)),
+        [WS_METHODS.controlPlaneMcpAuditList]: (input) =>
+          mcpAuditStore
+            .queryAudit({
+              ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+              ...(input.toolName === undefined ? {} : { toolName: input.toolName }),
+              ...(input.limit === undefined ? {} : { limit: input.limit }),
+            })
+            .pipe(
+              Effect.map((records) => ({ records: [...records] })),
+              Effect.mapError(toControlPlaneError),
+            ),
+        [WS_METHODS.controlPlaneMemorySearch]: (input) =>
+          agentMemory
+            .searchEntries({
+              query: input.query,
+              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(input.agentProfileId === undefined
+                ? {}
+                : { agentProfileId: input.agentProfileId }),
+              ...(input.includeRetracted === undefined
+                ? {}
+                : { includeRetracted: input.includeRetracted }),
+              ...(input.limit === undefined ? {} : { limit: input.limit }),
+            })
+            .pipe(
+              Effect.map((entries) => ({ entries: [...entries] })),
+              Effect.mapError(toControlPlaneError),
+            ),
+        [WS_METHODS.controlPlaneMemoryNote]: (input) =>
+          agentMemory
+            .writeEntry({
+              title: input.title,
+              body: input.body,
+              kind: input.kind ?? "fact",
+              trust: input.trust ?? "owner",
+              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(input.agentProfileId === undefined
+                ? {}
+                : { agentProfileId: input.agentProfileId }),
+              ...(input.sourceThreadId === undefined
+                ? {}
+                : { sourceThreadId: input.sourceThreadId }),
+              ...(input.sourceRunId === undefined ? {} : { sourceRunId: input.sourceRunId }),
+              ...(input.shared === undefined ? {} : { sharedScope: input.shared }),
+            })
+            .pipe(Effect.mapError(toControlPlaneError)),
+        [WS_METHODS.controlPlaneMemoryRetract]: (input) =>
+          agentMemory.retractEntry(input.entryId).pipe(Effect.mapError(toControlPlaneError)),
+        [WS_METHODS.controlPlaneMemoryRestore]: (input) =>
+          agentMemory.restoreEntry(input.entryId).pipe(Effect.mapError(toControlPlaneError)),
+        [WS_METHODS.controlPlanePreviewControlGet]: Effect.fn("ws.controlPlane.previewControlGet")(
+          function* (input) {
+            if (Option.isNone(previewAutomationBroker)) {
+              return {
+                holder: "agent" as const,
+                takenAt: null,
+                releasedAt: null,
+                humanNote: null,
+                requiresFreshSnapshot: false,
+              };
+            }
+            const environment = yield* serverEnvironment.getDescriptor;
+            return yield* previewAutomationBroker.value.getControlState({
+              environmentId: environment.environmentId,
+              threadId: input.threadId,
+            });
+          },
+        ),
+        [WS_METHODS.controlPlanePreviewControlTake]: Effect.fn(
+          "ws.controlPlane.previewControlTake",
+        )(function* (input) {
+          if (Option.isNone(previewAutomationBroker)) {
+            return yield* new ControlPlaneOperationError({
+              code: "internal_error",
+              message: "Preview automation broker is unavailable.",
+            });
+          }
+          const environment = yield* serverEnvironment.getDescriptor;
+          return yield* previewAutomationBroker.value.takeControl({
+            environmentId: environment.environmentId,
+            threadId: input.threadId,
+          });
+        }),
+        [WS_METHODS.controlPlanePreviewControlRelease]: Effect.fn(
+          "ws.controlPlane.previewControlRelease",
+        )(function* (input) {
+          if (Option.isNone(previewAutomationBroker)) {
+            return yield* new ControlPlaneOperationError({
+              code: "internal_error",
+              message: "Preview automation broker is unavailable.",
+            });
+          }
+          const environment = yield* serverEnvironment.getDescriptor;
+          return yield* previewAutomationBroker.value.releaseControl({
+            environmentId: environment.environmentId,
+            threadId: input.threadId,
+            ...(input.note === undefined ? {} : { humanNote: input.note }),
+          });
+        }),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const trainingHandlers: Pick<typeof handlers, TrainingWsRpc["_tag"]> = handlers;
+      const controlPlaneHandlers: Pick<typeof handlers, ControlPlaneWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
         Context.merge(
-          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-          yield* TrainingWsRpcGroup.toHandlers(trainingHandlers),
+          Context.merge(
+            yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+            yield* TrainingWsRpcGroup.toHandlers(trainingHandlers),
+          ),
+          yield* ControlPlaneWsRpcGroup.toHandlers(controlPlaneHandlers),
         ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );

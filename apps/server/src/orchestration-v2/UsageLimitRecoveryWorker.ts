@@ -1,13 +1,19 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderQuotaPoolService from "../quotaPool/ProviderQuotaPoolService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -93,6 +99,7 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const quotaPool = yield* Effect.serviceOption(ProviderQuotaPoolService.ProviderQuotaPoolService);
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -123,10 +130,50 @@ const makeSweep = Effect.gen(function* () {
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
+          let effectiveLimitRecovery = command.limitRecovery;
+          if (Option.isSome(quotaPool) && thread.latestRunId !== null) {
+            const detail = yield* projections
+              .getThreadProjection(thread.id)
+              .pipe(Effect.orElseSucceed(() => null));
+            const failedRun = detail?.runs.find((run) => run.id === thread.latestRunId);
+            if (failedRun !== undefined) {
+              yield* quotaPool.value.recordUsageLimit({
+                instanceId: failedRun.providerInstanceId,
+                ...(thread.usageLimitResetAt === undefined
+                  ? {}
+                  : { resetAtIso: thread.usageLimitResetAt }),
+                nowMs,
+              });
+              const providerConfig = preferences.providerInstances[failedRun.providerInstanceId];
+              if (providerConfig !== undefined) {
+                const decision = yield* quotaPool.value
+                  .selectFailoverInstance({
+                    provider: providerConfig.driver,
+                    failedInstanceId: failedRun.providerInstanceId,
+                    failedRunId: failedRun.id,
+                    ...(thread.usageLimitResetAt === undefined
+                      ? {}
+                      : { resetAtIso: thread.usageLimitResetAt }),
+                    nowMs,
+                  })
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (decision?.action === "park_for_owner") {
+                  if (decision.reason === "side_effects_executed") {
+                    effectiveLimitRecovery = { ...effectiveLimitRecovery, autoResume: false };
+                  }
+                  yield* Effect.logInfo("orchestration-v2.limit-recovery.parked-side-effects", {
+                    threadId: thread.id,
+                    runId: failedRun.id,
+                    reason: decision.reason,
+                  });
+                }
+              }
+            }
+          }
           yield* orchestrator.autoArmLimitRecovery({
             commandId: command.commandId,
             threadId: command.threadId,
-            limitRecovery: command.limitRecovery,
+            limitRecovery: effectiveLimitRecovery,
           });
         } else {
           yield* threads.dispatch(command);

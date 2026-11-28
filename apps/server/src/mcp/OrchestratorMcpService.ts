@@ -77,6 +77,8 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as ProviderQuotaPoolService from "../quotaPool/ProviderQuotaPoolService.ts";
+import * as StretchBudgetService from "../stretchBudgets/StretchBudgetService.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1368,6 +1370,8 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const quotaPool = yield* Effect.serviceOption(ProviderQuotaPoolService.ProviderQuotaPoolService);
+  const stretchBudgets = yield* Effect.serviceOption(StretchBudgetService.StretchBudgetService);
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2980,6 +2984,24 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      let selectedModelSelection = target.modelSelection;
+      if (Option.isSome(quotaPool) && input.target?.providerInstanceId === undefined) {
+        const matchedProvider = providers.find(
+          (provider) => provider.instanceId === target.modelSelection.instanceId,
+        );
+        if (matchedProvider !== undefined) {
+          const pooledInstanceId = yield* quotaPool.value.selectInstanceForDelegation({
+            provider: matchedProvider.driver,
+            preferredInstanceId: target.modelSelection.instanceId,
+          });
+          if (pooledInstanceId !== null) {
+            selectedModelSelection = {
+              ...target.modelSelection,
+              instanceId: pooledInstanceId,
+            };
+          }
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3041,7 +3063,75 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
+      let acquiredStretchId: string | null = null;
+      if (Option.isSome(stretchBudgets) && !isRetryOfAcceptedDelegation) {
+        const currentSettings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        const rootThreadId = parent.thread.lineage?.rootThreadId ?? parent.thread.id;
+        // Walk real ancestor chain up to maxDepth + 2 so depth >= maxDepth is refused accurately.
+        let depth = 1;
+        let cursorParentId = parent.thread.lineage?.parentThreadId ?? null;
+        const maxWalk = currentSettings.agentSafety.maxDepth + 2;
+        while (cursorParentId !== null && depth <= maxWalk) {
+          depth += 1;
+          const ancestor = yield* threadManagement
+            .getThreadShell(cursorParentId)
+            .pipe(Effect.orElseSucceed(() => null));
+          cursorParentId = ancestor?.lineage?.parentThreadId ?? null;
+        }
+        const stretch = StretchBudgetService.resolveStretchRoot({
+          createdBy: "agent",
+          creationSource: "mcp",
+          isCompletionWake: false,
+          hasRestartContinuation: false,
+          hasUsageLimitContinuation: false,
+          hasNotification: false,
+          existingStretchId: `stretch:${rootThreadId}`,
+          generateId: () => `stretch:${rootThreadId}`,
+        });
+        const lease = yield* stretchBudgets.value
+          .acquireDelegateLease({
+            stretchId: stretch.stretchId,
+            rootThreadId,
+            initiator: scope.thread.initiator ?? stretch.initiator,
+            depth,
+            limits: currentSettings.agentSafety,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to acquire stretch budget lease: ${error.message}`,
+              ),
+            ),
+          );
+        if (lease.status === "refused") {
+          return yield* failure(
+            "invalid_request",
+            lease.reason === "max_depth"
+              ? `Delegation depth ${lease.depth} exceeds agent safety maxDepth (${lease.maxDepth}).`
+              : `Delegation refused: live delegate cap (${currentSettings.agentSafety.maxLiveDelegatesPerStretch}) reached for stretch ${stretch.stretchId}.`,
+          );
+        }
+        if (lease.status === "paused") {
+          return yield* failure(
+            "invalid_request",
+            `Stretch ${stretch.stretchId} is paused (${lease.snapshot.pauseReason ?? "budget reached"}). Ask the owner to click Continue before delegating more work.`,
+          );
+        }
+        acquiredStretchId = stretch.stretchId;
+      }
       const parentNodeId = parentRun.rootNodeId;
+      const releaseLease =
+        acquiredStretchId !== null && Option.isSome(stretchBudgets)
+          ? stretchBudgets.value.releaseDelegateLease(acquiredStretchId).pipe(Effect.ignore)
+          : Effect.void;
+      const isTerminalTaskStatus = (status: OrchestratorMcpDelegateTaskResult["status"]) =>
+        status === "completed" ||
+        status === "failed" ||
+        status === "cancelled" ||
+        status === "interrupted";
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
@@ -3060,7 +3150,7 @@ const make = Effect.gen(function* () {
               parentNodeId,
               task: taskPrompt(input),
               ...(input.title === undefined ? {} : { title: input.title }),
-              modelSelection: target.modelSelection,
+              modelSelection: selectedModelSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -3070,6 +3160,7 @@ const make = Effect.gen(function* () {
               completionWake: input.mode === "wait" ? "settled_only" : "always",
             })
             .pipe(
+              Effect.tapError(() => releaseLease),
               Effect.mapError((error) =>
                 error._tag === "ThreadManagementProviderInstanceDisabledError"
                   ? threadManagementFailure(error)
@@ -3085,6 +3176,7 @@ const make = Effect.gen(function* () {
               stored.event.payload.origin === "app_owned",
           );
           if (taskEvent?.event.type !== "subagent.updated") {
+            yield* releaseLease;
             return yield* failure(
               "orchestration_error",
               "Delegated task command did not produce a task projection.",
@@ -3101,15 +3193,40 @@ const make = Effect.gen(function* () {
             childRunEvent?.event.type === "run.created" &&
             childRunEvent.event.payload.workspacePreparation !== undefined
           ) {
-            yield* threadLaunch.prepareRun({
-              commandId,
-              threadId: childThreadId,
-              runId: childRunEvent.event.payload.id,
-            });
+            yield* threadLaunch
+              .prepareRun({
+                commandId,
+                threadId: childThreadId,
+                runId: childRunEvent.event.payload.id,
+              })
+              .pipe(Effect.tapError(() => releaseLease));
           }
-          return yield* input.mode === "wait"
-            ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
-            : restore(readTask(scope, taskId, false, true));
+          const releaseOnChildSettlement = Effect.fnUntraced(function* (
+            currentTask: OrchestratorMcpDelegateTaskResult,
+          ) {
+            if (acquiredStretchId === null) return currentTask;
+            if (isTerminalTaskStatus(currentTask.status)) {
+              yield* releaseLease;
+              return currentTask;
+            }
+            if (childThreadId !== null && childRunEvent?.event.type === "run.created") {
+              yield* threadManagement
+                .waitForThread({
+                  projectId: parent.thread.projectId,
+                  threadId: childThreadId,
+                  runId: childRunEvent.event.payload.id,
+                  timeoutMs: 60 * 60 * 1_000,
+                })
+                .pipe(Effect.ignore, Effect.andThen(releaseLease), Effect.forkDetach);
+            }
+            return currentTask;
+          });
+          if (input.mode === "wait") {
+            const awaited = yield* awaitTask(scope, taskId, key, input.timeoutMs, restore);
+            return yield* releaseOnChildSettlement(awaited);
+          }
+          const initial = yield* restore(readTask(scope, taskId, false, true));
+          return yield* releaseOnChildSettlement(initial);
         }),
       );
     }),

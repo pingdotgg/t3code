@@ -21,6 +21,7 @@ import {
   PreviewAutomationTimeoutDetail,
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
+  type PreviewControlState,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationHost,
@@ -31,6 +32,7 @@ import {
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -73,6 +75,20 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly invoke: <A = unknown>(
       request: PreviewAutomationInvokeInput,
     ) => Effect.Effect<A, PreviewAutomationError>;
+    /** Human "Take the Wheel" control: refuses agent preview calls (never queues) while human drives. */
+    readonly takeControl: (input: {
+      readonly environmentId: PreviewAutomationHost["environmentId"];
+      readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+    }) => Effect.Effect<PreviewControlState>;
+    readonly releaseControl: (input: {
+      readonly environmentId: PreviewAutomationHost["environmentId"];
+      readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+      readonly humanNote?: string;
+    }) => Effect.Effect<PreviewControlState>;
+    readonly getControlState: (input: {
+      readonly environmentId: PreviewAutomationHost["environmentId"];
+      readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+    }) => Effect.Effect<PreviewControlState>;
   }
 >()("t3/mcp/PreviewAutomationBroker") {}
 
@@ -122,9 +138,29 @@ interface BrokerState {
   readonly clients: ReadonlyMap<string, ClientConnection>;
   readonly assignments: ReadonlyMap<string, HostAssignment>;
   readonly pending: ReadonlyMap<string, PendingRequest>;
+  readonly humanControls: ReadonlyMap<string, PreviewControlState>;
   readonly requestSequence: number;
   readonly focusSequence: number;
 }
+
+const DEFAULT_AGENT_CONTROL_STATE: PreviewControlState = {
+  holder: "agent",
+  takenAt: null,
+  releasedAt: null,
+  humanNote: null,
+  requiresFreshSnapshot: false,
+};
+
+const humanControlKey = (
+  environmentId: PreviewAutomationHost["environmentId"],
+  threadId: McpInvocationContext.McpThreadCaller["threadId"],
+): string => `${environmentId}\u0000${threadId}`;
+
+const SNAPSHOT_REFRESH_OPERATIONS: ReadonlySet<string> = new Set([
+  "snapshot",
+  "screenshot",
+  "state",
+]);
 
 const removeConnectionFromState = (
   current: BrokerState,
@@ -368,6 +404,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     clients: new Map(),
     assignments: new Map(),
     pending: new Map(),
+    humanControls: new Map(),
     requestSequence: 0,
     focusSequence: 0,
   });
@@ -517,9 +554,89 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     }
   });
 
+  const takeControl = Effect.fn("PreviewAutomationBroker.takeControl")(function* (input: {
+    readonly environmentId: PreviewAutomationHost["environmentId"];
+    readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+  }) {
+    const takenAt = DateTime.formatIso(yield* DateTime.now);
+    const next: PreviewControlState = {
+      holder: "human",
+      takenAt,
+      releasedAt: null,
+      humanNote: null,
+      requiresFreshSnapshot: false,
+    };
+    yield* SynchronizedRef.update(state, (current) => {
+      const humanControls = new Map(current.humanControls);
+      humanControls.set(humanControlKey(input.environmentId, input.threadId), next);
+      return { ...current, humanControls };
+    });
+    return next;
+  });
+
+  const releaseControl = Effect.fn("PreviewAutomationBroker.releaseControl")(function* (input: {
+    readonly environmentId: PreviewAutomationHost["environmentId"];
+    readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+    readonly humanNote?: string;
+  }) {
+    const releasedAt = DateTime.formatIso(yield* DateTime.now);
+    return yield* SynchronizedRef.modify(state, (current) => {
+      const key = humanControlKey(input.environmentId, input.threadId);
+      const prev = current.humanControls.get(key);
+      const next: PreviewControlState = {
+        holder: "agent",
+        takenAt: prev?.takenAt ?? null,
+        releasedAt,
+        humanNote: input.humanNote ?? null,
+        requiresFreshSnapshot: true,
+      };
+      const humanControls = new Map(current.humanControls);
+      humanControls.set(key, next);
+      return [next, { ...current, humanControls }] as const;
+    });
+  });
+
+  const getControlState = Effect.fn("PreviewAutomationBroker.getControlState")(function* (input: {
+    readonly environmentId: PreviewAutomationHost["environmentId"];
+    readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+  }) {
+    const current = yield* SynchronizedRef.get(state);
+    return (
+      current.humanControls.get(humanControlKey(input.environmentId, input.threadId)) ??
+      DEFAULT_AGENT_CONTROL_STATE
+    );
+  });
+
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
+    const controlKey = humanControlKey(input.scope.environmentId, input.scope.thread.threadId);
+    const controlBlock = yield* SynchronizedRef.get(state).pipe(
+      Effect.map((current) => {
+        const control = current.humanControls.get(controlKey);
+        if (control === undefined) return false;
+        if (control.holder === "human") return true;
+        return control.requiresFreshSnapshot && !SNAPSHOT_REFRESH_OPERATIONS.has(input.operation);
+      }),
+    );
+    if (controlBlock) {
+      return yield* new PreviewAutomationControlInterruptedError({
+        operation: input.operation,
+        environmentId: input.scope.environmentId,
+        threadId: input.scope.thread.threadId,
+        providerSessionId: input.scope.thread.providerSessionId,
+        providerInstanceId: input.scope.thread.providerInstanceId,
+        clientId: "human-control",
+        connectionId: "human-control",
+        requestId: "human-control-refused",
+        ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+        timeoutMs: input.timeoutMs ?? 15_000,
+        remoteTag: "PreviewAutomationControlInterruptedError",
+        remoteMessageLength: 0,
+        cause: new Error("Human holds browser control"),
+        reason: "humanControl",
+      });
+    }
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
     const route = yield* SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(
@@ -719,6 +836,18 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         },
       }),
     );
+    if (SNAPSHOT_REFRESH_OPERATIONS.has(input.operation)) {
+      // Clear fresh-snapshot gate only after a real snapshot/screenshot succeeded.
+      yield* SynchronizedRef.update(state, (current) => {
+        const control = current.humanControls.get(controlKey);
+        if (control === undefined || control.holder !== "agent" || !control.requiresFreshSnapshot) {
+          return current;
+        }
+        const humanControls = new Map(current.humanControls);
+        humanControls.set(controlKey, { ...control, requiresFreshSnapshot: false });
+        return { ...current, humanControls };
+      });
+    }
     if (input.updateCurrentTab === false) return result;
     if (input.operation === "close") {
       // A closed tab never becomes current; closing the current one leaves none.
@@ -731,7 +860,15 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  return PreviewAutomationBroker.of({
+    connect,
+    focusHost,
+    respond,
+    invoke,
+    takeControl,
+    releaseControl,
+    getControlState,
+  });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

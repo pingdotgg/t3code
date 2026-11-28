@@ -1,5 +1,6 @@
 import {
   type AgentFeedbackMode,
+  type AgentProfileId,
   type AuthMcpClientAccess,
   type EnvironmentId,
   McpCapabilityUnavailableError,
@@ -9,6 +10,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
+  type StretchInitiator,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -34,6 +36,10 @@ export interface McpThreadCaller {
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  /** Server-verified initiator for policy evaluation (user, delegated, scheduled, workflow, peer). */
+  readonly initiator?: StretchInitiator | undefined;
+  /** Active named agent profile on this thread, if any. */
+  readonly agentProfileId?: AgentProfileId | undefined;
 }
 
 export interface McpClientCaller {
