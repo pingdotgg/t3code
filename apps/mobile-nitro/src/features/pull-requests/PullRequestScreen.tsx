@@ -1,29 +1,34 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  DEFAULT_ACTIVITY_FILTER,
+  filterPullRequestActivity,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
+import {
   pullRequestChecksRefreshIntervalMs,
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  maintainerEditsChoiceInForce,
+  type MaintainerEditsChoice,
+} from "@t3tools/client-runtime/pull-request-editing";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  PullRequestAction,
-  PullRequestActivity,
-  PullRequestComment,
-  PullRequestCommit,
-  PullRequestDetail,
-  PullRequestMergeMethod,
-} from "@t3tools/contracts";
+import type { PullRequestActivity, PullRequestDetail } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
   createListDataSource,
   List,
+  type ListItem,
   type ListRenderers,
   Text,
   useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -32,555 +37,137 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Markdown } from "../markdown/Markdown.tsx";
+import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
-  CommentComposer,
-  FilterChips,
-  LabelPills,
-  ListMessage,
-  StatePill,
-} from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+  changeRequestTerm,
+  PR_ACTION_ICONS,
+  pullRequestActionLabel,
+  refreshPullRequest,
+  titleCase,
+  usePullRequestAction,
+} from "./pullRequestActions.ts";
 import {
-  allowedMergeMethods,
-  allowedUpdateMethods,
-  canPerformPullRequestAction,
-  checkStatus,
-  MERGE_METHOD_LABELS,
-  mergeUnavailableReason,
-  pullRequestBranchSummary,
-  pullRequestChecksSummary,
-  pullRequestReviewSummary,
-  pullRequestStatus,
-  pullRequestTimeline,
-  resolveMergeMethod,
-  reviewVerdictLabel,
-  STATE_ACTIONS,
-  toneColor,
-} from "./pullRequestPresentation.ts";
-
-type Target = ReturnType<typeof pullRequestTarget>;
-
-function pullRequestTarget(params: DetailRoutes["PullRequest"]) {
-  return {
-    environmentId: params.environmentId,
-    input: {
-      projectId: params.projectId,
-      repository: params.repository,
-      number: params.number,
-      ...(params.host ? { host: params.host } : {}),
-    },
-  };
-}
+  pullRequestTarget,
+  usePullRequestDiff,
+  usePullRequestFilesViewed,
+  type PullRequestParams,
+} from "./pullRequestDiff.ts";
+import {
+  OverviewContext,
+  type OverviewContextValue,
+  PullRequestDescription,
+  PullRequestHeader,
+  PullRequestLabels,
+  PullRequestOverviewLoading,
+  PullRequestStatusCard,
+  type Section,
+} from "./PullRequestOverview.tsx";
+import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
+import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
+import { pullRequestActivityEvents, type ActivityEvent } from "./pullRequestTimeline.ts";
+import { ActivityEventRow, ActivityFilters } from "./PullRequestTimeline.tsx";
+import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
 
 type Rows = {
-  overview: { readonly detail: PullRequestDetail; readonly activity: PullRequestActivity | null };
-  description: { readonly body: string };
-  heading: { readonly title: string };
-  comment: { readonly comment: PullRequestComment; readonly nowMs: number };
-  commits: { readonly commits: ReadonlyArray<PullRequestCommit>; readonly nowMs: number };
-  note: { readonly message: string };
+  loading: Record<string, never>;
   message: { readonly icon: string; readonly title: string; readonly detail: string };
+  header: { readonly pr: PullRequestDetail; readonly section: Section; readonly nowMs: number };
+  status: {
+    readonly pr: PullRequestDetail;
+    readonly activity: PullRequestActivity | null;
+    readonly expanded: ReadonlySet<string>;
+  };
+  labels: { readonly pr: PullRequestDetail };
+  description: { readonly pr: PullRequestDetail; readonly expanded: boolean };
+  filesHeading: { readonly summary: string };
+  file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
+  filesMore: { readonly busy: boolean };
+  filters: { readonly filter: ActivityFilter; readonly hiddenCount: number };
+  event: {
+    readonly event: ActivityEvent;
+    readonly pr: PullRequestDetail;
+    readonly nowMs: number;
+  };
+  note: { readonly message: string };
 };
 
-const TargetContext = createContext<Target | null>(null);
+type ScreenActions = {
+  readonly setFilter: (filter: ActivityFilter) => void;
+  readonly openFile: (path: string) => void;
+  readonly loadMoreFiles: () => void;
+};
 
-function useTarget(): Target {
-  const target = useContext(TargetContext);
-  if (target === null) throw new Error("PullRequestScreen provides the target.");
-  return target;
+const ActionsContext = createContext<ScreenActions | null>(null);
+
+function useScreenActions(): ScreenActions {
+  const value = useContext(ActionsContext);
+  if (value === null) throw new Error("PullRequestScreen provides its actions.");
+  return value;
 }
 
-const NO_CHECKS = Atom.make(AsyncResult.initial<null, never>(false));
-
-function refreshPullRequest(target: Target) {
-  appAtomRegistry.refresh(pullRequests.detail(target));
-  appAtomRegistry.refresh(pullRequests.activity(target));
+function fileDirectory(path: string) {
+  const separator = path.lastIndexOf("/");
+  return separator < 0 ? "" : path.slice(0, separator);
 }
 
-/** Runs one write at a time, refreshing what it changed and holding the failure to show. */
-function usePullRequestWrite() {
-  const target = useTarget();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const run = (key: string, write: () => Promise<string | null>) => {
-    if (busy !== null) return;
-    setBusy(key);
-    setError(null);
-    void write().then((failure) => {
-      setBusy(null);
-      setError(failure);
-      refreshPullRequest(target);
-    });
-  };
-  return { busy, error, run };
-}
-
-function Header(props: { readonly pr: PullRequestDetail }) {
+function FileRow(props: Rows["file"]) {
   const theme = useTheme();
-  const { pr } = props;
-  const status = pullRequestStatus(pr);
+  const { openFile } = useScreenActions();
+  const { file } = props;
+  const directory = fileDirectory(file.path);
   return (
-    <View layout={{ gap: 10 }}>
-      <StatePill icon={status.icon} label={status.label} color={toneColor(theme, status.tone)} />
-      <Text fontSize={22} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
-        {pr.title}
-      </Text>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-        {`${pr.repository} #${pr.number} · ${pr.author?.login ?? "Someone"} wants to merge ${pr.headBranch} into ${pr.baseBranch}`}
-      </Text>
-      <View layout={{ flexDirection: "row", gap: 10 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.done}>
-          {`+${pr.additions}`}
-        </Text>
-        <Text fontSize={14} fontWeight="semibold" color={theme.danger}>
-          {`−${pr.deletions}`}
-        </Text>
-        <Text fontSize={14} color={theme.secondary}>
-          {`${pr.changedFiles} ${pr.changedFiles === 1 ? "file" : "files"}`}
-        </Text>
-      </View>
-      <LabelPills labels={pr.labels} />
-      <OpenLink url={pr.url} />
-    </View>
-  );
-}
-
-function StatusRows(props: {
-  readonly pr: PullRequestDetail;
-  readonly activity: PullRequestActivity | null;
-}) {
-  const theme = useTheme();
-  const [checksOpen, setChecksOpen] = useState(false);
-  const branch = pullRequestBranchSummary(props.pr);
-  const checks = pullRequestChecksSummary(props.pr.checks);
-  const review = pullRequestReviewSummary(props.pr, props.activity);
-  const shownChecks = props.pr.checks.filter((check) => check.placeholder !== true);
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["PullRequest"];
-  return (
-    <GroupedSection>
-      <GroupedRow
-        icon="doc.on.doc"
-        title="Files changed"
-        subtitle={`${props.pr.changedFiles} ${props.pr.changedFiles === 1 ? "file" : "files"} · +${props.pr.additions} −${props.pr.deletions}`}
-        chevron
-        onPress={() => navigation.push("PullRequestFiles", params)}
-      />
-      <GroupedRow
-        icon={review.icon}
-        iconColor={toneColor(theme, review.tone)}
-        title={review.title}
-        subtitle={review.detail}
-      />
-      <GroupedRow
-        icon={checks.icon}
-        iconColor={toneColor(theme, checks.tone)}
-        title={checks.title}
-        {...(checks.detail ? { subtitle: checks.detail } : {})}
-        {...(shownChecks.length > 0
-          ? {
-              accessory: (
-                <Icon
-                  name={checksOpen ? "chevron.up" : "chevron.down"}
-                  size={13}
-                  color={theme.tertiary}
-                />
-              ),
-              onPress: () => setChecksOpen((open) => !open),
-            }
-          : {})}
-      />
-      {checksOpen
-        ? shownChecks.map((check) => {
-            const status = checkStatus(check);
-            return (
-              <GroupedRow
-                key={check.name}
-                icon={status.icon}
-                iconColor={toneColor(theme, status.tone)}
-                title={check.name}
-                subtitle={check.description ?? status.label}
-                {...(check.required === true ? { detail: "Required" } : {})}
-              />
-            );
-          })
-        : []}
-      {props.pr.state === "open" ? (
-        <GroupedRow
-          icon={branch.icon}
-          iconColor={toneColor(theme, branch.tone)}
-          title={branch.title}
-        />
-      ) : null}
-    </GroupedSection>
-  );
-}
-
-function PrimaryButton(props: {
-  readonly label: string;
-  readonly enabled: boolean;
-  readonly color: string;
-  readonly onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={() => {
-        if (props.enabled) props.onPress();
-      }}
-      layout={{ height: 50, justifyContent: "center", alignItems: "center" }}
-      style={{ background: props.enabled ? props.color : theme.groupedCard, cornerRadius: 25 }}
-    >
-      <Text
-        fontSize={17}
-        fontWeight="semibold"
-        color={props.enabled ? theme.primaryForeground : theme.tertiary}
+    <Pressable onPress={() => openFile(file.path)} layout={{ paddingLeft: 16, paddingRight: 16 }}>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          minHeight: 56,
+          paddingTop: 12,
+          paddingBottom: 12,
+        }}
       >
-        {props.label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function Actions(props: { readonly pr: PullRequestDetail }) {
-  const theme = useTheme();
-  const target = useTarget();
-  const { pr } = props;
-  const connected =
-    useAtomValue(forgeEnvironmentsAtom).find(
-      (environment) => environment.environmentId === target.environmentId,
-    )?.connected === true;
-  const canRunActions =
-    useAtomValue(pullRequests.runAction.permissionAtom(target.environmentId)) && connected;
-  const canReview =
-    useAtomValue(pullRequests.submitReview.permissionAtom(target.environmentId)) && connected;
-  const write = usePullRequestWrite();
-  const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
-  // A destructive or irreversible press asks for a second tap instead of a native alert.
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const method = resolveMergeMethod(pr, selectedMethod);
-  const methods = allowedMergeMethods(pr);
-  const reason = connected
-    ? mergeUnavailableReason(pr, canRunActions)
-    : "Reconnect to make changes.";
-
-  const confirmThen = (key: string, perform: () => void) => {
-    if (confirming !== key) {
-      setConfirming(key);
-      return;
-    }
-    setConfirming(null);
-    perform();
-  };
-  const runAction = (action: PullRequestAction) =>
-    write.run(action, async () => {
-      const updateMethod = action === "update-branch" ? allowedUpdateMethods(pr)[0] : undefined;
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        pullRequests.runAction,
-        {
-          environmentId: target.environmentId,
-          input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
-        },
-        { reportFailure: false },
-      );
-      return commandError(result);
-    });
-  const merge = () => {
-    if (method === undefined) return;
-    const shownHeadSha = pr.headSha;
-    write.run("merge", async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        pullRequests.runAction,
-        {
-          environmentId: target.environmentId,
-          input: {
-            ...target.input,
-            action: "merge",
-            ...(shownHeadSha ? { expectedHeadSha: shownHeadSha } : {}),
-            // The host is re-read right before merging; a method it no longer allows refuses.
-            resolveMergeMethod: (fresh) => {
-              if (
-                !canPerformPullRequestAction(fresh, "merge") ||
-                !allowedMergeMethods(fresh).includes(method)
-              )
-                throw new Error("The pull request changed. Refresh before merging.");
-              return method;
-            },
-          },
-        },
-        { reportFailure: false },
-      );
-      return commandError(result);
-    });
-  };
-  const autoMerge = (action: "enable-auto-merge" | "disable-auto-merge") =>
-    write.run(action, async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        pullRequests.runAction,
-        {
-          environmentId: target.environmentId,
-          input: {
-            ...target.input,
-            action,
-            ...(action === "enable-auto-merge" && method ? { mergeMethod: method } : {}),
-            ...(action === "enable-auto-merge" && pr.headSha
-              ? { expectedHeadSha: pr.headSha }
-              : {}),
-          },
-        },
-        { reportFailure: false },
-      );
-      return commandError(result);
-    });
-  const approve = () =>
-    write.run("approve", async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        pullRequests.submitReview,
-        {
-          environmentId: target.environmentId,
-          input: {
-            ...target.input,
-            ...(pr.headSha ? { expectedHeadSha: pr.headSha } : {}),
-            verdict: "approve",
-            body: "",
-            comments: [],
-          },
-        },
-        { reportFailure: false },
-      );
-      return commandError(result);
-    });
-
-  const canApprove =
-    canReview &&
-    pr.state === "open" &&
-    pr.capabilities.review.verdicts.includes("approve") &&
-    pr.viewerPermissions.verdicts.includes("approve");
-  const autoAction = pr.autoMergeEnabled ? "disable-auto-merge" : "enable-auto-merge";
-  const canAutoMerge = canRunActions && canPerformPullRequestAction(pr, autoAction);
-  const stateActions = canRunActions
-    ? STATE_ACTIONS.filter(({ action }) => canPerformPullRequestAction(pr, action))
-    : [];
-  const busyLabel = (key: string, label: string) => (write.busy === key ? "Working…" : label);
-
-  return (
-    <View layout={{ gap: 16 }}>
-      {pr.state === "open" ? (
-        <View layout={{ gap: 10 }}>
-          {methods.length > 1 && reason === null ? (
-            <FilterChips
-              options={methods.map((value) => ({
-                value,
-                label: MERGE_METHOD_LABELS[value].replace(" and merge", ""),
-              }))}
-              selected={method ?? methods[0]!}
-              onSelect={setSelectedMethod}
-            />
-          ) : null}
-          <PrimaryButton
-            label={
-              write.busy === "merge"
-                ? "Merging…"
-                : confirming === "merge"
-                  ? "Tap again to merge"
-                  : method
-                    ? MERGE_METHOD_LABELS[method]
-                    : "Merge unavailable"
-            }
-            enabled={reason === null && method !== undefined && write.busy === null}
-            color={theme.done}
-            onPress={() => confirmThen("merge", merge)}
-          />
-          {reason === null ? null : (
-            <Text fontSize={13} color={theme.secondary} numberOfLines={0} textAlign="center">
-              {reason}
+        <Icon name="doc.text" size={20} color={theme.iconMuted} />
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text fontSize={13} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+            {file.path.split("/").at(-1) ?? file.path}
+          </Text>
+          {directory === "" ? null : (
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+              {directory}
             </Text>
           )}
-          {pr.autoMergeEnabled ? (
-            <Text fontSize={13} color={theme.warning} textAlign="center">
-              {pr.autoMergeMethod
-                ? `Auto-merge pending (${pr.autoMergeMethod})`
-                : "Auto-merge pending"}
+          {file.previousPath ? (
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+              {`Renamed from ${file.previousPath}`}
             </Text>
           ) : null}
         </View>
-      ) : null}
-      {write.error === null ? null : (
-        <Text fontSize={14} color={theme.danger} numberOfLines={0}>
-          {write.error}
-        </Text>
-      )}
-      {canApprove || canAutoMerge || stateActions.length > 0 ? (
-        <GroupedSection>
-          {canApprove ? (
-            <GroupedRow
-              icon="checkmark.seal"
-              iconColor={theme.done}
-              title={busyLabel("approve", "Approve")}
-              onPress={() => {
-                setConfirming(null);
-                approve();
-              }}
-            />
-          ) : null}
-          {canAutoMerge ? (
-            <GroupedRow
-              icon="clock"
-              title={busyLabel(
-                autoAction,
-                autoAction === "enable-auto-merge" ? "Enable auto-merge" : "Disable auto-merge",
-              )}
-              onPress={() => {
-                setConfirming(null);
-                autoMerge(autoAction);
-              }}
-            />
-          ) : null}
-          {stateActions.map((entry) => {
-            const destructive = "destructive" in entry;
-            return (
-              <GroupedRow
-                key={entry.action}
-                icon={entry.icon}
-                {...(destructive ? { tint: theme.danger } : {})}
-                title={busyLabel(
-                  entry.action,
-                  confirming === entry.action ? `Tap again: ${entry.label}` : entry.label,
-                )}
-                onPress={() => {
-                  if (destructive) confirmThen(entry.action, () => runAction(entry.action));
-                  else {
-                    setConfirming(null);
-                    runAction(entry.action);
-                  }
-                }}
-              />
-            );
-          })}
-        </GroupedSection>
-      ) : null}
-    </View>
-  );
-}
-
-function Overview(props: Rows["overview"]) {
-  return (
-    <View layout={{ gap: 20, paddingLeft: 16, paddingRight: 16, paddingTop: 16 }}>
-      <Header pr={props.detail} />
-      <StatusRows pr={props.detail} activity={props.activity} />
-      <Actions pr={props.detail} />
-    </View>
-  );
-}
-
-function Description(props: Rows["description"]) {
-  const theme = useTheme();
-  return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 24, gap: 8 }}>
-      <Text fontSize={13} fontWeight="semibold" color={theme.secondary}>
-        DESCRIPTION
-      </Text>
-      {props.body.trim() === "" ? (
-        <Text fontSize={15} color={theme.tertiary}>
-          No description provided.
-        </Text>
-      ) : (
-        <Markdown text={props.body} />
-      )}
-    </View>
-  );
-}
-
-function Heading(props: Rows["heading"]) {
-  const theme = useTheme();
-  return (
-    <Text
-      fontSize={13}
-      fontWeight="semibold"
-      color={theme.secondary}
-      layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 28, paddingBottom: 4 }}
-    >
-      {props.title}
-    </Text>
-  );
-}
-
-function CommentRow(props: Rows["comment"]) {
-  const theme = useTheme();
-  const { comment } = props;
-  const verdict = comment.kind === "review" ? reviewVerdictLabel(comment.reviewState) : null;
-  return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>
-      <View
-        layout={{ padding: 14, gap: 8 }}
-        style={{ background: theme.groupedCard, cornerRadius: 18 }}
-      >
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {verdict ? (
-            <Icon name={verdict.icon} size={14} color={toneColor(theme, verdict.tone)} />
-          ) : null}
-          <Text
-            fontSize={14}
-            fontWeight="semibold"
-            color={theme.foreground}
-            numberOfLines={1}
-            layout={{ flexShrink: 1 }}
-          >
-            {`${comment.author?.login ?? "Someone"}${verdict ? ` ${verdict.label}` : ""}`}
-          </Text>
-          <Text fontSize={13} color={theme.secondary}>
-            {relativeTime(comment.createdAt, props.nowMs)}
-          </Text>
-        </View>
-        {comment.body.trim() === "" ? null : <Markdown text={comment.body} />}
+        <DiffStats additions={file.additions} deletions={file.deletions} />
+        {props.viewed ? <Icon name="checkmark.circle.fill" size={18} color={theme.done} /> : null}
+        <Icon name="chevron.right" size={12} color={theme.iconMuted} />
       </View>
-    </View>
-  );
-}
-
-function CommitsRow(props: Rows["commits"]) {
-  const theme = useTheme();
-  const [open, setOpen] = useState(false);
-  const shown = open ? props.commits : props.commits.slice(-1);
-  return (
-    <Pressable
-      onPress={() => setOpen((value) => !value)}
-      layout={{ paddingLeft: 24, paddingRight: 16, paddingTop: 8, paddingBottom: 8, gap: 6 }}
-    >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name="smallcircle.filled.circle" size={14} color={theme.secondary} />
-        <Text fontSize={13} color={theme.secondary} layout={{ flex: 1 }}>
-          {props.commits.length === 1
-            ? `Pushed a commit · ${relativeTime(props.commits[0]!.committedDate, props.nowMs)}`
-            : `Pushed ${props.commits.length} commits · ${relativeTime(props.commits.at(-1)!.committedDate, props.nowMs)}`}
-        </Text>
-        {props.commits.length > 1 ? (
-          <Icon name={open ? "chevron.up" : "chevron.down"} size={11} color={theme.tertiary} />
-        ) : null}
-      </View>
-      {shown.map((commit) => (
-        <Text
-          key={commit.oid}
-          fontSize={13}
-          color={theme.foreground}
-          numberOfLines={1}
-          layout={{ paddingLeft: 22 }}
-        >
-          {`${commit.oid.slice(0, 7)}  ${commit.messageHeadline}`}
-        </Text>
-      ))}
+      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
     </Pressable>
+  );
+}
+
+function FilesHeading(props: Rows["filesHeading"]) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, gap: 4 }}>
+      <View layout={{ height: 1, marginBottom: 12 }} style={{ background: theme.separator }} />
+      <SectionHeading title="Changed files" />
+      <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+        {props.summary}
+      </Text>
+    </View>
   );
 }
 
@@ -588,59 +175,150 @@ function Note(props: Rows["note"]) {
   const theme = useTheme();
   return (
     <Text
-      fontSize={13}
+      fontSize={12}
       color={theme.secondary}
       numberOfLines={0}
-      layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}
+      layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
     >
       {props.message}
     </Text>
   );
 }
 
+function EventRow(props: Rows["event"]) {
+  const overview = useContext(OverviewContext);
+  if (overview === null) return null;
+  return (
+    <ActivityEventRow
+      event={props.event}
+      params={overview.params}
+      pr={props.pr}
+      permissions={overview.permissions}
+      nowMs={props.nowMs}
+    />
+  );
+}
+
+function FiltersRow(props: Rows["filters"]) {
+  const { setFilter } = useScreenActions();
+  return (
+    <ActivityFilters value={props.filter} hiddenCount={props.hiddenCount} onChange={setFilter} />
+  );
+}
+
+function FilesMore(props: Rows["filesMore"]) {
+  const { loadMoreFiles } = useScreenActions();
+  return <TextButton label="Load more files" busy={props.busy} onPress={loadMoreFiles} />;
+}
+
 const renderers: ListRenderers<Rows> = {
-  overview: ({ item }) => <Overview detail={item.data.detail} activity={item.data.activity} />,
-  description: ({ item }) => <Description body={item.data.body} />,
-  heading: ({ item }) => <Heading title={item.data.title} />,
-  comment: ({ item }) => <CommentRow comment={item.data.comment} nowMs={item.data.nowMs} />,
-  commits: ({ item }) => <CommitsRow commits={item.data.commits} nowMs={item.data.nowMs} />,
+  loading: () => <PullRequestOverviewLoading />,
+  message: ({ item }) => <ListMessage {...item.data} />,
+  header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
+  status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
+  labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
+  description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
+  filesHeading: ({ item }) => <FilesHeading summary={item.data.summary} />,
+  file: ({ item }) => <FileRow {...item.data} />,
+  filesMore: ({ item }) => <FilesMore busy={item.data.busy} />,
+  filters: ({ item }) => <FiltersRow {...item.data} />,
+  event: ({ item }) => <EventRow {...item.data} />,
   note: ({ item }) => <Note message={item.data.message} />,
-  message: ({ item }) => (
-    <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
-  ),
 };
+
+const NO_CHECKS = Atom.make(AsyncResult.initial<null, never>(false));
+
+// Bot and resolved visibility outlive the screen, as apps/mobile's saved preference does.
+const activityVisibility = Atom.make({
+  bots: DEFAULT_ACTIVITY_FILTER.bots,
+  resolved: DEFAULT_ACTIVITY_FILTER.resolved,
+}).pipe(Atom.keepAlive);
+
+/** apps/mobile's usePullRequestMaintainerEdits: the toggle, kept until a host reading has it. */
+function useMaintainerEdits(
+  params: PullRequestParams,
+  pr: PullRequestDetail | null,
+  canEdit: boolean,
+) {
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [choice, setChoice] = useState<MaintainerEditsChoice | null>(null);
+  const kept = maintainerEditsChoiceInForce(choice, pr?.url ?? "", pr?.observedAt, saving);
+  if (kept !== choice) setChoice(kept);
+  const value = kept?.value ?? pr?.maintainerCanModify === true;
+  const save = async (next: boolean) => {
+    if (pending.current || pr === null || !canEdit) return;
+    pending.current = true;
+    const previous = choice;
+    setSaving(true);
+    setChoice({ key: pr.url, observedAt: pr.observedAt, value: next });
+    const target = pullRequestTarget(params);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      pullRequests.update,
+      { ...target, input: { ...target.input, maintainerCanModify: next } },
+      { reportFailure: false },
+    );
+    pending.current = false;
+    setSaving(false);
+    const failure = commandError(result);
+    if (failure !== null) {
+      setChoice(previous);
+      showAlert("Could not save maintainer access", failure);
+      return;
+    }
+    appAtomRegistry.refresh(pullRequests.detail(target));
+  };
+  return {
+    visible: canEdit,
+    value,
+    saving,
+    subtitle: saving
+      ? "Saving…"
+      : "Maintainers can push to this branch. If your fork has workflows, this can also give access to its secrets.",
+    toggle: () => void save(!value),
+  };
+}
 
 export function PullRequestScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
-  const environment = useAtomValue(forgeEnvironmentsAtom).find(
-    (candidate) => candidate.environmentId === target.environmentId,
-  );
-  const connected = environment?.connected === true;
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
   const baseDetail = AsyncResult.getOrElse(detailResult, () => null);
+  const environment = useAtomValue(forgeEnvironmentsAtom).find(
+    (candidate) => candidate.environmentId === params.environmentId,
+  );
   const liveChecksSupported = environment?.pullRequestChecks === true && baseDetail !== null;
   const checksResult = useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS);
   const checks = AsyncResult.getOrElse(checksResult, () => null);
-  const detail = useMemo(
+  const pr = useMemo(
     () => resolvePullRequestDetailChecks(baseDetail, checks, true),
     [baseDetail, checks],
   );
   const activity = AsyncResult.getOrElse(activityResult, () => null);
-  const canComment =
-    useAtomValue(pullRequests.comment.permissionAtom(target.environmentId)) &&
-    connected &&
-    detail?.capabilities.comment === true &&
-    detail.viewerPermissions.comment;
+  const permissions = usePullRequestPermissions(params.environmentId, pr);
+  const connected = permissions.connected;
+  const action = usePullRequestAction(params, pr, permissions);
+  const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
+  const [section, setSection] = useState<Section>("overview");
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const visibility = useAtomValue(activityVisibility);
+  const [view, setView] = useState({
+    kind: DEFAULT_ACTIVITY_FILTER.kind,
+    newestFirst: DEFAULT_ACTIVITY_FILTER.newestFirst,
+  });
+  const filter: ActivityFilter = useMemo(() => ({ ...view, ...visibility }), [view, visibility]);
   const [refreshing, setRefreshing] = useState(false);
+  const diff = usePullRequestDiff(params);
+  const viewed = usePullRequestFilesViewed(params, pr);
 
   // Live checks poll on their own clock while the pull request is open and on screen.
-  const pollChecks =
-    liveChecksSupported && connected && detail?.state === "open" && checks !== null;
-  const pollMs = pullRequestChecksRefreshIntervalMs(detail?.checks ?? []);
+  const pollChecks = liveChecksSupported && connected && pr?.state === "open" && checks !== null;
+  const pollMs = pullRequestChecksRefreshIntervalMs(pr?.checks ?? []);
   useEffect(() => {
     if (!pollChecks) return;
     const checksAtom = pullRequests.checks(target);
@@ -648,86 +326,131 @@ export function PullRequestScreen() {
     return () => clearInterval(timer);
   }, [pollChecks, pollMs, target]);
 
-  const [rows] = useState(() => createListDataSource<Rows>());
   const detailError =
     detailResult._tag === "Failure" && baseDetail === null
       ? formatQueryError(detailResult.cause)
       : null;
   const activityError =
-    activityResult._tag === "Failure" ? formatQueryError(activityResult.cause) : null;
+    activityResult._tag === "Failure" && activity === null
+      ? formatQueryError(activityResult.cause)
+      : null;
+  const term = changeRequestTerm(pr?.provider);
 
+  const [rows] = useState(() => createListDataSource<Rows>());
   // The native List owns its rows outside React.
   useEffect(() => {
     const nowMs = Date.now();
-    if (detail === null) {
+    if (pr === null) {
       rows.replaceData([
-        {
-          type: "message",
-          key: "message",
-          data: detailError
-            ? {
+        detailError
+          ? {
+              type: "message",
+              key: "message",
+              data: {
                 icon: "exclamationmark.triangle",
-                title: "Couldn't load this pull request",
+                title: `Couldn't load this ${term}`,
                 detail: detailError,
-              }
-            : { icon: "ellipsis", title: "Loading pull request", detail: "" },
-        },
+              },
+            }
+          : { type: "loading", key: "loading", data: {} },
       ]);
       return;
     }
-    const timeline = activity === null ? [] : pullRequestTimeline(activity);
-    const threads =
-      activity === null
-        ? 0
-        : activity.reviewThreads.length + (activity.overviewThreads?.length ?? 0);
-    rows.replaceData([
-      { type: "overview", key: "overview", data: { detail, activity } },
-      { type: "description", key: "description", data: { body: detail.body } },
-      { type: "heading", key: "heading", data: { title: "ACTIVITY" } },
-      ...(activity === null
-        ? [
-            {
-              type: "note" as const,
-              key: "activity-state",
-              data: { message: activityError ?? "Loading activity…" },
-            },
-          ]
-        : []),
-      ...timeline.map((entry) =>
-        entry.kind === "comment"
-          ? {
-              type: "comment" as const,
-              key: `comment:${entry.comment.id}`,
-              data: { comment: entry.comment, nowMs },
-            }
-          : {
-              type: "commits" as const,
-              key: `commits:${entry.id}`,
-              data: { commits: entry.commits, nowMs },
-            },
-      ),
-      ...(threads > 0
-        ? [
-            {
-              type: "note" as const,
-              key: "threads",
-              data: {
-                message: `${threads} code review ${threads === 1 ? "thread is" : "threads are"} not shown here.`,
-              },
-            },
-          ]
-        : []),
-      ...(activity?.commentsTruncated === true
-        ? [
-            {
-              type: "note" as const,
-              key: "truncated",
-              data: { message: "Older comments are only on the host." },
-            },
-          ]
-        : []),
-    ]);
-  }, [activity, activityError, detail, detailError, rows]);
+    const items: Array<ListItem<Rows>> = [
+      { type: "header", key: "header", data: { pr, section, nowMs } },
+    ];
+    if (section === "overview") {
+      items.push(
+        { type: "status", key: "status", data: { pr, activity, expanded } },
+        { type: "labels", key: "labels", data: { pr } },
+        {
+          type: "description",
+          key: "description",
+          data: { pr, expanded: expanded.has("description") },
+        },
+      );
+      const parsed = diff.parsed;
+      if (parsed.kind === "files") {
+        const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
+        items.push({
+          type: "filesHeading",
+          key: "files-heading",
+          data: {
+            summary: [
+              `${parsed.fileCount} changed ${parsed.fileCount === 1 ? "file" : "files"}`,
+              viewed.supported ? `${viewedCount} viewed` : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          },
+        });
+        for (const file of parsed.files)
+          items.push({
+            type: "file",
+            key: `file:${file.id}`,
+            data: { file, viewed: viewed.isViewed(file.path) },
+          });
+        if (diff.nextCursor !== null)
+          items.push({ type: "filesMore", key: "files-more", data: { busy: diff.pending } });
+      } else {
+        items.push({
+          type: "filesHeading",
+          key: "files-heading",
+          data: {
+            summary: diff.error
+              ? diff.error
+              : diff.pending
+                ? `${pr.changedFiles} ${pr.changedFiles === 1 ? "file" : "files"} · Loading…`
+                : "No text changes",
+          },
+        });
+      }
+    } else if (activity === null) {
+      items.push({
+        type: "note",
+        key: "activity-state",
+        data: { message: activityError ?? "Loading activity…" },
+      });
+    } else {
+      const filtered = filterPullRequestActivity(activity, filter);
+      items.push({
+        type: "filters",
+        key: "filters",
+        data: { filter, hiddenCount: filtered.hiddenCount },
+      });
+      const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
+      for (const event of events)
+        items.push({ type: "event", key: event.key, data: { event, pr, nowMs } });
+      if (events.length === 0)
+        items.push({
+          type: "note",
+          key: "empty",
+          data: { message: "No activity matches these filters." },
+        });
+      if (filtered.activity.commentsTruncated || filtered.activity.reviewThreadsTruncated)
+        items.push({
+          type: "note",
+          key: "truncated",
+          data: { message: "More activity is available on the provider." },
+        });
+    }
+    rows.replaceData(items);
+  }, [
+    activity,
+    activityError,
+    detailError,
+    diff.error,
+    diff.nextCursor,
+    diff.parsed,
+    diff.pending,
+    expanded,
+    filter,
+    pr,
+    rows,
+    section,
+    term,
+    viewed,
+  ]);
 
   const refresh = () => {
     if (refreshing) return;
@@ -738,53 +461,179 @@ export function PullRequestScreen() {
       { environmentId: target.environmentId, input: { reference: target.input } },
       { reportFailure: false },
     ).finally(() => {
-      refreshPullRequest(target);
+      refreshPullRequest(params);
+      diff.refresh();
       setRefreshing(false);
     });
   };
 
-  const sendComment = async (body: string) => {
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      pullRequests.comment,
-      { environmentId: target.environmentId, input: { ...target.input, body } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") appAtomRegistry.refresh(pullRequests.activity(target));
-    return commandError(result);
+  const stateAction = action.available("close")
+    ? ("close" as const)
+    : action.available("reopen")
+      ? ("reopen" as const)
+      : null;
+  const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
+  const definition = sourceControlClients.get(pr?.provider);
+  const menuItems: MenuItem[] = [
+    ...(permissions.verdicts.length > 0
+      ? [
+          {
+            id: "submit-review",
+            title: "Submit review",
+            icon: "text.bubble",
+            onPress: () =>
+              navigation.push("PullRequestReview", {
+                ...params,
+                mode: "review",
+                ...(pr?.headSha ? { reviewedHeadSha: pr.headSha } : {}),
+              }),
+          },
+        ]
+      : []),
+    ...(permissions.canComment
+      ? [
+          {
+            id: "add-comment",
+            title: "Add comment",
+            icon: "plus.bubble",
+            onPress: () => navigation.push("PullRequestReview", { ...params, mode: "comment" }),
+          },
+        ]
+      : []),
+    ...(permissions.canEditChangeRequest
+      ? [
+          {
+            id: "edit-title",
+            title: "Edit title",
+            icon: "pencil",
+            onPress: () => navigation.push("PullRequestEdit", { ...params, field: "title" }),
+          },
+          {
+            id: "edit-description",
+            title: "Edit description",
+            icon: "doc.text",
+            onPress: () => navigation.push("PullRequestEdit", { ...params, field: "body" }),
+          },
+        ]
+      : []),
+    ...(maintainerEdits.visible
+      ? [
+          {
+            id: "maintainer-edits",
+            title: "Allow edits from maintainers",
+            icon: "pencil",
+            selected: maintainerEdits.value,
+            disabled: maintainerEdits.saving,
+            subtitle: maintainerEdits.subtitle,
+            onPress: maintainerEdits.toggle,
+          },
+        ]
+      : []),
+    ...(pr
+      ? [
+          {
+            id: "open-on-provider",
+            title: `Open on ${definition.label}`,
+            icon: "arrow.up.right",
+            onPress: () => openUrl(pr.url),
+          },
+          {
+            id: "copy-link",
+            title: "Copy link",
+            icon: "link",
+            onPress: () => copyText(pr.url),
+          },
+          {
+            id: "share",
+            title: "Share…",
+            icon: "square.and.arrow.up",
+            onPress: () => shareUrl(pr.url),
+          },
+        ]
+      : []),
+    ...(stateAction
+      ? [
+          {
+            id: "state",
+            title: pullRequestActionLabel(stateAction, term),
+            icon: PR_ACTION_ICONS[stateAction],
+            destructive: stateAction === "close",
+            onPress: () =>
+              stateAction === "close" ? action.confirmClose() : void action.perform("reopen"),
+          },
+        ]
+      : []),
+    ...(showsDeleteBranch && pr
+      ? [
+          {
+            id: "delete-branch",
+            title: pullRequestActionLabel("delete-branch", term),
+            icon: PR_ACTION_ICONS["delete-branch"],
+            destructive: true,
+            disabled: !action.available("delete-branch"),
+            subtitle: action.busy
+              ? "Deleting…"
+              : connected
+                ? pr.headBranch
+                : "Reconnect to delete this branch.",
+            onPress: () =>
+              action.confirm(
+                "delete-branch",
+                pullRequestActionLabel("delete-branch", term),
+                `Delete ${pr.headBranch} from ${pr.headRepositoryNameWithOwner ?? pr.repository}? Local branches and worktrees are not changed.`,
+              ),
+          },
+        ]
+      : []),
+  ];
+
+  const overview: OverviewContextValue = {
+    params,
+    pr,
+    activity,
+    permissions,
+    action,
+    section,
+    selectSection: setSection,
+    expanded,
+    toggleExpanded: (key) =>
+      setExpanded((current) => {
+        const next = new Set(current);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+  };
+  const actions: ScreenActions = {
+    setFilter: (next) => {
+      if (next.bots !== filter.bots || next.resolved !== filter.resolved)
+        appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
+      setView({ kind: next.kind, newestFirst: next.newestFirst });
+    },
+    openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
+    loadMoreFiles: diff.loadMore,
   };
 
-  const list = (
-    <List
-      dataSource={rows}
-      renderers={renderers}
-      estimatedItemSize={120}
-      contentPadding={{
-        left: insets.left,
-        right: insets.right,
-        bottom: canComment ? 24 : 16,
-      }}
-      refreshControl={{ refreshing, onRefresh: refresh }}
-      layout={{ flex: 1 }}
-    />
-  );
   return (
-    <TargetContext.Provider value={target}>
-      {canComment ? (
-        // Native keyboard avoidance: the composer (last child) rides the keyboard.
-        <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          {list}
-          <CommentComposer
-            placeholder="Leave a comment"
-            bottomInset={insets.bottom}
-            onSend={sendComment}
-          />
-        </KeyboardInset>
-      ) : (
+    <OverviewContext.Provider value={overview}>
+      <ActionsContext.Provider value={actions}>
         <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          {list}
+          <NavigationBar
+            title={{
+              text: `#${params.number}`,
+              subtitle: connected ? params.repository : `${params.repository} · Offline`,
+            }}
+            menu={{ title: `${titleCase(term)} actions`, items: menuItems }}
+          />
+          <List
+            dataSource={rows}
+            renderers={renderers}
+            estimatedItemSize={120}
+            contentPadding={{ left: insets.left, right: insets.right, bottom: 24 }}
+            refreshControl={{ refreshing, onRefresh: refresh }}
+            layout={{ flex: 1 }}
+          />
         </View>
-      )}
-    </TargetContext.Provider>
+      </ActionsContext.Provider>
+    </OverviewContext.Provider>
   );
 }

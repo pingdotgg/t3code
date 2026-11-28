@@ -1,13 +1,11 @@
-import {
-  pullRequestConversationThreads,
-  type PullRequestAction,
-  type PullRequestActivity,
-  type PullRequestCheck,
-  type PullRequestComment,
-  type PullRequestCommit,
-  type PullRequestDetail,
-  type PullRequestListEntry,
-  type PullRequestMergeMethod,
+import type {
+  PullRequestAction,
+  PullRequestActivity,
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestListEntry,
+  PullRequestMergeMethod,
 } from "@t3tools/contracts";
 
 import type { Theme } from "../../ui/theme.ts";
@@ -75,98 +73,130 @@ export function checkStatus(check: PullRequestCheck) {
     case "success":
       return { label: "Passed", icon: "checkmark.circle", tone: "success" } as const;
     case "failure":
-      return { label: "Failed", icon: "xmark.circle", tone: "danger" } as const;
+      return { label: "Failed", icon: "exclamationmark.circle", tone: "danger" } as const;
     case "action-required":
       return { label: "Action required", icon: "exclamationmark.circle", tone: "warning" } as const;
     case "pending":
       return { label: "Pending", icon: "clock", tone: "warning" } as const;
     case "cancelled":
-      return { label: "Cancelled", icon: "minus.circle", tone: "danger" } as const;
+      return { label: "Cancelled", icon: "minus", tone: "muted" } as const;
     case "skipped":
       return { label: "Skipped", icon: "slash.circle", tone: "muted" } as const;
     case "neutral":
-      return { label: "Neutral", icon: "minus.circle", tone: "muted" } as const;
+      return { label: "Neutral", icon: "minus", tone: "muted" } as const;
   }
 }
+
+/** apps/mobile's order in the expanded checks list: what needs attention first. */
+export const CHECK_PRIORITY = {
+  failure: 0,
+  "action-required": 1,
+  pending: 2,
+  cancelled: 3,
+  neutral: 4,
+  skipped: 5,
+  success: 6,
+} as const satisfies Record<PullRequestCheck["status"], number>;
 
 const plural = (count: number, one: string, other: string) =>
   `${count} ${count === 1 ? one : other}`;
 
+export const isFailingCheck = (check: PullRequestCheck) =>
+  check.status === "failure" || check.status === "cancelled";
+
+/** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
 export function pullRequestChecksSummary(checks: ReadonlyArray<PullRequestCheck>) {
-  const failed = checks.filter((c) => c.status === "failure" || c.status === "cancelled").length;
+  const failed = checks.filter(isFailingCheck).length;
   const required = checks.filter((c) => c.status === "action-required").length;
   const pending = checks.filter((c) => c.status === "pending").length;
   const passed = checks.filter((c) => c.status === "success").length;
   const total = checks.length;
+  const count = total ? `${passed} of ${total}` : undefined;
   if (failed)
     return {
       title: plural(failed, "check failing", "checks failing"),
-      detail: `${passed} of ${total} passed`,
-      icon: "xmark.circle.fill",
+      count,
+      icon: "exclamationmark.circle",
       tone: "danger",
     } as const;
   if (required)
     return {
       title: "Checks need attention",
-      detail: `${required} awaiting action`,
+      count: `${required} awaiting action`,
       icon: "exclamationmark.circle",
       tone: "warning",
     } as const;
   if (pending)
     return {
       title: "Checks running",
-      detail: `${pending} pending`,
+      count: `${pending} pending`,
       icon: "clock",
       tone: "warning",
     } as const;
   if (passed)
     return {
       title: passed === total ? "All checks passed" : "Checks completed",
-      detail: `${passed} of ${total}`,
+      count,
       icon: "checkmark.circle",
       tone: "success",
     } as const;
   return {
     title: total ? "Checks completed" : "No checks reported",
-    detail: total ? `${total} completed` : "",
-    icon: "minus.circle",
+    count,
+    icon: "minus",
     tone: "muted",
   } as const;
 }
 
 // GitHub and Forgejo send uppercase review states; Bitbucket and GitCafe send lowercase.
-const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
+export const normalizedReviewState = (state: string | null) =>
+  state?.toUpperCase().replaceAll("-", "_");
 
-/** Each reviewer's latest verdict; an approval older than the newest commit is outdated. */
+export type ReviewEntry = PullRequestComment & { readonly outdated: boolean };
+
+/**
+ * apps/mobile's pullRequestReviewSummary: each reviewer's latest verdict (an approval older than
+ * the newest commit is outdated), then reviewers who only commented.
+ */
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
   activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
 ) {
   const latest = new Map<string, PullRequestComment>();
+  const comments = new Map<string, PullRequestComment>();
   for (const review of activity?.comments ?? []) {
     const state = normalizedReviewState(review.reviewState);
     if (review.kind !== "review" || !state) continue;
-    if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)) continue;
+    if (state !== "COMMENTED" && !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state))
+      continue;
+    const into = state === "COMMENTED" ? comments : latest;
     const key = review.author?.login ?? review.id;
-    const previous = latest.get(key);
+    const previous = into.get(key);
     if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-      latest.set(key, { ...review, reviewState: state });
+      into.set(key, { ...review, reviewState: state });
   }
   const newestCommit = Math.max(
     0,
     ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
   );
-  const verdicts = [...latest.values()].filter((review) => review.reviewState !== "DISMISSED");
-  const requested = verdicts.filter((review) => review.reviewState === "CHANGES_REQUESTED");
-  const approved = verdicts.filter(
-    (review) => review.reviewState === "APPROVED" && Date.parse(review.createdAt) >= newestCommit,
+  const reviews: ReadonlyArray<ReviewEntry> = [
+    ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
+    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
+  ].map((review) => ({
+    ...review,
+    outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
+  }));
+  const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
+  const approved = reviews.filter(
+    (review) => review.reviewState === "APPROVED" && !review.outdated,
   );
   if (requested.length)
     return {
       title: "Changes requested",
-      detail: plural(requested.length, "reviewer", "reviewers"),
+      count: plural(requested.length, "reviewer", "reviewers"),
       icon: "xmark.circle.fill",
       tone: "danger",
+      reviews,
     } as const;
   if (approved.length)
     return {
@@ -174,39 +204,40 @@ export function pullRequestReviewSummary(
         approved.length === 1 && approved[0]?.author
           ? `Approved by ${approved[0].author.login}`
           : "Reviews approved",
-      detail: `${approved.length} approved`,
+      count: `${approved.length} approved`,
       icon: "checkmark.circle",
       tone: "success",
+      reviews,
+    } as const;
+  const commented = reviews.filter((review) => review.reviewState === "COMMENTED");
+  if (commented.length && !pr.reviewers.length)
+    return {
+      title: "Reviews",
+      count: `${commented.length} commented`,
+      icon: "bubble.left",
+      tone: "muted",
+      reviews,
     } as const;
   return {
-    title: pr.reviewers.length ? "Awaiting review" : "No reviewers",
-    detail: pr.reviewers.length
-      ? pr.reviewers.map((reviewer) => reviewer.login).join(", ")
-      : "None assigned",
+    title: pr.reviewers.length ? "Awaiting review" : "Request a review",
+    count: pr.reviewers.length ? `${pr.reviewers.length} requested` : "None assigned",
     icon: "person.2",
     tone: "muted",
+    reviews,
   } as const;
 }
 
+/** apps/mobile's pullRequestBranchSummary: the branch row's trailing value. */
 export function pullRequestBranchSummary(
   pr: Pick<PullRequestDetail, "mergeability" | "baseComparison" | "behindBy" | "baseBranch">,
 ) {
-  if (pr.mergeability === "conflicting")
-    return { title: "Has conflicts", icon: "exclamationmark.triangle", tone: "danger" } as const;
+  if (pr.mergeability === "conflicting") return "Has conflicts";
   if (pr.baseComparison === "behind")
-    return {
-      title:
-        pr.behindBy == null
-          ? `Behind ${pr.baseBranch}`
-          : `${plural(pr.behindBy, "commit", "commits")} behind ${pr.baseBranch}`,
-      icon: "arrow.down.circle",
-      tone: "warning",
-    } as const;
-  if (pr.baseComparison === "up-to-date")
-    return { title: "Up to date", icon: "checkmark.circle", tone: "success" } as const;
-  return pr.mergeability === "mergeable"
-    ? ({ title: "No conflicts", icon: "checkmark.circle", tone: "success" } as const)
-    : ({ title: "Mergeability not reported", icon: "questionmark.circle", tone: "muted" } as const);
+    return pr.behindBy == null
+      ? `behind ${pr.baseBranch}`
+      : `${pr.behindBy} behind ${pr.baseBranch}`;
+  if (pr.baseComparison === "up-to-date") return "Up to date";
+  return pr.mergeability === "mergeable" ? "No conflicts" : "Not reported";
 }
 
 type ActionDetail = Pick<
@@ -229,6 +260,13 @@ export const MERGE_METHOD_LABELS = {
   merge: "Create a merge commit",
   rebase: "Rebase and merge",
   "fast-forward": "Fast-forward merge",
+} as const satisfies Record<PullRequestMergeMethod, string>;
+
+export const MERGE_METHOD_DESCRIPTIONS = {
+  squash: "Combine the commits into one commit.",
+  merge: "Keep the commits and add a merge commit.",
+  rebase: "Add the commits without a merge commit.",
+  "fast-forward": "Add the commits as they are. Needs the branch to contain the base.",
 } as const satisfies Record<PullRequestMergeMethod, string>;
 
 export function allowedMergeMethods(pr: ActionDetail) {
@@ -308,57 +346,6 @@ export const STATE_ACTIONS = [
   icon: string;
   destructive?: true;
 }>;
-
-export type TimelineEntry =
-  | { readonly kind: "comment"; readonly comment: PullRequestComment }
-  | {
-      readonly kind: "commits";
-      readonly id: string;
-      readonly commits: ReadonlyArray<PullRequestCommit>;
-    };
-
-/**
- * The conversation in reading order: comments and reviews, with each run of consecutive commits
- * folded into one entry. Comments that belong to a code review thread are left out; the trial
- * does not show code review.
- */
-export function pullRequestTimeline(activity: PullRequestActivity): ReadonlyArray<TimelineEntry> {
-  const threaded = new Set(
-    pullRequestConversationThreads(activity).flatMap((thread) =>
-      thread.comments.map((comment) => comment.id),
-    ),
-  );
-  const events = [
-    ...activity.comments
-      .filter(
-        (comment) =>
-          !threaded.has(comment.id) &&
-          comment.kind !== "review-comment" &&
-          (comment.body.trim() !== "" || comment.kind === "review"),
-      )
-      .map((comment) => ({ at: Date.parse(comment.createdAt), comment, commit: null })),
-    ...activity.commits.map((commit) => ({
-      at: Date.parse(commit.committedDate),
-      comment: null,
-      commit,
-    })),
-  ].sort((left, right) => left.at - right.at);
-  const entries: TimelineEntry[] = [];
-  for (const event of events) {
-    if (event.comment) {
-      entries.push({ kind: "comment", comment: event.comment });
-      continue;
-    }
-    const last = entries.at(-1);
-    if (last?.kind === "commits")
-      entries[entries.length - 1] = {
-        ...last,
-        commits: [...last.commits, event.commit],
-      };
-    else entries.push({ kind: "commits", id: event.commit.oid, commits: [event.commit] });
-  }
-  return entries;
-}
 
 export function reviewVerdictLabel(reviewState: string | null) {
   switch (normalizedReviewState(reviewState)) {

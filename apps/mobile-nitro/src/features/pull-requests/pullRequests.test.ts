@@ -13,7 +13,6 @@ import { mergePullRequestLists, pullRequestListInput } from "./pullRequestList.t
 import {
   canPerformPullRequestAction,
   pullRequestReviewSummary,
-  pullRequestTimeline,
   resolveMergeMethod,
 } from "./pullRequestPresentation.ts";
 
@@ -139,45 +138,6 @@ const commit = (oid: string, committedDate: string) => ({
   oid,
   messageHeadline: oid,
   committedDate,
-});
-
-describe("pullRequestTimeline", () => {
-  it("folds consecutive commits and orders everything by time", () => {
-    const timeline = pullRequestTimeline(
-      activity({
-        comments: [comment("c1", "2026-11-01T02:00:00Z")],
-        commits: [
-          commit("a", "2026-11-01T01:00:00Z"),
-          commit("b", "2026-11-01T01:30:00Z"),
-          commit("c", "2026-11-01T03:00:00Z"),
-        ],
-      }),
-    );
-    expect(
-      timeline.map((item) =>
-        item.kind === "comment" ? item.comment.id : item.commits.map((c) => c.oid).join(""),
-      ),
-    ).toEqual(["ab", "c1", "c"]);
-  });
-
-  it("leaves out inline review comments and empty non-review comments", () => {
-    const timeline = pullRequestTimeline(
-      activity({
-        comments: [
-          comment("inline", "2026-11-01T01:00:00Z", { kind: "review-comment", path: "a.ts" }),
-          comment("blank", "2026-11-01T02:00:00Z", { body: "  " }),
-          comment("verdict", "2026-11-01T03:00:00Z", {
-            kind: "review",
-            body: "",
-            reviewState: "APPROVED",
-          }),
-        ],
-      }),
-    );
-    expect(timeline.map((item) => (item.kind === "comment" ? item.comment.id : "commits"))).toEqual(
-      ["verdict"],
-    );
-  });
 });
 
 describe("pullRequestReviewSummary", () => {
