@@ -39,6 +39,8 @@ export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
 export interface UninstallPlan {
   readonly service: boolean;
   readonly otherHomeService: string | undefined;
+  /** The unit of an installed service whose T3 home could not be read. */
+  readonly unknownHomeService: string | undefined;
   readonly versionsDir: string;
   readonly launchers: ReadonlyArray<string>;
   readonly runtimeDir: string | undefined;
@@ -168,6 +170,10 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const plan: UninstallPlan = {
     service: servesThisHome,
     otherHomeService: servesThisHome ? undefined : installedBaseDir,
+    unknownHomeService:
+      status.supported && status.installed && installedBaseDir === undefined
+        ? status.unitPath
+        : undefined,
     versionsDir,
     launchers: [
       ...new Set([
@@ -208,11 +214,15 @@ export const uninstallCommand = Command.make("uninstall", {
 );
 
 const logOtherHomeService = (plan: UninstallPlan) =>
-  plan.otherHomeService === undefined
-    ? Effect.void
-    : Console.log(
-        `The T3 Code service serves ${plan.otherHomeService}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(plan.otherHomeService)}\` to remove it.`,
-      );
+  plan.unknownHomeService !== undefined
+    ? Console.log(
+        `A T3 Code service definition was found, but its T3 home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
+      )
+    : plan.otherHomeService === undefined
+      ? Effect.void
+      : Console.log(
+          `The T3 Code service serves ${plan.otherHomeService}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(plan.otherHomeService)}\` to remove it.`,
+        );
 
 const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   readonly baseDir: string;
