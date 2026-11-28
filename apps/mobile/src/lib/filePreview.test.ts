@@ -302,6 +302,7 @@ vi.mock("../features/layout/workspace-content-width", () => ({
 }));
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ appearance: { baseFontSize: 14 }, themeAppearance: "dark" }),
+  useAndroidFloatingTabs: () => false,
 }));
 vi.mock("./useUniwindTheme", () => ({
   useUniwindTheme: () => new Proxy({}, { get: () => "#000000" }),
@@ -322,6 +323,9 @@ vi.mock("../components/PullActionWheel", () => ({
   PullActionWheel: () => null,
   usePullActionWheel: () => ({ scrollRef: { current: null }, wheel: null }),
 }));
+vi.mock("../components/PullActionComposeWheel", () => ({ PullActionComposeWheel: () => null }));
+vi.mock("../components/PullActionGlassWheel", () => ({ PullActionGlassWheel: () => null }));
+vi.mock("../components/PullActionOneUiWheel", () => ({ PullActionOneUiWheel: () => null }));
 vi.mock("../features/threads/SecretRequestCard", () => ({}));
 vi.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
 vi.mock("../features/threads/worktree-setup-card", () => ({}));
