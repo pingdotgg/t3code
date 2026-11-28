@@ -571,7 +571,7 @@ it.effect("reports both failures when the HTTPS retry fails too", () =>
     assert.strictEqual(urls.length, 2);
     assert.strictEqual(
       error.detail,
-      "git@github.com: Permission denied (publickey). Cloning over HTTPS instead also failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      "git@github.com: Permission denied (publickey). Cloning over HTTPS instead also failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled Git has no credentials for github.com and T3 Code cannot prompt for them. Set up a Git credential helper for github.com on the server (your host's CLI may offer one), or clone with the SSH URL and an SSH key, then retry.",
     );
   }),
 );

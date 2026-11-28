@@ -182,6 +182,14 @@ function httpsFallbackUrl(
   return cloneUrlForProtocol(prepared.cloneUrl, "https");
 }
 
+/** With prompts disabled, Git can only authenticate HTTPS through a credential helper. */
+function missingHttpCredentialsHint(cloneUrl: string, stderr: string): string | null {
+  if (!stderr.includes("terminal prompts disabled")) return null;
+  const url = URL.parse(cloneUrl);
+  if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
+  return `Git has no credentials for ${url.host} and T3 Code cannot prompt for them. Set up a Git credential helper for ${url.host} on the server (your host's CLI may offer one), or clone with the SSH URL and an SSH key, then retry.`;
+}
+
 const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
@@ -403,18 +411,21 @@ export const make = Effect.gen(function* () {
         progress: { onStderrLine },
       })
       .pipe(
-        Effect.mapError(
-          (cause) =>
-            new SourceControlRepositoryError({
-              operation: "cloneRepository",
-              provider,
-              detail:
-                stderrTail.length > 0
-                  ? stderrTail.join(" ")
-                  : "The repository could not be cloned.",
-              cause,
-            }),
-        ),
+        Effect.mapError((cause) => {
+          const stderr = stderrTail.join(" ");
+          const hint =
+            isGitCommandError(cause) && cause.reason === "authentication_failed"
+              ? missingHttpCredentialsHint(normalizedCloneUrl, stderr)
+              : null;
+          return new SourceControlRepositoryError({
+            operation: "cloneRepository",
+            provider,
+            detail: [stderr || "The repository could not be cloned.", hint]
+              .filter((part) => part !== null)
+              .join(" "),
+            cause,
+          });
+        }),
       );
     const watchedClone = onProgress
       ? clone.pipe(
