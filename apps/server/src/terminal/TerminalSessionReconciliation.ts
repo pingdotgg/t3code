@@ -6,6 +6,7 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -199,4 +200,55 @@ export const reconcileTerminalSessions: Effect.Effect<
 > = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   yield* reconcileTerminalSessionsWithControl(makeDefaultProcessControl(platform));
+});
+
+interface TerminalSessionKey {
+  readonly threadId: string;
+  readonly terminalId: string;
+}
+
+/** TerminalManager options that mirror live PTY sessions into the registry reaped above. */
+export interface TerminalSessionPidHooks {
+  readonly persistSessionPid?:
+    | ((
+        input: TerminalSessionKey & {
+          readonly pid: number;
+          readonly shellCommand: string;
+          readonly worktreePath: string | null;
+        },
+      ) => Effect.Effect<void>)
+    | undefined;
+  readonly clearSessionPid?: ((input: TerminalSessionKey) => Effect.Effect<void>) | undefined;
+}
+
+export const sessionPidDefaults = (hooks: TerminalSessionPidHooks) => ({
+  persistSessionPid: hooks.persistSessionPid ?? (() => Effect.void),
+  clearSessionPid: hooks.clearSessionPid ?? (() => Effect.void),
+});
+
+const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+export const makeTerminalSessionPidHooks = Effect.gen(function* () {
+  const registry = yield* TerminalSessionRegistryRepository;
+  return {
+    persistSessionPid: (input) =>
+      nowIso.pipe(
+        Effect.flatMap((startedAt) =>
+          registry.upsert({
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            pid: input.pid,
+            shellCommand: input.shellCommand,
+            worktreePath: input.worktreePath,
+            serverPid: process.pid,
+            startedAt,
+          }),
+        ),
+        Effect.ignoreCause({ log: true }),
+      ),
+    clearSessionPid: (input) =>
+      registry
+        .removeByKey({ threadId: input.threadId, terminalId: input.terminalId })
+        .pipe(Effect.ignoreCause({ log: true })),
+  } satisfies Required<TerminalSessionPidHooks>;
 });

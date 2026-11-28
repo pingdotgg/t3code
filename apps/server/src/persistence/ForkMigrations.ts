@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import Migration0041 from "./Migrations/041_AuthSessionClientConnection.ts";
 import Migration0044 from "./Migrations/044_ClearAutomaticProjectModelDefaults.ts";
+import * as Upstream from "./Migrations.ts";
 
 const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
 const DIVERGENT_UPSTREAM_NAME = "ProjectionProjectsBoardItems";
@@ -191,9 +192,19 @@ const addTerminalSessionRegistry = Effect.gen(function* () {
   `;
 });
 
-const LATEST_FORK_MIGRATION_ID = 5;
+const forkMigrations = {
+  "1_RepairDivergentUpstreamMigrations": repairDivergentUpstreamMigrations,
+  "2_ProjectionProjectsBoardItemsColumn": addProjectBoardItemsColumn,
+  "3_BoardItems": copyBoardItems,
+  "4_ThreadWorkModes": addThreadWorkModes,
+  "5_TerminalSessionRegistry": addTerminalSessionRegistry,
+};
 
-export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* () {
+const LATEST_FORK_MIGRATION_ID = Math.max(
+  ...Object.keys(forkMigrations).map((key) => Number.parseInt(key, 10)),
+);
+
+const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const upstreamLedger = yield* sql<{
     readonly name: string;
@@ -221,13 +232,27 @@ const run = Migrator.make({});
 
 export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
   return yield* run({
-    loader: Migrator.fromRecord({
-      "1_RepairDivergentUpstreamMigrations": repairDivergentUpstreamMigrations,
-      "2_ProjectionProjectsBoardItemsColumn": addProjectBoardItemsColumn,
-      "3_BoardItems": copyBoardItems,
-      "4_ThreadWorkModes": addThreadWorkModes,
-      "5_TerminalSessionRegistry": addTerminalSessionRegistry,
-    }),
+    loader: Migrator.fromRecord(forkMigrations),
     table: FORK_MIGRATIONS_TABLE,
   });
+});
+
+/** Stands in for Migrations.ts's export in Sqlite.ts: fork migrations count as pending too. */
+export const hasPendingMigrations = Effect.fn("ForkMigrations.hasPendingMigrations")(function* () {
+  return (yield* Upstream.hasPendingMigrations()) || (yield* hasPendingForkMigrations());
+});
+
+/**
+ * Stands in for Migrations.ts's export in Sqlite.ts: repairs divergent upstream ids first and
+ * applies fork migrations last. With nothing fork-side pending it skips the fork Migrator,
+ * whose table check and transaction would take the write lock behind a running server.
+ */
+export const runMigrations = Effect.fn("ForkMigrations.runMigrations")(function* (
+  options?: Upstream.RunMigrationsOptions,
+) {
+  const forkPending = yield* hasPendingForkMigrations();
+  if (forkPending) yield* repairDivergentUpstreamMigrations;
+  const result = yield* Upstream.runMigrations(options);
+  if (forkPending) yield* runForkMigrations();
+  return result;
 });

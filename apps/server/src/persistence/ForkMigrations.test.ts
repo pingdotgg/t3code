@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { repairDivergentUpstreamMigrations, runForkMigrations } from "./ForkMigrations.ts";
 import { runMigrations } from "./Migrations.ts";
+import * as SqlitePersistence from "./Sqlite.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 const memory = Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" }));
@@ -258,6 +259,20 @@ it.layer(memory)("ForkMigrations board copy", (it) => {
         WHERE project_id = 'project-1'
       `;
       assert.equal(project?.board_items_json?.includes('"pending"'), true);
+      assert.deepStrictEqual(yield* runForkMigrations(), []);
+    }),
+  );
+});
+
+// Sqlite.ts reaches the fork ledger only through its ForkMigrations.ts import.
+it.layer(SqlitePersistence.layerMemory)("Sqlite setup", (it) => {
+  it.effect("applies every fork migration", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ readonly latestId: number | null }>`
+        SELECT MAX(migration_id) AS latestId FROM fork_sql_migrations
+      `;
+      assert.equal(rows[0]?.latestId, 5);
       assert.deepStrictEqual(yield* runForkMigrations(), []);
     }),
   );

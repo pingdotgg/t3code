@@ -1,11 +1,4 @@
-import {
-  BOARD_WS_METHODS,
-  LOCAL_DOMAINS_WS_METHODS,
-  ORCHESTRATION_V2_WS_METHODS,
-  WORK_MODE_WS_METHODS,
-  WS_METHODS,
-  type WsRpcGroup,
-} from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -14,6 +7,7 @@ import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
 import { rpcRequestDuration, rpcRequestsTotal, withMetrics } from "./Metrics.ts";
+import { FORK_RPC_AGGREGATES } from "../fork/rpcMethods.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -280,21 +274,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
-  [BOARD_WS_METHODS.boardList]: "board",
-  [BOARD_WS_METHODS.boardSubscribe]: "board",
-  [BOARD_WS_METHODS.boardUpsert]: "board",
-  [BOARD_WS_METHODS.boardHandoff]: "board",
-  [BOARD_WS_METHODS.boardArchive]: "board",
-  [BOARD_WS_METHODS.boardRestore]: "board",
-  [BOARD_WS_METHODS.boardDelete]: "board",
-  [BOARD_WS_METHODS.activityList]: "activity",
-  [BOARD_WS_METHODS.megathreadUsage]: "board",
-  [WORK_MODE_WS_METHODS.get]: "workMode",
-  [WORK_MODE_WS_METHODS.subscribe]: "workMode",
-  [WORK_MODE_WS_METHODS.set]: "workMode",
-  [LOCAL_DOMAINS_WS_METHODS.list]: "localDomains",
-  [LOCAL_DOMAINS_WS_METHODS.publish]: "localDomains",
-  [LOCAL_DOMAINS_WS_METHODS.unpublish]: "localDomains",
+  ...FORK_RPC_AGGREGATES,
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

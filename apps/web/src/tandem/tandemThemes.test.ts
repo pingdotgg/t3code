@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { TANDEM_THEME_IDS } from "@t3tools/shared/themePalettes";
 
 import indexHtml from "../../index.html?raw";
+import { injectTandemBootPalettes } from "../../vite/fork/tandemBootPalettes";
 import {
   createVividThemeColors,
   getStandardThemeColors,
@@ -28,6 +29,6 @@ describe("tandem themes", () => {
   });
 
   it("keeps the boot splash in sync with the fork palettes", () => {
-    expect(indexHtml).toContain(tandemBootBlock(tandemThemes));
+    expect(injectTandemBootPalettes(indexHtml)).toContain(tandemBootBlock(tandemThemes));
   });
 });

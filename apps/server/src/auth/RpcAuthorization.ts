@@ -1,9 +1,6 @@
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
-  BOARD_WS_METHODS,
-  WORK_MODE_WS_METHODS,
-  LOCAL_DOMAINS_WS_METHODS,
   clientRpcRequiredScopes,
   containsSecretReference,
   authScopeRequiredResponse,
@@ -42,6 +39,7 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import { FORK_RPC_REQUIRED_SCOPES } from "../fork/rpcMethods.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -254,21 +252,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
-  [BOARD_WS_METHODS.boardList]: AuthOrchestrationReadScope,
-  [BOARD_WS_METHODS.boardSubscribe]: AuthOrchestrationReadScope,
-  [BOARD_WS_METHODS.boardUpsert]: AuthOrchestrationOperateScope,
-  [BOARD_WS_METHODS.boardHandoff]: AuthOrchestrationOperateScope,
-  [BOARD_WS_METHODS.boardArchive]: AuthOrchestrationOperateScope,
-  [BOARD_WS_METHODS.boardRestore]: AuthOrchestrationOperateScope,
-  [BOARD_WS_METHODS.boardDelete]: AuthOrchestrationOperateScope,
-  [BOARD_WS_METHODS.activityList]: AuthOrchestrationReadScope,
-  [BOARD_WS_METHODS.megathreadUsage]: AuthOrchestrationReadScope,
-  [WORK_MODE_WS_METHODS.get]: AuthOrchestrationReadScope,
-  [WORK_MODE_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
-  [WORK_MODE_WS_METHODS.set]: AuthOrchestrationOperateScope,
-  [LOCAL_DOMAINS_WS_METHODS.list]: AuthOrchestrationReadScope,
-  [LOCAL_DOMAINS_WS_METHODS.publish]: AuthOrchestrationOperateScope,
-  [LOCAL_DOMAINS_WS_METHODS.unpublish]: AuthOrchestrationOperateScope,
+  ...FORK_RPC_REQUIRED_SCOPES,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
