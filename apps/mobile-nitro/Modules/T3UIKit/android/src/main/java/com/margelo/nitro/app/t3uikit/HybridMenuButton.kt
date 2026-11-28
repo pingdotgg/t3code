@@ -14,8 +14,11 @@ private constructor(
 ) : HybridMenuButtonSpec(), NativeView, ViewOperations by nativeState {
   override var items: Array<NavigationFilter> = emptyArray()
   override var accessibilityTitle: String = ""
+  override var opensOnLongPress: Boolean = false
 
   override fun setOnSelect(listener: Callback<(id: String) -> Unit>?) = Unit
+
+  override fun setOnPress(listener: Callback<() -> Unit>?) = Unit
 
   init {
     nativeState.bind(this)

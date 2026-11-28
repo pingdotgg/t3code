@@ -179,13 +179,22 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     root.title = title
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss() })
-    filterButton.image = UIImage(systemName: "line.3.horizontal.decrease")
-    root.navigationItem.rightBarButtonItem = filterButton
-    search.searchResultsUpdater = self
-    search.obscuresBackgroundDuringPresentation = false
-    search.searchBar.placeholder = searchPlaceholder
-    root.navigationItem.searchController = search
-    root.navigationItem.hidesSearchBarWhenScrolling = false
+    // A sheet without a placeholder or filters (the thread's queue) has no search or filter menu.
+    if filters.isEmpty {
+      root.navigationItem.rightBarButtonItem = nil
+    } else {
+      filterButton.image = UIImage(systemName: "line.3.horizontal.decrease")
+      root.navigationItem.rightBarButtonItem = filterButton
+    }
+    if searchPlaceholder.isEmpty {
+      root.navigationItem.searchController = nil
+    } else {
+      search.searchResultsUpdater = self
+      search.obscuresBackgroundDuringPresentation = false
+      search.searchBar.placeholder = searchPlaceholder
+      root.navigationItem.searchController = search
+      root.navigationItem.hidesSearchBarWhenScrolling = false
+    }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
       sheet.detents = [.medium(), .large()]

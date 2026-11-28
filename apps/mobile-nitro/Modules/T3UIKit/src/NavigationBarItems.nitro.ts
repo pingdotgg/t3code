@@ -9,6 +9,12 @@ export interface NavigationFilter {
   readonly title: string;
   readonly group: string;
   readonly on: boolean;
+  /** A second line under the title, in menus that explain each choice. */
+  readonly subtitle?: string;
+  /** An SF Symbol before the title. */
+  readonly systemImage?: string;
+  readonly destructive?: boolean;
+  readonly disabled?: boolean;
 }
 
 /** A header button with an SF Symbol, reported by id. */

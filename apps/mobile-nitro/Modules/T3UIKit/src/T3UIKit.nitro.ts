@@ -40,7 +40,8 @@ export declare class T3UIKit extends HybridObject {
   /**
    * Presents `content` (with a React root already rendered into it) as a page sheet inside a
    * navigation controller: medium and large detents, a close button, a native search field and
-   * a filter menu of `filters`. One sheet at a time; presenting again replaces the callbacks.
+   * a filter menu of `filters`; an empty placeholder or filter list leaves that control out.
+   * One sheet at a time; presenting again replaces the callbacks.
    */
   presentSheet(
     content: ViewController,

@@ -18,19 +18,29 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     didSet { view.accessibilityLabel = accessibilityTitle }
   }
 
+  var opensOnLongPress: Bool = false {
+    didSet { view.showsMenuAsPrimaryAction = !opensOnLongPress }
+  }
+
   func setOnSelect(listener: (any Callback<(String), Void>)?) throws {
     view.onSelect = listener
+  }
+
+  func setOnPress(listener: (any Callback<(), Void>)?) throws {
+    view.onPress = listener
   }
 }
 
 final class MenuButtonView: UIButton {
   var items: [NavigationFilter] = [] { didSet { menu = makeMenu() } }
   var onSelect: (any Callback<(String), Void>)?
+  var onPress: (any Callback<(), Void>)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     showsMenuAsPrimaryAction = true
     menu = makeMenu()
+    addAction(UIAction { [weak self] _ in self?.onPress?.callAndForget() }, for: .primaryActionTriggered)
   }
 
   required init?(coder: NSCoder) {
@@ -44,9 +54,16 @@ final class MenuButtonView: UIButton {
       UIMenu(
         title: groups.count > 1 ? group : "", options: .displayInline,
         children: items.filter { $0.group == group }.map { item in
-          UIAction(title: item.title, state: item.on ? .on : .off) { [weak self] _ in
+          let action = UIAction(
+            title: item.title, subtitle: item.subtitle,
+            image: item.systemImage.flatMap { UIImage(systemName: $0) },
+            state: item.on ? .on : .off
+          ) { [weak self] _ in
             self?.onSelect?.callAndForget(item.id)
           }
+          if item.destructive == true { action.attributes.insert(.destructive) }
+          if item.disabled == true { action.attributes.insert(.disabled) }
+          return action
         })
     }
     return UIMenu(children: sections)
