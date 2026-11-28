@@ -2477,6 +2477,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
     )
       return true;
+    // A note that the task waits on its own work (DelegatedTaskWaitingReactor) asks nothing:
+    // only the task's end makes it stale.
+    if (messageId.startsWith("message:delegated-task-waiting:")) return false;
     const child = yield* projectionStore
       .getThreadRecords(childThreadId, ["runtimeRequests"])
       .pipe(

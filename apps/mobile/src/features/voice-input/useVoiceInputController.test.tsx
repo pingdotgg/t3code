@@ -15,7 +15,7 @@ vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
     const session = harness.session!;
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-    return { ...snapshot, isAvailable: true, isBusy: false, session };
+    return { ...snapshot, isAvailable: true, isBusy: false, servers: new Map(), session };
   },
 }));
 
