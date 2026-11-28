@@ -9,6 +9,8 @@ import type { SqlError } from "effect/sql/SqlError";
 import { sensitiveShown, turnSensitive } from "../work/sensitiveReads.ts";
 import { LEAD_T3_TOOLS } from "./t3Tools.ts";
 import { SALES_OUTSIDE_TOOLS } from "../sales/policies.ts";
+import { ownerLevelSql } from "../people/KinAccess.ts";
+import { ownTypedSql } from "../chat/keySent.ts";
 
 type Turn = {
   readonly orgId: KinOrgId;
@@ -49,6 +51,83 @@ const recipeOnly: Condition = (_turn, args) =>
 const notAfterCodingAgent: Condition = (turn) =>
   Effect.map(followsCodingAgent(turn), (follows) => !follows);
 
+const laterWords =
+  /\b(?:every\s+(?:day|weekday|weekend|morning|afternoon|evening|night|week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|(?:once|twice)\s+(?:a|per)\s+(?:day|week|month)|daily|weekly|monthly|yearly|nightly|tomorrow|later\s+today|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/iu;
+const atTime = /\s+at\s+(?:\d{1,2}(?::\d{2})?(?:\s*[ap]m)?|noon|midnight)$/iu;
+
+const askWords =
+  /^(?:(?:can|could|would|will) you\s+|i (?:want|need) you to\s+)?(?:please\s+)?(?:schedule|set up|add|run|check|look|send|tell|remind|make|review|watch|report|summari[sz]e|follow up)\b/iu;
+
+// Clear timing in the person's own directive; anything ambiguous goes to the existing ask.
+const asksForLater = (body: string) => {
+  const words = body
+    .split(/^\s*(?:[- ]*forwarded message\b|begin forwarded message\b|from:\s.+$)/imu)[0]!
+    .replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/gu, "")
+    .replace(/^\s*>.*$/gmu, "")
+    .replace(/"[^"]*"|“[^”]*”|«[^»]*»|‘[^’]*’|(?<!\p{L})'[^']*'/gu, "");
+  return words.split(/[\n.!?;]+/u).some((sentence) => {
+    const clause = sentence
+      .trim()
+      .split(/\b(?:and|then)\b|:(?!\d)/iu)[0]!
+      .trim();
+    if (
+      /\b(?:no|not|never|without|whether|if|what|why|how|said|says|asked|asks)\b|n['’]t\b/iu.test(
+        clause,
+      )
+    )
+      return false;
+    const withoutTime = clause.replace(atTime, "").trimEnd();
+    if (askWords.test(clause)) {
+      const timing = laterWords.exec(withoutTime);
+      return (
+        (timing !== null && timing.index + timing[0].length === withoutTime.length) ||
+        (/\b(?:schedule|set up|add)\b/iu.test(clause) && laterWords.test(clause)) ||
+        withoutTime !== clause
+      );
+    }
+    const comma = clause.indexOf(",");
+    return (
+      comma > 0 &&
+      (laterWords.test(clause.slice(0, comma)) || atTime.test(` ${clause.slice(0, comma)}`)) &&
+      askWords.test(clause.slice(comma + 1).trim())
+    );
+  });
+};
+
+const ownerAskedForSchedule: Condition = Effect.fn("KinOutsideContent.ownerAskedForSchedule")(
+  function* (turn, args) {
+    const eventId = field(args, "sourceEventId");
+    if (typeof eventId !== "string") return false;
+    const sql = yield* SqlClient.SqlClient;
+    const [message] = yield* sql<{ body: string }>`SELECT m.body FROM kin_events e
+      JOIN kin_messages m ON m.org_id = e.org_id
+        AND m.chat_id = json_extract(e.json, '$.chatId')
+        AND m.message_id = json_extract(e.json, '$.messageId')
+      JOIN kin_people p ON p.org_id = m.org_id AND p.person_id = m.author_person_id
+        AND p.removed_at IS NULL
+      WHERE e.org_id = ${turn.orgId} AND e.agent_id = ${turn.agentId}
+        AND e.wakeup_id = ${turn.wakeupId} AND e.event_id = ${eventId}
+        AND e.tag = 'chat.message' AND e.state = 'claimed'
+        AND json_extract(e.json, '$.origin') IS NULL
+        AND json_extract(e.json, '$.provenance._tag') = 'human'
+        AND json_extract(e.json, '$.provenance.personId') = m.author_person_id
+        AND COALESCE(m.client_message_id, '') NOT LIKE 'send:private:%'
+        AND ${sql.literal(ownTypedSql("m"))}
+        AND ${sql.literal(ownerLevelSql("m.org_id", "m.author_person_id"))}`;
+    return message !== undefined && asksForLater(message.body);
+  },
+);
+
+// A reminder or start carries the read into its wake. A chase or an ask of someone else
+// can reach a person at due time without going through that wake's tool gate.
+const defersHere: Condition = (_turn, args) => {
+  const onDue = field(args, "onDue");
+  return Effect.succeed(
+    field(args, "ask") === undefined &&
+      (onDue === "remind" || onDue === "start" || onDue === "ask"),
+  );
+};
+
 export const OUTSIDE_TOOLS = {
   kin_chat_post: "allowed",
   kin_widget_upsert: "allowed",
@@ -84,8 +163,8 @@ export const OUTSIDE_TOOLS = {
   kin_take_private: "allowed",
   // Words to one person of the company, checked for what they may read.
   kin_relay: "allowed",
-  kin_defer: "allowed",
-  kin_schedule: "allowed",
+  kin_defer: defersHere,
+  kin_schedule: ownerAskedForSchedule,
   kin_cancel: "allowed",
   memory_search: "allowed",
   memory_read: "allowed",

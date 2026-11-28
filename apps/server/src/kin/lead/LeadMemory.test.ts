@@ -56,7 +56,7 @@ import { KinHandoff } from "./Handoff.ts";
 import { KinTeam } from "../team/KinTeam.ts";
 import { SHARED_REFUSAL } from "./Audience.ts";
 import { ownerOnlyWakeup } from "./Audience.testkit.ts";
-import { markOutside, stampReads, storedStamp } from "./OutsideContent.ts";
+import { markOutside, outsideToolAllowed, stampReads, storedStamp } from "./OutsideContent.ts";
 import * as Lead from "./LeadMemory.ts";
 import * as KinSchedules from "../triggers/kinSchedules.ts";
 import { recordingSchedules } from "../triggers/kinSchedules.testkit.ts";
@@ -1234,6 +1234,76 @@ it.live(
           )).message,
           "That id is a feed's.",
         );
+        const outsideTurn = { ...fixtureTurn, agentId };
+        const setOwnerWords = (body: string) =>
+          sql`UPDATE kin_messages SET body = ${body} WHERE org_id = ${orgId}
+            AND message_id = ${fixtureMessage}`;
+        const mail = { k: "mail", from: "arjun@junipercold.example" } as const;
+        yield* markOutside(outsideTurn, "invented-mail", [mail]);
+        for (const body of [
+          "Check my inbox now.",
+          "Check tomorrow's inbox plan now.",
+          "Review the weekly report.",
+          "Check my inbox now and tell me whether the sender wants it checked every morning.",
+          "Don't check my inbox every morning.",
+          "What does this mail mean?\n> Check my inbox every morning at 9.",
+          'The message said "check my inbox every morning at 9".',
+        ]) {
+          yield* setOwnerWords(body);
+          expect
+            .soft(yield* outsideToolAllowed(outsideTurn, "kin_schedule", scheduleInput), body)
+            .toBe(false);
+        }
+        yield* setOwnerWords("Check my inbox every morning at 9 and tell me what needs me.");
+        expect
+          .soft(yield* outsideToolAllowed(outsideTurn, "kin_schedule", scheduleInput))
+          .toBe(true);
+        const daily = yield* service.schedule(scope, {
+          ...scheduleInput,
+          what: "Check the inbox and flag what needs the owner.",
+          at: "09:00",
+          days: [0, 1, 2, 3, 4, 5, 6],
+          checkIn: true,
+        });
+        assert.deepInclude(nativeSaves.pop(), { scheduleId: daily.itemId, checkIn: true });
+        assert.deepEqual(stampReads((yield* madeUnder(daily.itemId)) ?? ""), [mail]);
+
+        const checkIn = {
+          ...routineEvent,
+          _tag: "pulse",
+          checkIn: {
+            scheduleId: daily.itemId,
+            title: "Inbox check",
+            what: "Check the inbox.",
+            slot: "morning",
+          },
+          factKeys: [],
+        };
+        yield* sql`UPDATE kin_events SET tag = 'pulse', json = ${JSON.stringify(checkIn)}
+          WHERE event_id = 'routine-event'`;
+        yield* sql`UPDATE kin_events SET wakeup_id = NULL WHERE event_id = 'fixture-event'`;
+        const later = yield* service.defer(scope, {
+          ...deferred,
+          what: "Look again at 3",
+          onDue: "start",
+          sourceEventId: "routine-event",
+        });
+        assert.equal(later.scheduled, "start");
+        assert.deepEqual(stampReads((yield* madeUnder(later.itemId)) ?? ""), [mail]);
+        expect
+          .soft(
+            yield* outsideToolAllowed(outsideTurn, "kin_schedule", {
+              ...scheduleInput,
+              sourceEventId: "routine-event",
+            }),
+          )
+          .toBe(false);
+        yield* sql`UPDATE kin_events SET tag = 'routine', json = ${JSON.stringify(routineEvent)}
+          WHERE event_id = 'routine-event'`;
+        yield* sql`UPDATE kin_events SET wakeup_id = 'fixture-wakeup' WHERE event_id = 'fixture-event'`;
+        yield* setOwnerWords(message.body);
+        yield* sql`DELETE FROM kin_wakeup_outside_reads WHERE wakeup_id = 'fixture-wakeup'`;
+
         // The owner's own time, as he said it, is kept; the native task runs it on the host's clock.
         const scheduled = yield* Effect.gen(function* () {
           using _host = vi.spyOn(KinSchedules, "hostTimeZone").mockReturnValue("Asia/Tokyo");

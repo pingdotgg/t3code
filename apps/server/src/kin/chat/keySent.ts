@@ -4,8 +4,9 @@
  * that a person said, asked, answered or approved something themselves reads this, and only this.
  */
 export const KEY_SENT = "key:";
+const STORED_SEND_PREFIX = "send:";
 /** How the repository stores a key's send id (`KinChatRepository.storedClientId("send", …)`). */
-export const KEY_SENT_STORED = `send:${KEY_SENT}`;
+export const KEY_SENT_STORED = `${STORED_SEND_PREFIX}${KEY_SENT}`;
 
 /** Whether a stored request or origin id carries a key's request id (`…key:<session>:…`). */
 export const isKeyRequest = (stored: string) =>
@@ -43,3 +44,14 @@ export const keyEventSql = (e: string) =>
       AND EXISTS (SELECT 1 FROM kin_record_comments kk WHERE kk.org_id = ${e}.org_id
         AND kk.record_id = json_extract(${e}.json, '$.recordId')
         AND kk.seq = json_extract(${e}.json, '$.seq') AND kk.coding_agent_key IS NOT NULL)))`;
+
+/**
+ * Message `m` is a person's own typed text as it stands: posted, not relayed, passed on, key-sent
+ * or Kin's private copy (kin_take_private sends it with its claim's key as its client id).
+ */
+export const ownTypedSql = (m: string) =>
+  `${m}.author_kind = 'human' AND ${m}.kind = 'text' AND ${m}.status = 'posted'
+    AND ${m}.relay_json IS NULL AND ${m}.origin_json IS NULL
+    AND NOT ${keySentSql(`${m}.client_message_id`)}
+    AND NOT EXISTS (SELECT 1 FROM kin_handoffs h WHERE h.org_id = ${m}.org_id
+      AND ${m}.client_message_id = '${STORED_SEND_PREFIX}' || h.message_id)`;

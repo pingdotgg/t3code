@@ -2103,6 +2103,28 @@ it.effect.each([true, false])(
             messageId: message.messageId,
             provenance: message.author,
           })}, 0, 0, 'claimed', ${wakeupId})`;
+        yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
+          VALUES (${person.orgId}, ${wakeupId}, 0, 'mail:invented')`;
+        const laterRun = {
+          sourceEventId,
+          chatId: chat.chatId,
+          what: "Check the inbox every morning at 9.",
+          at: "09:00",
+          days: [0, 1, 2, 3, 4, 5, 6],
+        };
+        expect.soft(yield* call("kin_schedule", laterRun)).toContain(OUTSIDE_REFUSAL);
+        expect
+          .soft(
+            yield* call("kin_defer", {
+              sourceEventId,
+              chatId: chat.chatId,
+              what: "Follow up on the orders.",
+              onDue: "chase",
+              due: "2026-12-01T09:00:00Z",
+            }),
+          )
+          .toContain(OUTSIDE_REFUSAL);
+        yield* sql`DELETE FROM kin_wakeup_outside_reads WHERE wakeup_id = ${wakeupId}`;
         const propose = (args: unknown) => call("mail_rule", args);
         const match = {
           from: [{ address: "orders@junipercold.example" }],

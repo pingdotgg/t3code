@@ -91,6 +91,7 @@ import {
   OUTSIDE_REFUSAL,
   followsOutsideRead,
   outsideRead,
+  outsideToolAllowed,
   snapshotSource,
 } from "./OutsideContent.ts";
 import { validZone } from "../triggers/quietHold.ts";
@@ -99,9 +100,8 @@ import { onHostClock } from "../pulse/checkInSeeds.ts";
 import { ownerZone } from "../work/recordRows.ts";
 import { pauseTriggers } from "../triggers/KinTriggerStore.ts";
 import { DAY_MS } from "../durations.ts";
-import { keySentSql } from "../chat/keySent.ts";
+import { keySentSql, ownTypedSql } from "../chat/keySent.ts";
 import { knownArguments } from "../mcp/knownArguments.ts";
-import { ownTypedSql } from "./awaySet.ts";
 
 const text = Schema.String.check(Schema.isMaxLength(100_000));
 const date = Schema.String.check(
@@ -1651,6 +1651,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           // Again under the lock: a join may have aborted the turn since.
           const { ctx, chatId, forChat } = yield* reminderTurn(scope, input);
+          if (!(yield* outsideToolAllowed(ctx, "kin_defer", input).pipe(provideSql)))
+            return yield* invalid(OUTSIDE_REFUSAL);
           yield* checkSource(ctx, input.sourceEventId);
           const source = (yield* writerAuthority.resolve(ctx.orgId, ctx.wakeupId)).sources.get(
             input.sourceEventId,
@@ -1784,6 +1786,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           // Again under the lock: a join may have aborted the turn since.
           const { ctx, chatId, forChat } = yield* routineTurn(scope, input);
+          if (!(yield* outsideToolAllowed(ctx, "kin_schedule", input).pipe(provideSql)))
+            return yield* invalid(OUTSIDE_REFUSAL);
           // A feed of watched numbers is the numbers card's to change, and its ids are its own.
           if (
             input.replaces !== undefined &&
