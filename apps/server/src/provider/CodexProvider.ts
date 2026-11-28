@@ -15,8 +15,6 @@ import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Types from "effect/Types";
-import { HttpClient } from "effect/http";
-import { readTraexModels, traexCatalogRoute, usesTraexLaunchArgs } from "./codexEndpointModels.ts";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as CodexClient from "effect-codex-app-server/client";
@@ -163,7 +161,6 @@ const CODEX_PRESENTATION = {
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
-  readonly traexRoute?: ReturnType<typeof traexCatalogRoute>;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -821,7 +818,6 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   return {
     account: accountResponse,
     endpoint: config ? codexCustomEndpoint(config) : undefined,
-    traexRoute: traexCatalogRoute(config),
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
@@ -1088,20 +1084,6 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
 const emptyCodexModelsFromSettings = (codexSettings: CodexSettings): ServerProvider["models"] =>
   appendCustomCodexModels([], codexSettings.customModels);
 
-function unavailableTraex(
-  draft: ServerProviderDraft,
-  reason = draft.message ?? "The Traex bridge is unavailable.",
-): ServerProviderDraft {
-  return {
-    ...draft,
-    availability: "unavailable",
-    requiresListedModel: true,
-    unavailableReason: reason,
-    message: reason,
-    models: [],
-  };
-}
-
 const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvider")(function* (
   codexSettings: CodexSettings,
 ): Effect.fn.Return<ServerProviderDraft> {
@@ -1125,7 +1107,7 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
     });
   }
 
-  const draft = buildServerProvider({
+  return buildServerProvider({
     presentation: CODEX_PRESENTATION,
     enabled: true,
     checkedAt,
@@ -1139,9 +1121,6 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
       message: "Codex provider status has not been checked in this session yet.",
     },
   });
-  return usesTraexLaunchArgs(codexSettings.launchArgs)
-    ? unavailableTraex(draft, "Checking the Traex bridge.")
-    : draft;
 });
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
@@ -1207,10 +1186,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
-  | ChildProcessSpawner.ChildProcessSpawner
-  | FileSystem.FileSystem
-  | Path.Path
-  | HttpClient.HttpClient
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -1239,7 +1215,6 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     resolvedEnvironment,
   );
   const launchArgs = resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment);
-  const traexLaunch = usesTraexLaunchArgs(launchArgs);
   const probeResult = yield* probe({
     probeTimeoutMs,
     binaryPath: codexSettings.binaryPath,
@@ -1267,7 +1242,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           environment: resolvedEnvironment,
         })
       : null;
-    const draft = buildServerProvider({
+    return buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
@@ -1286,11 +1261,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
               : " Make sure the configured executable exists and can be run."),
       },
     });
-    return traexLaunch ? unavailableTraex(draft) : draft;
   }
 
   if (Option.isNone(probeResult.success)) {
-    const draft = buildServerProvider({
+    return buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
@@ -1304,7 +1278,6 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         message: "Timed out while checking Codex app-server provider status.",
       },
     });
-    return traexLaunch ? unavailableTraex(draft) : draft;
   }
 
   const snapshot = probeResult.success.value;
@@ -1334,22 +1307,12 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  const traex = snapshot.traexRoute !== undefined || traexLaunch;
-  const catalog = traex
-    ? yield* readTraexModels(snapshot.traexRoute, resolvedEnvironment, snapshot.models ?? [])
-    : snapshot.models;
-  const offline = traex && catalog?.length === 0;
-  const customModels = traex
-    ? codexSettings.customModels.filter((entry) =>
-        catalog?.some((model) => model.slug === (typeof entry === "string" ? entry : entry.slug)),
-      )
-    : codexSettings.customModels;
-  const draft = buildServerProvider({
+  return buildServerProvider({
     presentation: CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
     models: pipe(
-      appendCustomCodexModels(catalog ?? [], customModels),
+      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
@@ -1371,26 +1334,18 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: catalog === undefined ? "warning" : accountStatus.status,
+      status: snapshot.models === undefined ? "warning" : accountStatus.status,
       auth: snapshot.endpoint
         ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
         : accountStatus.auth,
       ...(accountStatus.message
         ? { message: accountStatus.message }
-        : catalog === undefined
+        : snapshot.models === undefined
           ? { message: "Codex did not return its model catalog in time." }
           : {}),
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
-  return offline
-    ? unavailableTraex(
-        { ...draft, status: "warning" },
-        "The Traex bridge did not return any available models.",
-      )
-    : traex
-      ? { ...draft, requiresListedModel: true }
-      : draft;
 });
 
 export { makePendingCodexProvider };

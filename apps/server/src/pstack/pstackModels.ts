@@ -9,7 +9,7 @@ import {
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { PSTACK_PANEL_ROLES, type PstackRoleDefault } from "@t3tools/pstack";
 import {
-  delegationProviderConstraints,
+  providerConstraints,
   invalidOptionSelections,
   isCapabilityModelVisible,
 } from "../provider/orchestrationTargets.ts";
@@ -204,16 +204,11 @@ export function resolveRoles(input: {
   readonly capableInstanceIds: ReadonlySet<ProviderInstanceId>;
   readonly parentModelSelection?: ModelSelection;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly nowMs: number;
   readonly settings: Pick<ServerSettings, "providerInstances"> &
     Partial<Pick<ServerSettings, "providerModelPreferences">>;
 }) {
   const constraintsFor = (provider: ServerProvider) =>
-    delegationProviderConstraints(
-      provider,
-      input.capableInstanceIds.has(provider.instanceId),
-      input.nowMs,
-    );
+    providerConstraints(provider, input.capableInstanceIds.has(provider.instanceId));
   const diagnostics = [...(input.file?.diagnostics ?? [])];
   const parent =
     input.parentModelSelection === undefined

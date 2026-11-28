@@ -1,4 +1,3 @@
-import { InferenceProviderFields, TRAEX_BRIDGE_INSTANCE_ID } from "./inferenceProxy.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -763,18 +762,11 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
-const inferenceSkillsHomePath = Schema.optionalKey(TrimmedString).pipe(
-  machineLocalSetting,
-  Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-);
-
 export const CodexSettings = makeProviderSettingsSchema(
   {
-    ...InferenceProviderFields,
-    inferenceSkillsHomePath,
-    setupMode: Schema.optionalKey(
-      Schema.Literals(["managed", "existing", "cli", "inference"]),
-    ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
+    setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing", "cli"])).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -853,9 +845,7 @@ const InstanceIdleCompaction = Schema.Literals(
 
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
-    ...InferenceProviderFields,
-    inferenceSkillsHomePath,
-    setupMode: Schema.optionalKey(Schema.Literals(["existing", "cli", "inference"])).pipe(
+    setupMode: Schema.optionalKey(Schema.Literals(["existing", "cli"])).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     enabled: Schema.Boolean.pipe(
@@ -1791,11 +1781,9 @@ const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new S
   ),
 );
 
-const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set([
-  ProviderInstanceId.make("codex"),
-  ProviderInstanceId.make("claudeAgent"),
-  TRAEX_BRIDGE_INSTANCE_ID,
-]);
+const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set(
+  ["codex", "claudeAgent"].map((instanceId) => ProviderInstanceId.make(instanceId)),
+);
 
 export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
   DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);

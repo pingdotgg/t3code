@@ -374,55 +374,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
     }),
   );
-  it.effect("default roles skip cooling instances and choose a ready instance", () =>
-    Effect.gen(function* () {
-      const ready = {
-        ...claudeProvider,
-        instanceId: ProviderInstanceId.make("claudeAgent_ready"),
-      };
-      const fixture = yield* makeFixture(
-        [{ ...claudeProvider, limitedUntil: "2099-01-01T00:00:00Z" }, ready],
-        ServerSettings.layerTest({
-          pstackEnabled: true,
-          providerInstances: {
-            [ready.instanceId]: { driver: ready.driver, enabled: true, config: {} },
-          },
-        }),
-      );
-      const expansion = yield* Effect.gen(function* () {
-        return yield* (yield* PstackPack.PstackPack).expandComposer(
-          { text: "$pstack:architect", records: [], projectId: ProjectId.make("pack-test") },
-          { createdBy: "user" },
-        );
-      }).pipe(Effect.provide(fixture.layer));
-      assert.include(
-        expansion.text,
-        '- architect runners (panel, one child per seat): [1] {"providerInstanceId":"claudeAgent_ready"',
-      );
-      assert.notInclude(expansion.text, "Fallback: architect runners seat 1");
-    }),
-  );
-  it.effect("explicit cooling targets fall back to the parent", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture([
-        { ...claudeProvider, limitedUntil: "2099-01-01T00:00:00Z" },
-      ]);
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.makeDirectory(`${fixture.stateDir}/pstack`, { recursive: true });
-      yield* fs.writeFileString(
-        `${fixture.stateDir}/pstack/models.md`,
-        "architect runners: claudeAgent/claude-opus-5-5",
-      );
-      const expansion = yield* Effect.gen(function* () {
-        return yield* (yield* PstackPack.PstackPack).expandComposer(
-          { text: "$pstack:architect", records: [], projectId: ProjectId.make("pack-test") },
-          { createdBy: "user" },
-        );
-      }).pipe(Effect.provide(fixture.layer));
-      assert.include(expansion.text, "- architect runners: [1] inherit");
-      assert.include(expansion.text, "Provider is rate limited. Retry after its cooldown expires.");
-    }),
-  );
   it.effect("rewrites role seats saved against a retired pool or route instance, once", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture([claudeProvider]);
@@ -457,19 +408,18 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       );
     }),
   );
-  it.effect.each(["cooling", "disabled", "available"] as const)(
-    "an explicit inference seat honors availability when %s",
+  it.effect.each(["disabled", "available"] as const)(
+    "an explicit provider seat honors availability when %s",
     (scenario) =>
       Effect.gen(function* () {
         const projectId = ProjectId.make("pack-test");
-        const route = ProviderInstanceId.make("inference_claude_host");
+        const route = ProviderInstanceId.make("claudeAgent_work");
         const fixture = yield* makeFixture(
           [
             claudeProvider,
             {
               ...claudeProvider,
               instanceId: route,
-              ...(scenario === "cooling" ? { limitedUntil: "2099-01-01T00:00:00Z" } : {}),
             },
           ],
           ServerSettings.layerTest({
@@ -478,7 +428,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
               [route]: {
                 driver: claudeProvider.driver,
                 enabled: true,
-                config: { setupMode: "inference" },
+                config: { setupMode: "cli" },
               },
             },
             projectSettingsOverrides: {
@@ -506,10 +456,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
           assert.notInclude(expansion.text, "Fallback:");
         } else {
           assert.include(expansion.text, "- architect runners: [1] inherit");
-          assert.include(
-            expansion.text,
-            scenario === "cooling" ? "Provider is rate limited." : "Provider instance is disabled.",
-          );
+          assert.include(expansion.text, "Provider instance is disabled.");
         }
       }),
   );

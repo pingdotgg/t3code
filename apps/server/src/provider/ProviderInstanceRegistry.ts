@@ -27,7 +27,6 @@ import * as Stream from "effect/Stream";
 
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
-import { isOpenCodeInferenceCatalogChange } from "../inference/routes.ts";
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -436,7 +435,6 @@ const makeReconcile = <R>(input: {
   carried?: ReadonlyMap<ProviderInstanceId, InstanceSecrets>,
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
-  const draining = new Map<ProviderInstanceId, Set<Scope.Closeable>>();
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -447,7 +445,7 @@ const makeReconcile = <R>(input: {
         nextRaw.map(([raw]) => ProviderInstanceId.make(raw)),
       );
 
-      // Remove changed scopes before publishing replacements so lookups see one instance per id.
+      // Close changed/removed scopes before replacements to preserve one live scope per id.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
       for (const [instanceId, live] of previousEntries) {
@@ -469,45 +467,11 @@ const makeReconcile = <R>(input: {
         for (const id of retiredIds) remaining.delete(id);
         yield* Ref.set(state.entries, remaining);
       }
-      const retiringIds = new Set(retiredIds);
-      for (const id of draining.keys()) {
-        if (!previousEntries.has(id)) retiringIds.add(id);
-      }
-      for (const id of retiringIds) {
+      for (const id of retiredIds) {
         const live = previousEntries.get(id);
-        const next = configMap[id];
-        const retire = live?.instance.retireInferenceCatalog;
-        if (
-          live &&
-          retire &&
-          next &&
-          !rebuild.has(id) &&
-          isOpenCodeInferenceCatalogChange(live.entry, next)
-        ) {
-          yield* Effect.gen(function* () {
-            const scopes = draining.get(id) ?? new Set<Scope.Closeable>();
-            scopes.add(live.scope);
-            draining.set(id, scopes);
-            yield* retire.pipe(
-              Effect.ensuring(
-                Scope.close(live.scope, Exit.void).pipe(
-                  Effect.ensuring(
-                    Effect.sync(() => {
-                      scopes.delete(live.scope);
-                      if (scopes.size === 0) draining.delete(id);
-                    }),
-                  ),
-                ),
-              ),
-              Effect.interruptible,
-              Effect.forkIn(parentScope, { startImmediately: true }),
-            );
-          }).pipe(Effect.uninterruptible);
-          continue;
+        if (live) {
+          yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
         }
-        for (const scope of draining.get(id) ?? [])
-          yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
-        if (live) yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
       }
 
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
@@ -629,7 +593,6 @@ export const makeProviderInstanceRegistry = Effect.fn(
 )(function* <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
   readonly configMap: ProviderInstanceConfigMap;
-  readonly prepareConfigMap?: (instances: ProviderInstanceConfigMap) => ProviderInstanceConfigMap;
   /** A reason to show instead of running a driver, such as an administrator's policy. */
   readonly blockedReason?: BlockedReason | undefined;
 }): Effect.fn.Return<
@@ -667,19 +630,16 @@ export const makeProviderInstanceRegistry = Effect.fn(
     blockedReason: input.blockedReason ?? (() => undefined),
     parentScope,
   });
-  const initial = input.prepareConfigMap?.(input.configMap) ?? input.configMap;
-  const configMapRef = yield* Ref.make(initial);
+  const configMapRef = yield* Ref.make(input.configMap);
   const semaphore = yield* Semaphore.make(1);
   const reconcile: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["reconcile"] =
-    (map) => {
-      const configMap = input.prepareConfigMap?.(map) ?? map;
-      return semaphore.withPermits(1)(
+    (configMap) =>
+      semaphore.withPermits(1)(
         Ref.set(configMapRef, configMap).pipe(
           Effect.andThen(reconcileWithR(configMap)),
           Effect.provideContext(driverContext),
         ),
       );
-    };
 
   // Rebuilds an instance only when it was unavailable or its secrets changed, so a refresh does
   // not restart providers whose credentials are the same. Without `checked` the cached values are
@@ -774,12 +734,12 @@ export const makeProviderInstanceRegistry = Effect.fn(
       );
   // Reading secrets can wait on a vault unlock, so the server does not wait for it to start.
   yield* semaphore.withPermits(1)(
-    Ref.set(configMapRef, initial).pipe(
-      Effect.andThen(reconcileWithR(initial, new Set(), true)),
+    Ref.set(configMapRef, input.configMap).pipe(
+      Effect.andThen(reconcileWithR(input.configMap, new Set(), true)),
       Effect.provideContext(driverContext),
     ),
   );
-  const startupReferences = yield* Effect.filter(Object.entries(initial), ([, entry]) =>
+  const startupReferences = yield* Effect.filter(Object.entries(input.configMap), ([, entry]) =>
     secretReferencesOf(driversById, entry).length > 0
       ? isEntryEnabled(driversById, entry)
       : Effect.succeed(false),
@@ -794,7 +754,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
       yield* semaphore.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* Ref.get(configMapRef);
-          if (current === initial) yield* reconcileWithR(current);
+          if (current === input.configMap) yield* reconcileWithR(current);
         }),
       );
     }).pipe(Effect.provideContext(driverContext), Effect.forkScoped);
@@ -832,7 +792,6 @@ export const makeProviderInstanceRegistry = Effect.fn(
 export const layer = <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
   readonly configMap: ProviderInstanceConfigMap;
-  readonly prepareConfigMap?: (instances: ProviderInstanceConfigMap) => ProviderInstanceConfigMap;
   readonly blockedReason?: BlockedReason | undefined;
 }): Layer.Layer<
   ProviderInstanceRegistry | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,

@@ -1,4 +1,3 @@
-import { inferenceModelSlugs, withInferenceModelCatalog } from "../../inference/routes.ts";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -62,12 +61,10 @@ import {
   codexContinuationIdentity,
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
-  resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { resolveCodexRuntime } from "./CodexRuntime.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
-import { linkInferenceSkills } from "./inferenceSkills.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -230,26 +227,6 @@ export const CodexDriver: ProviderDriver<
     });
     const { homeLayout, environment: processEnv } = runtime;
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-    const nativeHome =
-      config.setupMode === "inference"
-        ? (yield* resolveCodexHomeLayout(
-            {
-              ...config,
-              homePath: config.inferenceSkillsHomePath ?? "",
-              shadowHomePath: "",
-            },
-            instanceEnvironment,
-          )).sharedHomePath
-        : undefined;
-    const syncInferenceSkills =
-      nativeHome === undefined
-        ? Effect.void
-        : linkInferenceSkills(nativeHome, accountKey, ".system").pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, pathService),
-            Effect.ignoreCause({ log: true }),
-          );
-    yield* syncInferenceSkills;
     const runtimePaths = {
       homePath: homeLayout.sharedHomePath,
       shadowHomePath: accountKey,
@@ -307,11 +284,9 @@ export const CodexDriver: ProviderDriver<
       : undefined;
     const withAccess = <A, E, R>(task: Effect.Effect<A, E, R>) =>
       auth?.withAccess ? auth.withAccess(task) : task;
-    const hostedModels = inferenceModelSlugs(config);
     const stampSnapshot = (draft: Parameters<typeof stampIdentity>[0]) =>
       stampIdentity({
         ...draft,
-        models: withInferenceModelCatalog(draft.models, hostedModels),
         ...(cliAccount
           ? {
               setup: {
@@ -541,8 +516,7 @@ export const CodexDriver: ProviderDriver<
         : Effect.all([
             snapshot.getSnapshot,
             withAccess(
-              syncInferenceSkills.pipe(
-                Effect.andThen(resolveRuntime),
+              resolveRuntime.pipe(
                 Effect.flatMap((runtime) =>
                   probeSkills({
                     binaryPath: runtime.config.binaryPath,
@@ -696,7 +670,6 @@ export const CodexDriver: ProviderDriver<
       driverKind: DRIVER_KIND,
       sharedSkillsDirectory: pathService.join(homeLayout.sharedHomePath, "skills"),
       continuationIdentity,
-      requiresBoundContinuationIdentity: config.setupMode === "inference",
       displayName,
       accentColor,
       enabled,

@@ -4607,16 +4607,15 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live.each([
-    { driver: CODEX_DRIVER, queued: false, legacy: false, background: false },
-    { driver: CODEX_DRIVER, queued: true, legacy: false, background: false },
-    { driver: CLAUDE_DRIVER, queued: false, legacy: false, background: false },
-    { driver: CLAUDE_DRIVER, queued: true, legacy: false, background: false },
-    { driver: CLAUDE_DRIVER, queued: false, legacy: true, background: false },
-    { driver: CLAUDE_DRIVER, queued: false, legacy: false, background: true },
-    { driver: CLAUDE_DRIVER, queued: true, legacy: false, background: true },
+    { driver: CODEX_DRIVER, queued: false, background: false },
+    { driver: CODEX_DRIVER, queued: true, background: false },
+    { driver: CLAUDE_DRIVER, queued: false, background: false },
+    { driver: CLAUDE_DRIVER, queued: true, background: false },
+    { driver: CLAUDE_DRIVER, queued: false, background: true },
+    { driver: CLAUDE_DRIVER, queued: true, background: true },
   ])(
-    "hands off canonical $driver home changes (queued=$queued, legacy=$legacy, background=$background)",
-    ({ driver, queued, legacy, background }) =>
+    "hands off canonical $driver home changes (queued=$queued, background=$background)",
+    ({ driver, queued, background }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const cwd = yield* checkpointWorkspace("canonical-home-change");
@@ -4648,7 +4647,6 @@ describe("orchestration v2 provider switching", () => {
                 : {}),
             }),
             continuationKey: `${driver}:home:${home}`,
-            requiresBoundContinuationIdentity: home === 1,
           }));
           const layerRegistry = Layer.succeed(
             ProviderAdapterRegistry.ProviderAdapterRegistryV2,
@@ -4660,7 +4658,6 @@ describe("orchestration v2 provider switching", () => {
                   Effect.map((home) => ({
                     driver,
                     continuationKey: adapters[home]!.continuationKey,
-                    requiresBoundContinuationIdentity: home === 1,
                     enabled: true,
                     capabilities,
                   })),
@@ -4670,7 +4667,6 @@ describe("orchestration v2 provider switching", () => {
           yield* Effect.gen(function* () {
             const orchestrator = yield* Orchestrator.OrchestratorV2;
             const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-            const sink = yield* EventSink.EventSinkV2;
             const id = ThreadId.make("thread:canonical-home-change");
             const send = (ordinal: number, suffix = "") =>
               orchestrator.dispatch({
@@ -4707,23 +4703,6 @@ describe("orchestration v2 provider switching", () => {
               yield* worker.drain();
             }
             const first = yield* orchestrator.getThreadProjection(id);
-            if (legacy) {
-              const binding = first.providerThreads.find(
-                (thread) => thread.nativeThreadRef !== null,
-              )!;
-              yield* sink.write({
-                events: [
-                  {
-                    id: EventId.make("event:canonical-home-change:legacy"),
-                    type: "provider-thread.updated",
-                    threadId: id,
-                    providerInstanceId: selection.instanceId,
-                    occurredAt: first.updatedAt,
-                    payload: { ...binding, nativeMetadata: null },
-                  },
-                ],
-              });
-            }
             yield* Ref.set(activeHome, 1);
             yield* Ref.set(backgroundWork, background);
             if (background && !queued) {
@@ -4872,7 +4851,6 @@ describe("orchestration v2 provider switching", () => {
                     Effect.map((continuationKey) => ({
                       ...claude,
                       continuationKey,
-                      requiresBoundContinuationIdentity: true,
                     })),
                   ),
             list: () =>
@@ -4882,7 +4860,6 @@ describe("orchestration v2 provider switching", () => {
                 ? Effect.succeed({
                     driver: CODEX_DRIVER,
                     continuationKey: `${CODEX_DRIVER}:instance:${instanceId}`,
-                    requiresBoundContinuationIdentity: false,
                     enabled: true,
                     capabilities: CodexProviderCapabilitiesV2,
                   })
@@ -4890,7 +4867,6 @@ describe("orchestration v2 provider switching", () => {
                     Effect.map((continuationKey) => ({
                       driver: CLAUDE_DRIVER,
                       continuationKey,
-                      requiresBoundContinuationIdentity: true,
                       enabled: true,
                       capabilities: ClaudeProviderCapabilitiesV2,
                     })),

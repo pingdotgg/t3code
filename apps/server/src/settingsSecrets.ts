@@ -12,7 +12,6 @@ import {
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
-  machineLocalSettingsFields,
   type UsageLimitSourceId,
   isSecretReference,
   secretSettingsFields,
@@ -35,11 +34,6 @@ import {
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
-export interface ProviderSettingsFieldPolicy {
-  readonly secret: ReadonlySet<string>;
-  readonly machineLocal: ReadonlySet<string>;
-}
-
 const providerSettingsSchemas = [
   ["codex", CodexSettings],
   ["claudeAgent", ClaudeSettings],
@@ -56,19 +50,15 @@ const providerSettingsSchemas = [
   ].map((definition) => [definition.driverKind, definition.settingsSchema] as const),
 ] as const;
 
-const providerFieldPolicies = new Map<string, ProviderSettingsFieldPolicy>(
+const providerSecretFields = new Map<string, ReadonlySet<string>>(
   providerSettingsSchemas.map(([driver, schema]) => [
     driver,
-    {
-      secret: new Set(secretSettingsFields(schema)),
-      machineLocal: new Set(machineLocalSettingsFields(schema)),
-    },
+    new Set(secretSettingsFields(schema)),
   ]),
 );
 
-export const providerSettingsFieldPolicy = (
-  driver: ProviderDriverKind,
-): ProviderSettingsFieldPolicy | undefined => providerFieldPolicies.get(driver);
+export const providerSettingsSecretFields = (driver: ProviderDriverKind) =>
+  providerSecretFields.get(driver);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -195,7 +185,7 @@ function mapSecretFieldGroups(
             ? {
                 config: mapFields(
                   config as Record<string, unknown>,
-                  [...(providerFieldPolicies.get(instance.driver)?.secret ?? [])],
+                  [...(providerSettingsSecretFields(instance.driver) ?? [])],
                   (field, serverHost) =>
                     `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),

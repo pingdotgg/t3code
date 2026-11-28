@@ -83,14 +83,8 @@ it.effect("routes two configured instances of the same driver independently", ()
   Effect.gen(function* () {
     const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
 
-    const personal = yield* registry.get(personalId);
-    const work = yield* registry.get(workId);
-    assert.strictEqual(personal.instanceId, personalId);
-    assert.strictEqual(work.instanceId, workId);
-    assert.strictEqual(personal.continuationKey, `codex:test:${personalId}`);
-    assert.strictEqual(work.continuationKey, `codex:test:${workId}`);
-    assert.isFalse(personal.requiresBoundContinuationIdentity);
-    assert.isFalse(work.requiresBoundContinuationIdentity);
+    assert.strictEqual((yield* registry.get(personalId)).instanceId, personalId);
+    assert.strictEqual((yield* registry.get(workId)).instanceId, workId);
     assert.deepEqual(yield* registry.list(), [personalId, workId]);
   }).pipe(Effect.provide(layerTest)),
 );

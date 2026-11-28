@@ -580,20 +580,8 @@ describe("server model preferences", () => {
 });
 
 describe("machine-local provider settings", () => {
-  const routingFields = [
-    "inferenceEnabled",
-    "inferenceHostId",
-    "inferenceHostLabel",
-    "inferenceBaseUrl",
-    "inferenceKey",
-    "inferenceModels",
-    "inferenceHomePath",
-    "inferenceConnection",
-  ];
-  it("keeps native paths and inference routes local on Codex", () => {
+  it("keeps native paths local on Codex", () => {
     expect(machineLocalSettingsFields(CodexSettings)).toEqual([
-      ...routingFields,
-      "inferenceSkillsHomePath",
       "binaryPath",
       "homePath",
       "shadowHomePath",
@@ -602,8 +590,6 @@ describe("machine-local provider settings", () => {
 
   it("marks home and binary paths on Claude", () => {
     expect(machineLocalSettingsFields(ClaudeSettings)).toEqual([
-      ...routingFields,
-      "inferenceSkillsHomePath",
       "binaryPath",
       "homePath",
       "shareProfile",
@@ -612,10 +598,10 @@ describe("machine-local provider settings", () => {
     expect(decodeClaudeSettings({ shareProfile: false }).shareProfile).toBe(false);
   });
 
-  it("keeps proxy grant keys secret as well as local to their consumer", () => {
+  it("distinguishes machine-local paths from secrets", () => {
     expect(secretSettingsFields(AntigravitySettings)).toEqual(["apiKey"]);
     expect(machineLocalSettingsFields(AntigravitySettings)).toEqual(["binaryPath"]);
-    expect(secretSettingsFields(CodexSettings)).toEqual(["inferenceKey"]);
-    expect(secretSettingsFields(ClaudeSettings)).toEqual(["inferenceKey"]);
+    expect(secretSettingsFields(CodexSettings)).toEqual([]);
+    expect(secretSettingsFields(ClaudeSettings)).toEqual([]);
   });
 });

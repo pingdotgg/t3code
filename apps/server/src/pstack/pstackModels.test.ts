@@ -67,7 +67,6 @@ const capableInstanceIds = new Set(providers.map((provider) => provider.instance
 const availability = {
   settings: DEFAULT_SERVER_SETTINGS,
   projectId: ProjectId.make("pstack"),
-  nowMs: Date.parse("2026-10-25T00:00:00Z"),
 };
 const file =
   "# budget: balanced\narchitect runners: claudeAgent/claude-opus-5-5 effort=xhigh, codex/gpt-6-astra reasoningEffort=high";

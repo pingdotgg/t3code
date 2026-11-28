@@ -163,7 +163,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const driver = ProviderDriverKind.make("codex");
       const native = { driver, config: { setupMode: "managed", homePath: "/native/home" } };
       const preference = { hiddenModels: [], modelOrder: ["gpt-fixture"] };
-      const secretName = `provider-env-${Buffer.from(route).toString("base64url")}-${Buffer.from("T3_INFERENCE_KEY").toString("base64url")}`;
+      const retiredInferenceVariable = "T3_INFERENCE_KEY";
+      const secretName = `provider-env-${Buffer.from(route).toString("base64url")}-${Buffer.from(retiredInferenceVariable).toString("base64url")}`;
       yield* secrets.set(secretName, new TextEncoder().encode("saved-route-key"));
       yield* fs.writeFileString(
         config.settingsPath,
@@ -175,7 +176,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               driver,
               config: { setupMode: "inference" },
               environment: [
-                { name: "T3_INFERENCE_KEY", value: "", sensitive: true, valueRedacted: true },
+                { name: retiredInferenceVariable, value: "", sensitive: true, valueRedacted: true },
               ],
             },
             [pool]: { driver: "claudeAgent", config: { setupMode: "inference" } },
@@ -226,116 +227,102 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
-  it.effect("keeps native profiles when proxy routing is enabled", () =>
+  it.effect("restores native provider settings and removes only the retired grant secrets", () =>
     Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const driver = ProviderDriverKind.make("codex");
-      for (const [id, config] of [
-        ["codex_icloud", { setupMode: "cli" }],
-        ["codex_traex", { launchArgs: "-c 'model_provider=\"traex\"'" }],
-      ] as const) {
-        yield* service.updateProviderInstance({
-          operation: "upsert",
-          instanceId: ProviderInstanceId.make(id),
-          instance: { driver, config },
-        });
+      const proxyHome = "/state/providers/inference/codex";
+      const retiredInferenceMode = "inference";
+      const retiredInferenceKey = "inferenceKey";
+      const retiredInferenceRoute = {
+        inferenceEnabled: true, // retiredInference
+        inferenceHostId: "host", // retiredInference
+        inferenceHomePath: proxyHome, // retiredInference
+      };
+      const encode = (part: string) => Buffer.from(part).toString("base64url");
+      const grantSecret = (id: string, driver: string) =>
+        `provider-config-${encode(id)}-${encode(driver)}-${encode(retiredInferenceKey)}`;
+      const keep = `provider-env-${encode("claudeAgent")}-${encode("ANTHROPIC_API_KEY")}`;
+      const grants = ["codex", "claudeAgent", "pi", "opencode"].map((driver) =>
+        grantSecret(driver, driver),
+      );
+      for (const name of [...grants, keep]) {
+        yield* secrets.set(name, new TextEncoder().encode("saved-secret"));
       }
-      yield* service.updateProviderInstance({
-        operation: "upsert",
-        instanceId: ProviderInstanceId.make("codex"),
-        instance: {
-          driver,
-          config: {
-            inferenceEnabled: true,
-            inferenceHostId: "host",
-            inferenceHostLabel: "",
-            inferenceBaseUrl: "http://127.0.0.1:9876",
-            inferenceKey: "scoped",
-            inferenceModels: ["gpt-fixture"],
-            inferenceHomePath: "/proxy/home",
-          },
-        },
-      });
-      const saved = yield* service.getSettings;
-      const redacted = ServerSettingsModule.redactServerSettingsForClient(saved, {
-        secretReferences: true,
-      });
-      assert.equal(JSON.stringify(redacted).includes('"scoped"'), false);
-      assert.equal(JSON.stringify(redacted).includes(SECRET_REDACTED), true);
-      assert.deepEqual(Object.keys((yield* service.getSettings).providerInstances).sort(), [
-        "codex",
-        "codex_icloud",
-        "codex_traex",
-      ]);
-      const edited = yield* service.updateProviderInstance({
-        operation: "upsert",
-        instanceId: ProviderInstanceId.make("codex_icloud"),
-        instance: {
-          driver,
-          displayName: "Saved native account",
-          enabled: false,
-          config: { setupMode: "cli" },
-        },
-      });
-      assert.equal(
-        edited.providerInstances[ProviderInstanceId.make("codex_icloud")]?.displayName,
-        "Saved native account",
-      );
-      assert.isFalse(edited.providerInstances[ProviderInstanceId.make("codex_icloud")]?.enabled);
-      assert.equal(
-        (yield* service
-          .updateProviderInstance({
-            operation: "create",
-            instanceId: ProviderInstanceId.make("codex_work"),
-            instance: { driver, config: { setupMode: "cli" } },
-          })
-          .pipe(Effect.result))._tag,
-        "Failure",
-      );
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-  it.effect.each(["opencode", "pi"] as const)(
-    "keeps %s native instance management available with proxy routing",
-    (kind) =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const driver = ProviderDriverKind.make(kind);
-        yield* service.updateProviderInstance({
-          operation: "upsert",
-          instanceId: ProviderInstanceId.make(kind),
-          instance: {
-            driver,
-            config: {
-              inferenceEnabled: true,
-              inferenceHostId: "host",
-              inferenceHostLabel: "",
-              inferenceBaseUrl: "http://127.0.0.1:9876",
-              inferenceKey: "scoped",
-              inferenceModels: ["gpt-fixture"],
-              inferenceHomePath: "/proxy/home",
+      const traex = { driver: "codex", config: { launchArgs: "-c 'model_provider=traex'" } };
+      const claudeEnvironment = [
+        { name: "ANTHROPIC_API_KEY", value: "", sensitive: true, valueRedacted: true },
+      ];
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          projectSettingsFolded: true,
+          providerInstances: {
+            codex: {
+              driver: "codex",
+              enabled: false,
+              config: {
+                ...retiredInferenceRoute,
+                setupMode: retiredInferenceMode,
+                homePath: proxyHome,
+                launchArgs: `-c 'model_provider="t3proxy"'`,
+                binaryPath: "/native/codex",
+              },
             },
+            claudeAgent: {
+              driver: "claudeAgent",
+              environment: claudeEnvironment,
+              config: {
+                ...retiredInferenceRoute,
+                setupMode: retiredInferenceMode,
+                homePath: "/native/claude",
+                shareProfile: false,
+              },
+            },
+            pi: { driver: "pi", config: { ...retiredInferenceRoute, binaryPath: "/native/pi" } },
+            opencode: {
+              driver: "opencode",
+              config: { ...retiredInferenceRoute, launchArgs: "--native" },
+            },
+            codex_work: { driver: "codex", config: { ...retiredInferenceRoute, setupMode: "cli" } },
+            codex_traex: traex,
           },
-        });
-        const instanceId = ProviderInstanceId.make(`${kind}_work`);
-        yield* service.updateProviderInstance({
-          operation: "create",
-          instanceId,
-          instance: { driver, config: { homePath: "/native/work" } },
-        });
-        const saved = yield* service.updateProviderInstance({
-          operation: "upsert",
-          instanceId,
-          instance: {
-            driver,
-            displayName: "Native work account",
-            config: { homePath: "/native/work" },
-          },
-        });
-        assert.equal(saved.providerInstances[instanceId]?.displayName, "Native work account");
-        assert.deepEqual(saved.providerInstances[instanceId]?.config, {
-          homePath: "/native/work",
-        });
-      }).pipe(Effect.provide(layerServerSettings())),
+        }),
+      );
+
+      const upgraded = yield* service.getSettings;
+      const providers: Record<string, unknown> = upgraded.providerInstances;
+      assert.deepEqual(providers, {
+        codex: { driver: "codex", enabled: false, config: { binaryPath: "/native/codex" } },
+        claudeAgent: {
+          driver: "claudeAgent",
+          environment: [{ ...claudeEnvironment[0], value: "saved-secret", valueRedacted: true }],
+          config: { homePath: "/native/claude", shareProfile: false },
+        },
+        pi: { driver: "pi", config: { binaryPath: "/native/pi" } },
+        opencode: { driver: "opencode", config: { launchArgs: "--native" } },
+        codex_work: { driver: "codex", config: { setupMode: "cli" } },
+        codex_traex: traex,
+      });
+      for (const name of grants) assert.isTrue(Option.isNone(yield* secrets.get(name)));
+      assert.isTrue(Option.isSome(yield* secrets.get(keep)));
+      const written = yield* fs.readFileString(config.settingsPath);
+      assert.notInclude(written, "inference");
+
+      const clean = JSON.stringify(JSON.parse(written), null, 4);
+      yield* fs.writeFileString(config.settingsPath, clean);
+      const reloaded = yield* Effect.gen(function* () {
+        return yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(ServerSettingsModule.layer).pipe(Layer.provide(ManagedPolicy.layerTest())),
+        ),
+      );
+      assert.deepEqual(reloaded, upgraded);
+      assert.equal(yield* fs.readFileString(config.settingsPath), clean);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
@@ -1692,60 +1679,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.equal(
           next.providerInstances[instanceId]?.environment?.find((v) => v.sensitive)?.value,
           sensitiveLast ? "secret-last" : "",
-        );
-      }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect(
-    "revises a provider instance in place and hands the callback markers, not secrets",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const config = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const instanceId = ProviderInstanceId.make("antigravity_revised");
-        const first = yield* service.reviseProviderInstance(instanceId, (current) =>
-          Effect.succeed({
-            instance: {
-              driver: ProviderDriverKind.make("antigravity"),
-              config: { apiKey: "revised-secret", binaryPath: "/b/antigravity" },
-              environment: [{ name: "GEMINI_API_KEY", value: "env-revised", sensitive: true }],
-            },
-            result: current,
-          }),
-        );
-        assert.isUndefined(first.result);
-        assert.propertyVal(
-          first.settings.providerInstances[instanceId]?.config,
-          "apiKey",
-          "revised-secret",
-        );
-        const disk = yield* fs.readFileString(config.settingsPath);
-        assert.notInclude(disk, "revised-secret");
-        assert.notInclude(disk, "env-revised");
-        assert.include(disk, "/b/antigravity");
-
-        const second = yield* service.reviseProviderInstance(instanceId, (current) =>
-          current === undefined
-            ? Effect.die("the first revision was not stored")
-            : Effect.succeed({ instance: { ...current, displayName: "Kept" }, result: current }),
-        );
-        assert.propertyVal(second.result.config, "apiKey", "••••••");
-        assert.equal(second.result.environment?.[0]?.value, "");
-        assert.propertyVal(
-          second.settings.providerInstances[instanceId]?.config,
-          "apiKey",
-          "revised-secret",
-        );
-        assert.equal(second.settings.providerInstances[instanceId]?.displayName, "Kept");
-
-        const rejected = yield* service
-          .reviseProviderInstance(instanceId, () => Effect.fail("vetoed" as const))
-          .pipe(Effect.flip);
-        assert.equal(rejected, "vetoed");
-        assert.equal(
-          (yield* service.getSettings).providerInstances[instanceId]?.displayName,
-          "Kept",
         );
       }).pipe(Effect.provide(layerServerSettings())),
   );

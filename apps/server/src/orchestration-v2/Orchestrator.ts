@@ -1959,9 +1959,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return false;
       const target = yield* providerAdapters.getMetadata(instanceId);
       const stored = binding.nativeMetadata?.continuationKey;
-      return stored === undefined
-        ? target.requiresBoundContinuationIdentity === true
-        : stored !== target.continuationKey;
+      return stored !== undefined && stored !== target.continuationKey;
     },
   );
 

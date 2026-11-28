@@ -1,9 +1,5 @@
 import {
   defaultInstanceIdForDriver,
-  INFERENCE_DRIVERS,
-  INFERENCE_HARNESSES,
-  isInferenceProviderConfig,
-  isInferenceRoutingEnabled,
   ProviderDriverKind,
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
@@ -13,7 +9,6 @@ import {
   ServerSettings,
 } from "@t3tools/contracts";
 import * as NodeUtil from "node:util";
-import { openCodeRouteProblem, routeProvider } from "../inference/routes.ts";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,7 +32,6 @@ import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import type * as PortScanner from "../preview/PortScanner.ts";
-import * as TraexProviderRoutes from "../inference/TraexProviderRoutes.ts";
 
 type ProviderInstanceRegistryHydrationEnv =
   | Exclude<
@@ -58,17 +52,8 @@ type ProviderInstanceRegistryHydrationEnv =
   // Adapter ids read which subagent threads predate short ids.
   | SqlClient.SqlClient;
 
-function inferenceSkillsHome(driver: "claudeAgent" | "codex", config: object) {
-  const mode = "setupMode" in config ? config.setupMode : undefined;
-  if (driver === "claudeAgent" && mode === "cli") return "";
-  const native =
-    "homePath" in config && typeof config.homePath === "string" ? config.homePath.trim() : "";
-  return native || (driver === "codex" && mode === "managed" ? "~/.codex" : "");
-}
-
 export const deriveProviderInstanceConfigMap = (
   settings: ServerSettings,
-  hostEnvironment: NodeJS.ProcessEnv = {},
 ): ProviderInstanceConfigMap => {
   const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
 
@@ -79,7 +64,7 @@ export const deriveProviderInstanceConfigMap = (
     merged[instanceId] = { driver: driver.driverKind };
   }
 
-  // Project enables apply before routing validation, which must still reject incomplete routes.
+  // Probe project-enabled instances even if disabled machine-wide; project threads can still route to them.
   for (const overrides of Object.values(settings.projectSettingsOverrides)) {
     for (const [rawInstanceId, projectOverride] of Object.entries(
       overrides?.providerInstances ?? {},
@@ -96,49 +81,6 @@ export const deriveProviderInstanceConfigMap = (
           : {}),
       };
     }
-  }
-
-  for (const driver of INFERENCE_DRIVERS) {
-    const id = defaultInstanceIdForDriver(ProviderDriverKind.make(driver));
-    const native = merged[id];
-    if (!native || !isInferenceRoutingEnabled(native.config)) continue;
-    const { replacesAccounts } = INFERENCE_HARNESSES[driver];
-    if (!isInferenceProviderConfig(native.config)) {
-      if (replacesAccounts) merged[id] = { ...native, enabled: false };
-      continue;
-    }
-    const route = native.config;
-    if (
-      driver === "opencode" &&
-      openCodeRouteProblem(native.environment, hostEnvironment.OPENCODE_CONFIG_CONTENT)
-    )
-      continue;
-    const proxy = routeProvider(driver, route.inferenceHostLabel || null, {
-      baseUrl: route.inferenceBaseUrl,
-      key: route.inferenceKey,
-      models: route.inferenceModels,
-      homePath: route.inferenceHomePath,
-      current: (name) => {
-        const value = native.environment?.find((entry) => entry.name === name)?.value;
-        return typeof value === "string" ? value : hostEnvironment[name];
-      },
-    });
-    const names = new Set(proxy.environment.map((entry) => entry.name));
-    merged[id] = {
-      ...native,
-      ...(replacesAccounts ? { displayName: proxy.displayName } : {}),
-      config: {
-        ...native.config,
-        ...proxy.config,
-        ...(driver === "codex" || driver === "claudeAgent"
-          ? { inferenceSkillsHomePath: inferenceSkillsHome(driver, route) }
-          : {}),
-      },
-      environment: [
-        ...(native.environment ?? []).filter((entry) => !names.has(entry.name)),
-        ...proxy.environment,
-      ],
-    };
   }
 
   return merged as ProviderInstanceConfigMap;
@@ -196,7 +138,6 @@ export const layerSettingsWatcher = (
   settingsChanges: Stream.Stream<ServerSettings>,
   // The settings the registry was built from: a change queued during startup differs from these.
   initialSettings: ServerSettings | undefined,
-  hostEnvironment: NodeJS.ProcessEnv = {},
 ) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -210,7 +151,7 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
-                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current, hostEnvironment));
+                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
                 const next = vaultConfigs(current);
@@ -246,22 +187,21 @@ export const layer: Layer.Layer<
     const initialSettings: ServerSettings | undefined = yield* serverSettings.getSettings.pipe(
       Effect.orElseSucceed(() => undefined),
     );
+    const initialConfigMap =
+      initialSettings === undefined
+        ? ({} as ProviderInstanceConfigMap)
+        : deriveProviderInstanceConfigMap(initialSettings);
+
     // Drivers launch from the host environment, minus launch overrides a policy ignores.
     const hostEnvironment = ManagedProviders.providerHostEnvironment(
       serverSettings.managedPolicy,
       yield* HostProcess.Environment,
     );
-    const traex = yield* TraexProviderRoutes.TraexProviderRoutes;
-    const initialConfigMap =
-      initialSettings === undefined
-        ? ({} as ProviderInstanceConfigMap)
-        : deriveProviderInstanceConfigMap(initialSettings, hostEnvironment);
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
     const layerMutable = ProviderInstanceRegistry.layer({
       drivers: BUILT_IN_DRIVERS,
       configMap: initialConfigMap,
-      prepareConfigMap: (map) => traex.apply(map, serverSettings.managedPolicy),
       blockedReason: (driver) =>
         ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),
     }).pipe(
@@ -272,11 +212,11 @@ export const layer: Layer.Layer<
       Layer.provide(SecretResolver.layer),
     );
 
-    return layerSettingsWatcher(settingsChanges, initialSettings, hostEnvironment).pipe(
+    return layerSettingsWatcher(settingsChanges, initialSettings).pipe(
       Layer.provideMerge(layerMutable),
     );
   }),
-).pipe(Layer.provide(TraexProviderRoutes.layer)) as Layer.Layer<
+) as Layer.Layer<
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
   never,

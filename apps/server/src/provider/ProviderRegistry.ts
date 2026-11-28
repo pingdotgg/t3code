@@ -1,14 +1,8 @@
 import {
-  filterInferenceWorkspaceModels,
-  makeInferenceProviderHealth,
-} from "../inference/providerHealth.ts";
-import * as SecretResolver from "../secrets/SecretResolver.ts";
-import {
   defaultInstanceIdForDriver,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
-  type IsoDateTime,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimit,
   type SecretReference,
@@ -73,11 +67,6 @@ export class ProviderRegistry extends Context.Service<
 
     /** Starts with the current catalog. */
     readonly streamPublishedChanges: Stream.Stream<ReadonlyArray<ServerProvider>>;
-
-    readonly markLimited: (input: {
-      readonly instanceId: ProviderInstanceId;
-      readonly until: IsoDateTime;
-    }) => Effect.Effect<void>;
 
     readonly refresh: (
       provider?: ProviderDriverKind,
@@ -203,7 +192,6 @@ export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
-  routed = false,
 ): ServerProvider {
   const previousSnapshot = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
   const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
@@ -222,20 +210,17 @@ export function upsertProviderWorkspaceSnapshot(
     ...(models === undefined ? {} : { models }),
     ...(scopedSnapshot.workspaceModelsPending ? { modelsPending: true } : {}),
   } satisfies NonNullable<ServerProvider["workspaceSnapshots"]>[number];
-  const workspaceSnapshots = [
-    ...(provider.workspaceSnapshots ?? []).filter((snapshot) => snapshot.cwd !== cwd),
-    workspaceSnapshot,
-  ].slice(-MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER);
   return {
     ...provider,
-    workspaceSnapshots: routed
-      ? filterInferenceWorkspaceModels(provider, workspaceSnapshots)
-      : workspaceSnapshots,
+    workspaceSnapshots: [
+      ...(provider.workspaceSnapshots ?? []).filter((snapshot) => snapshot.cwd !== cwd),
+      workspaceSnapshot,
+    ].slice(-MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER),
   };
 }
 
 const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean => {
-  if (provider.requiresListedModel || provider.availability === "unavailable") return false;
+  if (provider.availability === "unavailable") return false;
   if (provider.driver === ProviderDriverKind.make("pi")) {
     // Pi auth becomes known only after inventory discovery: empty means unauthenticated; failed/interactive discovery preserves unknown auth and cached models.
     return !(
@@ -303,10 +288,8 @@ const mergeProviderModels = (
   provider: ServerProvider,
   previousModels: ReadonlyArray<ServerProvider["models"][number]>,
   nextModels: ReadonlyArray<ServerProvider["models"][number]>,
-  authoritativeModels = false,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
-  const shouldRetainMissingModels =
-    !authoritativeModels && shouldRetainMissingProviderModels(provider);
+  const shouldRetainMissingModels = shouldRetainMissingProviderModels(provider);
   const updateRequiredSlugs = new Set(provider.updateRequiredModels?.map((model) => model.slug));
   const unavailableSubProviders = new Set(
     provider.subProviders?.flatMap((subProvider) =>
@@ -400,19 +383,13 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
-  authoritativeModels = false,
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(
-    nextProvider,
-    previousProvider.models,
-    nextProvider.models,
-    authoritativeModels,
-  );
+  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
@@ -446,13 +423,7 @@ export const mergeProviderSnapshot = (
     )
       ? { modelsRetained: true }
       : {}),
-    ...(workspaceSnapshots !== undefined
-      ? {
-          workspaceSnapshots: authoritativeModels
-            ? filterInferenceWorkspaceModels({ ...nextProvider, models }, workspaceSnapshots)
-            : workspaceSnapshots,
-        }
-      : {}),
+    ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
     ...(nextProvider.workspaceRescannedAt === undefined &&
     previousProvider.workspaceRescannedAt !== undefined
       ? { workspaceRescannedAt: previousProvider.workspaceRescannedAt }
@@ -529,7 +500,6 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const inferenceHealth = yield* makeInferenceProviderHealth();
 
     const changesPubSub = yield* Effect.acquireRelease(
       PubSub.unbounded<ReadonlyArray<ServerProvider>>(),
@@ -556,7 +526,6 @@ export const layer = Layer.effect(
       }
     }
 
-    const bootNowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const bootProviders = yield* Effect.forEach(
       bootSources,
       (source, index) =>
@@ -592,7 +561,7 @@ export const layer = Layer.effect(
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
               }
-              return Effect.succeed(hydrateCachedProvider({ ...correlation, nowMs: bootNowMs }));
+              return Effect.succeed(hydrateCachedProvider(correlation));
             }),
           );
         }),
@@ -604,16 +573,6 @@ export const layer = Layer.effect(
         ),
       ),
     );
-    // The instance owns its cooldown; the next probe would otherwise publish
-    // without the one the cache carried across the restart.
-    for (const cached of bootProviders) {
-      const instance = bootInstances.find(
-        (candidate) => candidate.instanceId === cached.instanceId,
-      );
-      if (cached.limitedUntil !== undefined && instance !== undefined) {
-        yield* instance.snapshot.markLimited({ until: cached.limitedUntil });
-      }
-    }
     const initialManifest = yield* manifestService.current;
     const classifyCompatibility = (
       provider: ServerProvider,
@@ -625,11 +584,7 @@ export const layer = Layer.effect(
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
       );
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
-      yield* Effect.forEach(
-        bootProviders,
-        (provider) => inferenceHealth.apply(classifyCompatibility(provider, initialManifest)),
-        { concurrency: "unbounded" },
-      ),
+      bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
@@ -672,9 +627,8 @@ export const layer = Layer.effect(
     });
 
     const applyProviderUpdateState = Effect.fn("applyProviderUpdateState")(function* (
-      snapshot: ServerProvider,
+      provider: ServerProvider,
     ) {
-      const provider = yield* inferenceHealth.apply(snapshot);
       const maintenanceActionStates = yield* Ref.get(maintenanceActionStatesRef);
       const updateState = maintenanceActionStates.get(provider.instanceId)?.update;
       if (!updateState) {
@@ -703,7 +657,6 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
-      const routedInstanceIds = new Set(yield* inferenceHealth.instanceIds);
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -719,11 +672,7 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(
-                    mergedProviders.get(key),
-                    provider,
-                    routedInstanceIds.has(key),
-                  ),
+                : mergeProviderSnapshot(mergedProviders.get(key), provider),
             );
           }
 
@@ -932,7 +881,6 @@ export const layer = Layer.effect(
     });
 
     const refresh = Effect.fn("refresh")(function* (provider?: ProviderDriverKind) {
-      yield* inferenceHealth.invalidate;
       if (provider === undefined) {
         return yield* refreshAll();
       }
@@ -942,7 +890,6 @@ export const layer = Layer.effect(
     const refreshInstance = Effect.fn("refreshInstance")(function* (
       instanceId: ProviderInstanceId,
     ) {
-      yield* inferenceHealth.invalidate;
       yield* refreshHostPath;
       yield* syncLiveSourcesAndContinue;
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
@@ -1349,9 +1296,6 @@ export const layer = Layer.effect(
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;
       }
-      const routed = new Set<ProviderInstanceId>(yield* inferenceHealth.instanceIds).has(
-        input.instanceId,
-      );
       const token = yield* Deferred.make<void>();
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
       const refreshMachineSnapshot = input.fresh
@@ -1389,18 +1333,13 @@ export const layer = Layer.effect(
                   ) {
                     return candidate;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(
-                    candidate,
-                    input.cwd,
-                    {
-                      ...scopedSnapshot,
-                      checkedAt: scannedAt,
-                      // Without driver command discovery, retain previous commands after failed health checks and retry.
-                      slashCommandsPending:
-                        scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                    },
-                    routed,
-                  );
+                  const scanned = upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
+                    ...scopedSnapshot,
+                    checkedAt: scannedAt,
+                    // Without driver command discovery, retain previous commands after failed health checks and retry.
+                    slashCommandsPending:
+                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                  });
                   // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
                   const held = heldBeforeWait ?? scanBase;
@@ -1456,41 +1395,13 @@ export const layer = Layer.effect(
       return yield* Fiber.join(claim.scan);
     });
 
-    const refreshInferenceProviders = Effect.fn("ProviderRegistry.refreshInferenceProviders")(
-      function* () {
-        const ids = yield* inferenceHealth.instanceIds;
-        yield* Effect.forEach(
-          ids,
-          (id) =>
-            Effect.gen(function* () {
-              const instance = yield* instanceRegistry.getInstance(id);
-              if (!instance) return;
-              const source = buildSnapshotSource(instance);
-              const snapshot = yield* source.getSnapshot;
-              const next = yield* inferenceHealth.apply(snapshot);
-              if (!(yield* isCurrentInstance(instance))) return;
-              yield* correlateSnapshotWithSource(source, next).pipe(Effect.flatMap(syncProvider));
-            }),
-          { concurrency: "unbounded", discard: true },
-        );
-      },
-    );
-    const getProviders = refreshInferenceProviders().pipe(Effect.andThen(Ref.get(providersRef)));
+    const getProviders = Ref.get(providersRef);
     const streamPublishedChanges = Stream.unwrap(
       subscribeBeforeSnapshotWithoutMutex(changesPubSub, getProviders).pipe(
         Effect.map(({ latest, changes }) => Stream.concat(Stream.succeed(latest), changes)),
       ),
     ).pipe(Stream.changesWith((left, right) => Equal.equals(left, right)));
 
-    const markLimited = Effect.fn("markLimited")(function* (input: {
-      readonly instanceId: ProviderInstanceId;
-      readonly until: IsoDateTime;
-    }) {
-      const instance = yield* instanceRegistry.getInstance(input.instanceId);
-      if (instance !== undefined) {
-        yield* instance.snapshot.markLimited({ until: input.until });
-      }
-    });
     yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
       refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
         Effect.ignoreCause({ log: true }),
@@ -1510,7 +1421,6 @@ export const layer = Layer.effect(
     const invalidateModelCaches = Effect.fn("ProviderRegistry.invalidateModelCaches")(function* (
       input: Parameters<ProviderRegistry["Service"]["invalidateModelCaches"]>[0],
     ) {
-      yield* inferenceHealth.refreshModelCatalog(true, input.instanceId);
       yield* manifestService.forceRefresh;
       const instances = yield* instanceRegistry.listInstances;
       yield* Effect.forEach(
@@ -1536,28 +1446,8 @@ export const layer = Layer.effect(
       );
     });
 
-    const refreshEndpointCatalogs = yield* Ref.get(providersRef).pipe(
-      Effect.flatMap((providers) =>
-        Effect.forEach(
-          providers.filter((provider) => provider.enabled && provider.requiresListedModel),
-          (provider) =>
-            instanceRegistry
-              .getInstance(provider.instanceId)
-              .pipe(
-                Effect.flatMap((instance) => (instance ? refreshOneSource(instance) : Effect.void)),
-              ),
-          { concurrency: "unbounded", discard: true },
-        ),
-      ),
-      Effect.cachedWithTTL(Duration.seconds(5)),
-    );
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
-      yield* inferenceHealth.refreshModelCatalog();
-      yield* refreshInferenceProviders();
       const { updatedAt } = yield* manifestService.refreshOnDemand;
-      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
-        return yield* refreshEndpointCatalogs;
-      }
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
@@ -1657,7 +1547,6 @@ export const layer = Layer.effect(
     return {
       getProviders,
       streamPublishedChanges,
-      markLimited,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
@@ -1690,4 +1579,4 @@ export const layer = Layer.effect(
       },
     } satisfies ProviderRegistry["Service"];
   }),
-).pipe(Layer.provide(SecretResolver.layer));
+);

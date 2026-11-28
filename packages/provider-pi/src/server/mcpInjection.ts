@@ -12,7 +12,6 @@ import {
   T3_PI_DEVICE_TOOLS_ENV,
 } from "./mcpExtensionSource.ts";
 import { materializePiExtension } from "./extensionFile.ts";
-import { T3_PI_INFERENCE_EXTENSION_ENV } from "./inferenceExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
   "--continue",
@@ -237,7 +236,6 @@ export function buildPiRpcLaunch(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly extensionPath: string | undefined;
-  readonly trustedProviderExtensionPath?: string | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
   // T3 stops these processes as soon as they answer. They run --offline because Pi's startup
@@ -273,13 +271,6 @@ export function buildPiRpcLaunch(input: {
     ...(input.disableTools === true ? ["--no-tools"] : []),
   ];
   if (
-    input.trustedProviderExtensionPath !== undefined &&
-    !hasExplicitExtension(args, input.trustedProviderExtensionPath)
-  ) {
-    // Pi permits explicit extensions after --no-extensions; retain only this provider bridge in helpers.
-    args.push("--extension", input.trustedProviderExtensionPath);
-  }
-  if (
     hasT3Extension &&
     input.extensionPath !== undefined &&
     !hasExplicitExtension(args, input.extensionPath)
@@ -292,15 +283,11 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[T3_PI_DEVICE_TOOLS_ENV];
-  delete environment[T3_PI_INFERENCE_EXTENSION_ENV];
 
   return {
     args,
     env: {
       ...environment,
-      ...(input.trustedProviderExtensionPath === undefined
-        ? {}
-        : { [T3_PI_INFERENCE_EXTENSION_ENV]: input.trustedProviderExtensionPath }),
       ...(hasT3Extension && input.extensionPath !== undefined
         ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),

@@ -45,8 +45,6 @@ export interface ProviderAdapterRegistryV2Shape {
   readonly get: (instanceId: ProviderInstanceId) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2["Service"] & {
       readonly continuationKey?: string;
-      readonly requiresBoundContinuationIdentity?: boolean;
-      readonly inferenceCatalog?: ReadonlyArray<string>;
     },
     ProviderAdapterRegistryV2Error
   >;
@@ -55,7 +53,6 @@ export interface ProviderAdapterRegistryV2Shape {
     {
       readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
       readonly continuationKey: string;
-      readonly requiresBoundContinuationIdentity?: boolean;
       readonly enabled: boolean;
       readonly capabilities: OrchestrationV2ProviderCapabilities;
     },
@@ -86,11 +83,6 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
             const adapter = {
               ...instance.orchestrationAdapter,
               continuationKey: instance.continuationIdentity.continuationKey,
-              requiresBoundContinuationIdentity:
-                instance.requiresBoundContinuationIdentity === true,
-              ...(instance.inferenceCatalog === undefined
-                ? {}
-                : { inferenceCatalog: instance.inferenceCatalog }),
             };
             const auth = instance.auth;
             const refuseBroken = Effect.fnUntraced(function* (snapshot: ServerProvider) {
@@ -184,7 +176,6 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
         return {
           driver: instance.driverKind,
           continuationKey: instance.continuationIdentity.continuationKey,
-          requiresBoundContinuationIdentity: instance.requiresBoundContinuationIdentity === true,
           enabled: instance.enabled,
           capabilities,
         };

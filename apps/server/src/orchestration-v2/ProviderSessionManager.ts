@@ -328,7 +328,6 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly continuationKey: string | undefined;
-  readonly inferenceCatalog: ReadonlyArray<string> | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
@@ -2589,16 +2588,14 @@ export const layerWithOptions = (
           ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
         >,
         continuationKey: string | undefined,
-        requiresBoundContinuationIdentity: boolean,
       ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(eventSubscribers);
         const verifyBinding = (thread: OrchestrationV2ProviderThread | undefined) =>
           thread?.nativeThreadRef != null &&
           continuationKey !== undefined &&
-          (thread.nativeMetadata?.continuationKey === undefined
-            ? requiresBoundContinuationIdentity
-            : thread.nativeMetadata.continuationKey !== continuationKey)
+          thread.nativeMetadata?.continuationKey !== undefined &&
+          thread.nativeMetadata.continuationKey !== continuationKey
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: runtime.driver,
@@ -3386,10 +3383,9 @@ export const layerWithOptions = (
               );
               if (
                 input.initialNativeThreadId !== undefined &&
-                (input.expectedContinuationKey === undefined
-                  ? adapter.requiresBoundContinuationIdentity === true
-                  : adapter.continuationKey !== undefined &&
-                    adapter.continuationKey !== input.expectedContinuationKey)
+                input.expectedContinuationKey !== undefined &&
+                adapter.continuationKey !== undefined &&
+                adapter.continuationKey !== input.expectedContinuationKey
               ) {
                 return yield* new ProviderSessionOpenError({
                   instanceId: input.modelSelection.instanceId,
@@ -3401,18 +3397,9 @@ export const layerWithOptions = (
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {
-                const model = input.modelSelection.model;
                 yield* releaseForRuntimeChange(
                   live,
                   Effect.gen(function* () {
-                    if (
-                      adapter.continuationKey === live.continuationKey &&
-                      model.startsWith("t3proxy/") &&
-                      !live.inferenceCatalog?.includes(model.slice("t3proxy/".length)) &&
-                      adapter.inferenceCatalog?.includes(model.slice("t3proxy/".length))
-                    ) {
-                      return "The hosted model catalog changed; reopening the provider session.";
-                    }
                     if (
                       live.supportsMultipleProviderThreads ||
                       live.openedWithLinkedEnvironments === undefined
@@ -3536,11 +3523,9 @@ export const layerWithOptions = (
                 runtime,
                 eventSubscribers,
                 adapter.continuationKey,
-                adapter.requiresBoundContinuationIdentity === true,
               );
               const entry: LiveSessionEntry = {
                 continuationKey: adapter.continuationKey,
-                inferenceCatalog: adapter.inferenceCatalog,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,

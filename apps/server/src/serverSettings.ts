@@ -1,8 +1,5 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  isInferenceProviderConfig,
-  isCustomInferenceBackend,
-  inferenceHarness,
   ModelSelection,
   ProjectId,
   ProjectScript,
@@ -314,28 +311,6 @@ function ensureProviderInstanceMutationAllowed(
   mutation: ProviderInstanceMutation,
   settingsPath: string,
 ): Effect.Effect<void, ServerSettingsError> {
-  if (mutation.operation !== "remove") {
-    const canonicalId = defaultInstanceIdForDriver(mutation.instance.driver);
-    const canonical = settings.providerInstances[canonicalId];
-    if (
-      mutation.instanceId !== canonicalId &&
-      inferenceHarness(mutation.instance.driver)?.replacesAccounts === true &&
-      canonical &&
-      isInferenceProviderConfig(canonical.config) &&
-      canonical.config.inferenceEnabled &&
-      !isCustomInferenceBackend(mutation.instance) &&
-      (mutation.operation === "create" ||
-        settings.providerInstances[mutation.instanceId]?.driver !== mutation.instance.driver)
-    )
-      return Effect.fail(
-        new ServerSettingsError({
-          settingsPath,
-          operation: "create-provider-instance",
-          providerInstanceId: mutation.instanceId,
-          cause: new Error("Add accounts through the inference provider's account settings."),
-        }),
-      );
-  }
   if (
     mutation.operation === "create" &&
     Object.hasOwn(settings.providerInstances, mutation.instanceId)
@@ -371,22 +346,6 @@ export class ServerSettingsService extends Context.Service<
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
-
-    /**
-     * Atomic read-modify-write of one provider instance. `current` is the stored entry (undefined
-     * for an implicit default) and its secrets are redaction markers, never plaintext: returning a
-     * marker keeps the stored secret, returning plaintext replaces it, omitting the field removes it.
-     */
-    readonly reviseProviderInstance: <A, E>(
-      instanceId: ProviderInstanceId,
-      revise: (
-        current: ProviderInstanceConfig | undefined,
-        settings: ServerSettings,
-      ) => Effect.Effect<{ readonly instance: ProviderInstanceConfig; readonly result: A }, E>,
-    ) => Effect.Effect<
-      { readonly settings: ServerSettings; readonly result: A },
-      ServerSettingsError | E
-    >;
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
@@ -424,35 +383,17 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
-  const reviseTestSettings = <A, E>(
-    update: (
-      current: ServerSettings,
-    ) => Effect.Effect<{ readonly settings: ServerSettings; readonly result: A }, E>,
-  ): Effect.Effect<
-    { readonly settings: ServerSettings; readonly result: A },
-    ServerSettingsError | E
-  > =>
-    writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(({ settings, result }) =>
-          normalizeServerSettings(settings).pipe(
-            Effect.map((next) => ({ settings: next, result })),
-          ),
-        ),
-        Effect.tap(({ settings }) => Ref.set(currentSettingsRef, settings)),
-        Effect.map(({ settings, result }) => ({
-          settings: resolveTextGenerationProvider(settings),
-          result,
-        })),
-      ),
-    );
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
-    reviseTestSettings((current) =>
-      update(current).pipe(Effect.map((settings) => ({ settings, result: undefined }))),
-    ).pipe(Effect.map(({ settings }) => settings));
+    writeSemaphore.withPermits(1)(
+      Ref.get(currentSettingsRef).pipe(
+        Effect.flatMap(update),
+        Effect.flatMap(normalizeServerSettings),
+        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
+        Effect.map(resolveTextGenerationProvider),
+      ),
+    );
 
   return {
     managedPolicy,
@@ -470,19 +411,6 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           const patched = applyServerSettingsPatch(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),
-      ),
-    reviseProviderInstance: (instanceId, revise) =>
-      reviseTestSettings((current) =>
-        revise(current.providerInstances[instanceId], current).pipe(
-          Effect.map(({ instance, result }) => ({
-            settings: applyProviderInstanceMutation(current, {
-              operation: "upsert",
-              instanceId,
-              instance,
-            }),
-            result,
-          })),
-        ),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -527,6 +455,60 @@ const PersistedServerSettings = Schema.Struct({
 });
 // Parse first and decode second, so a managed policy can fill its defaults in between.
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
+
+const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+
+function retireInferenceProviderConfig(raw: unknown) {
+  const secretNames: string[] = [];
+  if (!isSettingsRecord(raw) || !isSettingsRecord(raw.providerInstances)) {
+    return { settings: raw, secretNames };
+  }
+  const instances = Object.entries(raw.providerInstances).map(([id, instance]) => {
+    if (
+      !isSettingsRecord(instance) ||
+      !isSettingsRecord(instance.config) ||
+      !["codex", "claudeAgent", "pi", "opencode"].includes(String(instance.driver))
+    ) {
+      return [id, instance];
+    }
+    const { config } = instance;
+    const retiredInferenceMode = config.setupMode === "inference";
+    const keys = Object.keys(config);
+    if (!retiredInferenceMode && !keys.some((key) => key.startsWith("inference"))) {
+      return [id, instance];
+    }
+    const retiredInferenceKey = "inferenceKey";
+    const encoded = [id, String(instance.driver), retiredInferenceKey]
+      .map((part) => Buffer.from(part).toString("base64url"))
+      .join("-");
+    secretNames.push(`provider-config-${encoded}`);
+    const nativeConfig = Object.fromEntries(
+      keys.filter((key) => !key.startsWith("inference")).map((key) => [key, config[key]]),
+    );
+    // Current routing kept the native settings. Older materialized routes did not record a mode.
+    if (retiredInferenceMode) {
+      delete nativeConfig.setupMode;
+      if (
+        typeof nativeConfig.homePath === "string" &&
+        nativeConfig.homePath.replaceAll("\\", "/").includes("/providers/inference/")
+      ) {
+        delete nativeConfig.homePath;
+      }
+      if (
+        typeof nativeConfig.launchArgs === "string" &&
+        nativeConfig.launchArgs.includes('model_provider="t3proxy"')
+      ) {
+        delete nativeConfig.launchArgs;
+      }
+    }
+    return [id, { ...instance, config: nativeConfig }];
+  });
+  return {
+    settings:
+      secretNames.length === 0 ? raw : { ...raw, providerInstances: Object.fromEntries(instances) },
+    secretNames,
+  };
+}
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
 
 /**
@@ -562,9 +544,12 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
+  const retiredInference = Exit.isSuccess(parsed)
+    ? retireInferenceProviderConfig(parsed.value)
+    : undefined;
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(parsed.value));
+    : decodePersistedServerSettingsExit(managed.withDefaults(retiredInference?.settings));
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -584,7 +569,12 @@ function decodeSettingsFile(
           enableAgentBrowserAccess: false,
           defaultRuntimeMode: "approval-required",
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  return {
+    settings,
+    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
+    retiredInferenceSecrets: retiredInference?.secretNames ?? [],
+    failure,
+  };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -975,6 +965,7 @@ const make = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let hasRetiredPoolKeys = false;
+    let retiredInferenceSecrets: ReadonlyArray<string> = [];
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
 
@@ -987,6 +978,7 @@ const make = Effect.gen(function* () {
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
       }
       settings = file.settings;
+      retiredInferenceSecrets = file.retiredInferenceSecrets;
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
@@ -1092,11 +1084,14 @@ const make = Effect.gen(function* () {
       : folded;
     if (
       migrated !== loaded ||
-      (settingsFileTrusted && (legacyProviders !== undefined || hasRetiredPoolKeys)) ||
+      (settingsFileTrusted &&
+        (legacyProviders !== undefined ||
+          hasRetiredPoolKeys ||
+          retiredInferenceSecrets.length > 0)) ||
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated);
-      const retiredSecretNames: string[] = [];
+      const retiredSecretNames = [...retiredInferenceSecrets];
       mapSettingsSecrets(
         { ...DEFAULT_SERVER_SETTINGS, providerInstances: retiredInstances },
         (secret) => {
@@ -1371,15 +1366,10 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const persistSettingsUpdate = <A, E>(
+  const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
-    update: (
-      current: ServerSettings,
-    ) => Effect.Effect<{ readonly settings: ServerSettings; readonly result: A }, E>,
-  ): Effect.Effect<
-    { readonly settings: ServerSettings; readonly result: A },
-    ServerSettingsError | E
-  > =>
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const { settings: current, parseFailure } = yield* reloadSettings;
@@ -1392,7 +1382,7 @@ const make = Effect.gen(function* () {
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
-        const { settings: changed, result } = yield* update(current);
+        const changed = yield* update(current);
         const updated = withoutRedirectedSecrets(
           current,
           withEchoedSecretReferences(current, changed),
@@ -1455,19 +1445,11 @@ const make = Effect.gen(function* () {
             const resolved = toEffective(materializedNext);
             materialized = { source: next, value: resolved };
             yield* emitChange(next);
-            return { settings: resolved, result };
+            return resolved;
           }),
         );
       }),
     );
-
-  const updateAndPersistSettings = (
-    patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
-    persistSettingsUpdate(patch, (current) =>
-      update(current).pipe(Effect.map((settings) => ({ settings, result: undefined }))),
-    ).pipe(Effect.map(({ settings }) => settings));
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
@@ -1634,19 +1616,6 @@ const make = Effect.gen(function* () {
           );
           return next;
         }),
-      ),
-    reviseProviderInstance: (instanceId, revise) =>
-      persistSettingsUpdate({}, (current) =>
-        revise(current.providerInstances[instanceId], current).pipe(
-          Effect.map(({ instance, result }) => ({
-            settings: applyProviderInstanceMutation(current, {
-              operation: "upsert",
-              instanceId,
-              instance,
-            }),
-            result,
-          })),
-        ),
       ),
     withSettingsSnapshot,
     get streamChanges() {

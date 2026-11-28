@@ -42,7 +42,6 @@ import {
   type TerminalWriteInput,
   ClaudeSettings,
   CodexSettings,
-  isInferenceProviderConfig,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
@@ -53,7 +52,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
-import { materializePiInferenceExtension } from "@t3tools/provider-pi/server";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -84,9 +82,7 @@ import {
   resolveCodexRuntime,
 } from "../provider/Drivers/CodexRuntime.ts";
 import { claudeAccountSettings, resolveClaudeRuntime } from "../provider/Drivers/ClaudeHome.ts";
-import * as TraexProviderRoutes from "../inference/TraexProviderRoutes.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
-import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
@@ -1854,13 +1850,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   const settings = yield* input.serverSettings.getSettings.pipe(
     Effect.mapError((cause) => new TerminalProviderEnvironmentError({ providerInstanceId, cause })),
   );
-  const hostEnvironment = ManagedProviders.providerHostEnvironment(
-    input.serverSettings.managedPolicy,
-    { ...(yield* HostProcess.Environment), ...input.env },
-  );
-  const instance = input.deriveProviderInstanceConfigMap(settings, hostEnvironment)[
-    providerInstanceId
-  ];
+  const instance = input.deriveProviderInstanceConfigMap(settings)[providerInstanceId];
   if (instance === undefined) {
     return yield* new TerminalProviderInstanceNotFoundError({ providerInstanceId });
   }
@@ -1897,22 +1887,6 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
         ...claudeAccountSettings(runtime.mode === "cli" ? runtime.configDir : undefined)?.env,
       };
     }
-  } else if (instance.driver === "pi") {
-    const routed = isInferenceProviderConfig(instance.config) && instance.config.inferenceEnabled;
-    const extensionPath = routed
-      ? yield* materializePiInferenceExtension(
-          input.path.join(input.stateDir, "providers", "pi"),
-        ).pipe(
-          Effect.mapError(
-            (cause) => new TerminalProviderEnvironmentError({ providerInstanceId, cause }),
-          ),
-        )
-      : "";
-    resolved = {
-      ...resolved,
-      T3_PI_INFERENCE_EXTENSION: extensionPath,
-      ...(routed ? {} : { T3_PI_INFERENCE_CONFIG: "", T3_INFERENCE_KEY: "" }),
-    };
   }
 
   return Object.fromEntries(
@@ -1931,20 +1905,17 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const traex = yield* TraexProviderRoutes.TraexProviderRoutes;
   const resolveProviderInstanceEnvironment = Effect.fn(
     "terminal.resolveProviderInstanceEnvironment",
   )((rawProviderInstanceId: string, env: Record<string, string> | undefined) =>
     resolveProviderInstanceTerminalEnvironment({
-      deriveProviderInstanceConfigMap: (settings, env) =>
-        traex.apply(deriveConfigMap(settings, env), serverSettings.managedPolicy),
+      deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
       path,
       rawProviderInstanceId,
       env,
       stateDir: serverConfig.stateDir,
-    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
+    }),
   );
   return yield* makeWithOptions({
     logsDir: terminalLogsDir,
@@ -4358,7 +4329,4 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 });
 
 export const layer = (deriveConfigMap: typeof deriveProviderInstanceConfigMap) =>
-  Layer.effect(TerminalManager, make(deriveConfigMap)).pipe(
-    Layer.provide(ProcessRunner.layer),
-    Layer.provide(TraexProviderRoutes.layer),
-  );
+  Layer.effect(TerminalManager, make(deriveConfigMap)).pipe(Layer.provide(ProcessRunner.layer));

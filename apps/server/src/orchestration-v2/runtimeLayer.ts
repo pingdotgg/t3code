@@ -12,7 +12,6 @@ import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as ProviderAccountTransfer from "../provider/ProviderAccountTransfer.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
@@ -39,7 +38,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderUsageLimitHook from "./ProviderUsageLimitHook.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
@@ -207,10 +205,6 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerThreadWorktreeRestore,
     ),
   ),
-);
-
-const layerProviderAccountTransferProvided = ProviderAccountTransfer.layer.pipe(
-  Layer.provide(layerProviderAuthServiceProvided),
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
@@ -449,7 +443,6 @@ export const layer = Layer.mergeAll(
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,
   layerProviderAuthServiceProvided,
-  layerProviderAccountTransferProvided,
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
@@ -488,6 +481,5 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerManagedProjectFolders),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
-  Layer.provide(ProviderUsageLimitHook.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

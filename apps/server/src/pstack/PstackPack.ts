@@ -14,7 +14,6 @@ import {
 } from "@t3tools/pstack";
 import { parseSkillFrontmatter } from "@t3tools/shared/skillFrontmatter";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -343,7 +342,6 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string) {
           ...(input.parentModelSelection === undefined
             ? {}
             : { parentModelSelection: input.parentModelSelection }),
-          nowMs: yield* Clock.currentTimeMillis,
           ...providers,
           providers: providers.providers.map((provider) => ({
             ...provider,

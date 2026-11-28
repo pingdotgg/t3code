@@ -27,7 +27,7 @@ import {
   TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
-import { delegationProviderConstraints } from "../provider/orchestrationTargets.ts";
+import { providerConstraints } from "../provider/orchestrationTargets.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -425,7 +425,7 @@ const make = Effect.gen(function* () {
     const constraints =
       provider === undefined
         ? ["Provider instance is not registered."]
-        : delegationProviderConstraints(provider, true, yield* Clock.currentTimeMillis);
+        : providerConstraints(provider, true);
     if (constraints.length > 0) {
       return yield* mapError(input, operation, threadId)(constraints.join(" "));
     }
