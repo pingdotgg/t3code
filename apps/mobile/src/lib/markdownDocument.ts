@@ -617,13 +617,27 @@ export function markdownForNativeRendering(
   );
 }
 
-interface MathRange {
+interface OffsetRange {
   readonly start: number;
   readonly end: number;
 }
 
+/** Queries must come in ascending offset order, so each range is read once. */
+function rangesContain(ranges: OffsetRange[]): (offset: number) => boolean {
+  ranges.sort((a, b) => a.start - b.start);
+  let next = 0;
+  let end = 0;
+  return (offset) => {
+    while (ranges[next] && ranges[next]!.start <= offset) {
+      end = Math.max(end, ranges[next]!.end);
+      next += 1;
+    }
+    return offset < end;
+  };
+}
+
 function nativeMathContains(source: string, scope: MarkdownNode): (offset: number) => boolean {
-  const marks: Array<MathRange & { value: string }> = [];
+  const marks: Array<OffsetRange & { value: string }> = [];
   const collect = (node: MarkdownNode) => {
     const { position } = node;
     if (position?.start.offset === undefined) return;
@@ -646,7 +660,7 @@ function nativeMathContains(source: string, scope: MarkdownNode): (offset: numbe
     }
   };
   collect(scope);
-  const ranges: MathRange[] = [];
+  const ranges: OffsetRange[] = [];
   const missingClosers = new Set<string>();
   const boundary = /[\s\p{P}\p{S}]/u;
   let opener: (typeof marks)[number] | undefined;
@@ -681,17 +695,7 @@ function nativeMathContains(source: string, scope: MarkdownNode): (offset: numbe
     }
   }
 
-  ranges.sort((a, b) => a.start - b.start);
-  let next = 0;
-  let end = 0;
-  // Edits are visited in source order, so each math range is read once.
-  return (offset) => {
-    while (ranges[next] && ranges[next]!.start <= offset) {
-      end = Math.max(end, ranges[next]!.end);
-      next += 1;
-    }
-    return offset < end;
-  };
+  return rangesContain(ranges);
 }
 
 const PERMISSIVE_URL_START = /(?:https?|ftp):\/\/|www\./g;
@@ -761,7 +765,7 @@ function backtickCodeContains(
   rangeEnd: number,
 ): (offset: number) => boolean {
   const raw = source.slice(rangeStart, rangeEnd);
-  const ranges: MathRange[] = [];
+  const ranges: OffsetRange[] = [];
   const missingLengths = new Set<number>();
   let index = 0;
   while (index < raw.length) {
@@ -802,15 +806,7 @@ function backtickCodeContains(
       index += ticks;
     }
   }
-  let next = 0;
-  let end = 0;
-  return (offset) => {
-    while (ranges[next] && ranges[next]!.start <= offset) {
-      end = Math.max(end, ranges[next]!.end);
-      next += 1;
-    }
-    return offset < end;
-  };
+  return rangesContain(ranges);
 }
 
 /** Find md4c permissive URL/WWW autolinks inside one text node (matching `enrmrkd.c`). */
