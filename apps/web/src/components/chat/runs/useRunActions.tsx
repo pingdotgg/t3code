@@ -52,11 +52,14 @@ type TakeOverDialogState = {
 
 type DialogState = CloseDialogState | TakeOverDialogState;
 
-/** @public */
+/**
+ * @public
+ * Without a run it offers nothing and subscribes to no run state.
+ */
 export function useRunActions(input: {
   readonly environmentId: EnvironmentId;
-  readonly run: PluginRun;
-  readonly status: RunStatus;
+  readonly run: PluginRun | null;
+  readonly status: RunStatus | null;
 }): {
   readonly entries: ReadonlyArray<{
     readonly id: RunMenuAction;
@@ -69,11 +72,14 @@ export function useRunActions(input: {
   const { environmentId, run, status } = input;
   const gt = useGT();
   const m = useMessages();
-  const environment = useEnvironment(environmentId);
+  const environment = useEnvironment(run === null ? null : environmentId);
   const environmentLabel = environment?.label ?? environmentId;
-  const steering = useRunSteeringReady(environmentId);
-  const driverTakeOver = useRunTakeOverAvailable(environmentId, run.roles.driver.threadId);
-  const supervisorTakeOver = useRunTakeOverAvailable(environmentId, run.roles.supervisor.threadId);
+  const steering = useRunSteeringReady(run === null ? null : environmentId);
+  const driverTakeOver = useRunTakeOverAvailable(environmentId, run?.roles.driver.threadId ?? null);
+  const supervisorTakeOver = useRunTakeOverAvailable(
+    environmentId,
+    run?.roles.supervisor.threadId ?? null,
+  );
   const sendRunMessage = useAtomCommand(runsAtoms.sendRunMessage, { reportFailure: false });
   const takeOver = useAtomCommand(takeOverCliSession, { reportFailure: false });
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -86,13 +92,16 @@ export function useRunActions(input: {
     "take-over-driver": gt("Take over driver…"),
     "take-over-supervisor": gt("Take over supervisor…"),
   };
-  const entries = runMenuEntries(run, status, {
-    takeOver: { driver: driverTakeOver, supervisor: supervisorTakeOver },
-    steering,
-  }).map((entry) => ({ ...entry, label: labels[entry.id] }));
+  const entries =
+    run === null || status === null
+      ? []
+      : runMenuEntries(run, status, {
+          takeOver: { driver: driverTakeOver, supervisor: supervisorTakeOver },
+          steering,
+        }).map((entry) => ({ ...entry, label: labels[entry.id] }));
 
   const openInTerminal = async (role: PluginRunRole) => {
-    const attachCommand = run.roles[role].attachCommand;
+    const attachCommand = run?.roles[role].attachCommand ?? null;
     if (attachCommand === null) return;
     const { command, runsOnThisMachine } =
       environment === null
@@ -116,7 +125,7 @@ export function useRunActions(input: {
   };
 
   const openTakeOver = (role: PluginRunRole) => {
-    const threadId = run.roles[role].threadId;
+    const threadId = run?.roles[role].threadId ?? null;
     if (threadId === null) return;
     setDialog({ kind: "take-over", role, threadId, pending: false, error: null });
   };
@@ -131,6 +140,7 @@ export function useRunActions(input: {
         void openInTerminal("supervisor");
         return;
       case "close-pair":
+        if (run === null) return;
         setDialog({
           kind: "close",
           slug: run.slug,
@@ -321,5 +331,5 @@ export function useRunActions(input: {
     </>
   );
 
-  return { entries, perform, dialogs };
+  return { entries, perform, dialogs: run === null ? null : dialogs };
 }

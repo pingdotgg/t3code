@@ -18,13 +18,13 @@ import {
   type ComposerThreadTarget,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { runsAtoms } from "~/rpc/runs";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTime } from "~/timestampFormat";
 import type { ChatComposerProps } from "../ChatComposer";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
+import { useRunNowMinute } from "./runCopy";
 import {
   nextClientRequestId,
   type RunClientRequest,
@@ -48,6 +48,13 @@ export interface RunComposerSteering {
   readonly sending: boolean;
 }
 
+interface RunComposer {
+  readonly steering: RunComposerSteering;
+  readonly onSend: ChatComposerProps["onSend"];
+  readonly setRecipient: (recipient: PluginRunRole) => void;
+  readonly prefillReply: (question: string) => void;
+}
+
 /**
  * Steers a run from the composer: who the message goes to, why it cannot go, and a send that
  * queues it through the run's own command instead of starting a turn on the thread.
@@ -60,18 +67,34 @@ export function useRunComposer(input: {
   readonly availability: RunsAvailability;
   readonly environmentLabel: string;
   readonly draftTarget: ComposerThreadTarget;
-}): {
-  readonly steering: RunComposerSteering;
-  readonly onSend: ChatComposerProps["onSend"];
-  readonly setRecipient: (recipient: PluginRunRole) => void;
-  readonly prefillReply: (question: string) => void;
-} {
+}): RunComposer;
+/** Without a run it returns null and starts no clock. */
+export function useRunComposer(input: {
+  readonly environmentId: EnvironmentId;
+  readonly run: PluginRun | null;
+  readonly status: RunStatus | null;
+  readonly availability: RunsAvailability;
+  readonly environmentLabel: string;
+  readonly draftTarget: ComposerThreadTarget;
+}): RunComposer | null;
+export function useRunComposer(input: {
+  readonly environmentId: EnvironmentId;
+  readonly run: PluginRun | null;
+  readonly status: RunStatus | null;
+  readonly availability: RunsAvailability;
+  readonly environmentLabel: string;
+  readonly draftTarget: ComposerThreadTarget;
+}): RunComposer | null {
   const { environmentId, run, status, availability, environmentLabel, draftTarget } = input;
   const gt = useGT();
-  const nowMinute = useNowMinute();
+  const nowMinute = useRunNowMinute(run !== null);
   const sendRunMessage = useAtomCommand(runsAtoms.sendRunMessage, { reportFailure: false });
-  const [chosen, setChosen] = useState({ slug: run.slug, recipient: DEFAULT_RUN_RECIPIENT });
-  const recipient = chosen.slug === run.slug ? chosen.recipient : DEFAULT_RUN_RECIPIENT;
+  const [chosen, setChosen] = useState<{ slug: string | null; recipient: PluginRunRole }>({
+    slug: run?.slug ?? null,
+    recipient: DEFAULT_RUN_RECIPIENT,
+  });
+  const recipient =
+    run !== null && chosen.slug === run.slug ? chosen.recipient : DEFAULT_RUN_RECIPIENT;
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const unknownOutcomeRequestRef = useRef<RunClientRequest | null>(null);
@@ -114,16 +137,18 @@ export function useRunComposer(input: {
     }
   };
 
-  const block = runComposerBlock({ status, availability, run });
+  const block =
+    run === null || status === null ? null : runComposerBlock({ status, availability, run });
   const blockedReason = block === null ? null : blockText(block);
-  const stuckRecipient = run.messages.some(
-    (message) => message.to === recipient && message.status === "stuck",
-  );
+  const stuckRecipient =
+    run?.messages.some((message) => message.to === recipient && message.status === "stuck") ??
+    false;
   const placeholder =
     blockedReason ??
     (recipient === "driver" ? gt("Message the driver") : gt("Message the supervisor"));
 
   const setRecipient = useStableCallback((next: PluginRunRole) => {
+    if (run === null) return;
     setChosen({ slug: run.slug, recipient: next });
   });
 
@@ -138,7 +163,7 @@ export function useRunComposer(input: {
   };
 
   const send = async () => {
-    if (sendingRef.current || blockedReason !== null || stuckRecipient) return;
+    if (run === null || sendingRef.current || blockedReason !== null || stuckRecipient) return;
     const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     if (draft === null) return;
     const payload = runSendPayload(draft);
@@ -231,12 +256,14 @@ export function useRunComposer(input: {
   });
 
   const prefillReply = useStableCallback((question: string) => {
+    if (run === null) return;
     setChosen({ slug: run.slug, recipient: "supervisor" });
     const store = useComposerDraftStore.getState();
     const existing = store.getComposerDraft(draftTarget)?.prompt ?? "";
     store.setPrompt(draftTarget, replyQuote(question) + existing);
   });
 
+  if (run === null) return null;
   return {
     steering: {
       recipient,

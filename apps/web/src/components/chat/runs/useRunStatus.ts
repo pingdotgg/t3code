@@ -15,12 +15,12 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { cliSessionTakeOver } from "~/components/cliSession.logic";
-import { useNowMinute } from "~/hooks/useNowMinute";
 import { cliSessionForThread } from "~/pluginCards/live/liveStateIndex";
 import { pluginLiveStateAtomFamily } from "~/rpc/pluginCards";
 import { useEnvironment } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
 
+import { useRunNowMinute } from "./runCopy";
 import { toRunConnection, wavesMerged } from "./runView.logic";
 
 // Per environment so a provider push for another environment does not re-render run rows.
@@ -59,6 +59,8 @@ const takeOverAvailableAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 const NOT_AVAILABLE = Atom.make(false);
+const NO_PROVIDER = Atom.make<ServerProvider | null>(null);
+const NO_WAVES = Atom.make<ReturnType<typeof wavesMerged>>(null);
 
 const wavesMergedAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.family((slug: string) =>
@@ -86,15 +88,28 @@ export function useRunStatus(input: {
   readonly environmentId: EnvironmentId;
   readonly run: PluginRun;
   readonly live: PluginLiveState;
-}): RunStatus {
+}): RunStatus;
+/** Without a run or live state it returns null and subscribes to nothing. */
+export function useRunStatus(input: {
+  readonly environmentId: EnvironmentId;
+  readonly run: PluginRun | null;
+  readonly live: PluginLiveState | null;
+}): RunStatus | null;
+export function useRunStatus(input: {
+  readonly environmentId: EnvironmentId;
+  readonly run: PluginRun | null;
+  readonly live: PluginLiveState | null;
+}): RunStatus | null {
   const { environmentId, run, live } = input;
-  const connection = useEnvironment(environmentId)?.connection ?? {
+  const active = run !== null && live !== null;
+  const connection = useEnvironment(active ? environmentId : null)?.connection ?? {
     phase: "offline",
     error: null,
     traceId: null,
   };
-  const claudeProvider = useAtomValue(claudeProviderAtom(environmentId));
-  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const claudeProvider = useAtomValue(active ? claudeProviderAtom(environmentId) : NO_PROVIDER);
+  const now = Date.parse(`${useRunNowMinute(active)}:00Z`);
+  if (!active) return null;
   return runStatus(run, {
     now,
     connection: toRunConnection(connection, live.asOf),
@@ -102,8 +117,8 @@ export function useRunStatus(input: {
   });
 }
 
-export function useRunSteeringReady(environmentId: EnvironmentId): boolean {
-  return useAtomValue(steeringReadyAtom(environmentId));
+export function useRunSteeringReady(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(environmentId === null ? NOT_AVAILABLE : steeringReadyAtom(environmentId));
 }
 
 export function useRunTakeOverAvailable(
@@ -115,6 +130,6 @@ export function useRunTakeOverAvailable(
   );
 }
 
-export function useRunWavesMerged(environmentId: EnvironmentId, slug: string) {
-  return useAtomValue(wavesMergedAtom(environmentId)(slug));
+export function useRunWavesMerged(environmentId: EnvironmentId, slug: string | null) {
+  return useAtomValue(slug === null ? NO_WAVES : wavesMergedAtom(environmentId)(slug));
 }

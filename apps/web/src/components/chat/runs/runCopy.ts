@@ -1,7 +1,9 @@
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import type { RunRoleRow, RunStatus } from "@t3tools/client-runtime/runs/presentation";
 import type { PluginRunFlag, PluginRunRole } from "@t3tools/contracts";
 import { formatUsd } from "@t3tools/shared/usageFormat";
 import { useGT } from "gt-react";
+import { useSyncExternalStore } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { usePrimarySettings } from "~/hooks/useSettings";
@@ -13,15 +15,27 @@ import {
 
 import type { RunBudget } from "./runView.logic";
 
+const NO_SUBSCRIPTION = () => () => {};
+
+/** The minute clock, subscribed only while `active`, so a Run view without a run starts no ticks. */
+export function useRunNowMinute(active: boolean): string {
+  return useSyncExternalStore(
+    active ? minuteTick.subscribe : NO_SUBSCRIPTION,
+    minuteTick.getSnapshot,
+    minuteTick.getSnapshot,
+  );
+}
+
 function useNowMs(): number {
   return Date.parse(`${useNowMinute()}:00Z`);
 }
 
 /** @public */
-export function useRunStatusLabel(status: RunStatus, environmentLabel: string): string {
+export function useRunStatusLabel(status: RunStatus | null, environmentLabel: string): string {
   const gt = useGT();
-  const now = useNowMs();
+  const now = Date.parse(`${useRunNowMinute(status !== null)}:00Z`);
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  if (status === null) return "";
   switch (status.kind) {
     case "running":
       return status.flagCount > 0
@@ -60,12 +74,13 @@ export function useRunStatusLabel(status: RunStatus, environmentLabel: string): 
 }
 
 /** @public */
-export function useRunBudgetText(budget: RunBudget): {
+export function useRunBudgetText(budget: RunBudget | null): {
   readonly text: string;
   readonly tooltip: string;
 } {
   const gt = useGT();
   const tooltip = gt("The supervisor wraps up near the budget; it isn't a hard stop.");
+  if (budget === null) return { text: "", tooltip };
   if (budget.kind === "unknown") return { text: gt("Spend unknown"), tooltip };
   const usd = formatUsd(budget.usd);
   if (budget.ceilingUsd === null) {

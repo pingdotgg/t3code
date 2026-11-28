@@ -18,19 +18,23 @@ import { useRunBudgetText, useRunStatusLabel } from "./runCopy";
 import { runBudget } from "./runView.logic";
 import { useRunWavesMerged } from "./useRunStatus";
 
-/** @public */
+/**
+ * @public
+ * Without a run it returns null and subscribes to no run state.
+ */
 export function useRunComposerBanner(input: {
-  readonly run: PluginRun;
-  readonly status: RunStatus;
+  readonly run: PluginRun | null;
+  readonly status: RunStatus | null;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
 }): ComposerBannerStackItem | null {
   const { run, status, environmentId, environmentLabel } = input;
   const gt = useGT();
   const statusLabel = useRunStatusLabel(status, environmentLabel);
-  const budget = useRunBudgetText(runBudget(runSpendView(run)));
-  const waves = useRunWavesMerged(environmentId, run.slug);
-  const environmentEnabled = useEnvironment(environmentId)?.entry.enabled !== false;
+  const budget = useRunBudgetText(run === null ? null : runBudget(runSpendView(run)));
+  const waves = useRunWavesMerged(environmentId, run?.slug ?? null);
+  const environmentEnabled =
+    useEnvironment(run === null ? null : environmentId)?.entry.enabled !== false;
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
@@ -53,6 +57,7 @@ export function useRunComposerBanner(input: {
     }
   };
 
+  if (run === null || status === null) return null;
   const id = `run:${environmentId}:${run.slug}:${status.kind}`;
   const retryAction = (
     <Button size="xs" variant="ghost" onClick={() => void retryNow()}>
