@@ -95,7 +95,13 @@ const INTERPRETERS: Record<string, Interpreter> = {
   dash: SHELL,
   ash: SHELL,
   ksh: SHELL,
-  fish: { language: "fish", inline: flagIn("-c", "--command"), stdin: "without-script-file" },
+  fish: {
+    language: "fish",
+    inline: flagIn("-c", "--command"),
+    // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
+    shortFlags: /^-(?!-)[hilnNPv]*/u,
+    stdin: "without-script-file",
+  },
   node: {
     language: "javascript",
     inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
