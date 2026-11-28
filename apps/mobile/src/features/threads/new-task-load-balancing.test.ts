@@ -94,9 +94,9 @@ describe("loadBalancingCandidates", () => {
   });
 
   it("keeps a draft that references another thread on that thread's machine", () => {
-    expect(candidates([machine(one), machine(two)], { referencedEnvironmentIds: [two] })).toEqual(
-      [two],
-    );
+    expect(candidates([machine(one), machine(two)], { referencedEnvironmentIds: [two] })).toEqual([
+      two,
+    ]);
   });
 });
 
@@ -117,9 +117,10 @@ describe("resolveAutomaticEnvironment", () => {
       automatic: false,
       balancing: false,
     });
-    expect(
-      resolveAutomaticEnvironment({ ...base, openedForDraft: true, mode: "auto" }),
-    ).toEqual({ automatic: true, balancing: true });
+    expect(resolveAutomaticEnvironment({ ...base, openedForDraft: true, mode: "auto" })).toEqual({
+      automatic: true,
+      balancing: true,
+    });
   });
 
   it("turns off with the preference or a manual pick", () => {

@@ -33,9 +33,9 @@ const base = {
 
 describe("accountEnvironmentsToConnect", () => {
   it("connects only account machines that are not saved, removed, or already registering", () => {
-    expect(accountEnvironmentsToConnect(base).map((environment) => environment.environmentId)).toEqual([
-      "new",
-    ]);
+    expect(
+      accountEnvironmentsToConnect(base).map((environment) => environment.environmentId),
+    ).toEqual(["new"]);
   });
 
   it("connects nothing when off, signed out, or before the saved machines are loaded", () => {

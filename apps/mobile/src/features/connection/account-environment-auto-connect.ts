@@ -31,7 +31,8 @@ export function installAccountEnvironmentAutoConnect(): () => void {
   const enabled = () => {
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     return (
-      AsyncResult.isSuccess(preferences) && preferences.value.autoConnectAccountEnvironments !== false
+      AsyncResult.isSuccess(preferences) &&
+      preferences.value.autoConnectAccountEnvironments !== false
     );
   };
 
@@ -56,9 +57,9 @@ export function installAccountEnvironmentAutoConnect(): () => void {
       enabled: preferences.value.autoConnectAccountEnvironments !== false,
       signedIn: appAtomRegistry.get(managedRelaySessionAtom) !== null,
       catalogReady: catalog.isReady,
-      discovered: [...appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom).environments.values()].map(
-        (entry) => entry.environment,
-      ),
+      discovered: [
+        ...appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom).environments.values(),
+      ].map((entry) => entry.environment),
       catalogEnvironmentIds: new Set(catalog.entries.keys()),
       dismissedEnvironmentIds: new Set(preferences.value.dismissedAccountEnvironmentIds ?? []),
       inFlightEnvironmentIds: attempted,

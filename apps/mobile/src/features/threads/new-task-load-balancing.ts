@@ -112,7 +112,10 @@ export function nextAutomaticEnvironmentStep(input: {
   | { readonly kind: "move"; readonly environmentId: EnvironmentId }
   | { readonly kind: "settle"; readonly environmentId: EnvironmentId } {
   if (!input.balancing || input.currentEnvironmentId === null) return { kind: "wait" };
-  if (input.chosenEnvironmentId !== null && input.chosenEnvironmentId !== input.currentEnvironmentId)
+  if (
+    input.chosenEnvironmentId !== null &&
+    input.chosenEnvironmentId !== input.currentEnvironmentId
+  )
     return { kind: "move", environmentId: input.chosenEnvironmentId };
   if (input.pending) return { kind: "wait" };
   return { kind: "settle", environmentId: input.currentEnvironmentId };

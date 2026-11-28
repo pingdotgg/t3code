@@ -910,11 +910,14 @@ export function NewTaskFlowProvider(
     resolvedEnvironmentId: loadBalancedEnvironmentId,
     hasAttachments: attachments.length > 0,
     hasWorkspaceChoice: Boolean(
-      selectedProjectDraft.workspaceSelection?.worktreePath || selectedProjectDraft.workspaceSelection?.pullRequestReference,
+      selectedProjectDraft.workspaceSelection?.worktreePath ||
+      selectedProjectDraft.workspaceSelection?.pullRequestReference,
     ),
     submitting,
     canMove:
-      props.active !== false && selectedProjectDraftKey !== null && switchingToEnvironmentId === null,
+      props.active !== false &&
+      selectedProjectDraftKey !== null &&
+      switchingToEnvironmentId === null,
     provider: selectedProviderStatus
       ? {
           driver: selectedProviderStatus.driver,

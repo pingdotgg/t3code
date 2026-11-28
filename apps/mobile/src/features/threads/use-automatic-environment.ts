@@ -147,24 +147,21 @@ export function useAutomaticEnvironment(input: {
     })),
     evaluatedAt,
   ) as EnvironmentId | null;
-  const pending =
-    balancing && (resources.some((resource) => resource.pending) || machinesSettling);
+  const pending = balancing && (resources.some((resource) => resource.pending) || machinesSettling);
   const step = nextAutomaticEnvironmentStep({
     balancing,
     pending,
     chosenEnvironmentId,
     currentEnvironmentId: input.selectedProject?.environmentId ?? null,
   });
-  const stepKind = step.kind;
+  const stepKind = step.kind === "wait" ? null : step.kind;
   const stepEnvironmentId = step.kind === "wait" ? null : step.environmentId;
-  const applyStep = useEffectEvent((environmentId: EnvironmentId) => {
-    if (stepKind !== "wait") input.onStep({ kind: stepKind, environmentId });
-  });
+  const applyStep = useEffectEvent((next: AutomaticEnvironmentStep) => input.onStep(next));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load samples arrive asynchronously from each machine; the draft follows the best one until they are all in
   useEffect(() => {
-    if (stepEnvironmentId === null) return;
+    if (stepKind === null || stepEnvironmentId === null) return;
     // Applied after the commit, so a step that a newer sample replaces never runs.
-    const timer = setTimeout(() => applyStep(stepEnvironmentId));
+    const timer = setTimeout(() => applyStep({ kind: stepKind, environmentId: stepEnvironmentId }));
     return () => clearTimeout(timer);
   }, [stepKind, stepEnvironmentId]);
 
