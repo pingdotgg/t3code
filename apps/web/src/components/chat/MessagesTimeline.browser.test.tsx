@@ -543,10 +543,10 @@ describe("MessagesTimeline work rows", () => {
         ]),
       ],
     ]);
-    const emptyProviders = Atom.make<ReadonlyArray<ServerProvider>>([]);
+    const missing = Atom.make(null);
     using _providers = vi
       .spyOn(serverEnvironment, "providersValueAtom")
-      .mockImplementation((envId) => (providersByEnv.get(envId) ?? emptyProviders) as never);
+      .mockImplementation((envId) => (providersByEnv.get(envId) ?? missing) as never);
 
     const shells = new Map([
       [
@@ -567,42 +567,31 @@ describe("MessagesTimeline work rows", () => {
           source: {
             id: remoteThreadId,
             projectId: remoteProjectId,
-            title: "Audit remote checkout",
+            title: "Verified remote checkout",
             branch: "feat/remote-branch",
             worktreePath: "/workspace/remote-wt",
           },
         }),
       ],
     ]);
-    const missing = Atom.make(null);
     using _threadShell = vi
       .spyOn(environmentThreadShells, "threadShellAtom")
       .mockImplementation(
         (ref) => (shells.get(`${ref.environmentId}:${ref.threadId}`) ?? missing) as never,
       );
 
-    const projects = new Map([
-      [
-        `${ENVIRONMENT_ID}:${parentProjectId}`,
-        Atom.make({
-          id: parentProjectId,
-          title: "Parent Repo",
-          workspaceRoot: "/workspace/parent",
-        }),
-      ],
-      [
-        `${remoteEnvId}:${remoteProjectId}`,
-        Atom.make({
-          id: remoteProjectId,
-          title: "Remote Repo",
-          workspaceRoot: "/workspace/remote",
-        }),
-      ],
-    ]);
+    const remoteProject = Atom.make({
+      id: remoteProjectId,
+      title: "Remote Repo",
+      workspaceRoot: "/workspace/remote",
+    });
     using _project = vi
       .spyOn(environmentProjects, "projectAtom")
       .mockImplementation(
-        (ref) => (projects.get(`${ref.environmentId}:${ref.projectId}`) ?? missing) as never,
+        (ref) =>
+          (ref.environmentId === remoteEnvId && ref.projectId === remoteProjectId
+            ? remoteProject
+            : missing) as never,
       );
 
     const makeSubagent = (
@@ -645,8 +634,6 @@ describe("MessagesTimeline work rows", () => {
               label: "Offline host",
             }),
           ],
-          turnItems: [],
-          visibleTurnItems: [],
         },
       }) as never,
     );
@@ -693,17 +680,16 @@ describe("MessagesTimeline work rows", () => {
       </div>,
     );
 
-    const popupText = () =>
-      document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')?.textContent ??
-      "";
+    const openPopup = () =>
+      document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]:not([data-ending-style])');
     const rows = [
       ...screen.container.querySelectorAll<HTMLElement>('[data-v2-item-type="subagent"]'),
     ];
     expect(rows).toHaveLength(2);
     await userEvent.hover(rows[0]!);
     await vi.waitFor(() => {
-      const text = popupText();
-      expect(text).toContain("Audit remote checkout");
+      const text = openPopup()?.textContent ?? "";
+      expect(text).toContain("Verified remote checkout");
       expect(text).toContain("GPT-5.4 · Work Codex");
       expect(text).toContain("Remote Repo");
       expect(text).toContain("feat/remote-branch");
@@ -712,10 +698,13 @@ describe("MessagesTimeline work rows", () => {
 
     await userEvent.hover(rows[1]!);
     await vi.waitFor(() => {
-      const text = popupText();
+      const popup = openPopup();
+      const text = popup?.textContent ?? "";
       expect(text).toContain("Offline prompt title");
       expect(text).not.toContain("Wrong Model");
-      expect(text).not.toContain("RE");
+      const iconSlot = popup?.querySelector(".grid > div")?.firstElementChild;
+      expect(iconSlot?.matches("svg.lucide-bot")).toBe(true);
+      expect(iconSlot?.textContent).toBe("");
     });
   });
 
