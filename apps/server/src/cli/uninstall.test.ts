@@ -169,6 +169,59 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
   );
 });
 
+it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
+  "t3 uninstall with a service whose home it cannot read",
+  (it) => {
+    it.effect("says the service was found and left, not that nothing is installed", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
+        const unitPath = "/home/me/.config/systemd/user/t3code.service";
+        // A unit that names no home T3 Code can read, such as a quoted Environment= line.
+        vi.spyOn(BootService, "layer").mockReturnValue(
+          Layer.succeed(
+            BootService.BootService,
+            BootService.BootService.of({
+              status: Effect.succeed({
+                supported: true,
+                installed: true,
+                current: false,
+                unitPath,
+                logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+              }),
+              withStopped: (operation) => operation,
+              restart: Effect.die("unexpected restart"),
+              install: () => Effect.die("unexpected install"),
+              uninstall: Effect.die("unexpected uninstall"),
+            }),
+          ),
+        );
+
+        const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+          "--base-dir",
+          baseDir,
+          "--yes",
+        ]).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.map((lines) => lines.join("\n")),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.IsExecutable, false),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+        assert.include(
+          output,
+          `A T3 Code service definition was found, but its T3 home could not be determined, so it was not removed. Check ${unitPath}.`,
+        );
+      }),
+    );
+  },
+);
+
 it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
   it.effect("claims only a launcher that points into this home's runtime tree", () =>
     Effect.gen(function* () {
