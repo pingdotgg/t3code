@@ -3,6 +3,7 @@ import { Text, View } from "react-nitro-renderer";
 import { Icon } from "./Icon.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
 import type { FilterGroup } from "./NavigationBar.tsx";
+import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
 
 /** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
@@ -58,9 +59,39 @@ export function MenuOverlay(props: {
   );
 }
 
-/** A row of filter chips, one per exclusive group. */
+/** A chip that opens a screen of its own (a searchable picker) instead of a menu. */
+export interface ChipButton {
+  readonly id: string;
+  readonly label: string;
+  readonly onPress: () => void;
+}
+
+function ButtonChip(props: { readonly chip: ChipButton }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.chip.onPress}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        height: 34,
+        paddingLeft: 14,
+        paddingRight: 12,
+      }}
+      style={{ background: theme.groupedCard, cornerRadius: 17 }}
+    >
+      <Text fontSize={15} color={theme.foreground} numberOfLines={1}>
+        {props.chip.label}
+      </Text>
+      <Icon name="chevron.down" size={11} color={theme.secondary} />
+    </Pressable>
+  );
+}
+
+/** A row of filter chips, one per exclusive group or picker button. */
 export function MenuChips(props: {
-  readonly groups: ReadonlyArray<FilterGroup>;
+  readonly groups: ReadonlyArray<FilterGroup | ChipButton>;
   /** False inside lists that already pad their rows. */
   readonly inset?: boolean;
 }) {
@@ -77,9 +108,13 @@ export function MenuChips(props: {
         paddingBottom: 8,
       }}
     >
-      {props.groups.map((group) => (
-        <MenuChip key={group.items[0]?.group ?? ""} group={group} />
-      ))}
+      {props.groups.map((group) =>
+        "onPress" in group ? (
+          <ButtonChip key={group.id} chip={group} />
+        ) : (
+          <MenuChip key={group.items[0]?.group ?? ""} group={group} />
+        ),
+      )}
     </View>
   );
 }

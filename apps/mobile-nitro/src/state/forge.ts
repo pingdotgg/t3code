@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   createIssueEnvironmentAtoms,
+  createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
 } from "@t3tools/client-runtime/state/issues";
 import { createPullRequestEnvironmentAtoms } from "@t3tools/client-runtime/state/pull-requests";
@@ -41,6 +42,12 @@ export function commandError(result: AtomCommandResult<unknown, unknown>): strin
 }
 
 export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
+
+/** The labels and people of every scope an issue list filter covers. */
+export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
+  issues.candidates,
+  formatQueryError,
+);
 
 const sessions = createEnvironmentSessionAtoms(connectionAtomRuntime);
 

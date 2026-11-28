@@ -17,7 +17,7 @@ import { issueAssigneePicksFamily, issueLabelPicksFamily, issueParamsKey } from 
 import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { useIssuePicker } from "./useIssuePicker.ts";
 
-function LabelDot(props: { readonly color: string | null }) {
+export function LabelDot(props: { readonly color: string | null }) {
   const theme = useTheme();
   return (
     <View

@@ -70,7 +70,7 @@ function CandidateRow(props: {
 /** apps/mobile's IssueCandidatesSheet: the searchable checklist behind the label and assignee pickers. */
 export function IssueCandidatesScreen(props: {
   readonly title: string;
-  readonly subtitle: string;
+  readonly subtitle?: string;
   readonly noun: "labels" | "people";
   readonly query: string;
   readonly onQueryChange: (query: string) => void;
@@ -90,7 +90,10 @@ export function IssueCandidatesScreen(props: {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{ text: props.title, subtitle: props.subtitle }}
+        title={{
+          text: props.title,
+          ...(props.subtitle === undefined ? {} : { subtitle: props.subtitle }),
+        }}
         search={{
           placeholder: labels ? "Search labels" : "Search people",
           onChange: props.onQueryChange,

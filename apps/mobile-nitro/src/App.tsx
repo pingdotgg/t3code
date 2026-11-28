@@ -11,6 +11,7 @@ import {
 import pullRequestIcon from "./assets/pull-request.png";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen.tsx";
+import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "./features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
 import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
@@ -129,6 +130,13 @@ function detailScreens() {
         name="IssueAssignees"
         component={IssueAssigneesScreen}
         options={{ title: "Assignees" }}
+      />
+      <TabStack.Screen
+        name="IssueFilterSearch"
+        component={IssueFilterSearchScreen}
+        options={({ route }) => ({
+          title: route.params.kind === "labels" ? "Filter by label" : "Filter by assignee",
+        })}
       />
     </>
   );

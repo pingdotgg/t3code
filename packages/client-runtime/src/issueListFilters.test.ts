@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { unofferedIssueFilters } from "./issueListFilters";
+import { unofferedIssueFilters } from "./issueList.ts";
 
 it("keeps the picks the listed scopes no longer offer", () => {
   const offered = { labels: [{ name: "bug" }], assignees: [{ login: "alice" }] };

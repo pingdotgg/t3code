@@ -5,6 +5,7 @@ import {
   groupIssues,
   type HeldIssuePage,
   holdIssuePages,
+  issueFilterScopes,
   issueOrder,
 } from "@t3tools/client-runtime/issue-list";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
@@ -40,34 +41,38 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { MenuChips } from "../../ui/MenuChips.tsx";
+import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
+import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
 
 type Rows = {
-  chips: { readonly groups: ReadonlyArray<FilterGroup> };
+  chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   issue: { readonly entry: EnvironmentIssueEntry; readonly nowMs: number };
+  skeleton: Record<string, never>;
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
-  more: { readonly loading: boolean };
+  more: { readonly loading: boolean; readonly failure: string | null };
 };
 
 const STATES: ReadonlyArray<{ value: IssueListState; label: string }> = [
   { value: "open", label: "Open" },
   { value: "closed", label: "Closed" },
-  { value: "all", label: "All" },
+  { value: "all", label: "All states" },
 ];
 const INVOLVEMENT: ReadonlyArray<{ value: IssueInvolvement; label: string }> = [
   { value: "all", label: "Everyone" },
-  { value: "assigned", label: "Assigned" },
+  { value: "assigned", label: "Assigned to you" },
   { value: "authored", label: "Opened by you" },
-  { value: "mentioned", label: "Mentioned" },
+  { value: "mentioned", label: "Mentioning you" },
 ];
+const NO_DATA: Record<string, never> = {};
 const SORTS: ReadonlyArray<{ value: IssueListSort; label: string }> = [
   { value: "updated", label: "Recently updated" },
   { value: "created", label: "Newest" },
@@ -78,6 +83,7 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
     "\u0000",
   );
 
+/** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -96,25 +102,79 @@ function IssueRow(props: Rows["issue"]) {
           title: entry.displayKey,
         })
       }
-      layout={{ paddingLeft: 16, paddingRight: 16 }}
+      layout={{ flexDirection: "row", gap: 12, paddingLeft: 16, paddingRight: 16 }}
       style={{ background: theme.screen }}
     >
-      <View layout={{ flexDirection: "row", gap: 12, paddingTop: 12, paddingBottom: 12 }}>
-        <View layout={{ paddingTop: 2 }}>
-          <Icon name={status.icon} size={18} color={toneColor(theme, status.tone)} />
-        </View>
-        <View layout={{ flex: 1, gap: 4 }}>
-          <Text fontSize={16} fontWeight="semibold" color={theme.foreground} numberOfLines={2}>
+      <View layout={{ paddingTop: 10 }}>
+        <Icon name={status.icon} size={20} color={toneColor(theme, status.tone)} />
+      </View>
+      <View layout={{ flex: 1 }}>
+        <View layout={{ gap: 4, paddingTop: 10, paddingBottom: 10 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {entry.author?.avatarUrl ? (
+              <RemoteImage url={entry.author.avatarUrl} size={16} />
+            ) : null}
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
+              {/* A Linear key already names its team; a git host's number needs the repository. */}
+              {entry.displayKey.startsWith(`${entry.scope}-`)
+                ? entry.displayKey
+                : `${entry.scope} ${entry.displayKey}`}
+            </Text>
+            <Text fontSize={11} color={theme.secondary}>
+              {relativeTime(entry.updatedAt, props.nowMs)}
+            </Text>
+          </View>
+          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
             {entry.title}
           </Text>
-          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
-            {`${entry.scope} ${entry.displayKey}${entry.author ? ` · ${entry.author.login}` : ""} · ${relativeTime(entry.updatedAt, props.nowMs)}${entry.commentCount > 0 ? ` · ${entry.commentCount} ${entry.commentCount === 1 ? "comment" : "comments"}` : ""}`}
-          </Text>
-          <LabelPills labels={entry.labels} limit={3} />
+          {entry.labels.length > 0 || entry.commentCount > 0 ? (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <LabelPills labels={entry.labels} limit={2} />
+                {entry.labels.length > 2 ? (
+                  <Text fontSize={11} color={theme.secondary}>
+                    {`+${entry.labels.length - 2}`}
+                  </Text>
+                ) : null}
+              </View>
+              {entry.commentCount > 0 ? (
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Icon name="bubble.left" size={12} color={theme.iconMuted} />
+                  <Text fontSize={11} color={theme.secondary}>
+                    {String(entry.commentCount)}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </View>
+        <View layout={{ height: 1 }} style={{ background: theme.separator }} />
       </View>
-      <View layout={{ height: 1, marginLeft: 30 }} style={{ background: theme.separator }} />
     </Pressable>
+  );
+}
+
+/** A list row's shape while the first page loads. */
+function SkeletonRow() {
+  const theme = useTheme();
+  return (
+    <View layout={{ flexDirection: "row", gap: 12, paddingLeft: 16, paddingRight: 16 }}>
+      <View
+        layout={{ width: 20, height: 20, marginTop: 10 }}
+        style={{ background: theme.subtle, cornerRadius: 10 }}
+      />
+      <View layout={{ flex: 1, gap: 8, paddingTop: 12, paddingBottom: 12 }}>
+        <View
+          layout={{ height: 10, width: 140 }}
+          style={{ background: theme.subtle, cornerRadius: 4 }}
+        />
+        <View layout={{ height: 14 }} style={{ background: theme.subtle, cornerRadius: 4 }} />
+        <View
+          layout={{ height: 14, width: 200 }}
+          style={{ background: theme.subtle, cornerRadius: 4 }}
+        />
+      </View>
+    </View>
   );
 }
 
@@ -139,21 +199,34 @@ function Notice(props: Rows["notice"]) {
   );
 }
 
-const LoadMoreContext = createContext<() => void>(() => {});
+const LoadMoreContext = createContext<(retry: boolean) => void>(() => {});
 
 function MoreRow(props: Rows["more"]) {
+  const theme = useTheme();
   const loadMore = useContext(LoadMoreContext);
-  return <TextButton label="Load more" busy={props.loading} onPress={loadMore} />;
+  if (props.failure !== null && !props.loading)
+    return (
+      <View
+        layout={{ alignItems: "center", gap: 4, paddingTop: 12, paddingLeft: 32, paddingRight: 32 }}
+      >
+        <Text fontSize={12} color={theme.secondary} numberOfLines={0} textAlign="center">
+          {props.failure}
+        </Text>
+        <TextButton label="Try again" onPress={() => loadMore(true)} />
+      </View>
+    );
+  return <TextButton label="Load more" busy={props.loading} onPress={() => loadMore(false)} />;
 }
 
 const renderers: ListRenderers<Rows> = {
   chips: ({ item }) => <MenuChips groups={item.data.groups} />,
   issue: ({ item }) => <IssueRow entry={item.data.entry} nowMs={item.data.nowMs} />,
+  skeleton: () => <SkeletonRow />,
   notice: ({ item }) => <Notice message={item.data.message} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
-  more: ({ item }) => <MoreRow loading={item.data.loading} />,
+  more: ({ item }) => <MoreRow loading={item.data.loading} failure={item.data.failure} />,
 };
 
 /** What the list shows for the pages it holds: rows, notices, and the empty state. */
@@ -172,8 +245,8 @@ function issueListModel(input: {
   const groups = groupIssues(held, query, input.projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
   const notices = [
-    ...(list.error ? [list.error] : []),
-    ...(moreFailure ? [moreFailure] : []),
+    // An environment that failed while another answered: its issues are missing from the rows.
+    ...(entries.length > 0 && list.error ? [list.error] : []),
     ...groups.flatMap((group) => [
       ...(group.tracker.configured
         ? []
@@ -183,34 +256,33 @@ function issueListModel(input: {
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),
   ];
-  const emptyMessage =
-    capable.length === 0
-      ? environments.length === 0
-        ? {
-            icon: "smallcircle.circle",
-            title: "Connect an environment",
-            detail: "Add an environment in Settings to browse its issues.",
-          }
-        : {
-            icon: "smallcircle.circle",
-            title: "No issues here",
-            detail: environments.some((environment) => environment.connected)
-              ? "Connected environments don't list issues."
-              : "Reconnect an environment to load its issues.",
-          }
-      : reachable.length === 0
+  const emptyMessage = list.error
+    ? { icon: "exclamationmark.triangle", title: "Couldn't load issues", detail: list.error }
+    : reachable.length > 0
+      ? {
+          icon: "smallcircle.circle",
+          title: query ? "No results" : "No matching issues",
+          detail: "Issues from your environments' projects appear here.",
+        }
+      : capable.length > 0
         ? { icon: "wifi.slash", title: "Environment offline", detail: "Reconnect to load issues." }
-        : list.isPending
-          ? { icon: "ellipsis", title: "Loading issues", detail: "" }
+        : environments.length > 0
+          ? {
+              icon: "smallcircle.circle",
+              title: "Issues unavailable",
+              detail: "Update the environment's T3 Code server to browse issues.",
+            }
           : {
               icon: "smallcircle.circle",
-              title: query ? "No results" : "No matching issues",
-              detail: "Issues from your projects' trackers appear here.",
+              title: "Connect an environment",
+              detail: "Add an environment in Settings to browse its issues.",
             };
   return {
     entries,
     notices,
     emptyMessage,
+    loadingFirst: list.isPending && list.answers.length === 0,
+    moreFailure,
     continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
   };
 }
@@ -226,11 +298,15 @@ export function IssuesScreen() {
   const [query, setQuery] = useState("");
   const [pulled, setPulled] = useState(false);
 
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { labels, assignee } = useAtomValue(issueListFiltersAtom);
   const input: IssueListInput = {
     state,
     involvement,
     limit: 50,
     ...(query ? { query } : {}),
+    ...(labels.length > 0 ? { labels } : {}),
+    ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
   };
   const capable = environments.filter((environment) => environment.issues);
@@ -242,12 +318,21 @@ export function IssuesScreen() {
   if (pulled && !list.isPending) setPulled(false);
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
+  // The label and assignee filters change on their picker screen; pages past the head go with them.
+  const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
+  const [pagesFilters, setPagesFilters] = useState(filtersKey);
+  if (pagesFilters !== filtersKey) {
+    setPagesFilters(filtersKey);
+    setPages(new Map());
+  }
   const [loadingMore, setLoadingMore] = useState(false);
   const held = useMemo(() => holdIssuePages(list.answers, pages), [list.answers, pages]);
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
-  const loadMore = () => {
+  const loadMore = (retry: boolean) => {
     if (loadingMore || continuable.length === 0) return;
+    // A failed page waits for Try again rather than re-firing on every Load more.
+    if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
     setLoadingMore(true);
     void Promise.all(
       continuable.map(async ([environmentId, page]) => {
@@ -279,6 +364,7 @@ export function IssuesScreen() {
     [environments, held, list, projects, query, sort],
   );
 
+  const filterScopes = useMemo(() => issueFilterScopes(held, projects), [held, projects]);
   const chipGroups = useMemo(
     () => [
       filterGroup("State", STATES, state, (value) => {
@@ -289,14 +375,31 @@ export function IssuesScreen() {
         setInvolvement(value);
         setPages(new Map());
       }),
+      {
+        id: "labels",
+        label:
+          labels.length === 0
+            ? "Labels"
+            : labels.length === 1
+              ? labels[0]!
+              : `Labels ${labels.length}`,
+        onPress: () =>
+          navigation.push("IssueFilterSearch", { kind: "labels", scopes: filterScopes }),
+      },
+      {
+        id: "assignee",
+        label: assignee === null ? "Assignee" : (assignee.name ?? assignee.login),
+        onPress: () =>
+          navigation.push("IssueFilterSearch", { kind: "assignee", scopes: filterScopes }),
+      },
       filterGroup("Sort", SORTS, sort, (value) => {
         setSort(value);
         setPages(new Map());
       }),
     ],
-    [involvement, sort, state],
+    [assignee, filterScopes, involvement, labels, navigation, sort, state],
   );
-  const chipsKey = `${state}:${involvement}:${sort}`;
+  const chipsKey = `${state}:${involvement}:${sort}:${filtersKey}:${filterScopes.length}`;
 
   const [rows] = useState(() =>
     createListDataSource<Rows>({
@@ -321,15 +424,27 @@ export function IssuesScreen() {
         key: `notice:${message}`,
         data: { message },
       })),
-      ...(model.entries.length === 0
-        ? [{ type: "message" as const, key: "message", data: model.emptyMessage }]
-        : model.entries.map((entry) => ({
+      ...(model.entries.length > 0
+        ? model.entries.map((entry) => ({
             type: "issue" as const,
             key: rowKey(entry),
             data: { entry, nowMs },
-          }))),
+          }))
+        : model.loadingFirst
+          ? [0, 1, 2, 3, 4].map((index) => ({
+              type: "skeleton" as const,
+              key: `skeleton:${index}`,
+              data: NO_DATA,
+            }))
+          : [{ type: "message" as const, key: "message", data: model.emptyMessage }]),
       ...(model.continuable && model.entries.length > 0
-        ? [{ type: "more" as const, key: "more", data: { loading: loadingMore } }]
+        ? [
+            {
+              type: "more" as const,
+              key: "more",
+              data: { loading: loadingMore, failure: model.moreFailure },
+            },
+          ]
         : []),
     ]);
   }, [chipGroups, chipsKey, loadingMore, model, rows]);

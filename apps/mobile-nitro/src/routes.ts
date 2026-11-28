@@ -1,3 +1,4 @@
+import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { EnvironmentId, ProjectId, PullRequestActor, ThreadId } from "@t3tools/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
@@ -72,6 +73,11 @@ export type DetailRoutes = {
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
   IssueAssignees: Omit<DetailRoutes["Issue"], "title">;
+  /** Searches the listed scopes' labels or people for the issue list's filter. */
+  IssueFilterSearch: {
+    readonly kind: "labels" | "assignee";
+    readonly scopes: ReadonlyArray<IssueCandidatesTarget>;
+  };
 };
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
