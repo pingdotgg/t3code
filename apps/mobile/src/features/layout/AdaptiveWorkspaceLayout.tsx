@@ -669,7 +669,10 @@ function AdaptiveWorkspaceLayoutContent(
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {
       navigation.dispatch(
-        CommonActions.navigate("NewTaskProject", { environmentId: listEnvironmentId }),
+        CommonActions.navigate("NewTaskProject", {
+          environmentId: listEnvironmentId,
+          requestId: destination.draft.requestId,
+        }),
       );
       return;
     }
