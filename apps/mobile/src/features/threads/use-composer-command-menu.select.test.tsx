@@ -46,9 +46,11 @@ it.each([":", "$", ":range", ":timeout"])(
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const prefix = variant === "$" ? "$" : ":";
     const draftMessage = `Please check ${prefix}verify`;
+    const importFinished = Promise.withResolvers<void>();
     appAtomRegistry.set(composerContextImportsAtom, {});
     vi.mocked(setComposerContextImporting).mockImplementation((key, pending) => {
       appAtomRegistry.set(composerContextImportsAtom, pending ? { [key]: true } : {});
+      if (!pending) importFinished.resolve();
     });
     vi.mocked(serverEnvironment.providersValueAtom).mockReturnValue(Atom.make(null));
     vi.mocked(getComposerDraftSnapshot).mockReturnValue({ text: draftMessage, attachments: [] });
@@ -108,18 +110,15 @@ it.each([":", "$", ":range", ":timeout"])(
     } else {
       await act(async () => {
         file.resolve();
-        await vi.waitFor(() =>
-          expect(appAtomRegistry.get(composerContextImportsAtom).draft).not.toBe(true),
-        );
+        if (prefix === ":") await importFinished.promise;
       });
+      expect(appAtomRegistry.get(composerContextImportsAtom).draft).not.toBe(true);
     }
     if (variant === ":range" || variant === ":timeout")
       expect(onChangeDraftMessage).not.toHaveBeenCalled();
     else {
-      await vi.waitFor(() =>
-        expect(onChangeDraftMessage).toHaveBeenCalledWith(
-          prefix === ":" ? "Please check Run checks.\n" : "Please check $verify ",
-        ),
+      expect(onChangeDraftMessage).toHaveBeenCalledWith(
+        prefix === ":" ? "Please check Run checks.\n" : "Please check $verify ",
       );
     }
     act(() => root.unmount());
