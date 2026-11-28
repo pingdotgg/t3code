@@ -380,8 +380,13 @@ export async function openDocument(
                   cell.attrs["office:string-value"] ||
                   "";
             const count = repeat(cell.attrs["table:number-columns-repeated"], 1024);
-            if (value && cells.length + count > TABLE_PREVIEW_MAX_COLUMNS) truncated = true;
-            for (let i = 0; i < count && cells.length < TABLE_PREVIEW_MAX_COLUMNS; i++) {
+            for (let i = 0; i < count; i++) {
+              if (cells.length === TABLE_PREVIEW_MAX_COLUMNS) {
+                if (!value) break;
+                if (hiddenColumns[column + i]) continue;
+                truncated = true;
+                break;
+              }
               if (value.length > 10_000) throw new PreviewError({ code: "ods-cell-too-large" });
               if (!hiddenColumns[column + i]) cells.push(value);
             }
