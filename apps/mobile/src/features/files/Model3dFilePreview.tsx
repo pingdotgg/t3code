@@ -9,10 +9,25 @@ const canvas=document.querySelector('#c'),renderer=new THREE.WebGLRenderer({canv
 try{const bytes=await(await fetch(${JSON.stringify(uri)})).arrayBuffer();if(${JSON.stringify(name)}.toLowerCase().endsWith('.stl')){const g=new STLLoader().parse(bytes);g.computeVertexNormals();root.add(new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x75a9d8,roughness:.7})))}else{const s=document.createElement('script');s.src='https://unpkg.com/occt-import-js@0.0.12/dist/occt-import-js.js';document.head.append(s);await new Promise(r=>s.onload=r);const occt=await window.occtimportjs({locateFile:()=> 'https://unpkg.com/occt-import-js@0.0.12/dist/occt-import-js.wasm'}),r=occt.ReadStepFile(new Uint8Array(bytes));for(const m of r.meshes){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(m.attributes.position.array,3));if(m.attributes.normal)g.setAttribute('normal',new THREE.Float32BufferAttribute(m.attributes.normal.array,3));g.setIndex(m.index.array);root.add(new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x8bb3d9,roughness:.7})))}}const box=new THREE.Box3().setFromObject(root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());root.position.sub(center);camera.position.z=Math.max(size.x,size.y,size.z)*2.2||2;resize()}catch(e){document.querySelector('#error').textContent=e instanceof Error?e.message:'The 3D model could not be loaded.'}
 </script>`;
 
+function modelPreviewBaseUrl(uri: string): string | undefined {
+  try {
+    const parsed = new URL(uri);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? `${parsed.origin}/`
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function Model3dFilePreview(props: { readonly uri: string; readonly name: string }) {
+  const baseUrl = modelPreviewBaseUrl(props.uri);
   return (
     <WebView
-      source={{ html: htmlForModel(props.uri, props.name), baseUrl: "https://unpkg.com" }}
+      source={{
+        html: htmlForModel(props.uri, props.name),
+        ...(baseUrl ? { baseUrl } : {}),
+      }}
       originWhitelist={["*"]}
       javaScriptEnabled
       style={{ flex: 1, backgroundColor: "#111318" }}
