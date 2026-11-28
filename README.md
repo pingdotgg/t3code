@@ -105,6 +105,18 @@ The fork folds work, not messages. Every message the agent wrote stays on screen
 
 Upstream removed the old "keep the first message too" rule in [#8828](https://github.com/pingdotgg/t3code/pull/8828), so this is a deliberate difference; short progress notes such as "Now wire the layer." now show as one-line messages.
 
+### Pages published through an unrecognized call
+
+T3 shows an `html_render` page only from a tool item it recognizes as that call. An ACP agent without native T3 tools uses the terminal fallback (`acp-mcp-call`), and T3 recognizes that only by the command text, so a wrapped call (for example inside a shell function) published the page but left it hidden as command output. The fork shows every page published during a turn that no tool item claimed when the turn ends, in the thread where it was published, so a page appears however the agent called the tool.
+
+Behavior worth knowing:
+
+- Such a page appears after the agent's reply, not where the call ran.
+- It covers every ACP agent (ACP Registry including omp, fx, Grok, Kiro, Antigravity). Codex, Claude and OpenCode call T3's tools natively and never had the gap.
+- `send_to_user` through an unrecognized call is still not shown.
+
+The change is `takeHtmlRenders` in [`McpProviderSessions.ts`](./packages/provider-core/src/server/McpProviderSessions.ts) and the turn-end step in `finalizeTurn` in [`adapter.ts`](./packages/provider-acp/src/server/adapter.ts).
+
 ## Installing on Arch Linux
 
 `packaging/fork/PKGBUILD` builds a package named `t3code-nightly-patched`. It replaces `t3code-nightly-bin`.
