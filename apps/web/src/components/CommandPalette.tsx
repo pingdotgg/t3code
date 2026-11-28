@@ -126,10 +126,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
-import { buildProjectBoardCommandItems } from "../projectBoardPalette";
-import { buildAttachFilesCommandItem } from "../composerAttachmentsPalette";
-import { buildRolloverCommandItem } from "../threadRollover";
-import { projectBoardItems } from "../state/projectBoard";
+import { useTandemCommandPaletteItems } from "../tandem/useTandemCommandPaletteItems";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -514,9 +511,6 @@ function OpenCommandPaletteDialog(props: {
   const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, {
     reportFailure: false,
   });
-  const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const setComposerPrompt = useComposerDraftStore((store) => store.setPrompt);
-  const composerHandleRef = useComposerHandleContext();
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -524,8 +518,13 @@ function OpenCommandPaletteDialog(props: {
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
-  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread, routeDraftId } =
+  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const tandemActionItems = useTandemCommandPaletteItems({
+    activeThread,
+    activeDraftThread,
+    handleNewThread,
+  });
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const referenceThreadRef =
@@ -824,14 +823,6 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
-  const boardQuery = useEnvironmentQuery(
-    currentProjectEnvironmentId && currentProjectId
-      ? projectBoardItems({
-          environmentId: currentProjectEnvironmentId,
-          input: { projectId: currentProjectId },
-        })
-      : null,
-  );
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -1445,30 +1436,8 @@ function OpenCommandPaletteDialog(props: {
     if (firstOption) startNewProject(firstOption.environmentId, null);
   };
 
-  const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [
-    ...buildProjectBoardCommandItems({
-      activeThread,
-      composerTarget: activeThread
-        ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-        : routeDraftId,
-      items: boardQuery.data?.items ?? [],
-    }),
-  ];
-  actionItems.push(
-    buildAttachFilesCommandItem({
-      hasComposerTarget: activeThread !== null || routeDraftId !== null,
-      composerHandleRef,
-    }),
-  );
-  actionItems.push(
-    buildRolloverCommandItem({
-      activeThread,
-      boardItems: boardQuery.data?.items ?? [],
-      handleNewThread,
-      setPrompt: setComposerPrompt,
-      startThreadTurn,
-    }),
-  );
+  const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  actionItems.push(...tandemActionItems);
 
   if (projects.length > 0) {
     const activeProjectTitle =
