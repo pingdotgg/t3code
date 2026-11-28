@@ -129,8 +129,18 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
-  const projects = useProjects();
-  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  // BEGIN LILBOT-HOOK: hide-bot-execution-threads
+  const allProjects = useProjects();
+  const projects = useMemo(
+    () => allProjects.filter((project) => !String(project.id).startsWith("project:bot:")),
+    [allProjects],
+  );
+  const allThreads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const threads = useMemo(
+    () => allThreads.filter((thread) => !String(thread.projectId).startsWith("project:bot:")),
+    [allThreads],
+  );
+  // END LILBOT-HOOK
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
