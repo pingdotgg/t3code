@@ -4,7 +4,9 @@ import {
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
+  type PluginRun,
   type Project,
+  type ProjectId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -14,8 +16,11 @@ import {
   type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
 import {
+  type AgentAwarenessState,
   type SubagentRequestAwareness,
+  projectRunAttentionAwareness,
   projectThreadAwarenessV2,
+  runAttentionClearedThreadIds,
   subagentAwaitsUser,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
@@ -52,6 +57,8 @@ import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import * as PluginCards from "../pluginCards/core/PluginCards.ts";
+import { runAttentionTransitions } from "../pluginCards/runs/runState.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -426,12 +433,17 @@ export const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const pluginCards = yield* PluginCards.PluginCards;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
+  const pendingRunStates = new Map<
+    ThreadId,
+    { readonly state: AgentAwarenessState; readonly projectId: ProjectId | null }
+  >();
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
@@ -503,6 +515,7 @@ export const make = Effect.gen(function* () {
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
+      pendingRunStates.delete(threadId);
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
@@ -512,6 +525,7 @@ export const make = Effect.gen(function* () {
     }
     const relayConfig = yield* readRelayConfig;
     if (!relayConfig) {
+      pendingRunStates.delete(threadId);
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
@@ -575,6 +589,18 @@ export const make = Effect.gen(function* () {
         deliveries: deliveryStats(response.deliveries),
       });
     });
+
+    const runActivity = pendingRunStates.get(threadId);
+    if (runActivity !== undefined) {
+      yield* publishState({ ...runActivity, reason: "run-attention" }).pipe(withRelayClientTracing);
+      if (pendingRunStates.get(threadId) === runActivity) pendingRunStates.delete(threadId);
+      publishConfirmDeadlines.delete(threadId);
+      heldCompletions.delete(threadId);
+      yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
+        new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(runActivity.state)),
+      );
+      return;
+    }
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
@@ -983,6 +1009,61 @@ export const make = Effect.gen(function* () {
             threadId,
           }).pipe(Effect.andThen(enqueueThreadPublish(threadId)));
         }),
+      );
+      const environmentId = yield* serverEnvironment.getEnvironmentId;
+      let previousRuns: ReadonlyArray<PluginRun> = [];
+      yield* forkParked(
+        Stream.runForEach(pluginCards.subscribeLive, (live) =>
+          Effect.gen(function* () {
+            const nextRuns = live.runs ?? [];
+            const previousSlugs = new Set(previousRuns.map((run) => run.slug));
+            const attentionEvents = runAttentionTransitions(previousRuns, nextRuns, live.asOf);
+            const clearedThreadIds = runAttentionClearedThreadIds(previousRuns, nextRuns);
+            previousRuns = nextRuns;
+
+            for (const attention of attentionEvents) {
+              if (attention.kind === "done" || !previousSlugs.has(attention.slug)) continue;
+              const run = nextRuns.find((run) => run.slug === attention.slug);
+              if (run === undefined) continue;
+              const threadId =
+                attention.threadId ?? run.roles.supervisor.threadId ?? run.roles.driver.threadId;
+              if (threadId === null) continue;
+              const shell = yield* readAwarenessThread(threadId).pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              const projectId = shell?.projectId ?? null;
+              const project =
+                projectId === null
+                  ? Option.none<Project>()
+                  : yield* projects
+                      .getById(projectId)
+                      .pipe(Effect.orElseSucceed(Option.none<Project>));
+              const state = projectRunAttentionAwareness({
+                environmentId,
+                attention,
+                run,
+                initiativeTitle:
+                  live.initiatives.find(({ slug }) => slug === run.slug)?.title ?? null,
+                projectTitle:
+                  Option.getOrNull(project)?.title ??
+                  run.dir.split(/[\\/]/).filter(Boolean).at(-1) ??
+                  run.slug,
+              });
+              if (state === null) continue;
+              pendingRunStates.set(threadId, { state, projectId });
+              yield* enqueueThreadPublish(threadId);
+            }
+
+            for (const threadId of clearedThreadIds) {
+              pendingRunStates.delete(threadId);
+              yield* enqueueThreadPublish(threadId);
+            }
+          }),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("run attention subscription ended", { reason: error.reason }),
+          ),
+        ),
       );
     },
   );

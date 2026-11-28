@@ -1,3 +1,5 @@
+import { useGT } from "gt-react-native";
+
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -21,14 +23,17 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** Set while this thread is a role of a run, as the way back to the Run page. */
+  readonly onOpenRun?: () => void;
 }) {
+  const gt = useGT();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
+  const fileActions: AppBarAction[] = props.hasThreadCwd
     ? [
         {
           accessibilityLabel: filesVisible ? "Close files" : "Open files",
@@ -40,6 +45,17 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+  const actions: AppBarAction[] = props.onOpenRun
+    ? [
+        {
+          accessibilityLabel: gt("Open run"),
+          icon: "flowchart",
+          separateBackground: false,
+          onPress: props.onOpenRun,
+        },
+        ...fileActions,
+      ]
+    : fileActions;
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
