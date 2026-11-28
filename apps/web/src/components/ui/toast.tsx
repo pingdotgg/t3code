@@ -308,7 +308,7 @@ interface ToastBodyDescriptor {
   readonly secondaryActionVariant: NonNullable<ThreadToastData["secondaryActionVariant"]>;
   readonly copyErrorText: string | null;
   readonly hasTrailingControls: boolean;
-  readonly inlineContentEndPad: string;
+  readonly contentLayoutClassName: string;
 }
 
 function deriveToastBodyDescriptor(toast: {
@@ -335,7 +335,12 @@ function deriveToastBodyDescriptor(toast: {
     hasVisibleToastAction(toast.actionProps) ||
     hasAdditionalActions ||
     hasSecondaryAction;
-  const inlineContentEndPad = hasTrailingControls ? "pr-6" : "pr-3.5";
+  const contentLayoutClassName = stackedActionLayout
+    ? "flex flex-col gap-2 py-2.5 pr-3.5 pointer-coarse:gap-y-5"
+    : cn(
+        "flex flex-wrap items-center gap-1.5 py-3 pointer-coarse:gap-y-5",
+        hasTrailingControls ? "pr-6" : "pr-3.5",
+      );
   return {
     Icon,
     stackedActionLayout,
@@ -343,7 +348,7 @@ function deriveToastBodyDescriptor(toast: {
     secondaryActionVariant,
     copyErrorText,
     hasTrailingControls,
-    inlineContentEndPad,
+    contentLayoutClassName,
   };
 }
 
@@ -377,7 +382,7 @@ function ToastBodyContent({
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col gap-0.5",
-          stackedActionLayout ? "pr-5" : "flex-1",
+          stackedActionLayout ? "pr-5" : "flex-[1_1_8rem]",
         )}
       >
         <div
@@ -412,8 +417,8 @@ function ToastBodyContent({
       {hasTrailingControls ? (
         <div
           className={cn(
-            "flex items-center gap-1.5",
-            stackedActionLayout ? "w-full justify-end" : "shrink-0",
+            "flex flex-wrap items-center justify-end gap-1.5 pointer-coarse:gap-y-5",
+            stackedActionLayout ? "w-full" : "ms-auto max-w-full shrink-0",
           )}
         >
           {copyErrorText !== null ? <CopyErrorButton text={copyErrorText} /> : null}
@@ -438,7 +443,7 @@ function ToastBodyContent({
           ) : null}
           {hasVisibleToastAction(actionProps) ? (
             <Toast.Action
-              className={cn(buttonVariants({ size: "xs", variant: actionVariant }), "shrink-0")}
+              className={buttonVariants({ size: "xs", variant: actionVariant })}
               data-slot="toast-action"
             >
               {actionProps?.children}
@@ -614,7 +619,7 @@ function Toasts({ position }: { position: ToastPosition }) {
             visibleToastLayout.items.length,
           );
           const bodyDescriptor = deriveToastBodyDescriptor(toast);
-          const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
+          const { contentLayoutClassName } = bodyDescriptor;
 
           return (
             <Toast.Root
@@ -696,9 +701,7 @@ function Toasts({ position }: { position: ToastPosition }) {
                   // overflow-x:clip preserves visible vertical overflow; hidden would force overflow-y:auto
                   // and clip detail panels.
                   "pointer-events-auto min-h-0 overflow-y-visible pl-3.5 text-sm transition-opacity duration-250 [overflow-x:clip] data-expanded:opacity-100",
-                  stackedActionLayout
-                    ? "flex flex-col gap-2 py-2.5 pr-3.5"
-                    : cn("py-3", "flex items-center justify-between gap-1.5", inlineContentEndPad),
+                  contentLayoutClassName,
                   hideCollapsedContent &&
                     "not-data-expanded:pointer-events-none not-data-expanded:opacity-0",
                 )}
@@ -747,7 +750,7 @@ function AnchoredToasts() {
             const tooltipStyle = toast.data?.tooltipStyle ?? false;
             const positionerProps = toast.positionerProps;
             const bodyDescriptor = deriveToastBodyDescriptor(toast);
-            const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
+            const { contentLayoutClassName } = bodyDescriptor;
 
             if (!positionerProps?.anchor) {
               return null;
@@ -795,13 +798,7 @@ function AnchoredToasts() {
                       <Toast.Content
                         className={cn(
                           "pointer-events-auto min-h-0 overflow-y-visible pl-3.5 text-sm [overflow-x:clip]",
-                          stackedActionLayout
-                            ? "flex flex-col gap-2 py-2.5 pr-3.5"
-                            : cn(
-                                "py-3",
-                                "flex items-center justify-between gap-1.5",
-                                inlineContentEndPad,
-                              ),
+                          contentLayoutClassName,
                         )}
                       >
                         <ToastBodyContent

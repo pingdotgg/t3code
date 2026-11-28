@@ -5,6 +5,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./dialog";
+import { DIALOG_FOOTER_ACTIONS_CLASS } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "./scroll-area";
 
 export function WizardPopup({
@@ -54,11 +55,7 @@ export function WizardFooter({
   return (
     <DialogFooter variant="bare" className={leading ? "sm:justify-between" : undefined}>
       {leading}
-      {leading ? (
-        <div className="flex flex-col-reverse gap-2 sm:flex-row">{children}</div>
-      ) : (
-        children
-      )}
+      {leading ? <div className={DIALOG_FOOTER_ACTIONS_CLASS}>{children}</div> : children}
     </DialogFooter>
   );
 }
@@ -126,7 +123,7 @@ export function WizardSteps({
             </span>
             <span
               className={cn(
-                "min-w-0 truncate text-sm font-medium max-sm:hidden",
+                "min-w-0 text-sm font-medium hyphens-auto max-sm:hidden",
                 index === currentStep ? "text-foreground" : "text-muted-foreground",
               )}
             >

@@ -13,8 +13,12 @@ const DIALOG_MEDIA_POPUP_CLASS = `${DIALOG_POPUP_BASE_CLASS} max-h-[92vh] w-auto
 const DIALOG_MOBILE_SHEET_CLASS =
   "max-sm:max-w-none max-sm:rounded-none max-sm:border-x-0 max-sm:border-t max-sm:border-b-0 max-sm:opacity-[calc(1-min(var(--nested-dialogs),1))] max-sm:data-ending-style:translate-y-4 max-sm:data-starting-style:translate-y-4";
 
+const DIALOG_FOOTER_ACTIONS_CLASS =
+  "flex flex-col-reverse gap-2 pointer-coarse:max-sm:has-[[data-slot=button][data-size=sm]]:gap-y-3 pointer-coarse:max-sm:has-[[data-slot=button][data-size=xs]]:gap-y-4 sm:flex-row sm:flex-wrap sm:justify-end pointer-coarse:sm:gap-y-4";
+
 export {
   DIALOG_BACKDROP_CLASS,
+  DIALOG_FOOTER_ACTIONS_CLASS,
   DIALOG_MEDIA_BACKDROP_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,

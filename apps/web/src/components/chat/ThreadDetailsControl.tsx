@@ -98,7 +98,7 @@ export function ThreadDetailsControl({
       <Button
         {...props}
         render={render}
-        size={multiline ? "sm-multiline" : size}
+        size={multiline ? "sm" : size}
         variant={variant}
         className={className}
       >

@@ -243,7 +243,7 @@ function CommandFooterAction({
       {...props}
       variant="ghost-muted"
       size="xs"
-      className={cn("h-auto px-2 text-xs hover:bg-transparent", className)}
+      className={cn("h-auto min-h-0 px-2 py-0 text-xs hover:bg-transparent", className)}
     />
   );
 }
