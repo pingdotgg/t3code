@@ -24,6 +24,7 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
+const ODS_MAX_SOURCE_COLUMNS = 16_384;
 
 function base64ImageFits(base64: string) {
   return (
@@ -348,9 +349,13 @@ export async function openDocument(
           !["collapse", "filter"].includes(node.attrs["table:visibility"]?.trim() ?? "");
         const hiddenColumns: boolean[] = [];
         for (const column of find(table, "table:table-column")) {
-          const count = repeat(column.attrs["table:number-columns-repeated"], 1024);
-          for (let i = 0; i < count && hiddenColumns.length < 1024; i++)
-            hiddenColumns.push(!shown(column));
+          const count = repeat(
+            column.attrs["table:number-columns-repeated"],
+            ODS_MAX_SOURCE_COLUMNS,
+          );
+          const hidden = !shown(column);
+          for (let i = 0; i < count && hiddenColumns.length < ODS_MAX_SOURCE_COLUMNS; i++)
+            hiddenColumns.push(hidden);
         }
         const columnIndexes: number[] = [];
         for (let i = 0; columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS; i++)
@@ -379,7 +384,10 @@ export async function openDocument(
                   cell.attrs["office:boolean-value"] ||
                   cell.attrs["office:string-value"] ||
                   "";
-            const count = repeat(cell.attrs["table:number-columns-repeated"], 1024);
+            const count = repeat(
+              cell.attrs["table:number-columns-repeated"],
+              ODS_MAX_SOURCE_COLUMNS,
+            );
             for (let i = 0; i < count; i++) {
               if (cells.length === TABLE_PREVIEW_MAX_COLUMNS) {
                 if (!value) break;
