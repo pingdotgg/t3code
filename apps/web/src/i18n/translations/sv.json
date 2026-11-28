@@ -12287,10 +12287,26 @@
   "a16b48709357a5a7": "Hantera användning",
   "a00e74aaa421c524": "kvar",
   "0e34c3076c08feb2": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "k": "_gt_value_2", "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "om ",
-    { "i": 3, "k": "_gt_value_3", "v": "v" }
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
@@ -12936,5 +12952,8 @@
   "7a867ef413c4517b": "Mellanrum",
   "53943fffe1a49f5a": "Släpp ett objekt här för att dölja det.",
   "a6fdb122dbfc803d": "mellanrum",
-  "819b8358f449c6c2": "Radhöjd"
+  "819b8358f449c6c2": "Radhöjd",
+  "c367bda93b4b1629": "Visa {item} som",
+  "6f135da403c837bd": "Endast ikon",
+  "864dd84b7fce0f84": "Ikon och namn"
 }

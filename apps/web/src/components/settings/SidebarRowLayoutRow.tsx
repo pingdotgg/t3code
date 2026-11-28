@@ -12,6 +12,7 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
+  ChevronDownIcon,
   GitBranchIcon,
   GripVerticalIcon,
   LaptopIcon,
@@ -29,6 +30,7 @@ import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_ITEMS,
+  type SidebarRowItemForm,
   type SidebarRowItemId,
   type SidebarRowLayout,
   type SidebarRowLine,
@@ -40,9 +42,20 @@ import {
   resolveSidebarRowLayout,
   resolveSidebarRowLines,
   setSidebarRowLineKept,
+  setSidebarRowTokenForm,
   storedSidebarRowLayout,
 } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -239,6 +252,7 @@ function SidebarRowLayoutEditor() {
             {LINES.map((line) => (
               <Lane
                 key={line}
+                layout={layout}
                 line={line}
                 label={lineLabels[line]}
                 tokens={layout[line]}
@@ -266,6 +280,7 @@ const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
   findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
 
 function Lane(props: {
+  layout: SidebarRowLayout;
   line: SidebarRowLine;
   label: string;
   tokens: ReadonlyArray<SidebarRowToken>;
@@ -284,6 +299,7 @@ function Lane(props: {
     nodes.push(
       <DraggableChip
         key={token.key}
+        layout={props.layout}
         token={token}
         line={props.line}
         dragging={token.key === props.draggingKey}
@@ -316,7 +332,12 @@ function Lane(props: {
   );
 }
 
-function DraggableChip(props: { token: SidebarRowToken; line: SidebarRowLine; dragging: boolean }) {
+function DraggableChip(props: {
+  layout: SidebarRowLayout;
+  token: SidebarRowToken;
+  line: SidebarRowLine;
+  dragging: boolean;
+}) {
   const gt = useGT();
   const label = useItemLabel();
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
@@ -339,11 +360,66 @@ function DraggableChip(props: { token: SidebarRowToken; line: SidebarRowLine; dr
     </span>
   );
   if (props.token.id === "spacer") return chip;
-  return (
+  const tooltip = (
     <Tooltip>
       <TooltipTrigger render={chip} />
       <TooltipPopup side="top">{name}</TooltipPopup>
     </Tooltip>
+  );
+  if (props.token.form === null) return tooltip;
+  return (
+    <span className="inline-flex items-center">
+      {tooltip}
+      <ItemFormMenu layout={props.layout} token={props.token} name={name} />
+    </span>
+  );
+}
+
+/** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
+function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
+  const gt = useGT();
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt("Show {item} as", { item: props.name })}
+          />
+        }
+      >
+        <ChevronDownIcon aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <MenuGroup>
+          <MenuGroupLabel>{gt("Show {item} as", { item: props.name })}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={props.token.form}
+            onValueChange={(form: SidebarRowItemForm) =>
+              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
+            }
+          >
+            {(["compact", "wide"] as const).map((form) => (
+              <MenuRadioItem key={form} value={form} closeOnClick>
+                <span className="flex items-center gap-3">
+                  <span className="flex-1">
+                    {form === "compact" ? gt("Icon only") : gt("Icon and name")}
+                  </span>
+                  <span className="inline-flex h-6 w-28 items-center rounded-md bg-muted px-2 text-xs">
+                    <SampleItem token={{ ...props.token, form }} sample="full" />
+                  </span>
+                  <span className="flex size-3.5 shrink-0">
+                    <MenuRadioItemIndicator />
+                  </span>
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -396,7 +472,9 @@ function SampleItem(props: { token: SidebarRowToken; sample: Sample }) {
       return full ? (
         <span className="flex min-w-0 items-center gap-1 text-secondary-label">
           <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-          <span className="min-w-0 truncate">t3/mobile-workflows</span>
+          {props.token.form === "compact" ? null : (
+            <span className="min-w-0 truncate">t3/mobile-workflows</span>
+          )}
         </span>
       ) : null;
     case "terminals":
@@ -522,30 +600,41 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   );
 }
 
+// Lines each sketched thread has: one full, one with only a title, one without a last line.
+const SKETCH_ROWS = [
+  { key: "full", lines: [true, true, true] },
+  { key: "title-only", lines: [false, true, false] },
+  { key: "no-last-line", lines: [true, true, false] },
+] as const;
+const SKETCH_LINES = ["project", "title", "details"] as const;
+const SKETCH_LINE_WIDTHS = ["w-3/5", "w-full", "w-4/5"] as const;
+
 function HeightSketch(props: { same: boolean }) {
-  // The middle thread has nothing for its last line: it folds away, or keeps an empty line.
+  // Fit each thread drops a thread's empty lines; Same height keeps them as blank space.
   return (
     <span
       aria-hidden
-      className="flex w-20 shrink-0 flex-col gap-1 rounded-md bg-muted p-1.5 ring-1 ring-border ring-inset"
+      className="flex w-24 shrink-0 flex-col gap-1 rounded-md bg-muted p-1.5 ring-1 ring-border ring-inset"
     >
-      {(["full", "sparse", "full-last"] as const).map((row) => {
-        const sparse = row === "sparse";
-        return (
-          <span
-            key={row}
-            className="flex flex-col gap-1 rounded-sm bg-background px-1.5 py-1.5 ring-1 ring-border/70"
-          >
-            <span className="h-0.5 w-3/5 rounded-full bg-muted-foreground/50" />
-            <span className="h-0.5 w-full rounded-full bg-foreground/70" />
-            {sparse && !props.same ? null : (
+      {SKETCH_ROWS.map(({ key, lines }) => (
+        <span
+          key={key}
+          className="flex flex-col gap-1 rounded-sm bg-background px-2 py-1.5 ring-1 ring-border/70"
+        >
+          {SKETCH_LINES.map((name, line) =>
+            lines[line] || props.same ? (
               <span
-                className={cn("h-0.5 w-4/5 rounded-full", sparse ? "" : "bg-muted-foreground/50")}
+                key={name}
+                className={cn(
+                  "h-1 rounded-full",
+                  SKETCH_LINE_WIDTHS[line],
+                  lines[line] && (line === 1 ? "bg-foreground/70" : "bg-muted-foreground/50"),
+                )}
               />
-            )}
-          </span>
-        );
-      })}
+            ) : null,
+          )}
+        </span>
+      ))}
     </span>
   );
 }

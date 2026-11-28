@@ -3798,7 +3798,6 @@
   "64204d71f9eb506e": "Threads de exemplo",
   "49fd67d9ed90b907": "Disposição",
   "b64e830e528ac506": "Adicionar espaçador",
-  "0b67c172023f2668": "Toque e segure um item para ver o nome e arraste-o para outra linha. Arraste-o para Oculto para ocultá-lo.",
   "bc2af17bfddd7e14": "Altura da linha",
   "b2ecc86db46d9e00": "Ajustar a cada thread",
   "ab51869d6f9de537": "Mesma altura",
@@ -5674,5 +5673,9 @@
   "bded62aa68811f8c": "layout",
   "f7ca8220d04e4523": "branch",
   "c511023c0b21cb0a": "nome do projeto",
-  "8d429e0d56ba1d4f": "altura da linha"
+  "8d429e0d56ba1d4f": "altura da linha",
+  "72dd28264eae6bd2": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para ocultá-lo. Toque em Branch ou Ambiente para mostrar só o ícone.",
+  "c367bda93b4b1629": "Mostrar {item} como",
+  "6f135da403c837bd": "Só ícone",
+  "864dd84b7fce0f84": "Ícone e nome"
 }

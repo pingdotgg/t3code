@@ -3798,7 +3798,6 @@
   "64204d71f9eb506e": "Hilos de ejemplo",
   "49fd67d9ed90b907": "Disposición",
   "b64e830e528ac506": "Añadir espaciador",
-  "0b67c172023f2668": "Mantén pulsado un elemento para ver su nombre y arrástralo a otra línea. Arrástralo a Oculto para ocultarlo.",
   "bc2af17bfddd7e14": "Altura de fila",
   "b2ecc86db46d9e00": "Ajustar a cada hilo",
   "ab51869d6f9de537": "Misma altura",
@@ -5674,5 +5673,9 @@
   "bded62aa68811f8c": "diseño",
   "f7ca8220d04e4523": "rama",
   "c511023c0b21cb0a": "nombre del proyecto",
-  "8d429e0d56ba1d4f": "altura de fila"
+  "8d429e0d56ba1d4f": "altura de fila",
+  "72dd28264eae6bd2": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca Rama o Entorno para mostrar solo su icono.",
+  "c367bda93b4b1629": "Mostrar {item} como",
+  "6f135da403c837bd": "Solo icono",
+  "864dd84b7fce0f84": "Icono y nombre"
 }

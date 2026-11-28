@@ -3798,7 +3798,6 @@
   "64204d71f9eb506e": "Fils d’exemple",
   "49fd67d9ed90b907": "Disposition",
   "b64e830e528ac506": "Ajouter un espace",
-  "0b67c172023f2668": "Maintenez un élément pour voir son nom et faites-le glisser vers une autre ligne. Faites-le glisser vers Masqué pour le masquer.",
   "bc2af17bfddd7e14": "Hauteur des lignes",
   "b2ecc86db46d9e00": "Adapter à chaque fil",
   "ab51869d6f9de537": "Même hauteur",
@@ -5674,5 +5673,9 @@
   "bded62aa68811f8c": "disposition",
   "f7ca8220d04e4523": "branche",
   "c511023c0b21cb0a": "nom du projet",
-  "8d429e0d56ba1d4f": "hauteur de ligne"
+  "8d429e0d56ba1d4f": "hauteur de ligne",
+  "72dd28264eae6bd2": "Maintenez un élément appuyé pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez Branche ou Environnement pour n’afficher que son icône.",
+  "c367bda93b4b1629": "Afficher {item} comme",
+  "6f135da403c837bd": "Icône seule",
+  "864dd84b7fce0f84": "Icône et nom"
 }

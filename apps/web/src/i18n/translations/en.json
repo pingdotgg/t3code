@@ -12289,10 +12289,26 @@
   "a16b48709357a5a7": "Manage usage",
   "a00e74aaa421c524": "left",
   "0e34c3076c08feb2": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "k": "_gt_value_2", "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "in ",
-    { "i": 3, "k": "_gt_value_3", "v": "v" }
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
@@ -12938,5 +12954,8 @@
   "7a867ef413c4517b": "Spacer",
   "53943fffe1a49f5a": "Drop an item here to hide it.",
   "a6fdb122dbfc803d": "space",
-  "819b8358f449c6c2": "Row height"
+  "819b8358f449c6c2": "Row height",
+  "c367bda93b4b1629": "Show {item} as",
+  "6f135da403c837bd": "Icon only",
+  "864dd84b7fce0f84": "Icon and name"
 }

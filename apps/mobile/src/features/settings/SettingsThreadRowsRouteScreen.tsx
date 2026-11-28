@@ -1,25 +1,32 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
+  SIDEBAR_ROW_ITEMS,
+  findSidebarRowToken,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
+  moveSidebarRowToken,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
+  setSidebarRowTokenForm,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
+  type SidebarRowItemForm,
   type SidebarRowLayout,
+  type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -27,6 +34,7 @@ import { presentThreadPr } from "../../state/thread-pr-presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   ThreadRowLines,
+  threadRowItemNode,
   useThreadRowMetrics,
   type ThreadRowItemContent,
 } from "../threads/thread-list-v2-items";
@@ -104,16 +112,14 @@ function useSampleContent() {
   return { full, sparse };
 }
 
-function HeightChoice(props: {
+/** A pictured choice card, used for Row height and for Icon only or Icon and name. */
+function PictureChoice(props: {
   readonly label: string;
-  readonly sameHeight: boolean;
+  readonly picture: ReactNode;
   readonly selected: boolean;
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
-  const bar = (width: number, className?: string) => (
-    <View className={cn("h-1 rounded-sm", className)} style={{ width: `${width}%` }} />
-  );
   return (
     <Pressable
       accessibilityRole="radio"
@@ -126,24 +132,7 @@ function HeightChoice(props: {
         props.selected ? "border-primary" : "border-transparent",
       )}
     >
-      <View className="gap-1 rounded-xl bg-screen p-2">
-        <View className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
-          {bar(40, "bg-foreground-tertiary")}
-          {bar(85, "bg-foreground-secondary")}
-          {bar(65, "bg-foreground-tertiary")}
-        </View>
-        <View className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
-          {bar(40, "bg-foreground-tertiary")}
-          {bar(70, "bg-foreground-secondary")}
-          {/* A kept line stays empty, so this card keeps the others' height. */}
-          {props.sameHeight ? bar(65) : null}
-        </View>
-        <View className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
-          {bar(40, "bg-foreground-tertiary")}
-          {bar(80, "bg-foreground-secondary")}
-          {bar(55, "bg-foreground-tertiary")}
-        </View>
-      </View>
+      {props.picture}
       <View className="flex-row items-center gap-2 px-0.5">
         {props.selected ? (
           <View className="size-5 items-center justify-center rounded-full bg-primary">
@@ -167,6 +156,40 @@ function HeightChoice(props: {
   );
 }
 
+// Lines each sketched thread has: one full, one with only a title, one without a last line.
+const SKETCH_ROWS = [
+  { key: "full", lines: [true, true, true] },
+  { key: "title-only", lines: [false, true, false] },
+  { key: "no-last-line", lines: [true, true, false] },
+] as const;
+const SKETCH_LINES = ["project", "title", "details"] as const;
+const SKETCH_LINE_WIDTHS = [40, 80, 60] as const;
+
+function HeightSketch(props: { readonly sameHeight: boolean }) {
+  // Fit each thread drops a thread's empty lines; Same height keeps them as blank space.
+  return (
+    <View className="gap-1 rounded-xl bg-screen p-2">
+      {SKETCH_ROWS.map(({ key, lines }) => (
+        <View key={key} className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
+          {SKETCH_LINES.map((name, line) =>
+            lines[line] || props.sameHeight ? (
+              <View
+                key={name}
+                className={cn(
+                  "h-1 rounded-sm",
+                  lines[line] &&
+                    (line === 1 ? "bg-foreground-secondary" : "bg-foreground-tertiary"),
+                )}
+                style={{ width: `${SKETCH_LINE_WIDTHS[line]}%` }}
+              />
+            ) : null,
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -175,6 +198,7 @@ export function SettingsThreadRowsRouteScreen() {
   const save = useAtomCommand(saveMobilePreferences);
   const sample = useSampleContent();
   const [dragging, setDragging] = useState(false);
+  const [formKey, setFormKey] = useState<string | null>(null);
   const layout = resolveSidebarRowLayout(
     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
     MOBILE_DEFAULT_STORED_LAYOUT,
@@ -195,6 +219,8 @@ export function SettingsThreadRowsRouteScreen() {
     });
   };
   const sameHeight = layout.keepLines.length > 0;
+  const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
+  const formToken = formItem?.token;
   const setSameHeight = (value: boolean) =>
     edit((current) =>
       setSidebarRowLineKept(setSidebarRowLineKept(current, "middle", value), "bottom", value),
@@ -253,7 +279,7 @@ export function SettingsThreadRowsRouteScreen() {
             </Pressable>
           }
           footer={gt(
-            "Touch and hold an item to see its name and drag it to another line. Drag it to Hidden to hide it.",
+            "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap Branch or Environment to show it as an icon only.",
           )}
         >
           <ThreadRowLayoutLanes
@@ -262,6 +288,7 @@ export function SettingsThreadRowsRouteScreen() {
             edit={edit}
             sample={sample.full}
             onDragActiveChange={setDragging}
+            onChooseForm={(token) => setFormKey(token.key)}
           />
         </SettingsSection>
         <View className="gap-2">
@@ -269,16 +296,16 @@ export function SettingsThreadRowsRouteScreen() {
             {gt("Row height")}
           </Text>
           <View className="flex-row gap-2.5">
-            <HeightChoice
+            <PictureChoice
               label={gt("Fit each thread")}
-              sameHeight={false}
+              picture={<HeightSketch sameHeight={false} />}
               selected={!sameHeight}
               disabled={!ready}
               onPress={() => setSameHeight(false)}
             />
-            <HeightChoice
+            <PictureChoice
               label={gt("Same height", { $context: "every thread row has the same height" })}
-              sameHeight
+              picture={<HeightSketch sameHeight />}
               selected={sameHeight}
               disabled={!ready}
               onPress={() => setSameHeight(true)}
@@ -297,6 +324,85 @@ export function SettingsThreadRowsRouteScreen() {
           />
         </View>
       </ScreenScrollView>
+      {formToken?.form ? (
+        <ItemFormSheet
+          token={formToken}
+          form={formToken.form}
+          content={sample.full}
+          disabled={!ready}
+          onChoose={(form) =>
+            edit((current) => setSidebarRowTokenForm(current, formToken.key, form))
+          }
+          onHide={
+            formItem?.line === "hidden"
+              ? null
+              : () => {
+                  edit((current) =>
+                    moveSidebarRowToken(current, formToken.key, "hidden", Number.POSITIVE_INFINITY),
+                  );
+                  setFormKey(null);
+                }
+          }
+          onClose={() => setFormKey(null)}
+        />
+      ) : null}
     </SettingsScreen>
+  );
+}
+
+/** Icon only keeps a name, such as a computer's, off the thread list. */
+function ItemFormSheet(props: {
+  readonly token: SidebarRowToken;
+  readonly form: SidebarRowItemForm;
+  readonly content: ThreadRowItemContent;
+  readonly disabled: boolean;
+  readonly onChoose: (form: SidebarRowItemForm) => void;
+  /** Null when the item is already hidden. */
+  readonly onHide: (() => void) | null;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const name = m(
+    SIDEBAR_ROW_ITEMS.find((item) => item.id === props.token.id)?.label ??
+      SIDEBAR_ROW_ITEMS[0].label,
+  );
+  return (
+    <Sheet title={gt("Show {item} as", { item: name })} onClose={props.onClose}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+      >
+        <View className="flex-row gap-2.5">
+          {(["compact", "wide"] as const).map((form) => (
+            <PictureChoice
+              key={form}
+              label={form === "compact" ? gt("Icon only") : gt("Icon and name")}
+              picture={
+                <View className="h-16 items-center justify-center overflow-hidden rounded-xl bg-screen px-3">
+                  <View className="max-w-full flex-row items-center">
+                    {threadRowItemNode({ ...props.token, form }, props.content)}
+                  </View>
+                </View>
+              }
+              selected={props.form === form}
+              disabled={props.disabled}
+              onPress={() => props.onChoose(form)}
+            />
+          ))}
+        </View>
+        {props.onHide ? (
+          <View className="rounded-full bg-grouped-card">
+            <Button
+              label={gt("Hide {item}", { item: name })}
+              tone="text"
+              fullWidth
+              disabled={props.disabled}
+              onPress={props.onHide}
+            />
+          </View>
+        ) : null}
+      </ScrollView>
+    </Sheet>
   );
 }

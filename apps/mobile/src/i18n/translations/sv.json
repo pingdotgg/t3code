@@ -3804,7 +3804,6 @@
   "64204d71f9eb506e": "Exempeltrådar",
   "49fd67d9ed90b907": "Layout",
   "b64e830e528ac506": "Lägg till mellanrum",
-  "0b67c172023f2668": "Håll ned ett objekt för att se dess namn och dra det till en annan rad. Dra det till Dold för att dölja det.",
   "bc2af17bfddd7e14": "Radhöjd",
   "b2ecc86db46d9e00": "Anpassa efter varje tråd",
   "ab51869d6f9de537": "Samma höjd",
@@ -5680,5 +5679,9 @@
   "bded62aa68811f8c": "layout",
   "f7ca8220d04e4523": "gren",
   "c511023c0b21cb0a": "projektnamn",
-  "8d429e0d56ba1d4f": "radhöjd"
+  "8d429e0d56ba1d4f": "radhöjd",
+  "72dd28264eae6bd2": "Håll in ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på Gren eller Miljö för att bara visa ikonen.",
+  "c367bda93b4b1629": "Visa {item} som",
+  "6f135da403c837bd": "Endast ikon",
+  "864dd84b7fce0f84": "Ikon och namn"
 }

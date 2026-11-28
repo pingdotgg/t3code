@@ -3805,7 +3805,6 @@
   "64204d71f9eb506e": "Sample threads",
   "49fd67d9ed90b907": "Layout",
   "b64e830e528ac506": "Add spacer",
-  "0b67c172023f2668": "Touch and hold an item to see its name and drag it to another line. Drag it to Hidden to hide it.",
   "bc2af17bfddd7e14": "Row height",
   "b2ecc86db46d9e00": "Fit each thread",
   "ab51869d6f9de537": "Same height",
@@ -5682,5 +5681,9 @@
   "bded62aa68811f8c": "layout",
   "f7ca8220d04e4523": "branch",
   "c511023c0b21cb0a": "project name",
-  "8d429e0d56ba1d4f": "row height"
+  "8d429e0d56ba1d4f": "row height",
+  "72dd28264eae6bd2": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap Branch or Environment to show it as an icon only.",
+  "c367bda93b4b1629": "Show {item} as",
+  "6f135da403c837bd": "Icon only",
+  "864dd84b7fce0f84": "Icon and name"
 }

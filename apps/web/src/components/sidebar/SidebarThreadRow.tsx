@@ -1343,7 +1343,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </span>
         );
       case "branch":
-        return checkoutThread.branch ? (
+        if (!checkoutThread.branch) return null;
+        return token.form === "compact" ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  role="img"
+                  aria-label={checkoutThread.branch}
+                  className="inline-flex shrink-0 items-center"
+                />
+              }
+            >
+              <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
+            </TooltipTrigger>
+            <TooltipPopup side="top">{checkoutThread.branch}</TooltipPopup>
+          </Tooltip>
+        ) : (
           <span
             className={cn(
               "flex items-center gap-1.5 text-secondary-label text-xs",
@@ -1355,7 +1371,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
             </span>
           </span>
-        ) : null;
+        );
       case "terminals":
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
       case "pullRequest":

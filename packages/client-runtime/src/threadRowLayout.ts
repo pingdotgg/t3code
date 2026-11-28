@@ -21,10 +21,11 @@ export const SIDEBAR_ROW_ITEMS = [
 export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
 export type SidebarRowItemForm = "wide" | "compact";
 
-/** Items with a wide and a compact form; the first form is the default. */
+/** Items shown as icon and name ("wide") or icon only ("compact"); the first form is the default. */
 const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<SidebarRowItemForm>>> =
   {
     environment: ["wide", "compact"],
+    branch: ["wide", "compact"],
   };
 
 export interface SidebarRowToken {
@@ -56,7 +57,7 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "projectName", "spacer", "time"],
   middle: ["title"],
   bottom: [
-    "branch",
+    "branch:wide",
     "spacer",
     "terminals",
     "pullRequest",
@@ -84,7 +85,7 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "title", "time"],
   middle: [],
   bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-  hidden: ["projectName", "branch", "terminals", "issues"],
+  hidden: ["projectName", "branch:wide", "terminals", "issues"],
   keep: ["middle", "bottom"],
 };
 
@@ -212,6 +213,16 @@ export function moveSidebarRowToken(
   if (found.token.id === "spacer" && line === "hidden") return next;
   next[line].splice(Math.max(0, Math.min(index, next[line].length)), 0, found.token);
   return next;
+}
+
+export function setSidebarRowTokenForm(
+  layout: SidebarRowLayout,
+  key: string,
+  form: SidebarRowItemForm,
+): SidebarRowLayout {
+  return mapLines(layout, (tokens) =>
+    tokens.map((token) => (token.key === key && token.form ? { ...token, form } : token)),
+  );
 }
 
 export function setSidebarRowLineKept(

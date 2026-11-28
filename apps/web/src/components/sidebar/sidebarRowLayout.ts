@@ -15,10 +15,10 @@ export function sidebarRowItemFlexClassName(token: SidebarRowToken, titleStretch
     case "title":
       return titleStretches ? "min-w-0 basis-0 grow-[100]" : SHARED_TEXT_CLASS_NAME;
     case "projectName":
-    case "branch":
       return SHARED_TEXT_CLASS_NAME;
+    case "branch":
     case "environment":
-      return token.form === "wide" ? SHARED_TEXT_CLASS_NAME : "shrink-0";
+      return token.form === "compact" ? "shrink-0" : SHARED_TEXT_CLASS_NAME;
     default:
       return "shrink-0";
   }

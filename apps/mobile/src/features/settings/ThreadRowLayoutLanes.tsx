@@ -56,6 +56,8 @@ export function ThreadRowLayoutLanes(props: {
   /** The sample thread each chip shows its item from. */
   readonly sample: ThreadRowItemContent;
   readonly onDragActiveChange: (active: boolean) => void;
+  /** Opens the Icon only or Icon and name choice for an item that has one. */
+  readonly onChooseForm: (token: SidebarRowToken) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -251,6 +253,9 @@ export function ThreadRowLayoutLanes(props: {
                           line: lineLabels[other],
                         }),
                       })),
+                      ...(token.form
+                        ? [{ name: "form", label: gt("Show {item} as", { item: label }) }]
+                        : []),
                       ...(canHide
                         ? [
                             {
@@ -265,6 +270,10 @@ export function ThreadRowLayoutLanes(props: {
                     ]}
                     onAccessibilityAction={(action) => {
                       if (props.disabled || !found) return;
+                      if (action === "form") {
+                        props.onChooseForm(token);
+                        return;
+                      }
                       if (action === "earlier" || action === "later") {
                         edit((current) =>
                           moveSidebarRowToken(
@@ -287,6 +296,9 @@ export function ThreadRowLayoutLanes(props: {
                         );
                       }
                     }}
+                    onPress={
+                      token.form && !props.disabled ? () => props.onChooseForm(token) : undefined
+                    }
                     onDragStart={() => startDrag(token.key)}
                     onDragMove={(dx, dy) => moveDrag(token.key, dx, dy)}
                     onDragEnd={(dx, dy, cancelled) => endDrag(token.key, dx, dy, cancelled)}
@@ -331,12 +343,14 @@ function LaneChip(props: {
   readonly accessibilityValue: string;
   readonly accessibilityActions: ReadonlyArray<{ readonly name: string; readonly label: string }>;
   readonly onAccessibilityAction: (action: string) => void;
+  readonly onPress: (() => void) | undefined;
   readonly onDragStart: () => void;
   readonly onDragMove: (dx: number, dy: number) => void;
   readonly onDragEnd: (dx: number, dy: number, cancelled: boolean) => void;
   readonly children: ReactNode;
 }) {
   const { onView } = props;
+  const onTap = useEffectEvent(() => props.onPress?.());
   const onStart = useEffectEvent(() => props.onDragStart());
   const onMove = useEffectEvent((dx: number, dy: number) => props.onDragMove(dx, dy));
   const onEnd = useEffectEvent((dx: number, dy: number, cancelled: boolean) =>
@@ -345,13 +359,18 @@ function LaneChip(props: {
   // The worklets plugin copies the values these callbacks close over when the gesture is built,
   // so the drop reads its translation from the final event rather than a tracked variable.
   const [gesture] = useState(() =>
-    Gesture.Pan()
-      .activateAfterLongPress(300)
-      .shouldCancelWhenOutside(false)
-      .runOnJS(true)
-      .onStart(() => onStart())
-      .onUpdate((event) => onMove(event.translationX, event.translationY))
-      .onFinalize((event, success) => onEnd(event.translationX, event.translationY, !success)),
+    Gesture.Exclusive(
+      Gesture.Pan()
+        .activateAfterLongPress(300)
+        .shouldCancelWhenOutside(false)
+        .runOnJS(true)
+        .onStart(() => onStart())
+        .onUpdate((event) => onMove(event.translationX, event.translationY))
+        .onFinalize((event, success) => onEnd(event.translationX, event.translationY, !success)),
+      Gesture.Tap()
+        .runOnJS(true)
+        .onEnd(() => onTap()),
+    ),
   );
   return (
     <GestureDetector gesture={gesture}>

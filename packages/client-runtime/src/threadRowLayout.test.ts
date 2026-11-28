@@ -4,6 +4,7 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
   resolveSidebarRowLines,
+  setSidebarRowTokenForm,
   storedSidebarRowLayout,
 } from "./threadRowLayout.ts";
 
@@ -47,5 +48,15 @@ describe("mobile thread row defaults", () => {
     const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
     expect(ids(layout.top)).toEqual(["projectIcon", "title", "time"]);
     expect(storedSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)).toEqual({});
+  });
+});
+
+describe("item forms", () => {
+  it("saves Branch as icon only, and keeps an unchanged layout saved as empty", () => {
+    const layout = resolveSidebarRowLayout({});
+    expect(storedSidebarRowLayout(layout)).toEqual({});
+    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "branch", "compact"));
+    expect(stored.bottom?.[0]).toBe("branch:compact");
+    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
   });
 });

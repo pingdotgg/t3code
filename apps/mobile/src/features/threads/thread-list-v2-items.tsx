@@ -1836,13 +1836,15 @@ export function threadRowItemNode(
             size={metrics.machineIconSize}
             tintColorClassName={tone.icon}
           />
-          <Text
-            className={cn("shrink text-xs", tone.text)}
-            ellipsizeMode="middle"
-            numberOfLines={1}
-          >
-            {content.branch}
-          </Text>
+          {token.form === "compact" ? null : (
+            <Text
+              className={cn("shrink text-xs", tone.text)}
+              ellipsizeMode="middle"
+              numberOfLines={1}
+            >
+              {content.branch}
+            </Text>
+          )}
         </View>
       ) : null;
     case "issues":
@@ -1954,8 +1956,7 @@ export function threadRowItemNode(
 const isTextItem = (token: SidebarRowToken) =>
   token.id === "title" ||
   token.id === "projectName" ||
-  token.id === "branch" ||
-  (token.id === "environment" && token.form !== "compact");
+  ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
 
 /** The lines of a thread card, laid out as `layout` says. */
 export function ThreadRowLines(props: {
