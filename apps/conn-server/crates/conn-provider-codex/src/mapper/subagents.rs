@@ -48,6 +48,7 @@ pub(super) struct Scope {
     native_turn_id: String,
     model_selection: Value,
     runtime_mode: String,
+    has_policy_override: bool,
     subagent: Option<String>,
 }
 
@@ -65,6 +66,7 @@ impl Turn {
             native_turn_id: self.native_turn_id.clone(),
             model_selection: self.model_selection.clone(),
             runtime_mode: self.runtime_mode.clone(),
+            has_policy_override: self.has_policy_override,
             subagent: self.subagent.clone(),
         }
     }
@@ -958,6 +960,7 @@ impl<E: Env> Mapper<E> {
             app_thread: sub.child_thread.clone(),
             model_selection: parent.model_selection.clone(),
             runtime_mode: parent.runtime_mode.clone(),
+            has_policy_override: parent.has_policy_override,
             subagent: Some(child.to_owned()),
             provider_thread_id: sub.provider_thread["id"]
                 .as_str()

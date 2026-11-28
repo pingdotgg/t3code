@@ -68,7 +68,7 @@ pub(super) struct TurnBackground {
     pub(super) native_reply_pending: bool,
     pub(super) prompt_settled_status: Option<String>,
     /// `backgroundFinalizeGeneration`.
-    finalize_generation: u64,
+    pub(super) finalize_generation: u64,
     /// A provider continuation turn (no prompt; it replays the wake buffer).
     pub(super) continuation: bool,
 }
@@ -126,6 +126,18 @@ pub(super) struct SessionBackground {
     /// its row, oldest first. Running ones stay; ended ones are bounded by
     /// [`ENDED_DETACHED_KEPT`], so a later authoritative end still corrects the row.
     detached: VecDeque<(String, u64)>,
+}
+
+impl SessionBackground {
+    /// Drop in-flight post-settle wake and background state when the agent process exits.
+    pub(super) fn clear_exit_state(&mut self) {
+        self.wake_buffer.clear();
+        self.continuation_requested = false;
+        self.reports.clear();
+        self.offered_reports.clear();
+        self.running.clear();
+        self.unreported.clear();
+    }
 }
 
 /// A timer the session runs for the mapper; it comes back through [`Mapper::timer_fired`].

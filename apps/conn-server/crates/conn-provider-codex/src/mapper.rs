@@ -152,6 +152,7 @@ struct Turn {
     /// `input.modelSelection`: a child turn keeps its root's.
     model_selection: Value,
     runtime_mode: String,
+    has_policy_override: bool,
     /// The child native thread when this is a subagent's turn (a key of `subagents`).
     subagent: Option<String>,
     provider_thread_id: String,
@@ -224,6 +225,7 @@ struct PendingTurn {
     provider_thread_id: String,
     provider_session_id: Value,
     runtime_mode: String,
+    has_policy_override: bool,
 }
 
 enum PendingKind {
@@ -524,6 +526,16 @@ impl<E: Env> Mapper<E> {
                     .as_str()
                     .unwrap_or("full-access")
                     .to_owned(),
+                has_policy_override: input
+                    .runtime_policy
+                    .approval_policy
+                    .as_ref()
+                    .is_some_and(|v| !v.is_null())
+                    || input
+                        .runtime_policy
+                        .sandbox_policy
+                        .as_ref()
+                        .is_some_and(|v| !v.is_null()),
             },
         );
     }
@@ -726,6 +738,7 @@ impl<E: Env> Mapper<E> {
             app_thread: p.app_thread,
             model_selection: p.model_selection,
             runtime_mode: p.runtime_mode,
+            has_policy_override: p.has_policy_override,
             subagent: None,
             provider_thread_id: p.provider_thread_id,
             provider_session_id: p.provider_session_id,
@@ -2605,6 +2618,21 @@ impl<E: Env> Mapper<E> {
                 )
             }
             "item/commandExecution/requestApproval" => {
+                // T3's Full access policy is granular, under which Codex still asks before
+                // commands it deems dangerous. Managed-network asks enforce the user's allowlist,
+                // so they still ask.
+                if self
+                    .turns
+                    .get(&native_turn)
+                    .is_some_and(|t| t.runtime_mode == "full-access" && !t.has_policy_override)
+                    && p["networkApprovalContext"].is_null()
+                    && p["proposedNetworkPolicyAmendments"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+                {
+                    out.push(Out::Write(reply(&id, json!({"decision": "accept"}))));
+                    return;
+                }
                 if allowed("command") {
                     out.push(Out::Write(reply(
                         &id,

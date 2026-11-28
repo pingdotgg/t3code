@@ -14,28 +14,45 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct RootedFiles {
     roots: Vec<PathBuf>,
+    cwd: Option<PathBuf>,
 }
 
 impl RootedFiles {
     pub fn new(roots: Vec<PathBuf>) -> Self {
-        Self { roots }
+        Self { roots, cwd: None }
+    }
+
+    /// Resolve relative file paths against `cwd` before checking root containment.
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: PathBuf) -> Self {
+        self.cwd = Some(cwd);
+        self
     }
 }
 
 /// `resolveClientFilePath`: the real path, with links in every existing component resolved,
 /// and refused when it is outside every root.
-fn resolve(roots: &[PathBuf], request: &Path) -> HostResult<PathBuf> {
+fn resolve(roots: &[PathBuf], cwd: Option<&Path>, request: &Path) -> HostResult<PathBuf> {
     let outside = || {
         HostError::InvalidParams(format!(
             "Path '{}' is outside the session workspace.",
             request.display()
         ))
     };
-    if !request.is_absolute() {
+    let resolved = if request.is_absolute() {
+        request.to_path_buf()
+    } else if let Some(cwd) = cwd.filter(|c| !c.as_os_str().is_empty()) {
+        let joined = cwd.join(request);
+        if joined.is_absolute() {
+            joined
+        } else {
+            return Err(outside());
+        }
+    } else {
         return Err(outside());
-    }
+    };
     // Canonicalize the deepest existing ancestor, so a link above missing folders cannot escape.
-    let mut candidate = request.to_path_buf();
+    let mut candidate = resolved;
     let mut missing: Vec<std::ffi::OsString> = Vec::new();
     let real = loop {
         if let Ok(real) = std::fs::canonicalize(&candidate) {
@@ -61,9 +78,9 @@ fn resolve(roots: &[PathBuf], request: &Path) -> HostResult<PathBuf> {
     if inside { Ok(real) } else { Err(outside()) }
 }
 
-fn read(roots: &[PathBuf], request: &ReadTextFile) -> HostResult<String> {
+fn read(roots: &[PathBuf], cwd: Option<&Path>, request: &ReadTextFile) -> HostResult<String> {
     let shown = request.path.display();
-    let path = resolve(roots, &request.path)?;
+    let path = resolve(roots, cwd, &request.path)?;
     let info = std::fs::metadata(&path)
         .map_err(|_| HostError::ResourceNotFound(format!("File '{shown}' not found.")))?;
     if !info.is_file() || info.len() > MAX_BYTES {
@@ -93,8 +110,8 @@ fn read(roots: &[PathBuf], request: &ReadTextFile) -> HostResult<String> {
     Ok(lines.join("\n"))
 }
 
-fn write(roots: &[PathBuf], request: &WriteTextFile) -> HostResult<()> {
-    let path = resolve(roots, &request.path)?;
+fn write(roots: &[PathBuf], cwd: Option<&Path>, request: &WriteTextFile) -> HostResult<()> {
+    let path = resolve(roots, cwd, &request.path)?;
     std::fs::write(&path, &request.content)
         .map_err(|_| HostError::Internal(format!("Could not write '{}'.", request.path.display())))
 }
@@ -110,12 +127,14 @@ async fn blocking<T: Send + 'static>(
 impl ProviderHost for RootedFiles {
     fn read_text_file(&self, request: ReadTextFile) -> BoxFuture<'_, HostResult<String>> {
         let roots = self.roots.clone();
-        Box::pin(blocking(move || read(&roots, &request)))
+        let cwd = self.cwd.clone();
+        Box::pin(blocking(move || read(&roots, cwd.as_deref(), &request)))
     }
 
     fn write_text_file(&self, request: WriteTextFile) -> BoxFuture<'_, HostResult<()>> {
         let roots = self.roots.clone();
-        Box::pin(blocking(move || write(&roots, &request)))
+        let cwd = self.cwd.clone();
+        Box::pin(blocking(move || write(&roots, cwd.as_deref(), &request)))
     }
 }
 
@@ -211,5 +230,44 @@ mod tests {
             .await,
             Err(HostError::MethodNotFound)
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn relative_paths_resolve_against_cwd_and_dotdot_filenames_are_allowed() {
+        let d = dir("relative-cwd");
+        let root = d.0.join("root");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/inside.ts"), "inside").unwrap();
+        std::fs::write(root.join("..notes.txt"), "dotdot").unwrap();
+        std::fs::write(d.0.join("secret.txt"), "no").unwrap();
+        std::os::unix::fs::symlink(d.0.join("secret.txt"), root.join("link.txt")).unwrap();
+
+        let host = RootedFiles::new(vec![root.clone()]).with_cwd(root.clone());
+        assert_eq!(
+            host.read_text_file(read_req(PathBuf::from("src/inside.ts"), None, None))
+                .await,
+            Ok("inside".into())
+        );
+        assert_eq!(
+            host.read_text_file(read_req(PathBuf::from("..notes.txt"), None, None))
+                .await,
+            Ok("dotdot".into())
+        );
+        assert_eq!(
+            host.read_text_file(read_req(root.join("..notes.txt"), None, None))
+                .await,
+            Ok("dotdot".into())
+        );
+        for escape in [
+            PathBuf::from("../secret.txt"),
+            PathBuf::from("../missing.txt"),
+            PathBuf::from("link.txt"),
+        ] {
+            let error = host.read_text_file(read_req(escape, None, None)).await;
+            assert!(
+                matches!(error, Err(HostError::InvalidParams(_))),
+                "{error:?}"
+            );
+        }
     }
 }

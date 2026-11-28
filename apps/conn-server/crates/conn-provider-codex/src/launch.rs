@@ -621,7 +621,8 @@ pub fn user_input(
             .ok_or_else(|| format!("Invalid attachment id '{id}'"))?;
         let bytes =
             std::fs::read(&path).map_err(|_| format!("Failed to read attachment '{id}'."))?;
-        let mime = attachment["mimeType"].as_str().unwrap_or_default();
+        let mime = attachments::image_mime_type_from_bytes(&bytes)
+            .unwrap_or_else(|| attachment["mimeType"].as_str().unwrap_or_default());
         items.push(json!({
             "type": "image",
             "url": format!("data:{mime};base64,{}", conn_support::base64::encode(&bytes)),
@@ -895,5 +896,25 @@ mod tests {
             "costs €5k or 5€ or €"
         );
         assert_eq!(skill_mention_text("a €1e3 b"), "a €1e3 b");
+    }
+
+    #[test]
+    fn image_attachments_use_sniffed_mime_type_from_bytes() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-codex-sniff-{}", conn_support::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00];
+        std::fs::write(dir.join("img-1.jpg"), png_bytes).unwrap();
+        let attachments: Vec<ChatAttachment> = from_json(json!([
+            {"type": "image", "id": "img-1", "name": "screen.jpg", "mimeType": "image/jpeg", "sizeBytes": png_bytes.len()}
+        ]))
+        .unwrap();
+        let items = user_input("Explain", &attachments, Some(&dir)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = items[1]["url"].as_str().unwrap();
+        assert!(
+            url.starts_with("data:image/png;base64,"),
+            "expected sniffed image/png data URL, got {url}"
+        );
     }
 }

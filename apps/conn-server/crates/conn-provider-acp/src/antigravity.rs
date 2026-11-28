@@ -985,11 +985,17 @@ pub(crate) fn attachment_blocks(
                 ),
             );
         } else {
+            let mime_type = if kind == "image" {
+                conn_provider_support::attachments::image_mime_type_from_bytes(&bytes)
+                    .map_or(mime, str::to_owned)
+            } else {
+                mime
+            };
             blocks.push(
                 obj()
                     .with("type", kind)
                     .with("data", conn_support::base64::encode(&bytes))
-                    .with("mimeType", mime),
+                    .with("mimeType", mime_type),
             );
         }
     }
@@ -2644,5 +2650,29 @@ mod tests {
             &started,
         );
         assert!(signed_out.thinking_levels.is_empty());
+    }
+
+    #[test]
+    fn attachment_blocks_sniffs_image_mime_type_from_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-agy-sniff-{}",
+            conn_provider_support::ids::Env::uuid(&mut conn_provider_support::ids::SystemEnv)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00];
+        std::fs::write(dir.join("img-1.jpg"), png_bytes).unwrap();
+        let attachments = vec![json!({
+            "type": "image",
+            "id": "img-1",
+            "name": "screen.jpg",
+            "mimeType": "image/jpeg",
+            "sizeBytes": png_bytes.len()
+        })];
+        let caps = json!({"image": true, "audio": true, "embeddedContext": true});
+        let blocks = attachment_blocks(&attachments, Some(&dir), &caps).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let rendered: Value = serde_json::from_str(&blocks[0].to_line()).unwrap();
+        assert_eq!(rendered["type"], "image");
+        assert_eq!(rendered["mimeType"], "image/png");
     }
 }

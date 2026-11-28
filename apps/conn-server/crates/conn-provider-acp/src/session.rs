@@ -1887,14 +1887,13 @@ impl Inner {
                 .ok()
                 .and_then(Result::ok)
                 .ok_or_else(|| protocol_error(format!("Failed to read attachment '{id}'")))?;
+            let mime = conn_provider_support::attachments::image_mime_type_from_bytes(&bytes)
+                .unwrap_or_else(|| attachment["mimeType"].as_str().unwrap_or(""));
             blocks.push(
                 obj()
                     .with("type", "image")
                     .with("data", conn_support::base64::encode(&bytes))
-                    .with(
-                        "mimeType",
-                        attachment["mimeType"].as_str().unwrap_or("").to_owned(),
-                    ),
+                    .with("mimeType", mime.to_owned()),
             );
         }
         Ok(blocks)
@@ -2526,6 +2525,13 @@ async fn drive(inner: Weak<Inner>, mut incoming: mpsc::Receiver<Incoming>, gener
                     }
                     let stopper = state.runtime.take().map(|runtime| runtime.stopper);
                     state.active_prompt = None;
+                    state.prompt_request = None;
+                    state.retry_prompt = None;
+                    state.delivery = None;
+                    if let Some(timer) = state.prompt_watchdog.take() {
+                        timer.abort();
+                    }
+                    state.detached_requests.clear();
                     state.ordered_calls.clear();
                     state.restart_required = true;
                     let detail = match (failure, exit) {
@@ -2561,20 +2567,25 @@ async fn handle_read_text_file(inner: &Arc<Inner>, generation: u64, id: RequestI
         };
         let cwd = state.policy["cwd"]
             .as_str()
+            .filter(|s| !s.is_empty())
             .map_or_else(|| inner.config.cwd.clone(), str::to_owned);
         (runtime.connection.clone(), cwd)
     };
     use conn_provider::{ProviderHost, ReadTextFile};
-    let mut roots = vec![std::path::PathBuf::from(cwd)];
+    let cwd_path = std::path::PathBuf::from(&cwd);
+    let mut roots = vec![cwd_path.clone()];
     roots.extend(inner.config.attachments_dir.clone());
     let request = ReadTextFile {
         path: params["path"].as_str().unwrap_or("").into(),
         line: params["line"].as_u64().and_then(|n| u32::try_from(n).ok()),
         limit: params["limit"].as_u64().and_then(|n| u32::try_from(n).ok()),
     };
-    let read = conn_provider_support::host_files::RootedFiles::new(roots)
-        .read_text_file(request)
-        .await;
+    let files = if cwd_path.is_absolute() {
+        conn_provider_support::host_files::RootedFiles::new(roots).with_cwd(cwd_path)
+    } else {
+        conn_provider_support::host_files::RootedFiles::new(roots)
+    };
+    let read = files.read_text_file(request).await;
     match read {
         Ok(content) => {
             connection.reply(&id, obj().with("content", content)).await;

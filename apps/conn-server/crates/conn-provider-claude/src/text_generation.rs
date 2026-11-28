@@ -378,10 +378,24 @@ pub async fn generate(
     let image_input=tokio::task::spawn_blocking(move || {
         let mut content=vec![json!({"type":"text","text":text})];
         for path in paths {
-            let mime=match path.extension().and_then(|ext|ext.to_str()).unwrap_or("").to_ascii_lowercase().as_str(){
-                "png"=>"image/png","jpg"|"jpeg"=>"image/jpeg","webp"=>"image/webp","gif"=>"image/gif",_=>continue,
+            let fallback = match path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                _ => continue,
             };
-            if let Ok(bytes)=std::fs::read(path){content.push(json!({"type":"image","source":{"type":"base64","media_type":mime,"data":conn_support::base64::encode(&bytes)}}));}
+            if let Ok(bytes) = std::fs::read(path) {
+                let mime = conn_provider_support::attachments::image_mime_type_from_bytes(&bytes)
+                    .unwrap_or(fallback);
+                content.push(json!({"type":"image","source":{"type":"base64","media_type":mime,"data":conn_support::base64::encode(&bytes)}}));
+            }
         }
         (content.len()>1).then(||format!("{}\n",json!({"type":"user","message":{"role":"user","content":content}})))
     }).await.map_err(|e|failed(e.to_string()))?;
@@ -742,5 +756,67 @@ console.log(JSON.stringify({type:"result",structured_output:{title:"test"}}));
         let (settings, _) = settings_for("claude-fast", json!([]));
         assert_eq!(settings["ultracode"], true, "{settings}");
         assert_eq!(settings["fastMode"], true, "{settings}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn text_generation_sniffs_image_mime_type_from_bytes() {
+        let root = std::env::temp_dir().join(format!(
+            "conn-claude-text-sniff-{}",
+            conn_support::uuid_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let program = root.join("fixture");
+        std::fs::write(
+            &program,
+            r#"#!/usr/bin/env node
+const fs = require("node:fs");
+const raw = fs.readFileSync(0, "utf8");
+fs.writeFileSync(process.env.TEST_INPUT, raw);
+console.log(JSON.stringify({type:"system"}));
+console.log(JSON.stringify({type:"result",structured_output:{title:"test"}}));
+"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let image = root.join("title.jpg");
+        let png_bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00];
+        std::fs::write(&image, png_bytes).unwrap();
+        let log = root.join("input.json");
+        let mut env = conn_support::login_env::child_env();
+        env.push(("TEST_INPUT".into(), log.to_string_lossy().into_owned()));
+        let config = crate::launch::ClaudeConfig::default();
+        let cache = TextOnlyModels::default();
+        let request = TextGenerationRequest {
+            operation: "generateThreadTitle".into(),
+            cwd: root.to_string_lossy().into_owned(),
+            project_cwd: None,
+            prompt: "describe".into(),
+            output_schema: "{}".into(),
+            model_selection: conn_contract::from_json(
+                json!({"instanceId":"claudeAgent","model":"claude-haiku-4-5"}),
+            )
+            .unwrap(),
+            image_paths: vec![image],
+            timeout: Some(Duration::from_secs(8)),
+            investigate: false,
+        };
+        generate(
+            program.to_str().unwrap(),
+            &env,
+            &config,
+            &cache,
+            false,
+            request,
+        )
+        .await
+        .unwrap();
+        let user: Value = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            user["message"]["content"][1]["source"]["media_type"],
+            "image/png"
+        );
     }
 }

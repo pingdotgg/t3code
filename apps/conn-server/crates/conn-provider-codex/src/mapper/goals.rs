@@ -304,6 +304,7 @@ impl<E: Env> Mapper<E> {
             provider_thread_id: turn.provider_thread_id.clone(),
             provider_session_id: turn.provider_session_id.clone(),
             runtime_mode: turn.runtime_mode.clone(),
+            has_policy_override: turn.has_policy_override,
         };
         self.goals.holds.insert(
             turn.native_thread_id.clone(),

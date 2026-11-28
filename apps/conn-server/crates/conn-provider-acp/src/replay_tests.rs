@@ -1949,3 +1949,157 @@ async fn antigravity_releases_a_silent_foreground_command_after_its_bounded_hold
             .any(|e| e["type"] == "turn.terminal" && e["status"] == "completed")
     );
 }
+
+#[tokio::test]
+async fn antigravity_read_text_file_resolves_relative_paths_and_allows_dotdot_filenames() {
+    let base = std::env::temp_dir().join(format!(
+        "conn-acp-fs-{}",
+        conn_provider_support::ids::Env::uuid(&mut conn_provider_support::ids::SystemEnv)
+    ));
+    let workspace = base.join("ws");
+    std::fs::create_dir_all(workspace.join("src")).unwrap();
+    std::fs::write(workspace.join("src/inside.ts"), "inside").unwrap();
+    std::fs::write(workspace.join("..notes.txt"), "dotdot").unwrap();
+    std::fs::write(base.join("outside.txt"), "outside").unwrap();
+    let ws = workspace.to_string_lossy().into_owned();
+    let abs_dotdot = workspace.join("..notes.txt").to_string_lossy().into_owned();
+
+    let mut fixture = antigravity_turn_with_thinking_level();
+    for call in fixture["calls"].as_array_mut().unwrap() {
+        if let Some(policy) = call["input"].get_mut("runtimePolicy") {
+            policy["cwd"] = json!(ws);
+        }
+    }
+    let script = fixture["transcripts"][0].as_array_mut().unwrap();
+    let prompt = script
+        .iter()
+        .position(|r| r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "request")
+        .unwrap();
+    let session = script
+        .iter()
+        .find(|r| r["frame"]["method"] == "session/new" && r["frame"]["kind"] == "response")
+        .unwrap()["frame"]["result"]["sessionId"]
+        .clone();
+    script.splice(
+        prompt + 1..prompt + 1,
+        [
+            json!({"type":"emit_inbound","frame":{"kind":"request","method":"fs/read_text_file","params":{"sessionId":session,"path":"src/inside.ts"}}}),
+            json!({"type":"expect_outbound","frame":{"kind":"response","method":"fs/read_text_file","result":{"content":"inside"}}}),
+            json!({"type":"emit_inbound","frame":{"kind":"request","method":"fs/read_text_file","params":{"sessionId":session,"path":"..notes.txt"}}}),
+            json!({"type":"expect_outbound","frame":{"kind":"response","method":"fs/read_text_file","result":{"content":"dotdot"}}}),
+            json!({"type":"emit_inbound","frame":{"kind":"request","method":"fs/read_text_file","params":{"sessionId":session,"path":abs_dotdot}}}),
+            json!({"type":"expect_outbound","frame":{"kind":"response","method":"fs/read_text_file","result":{"content":"dotdot"}}}),
+            json!({"type":"emit_inbound","frame":{"kind":"request","method":"fs/read_text_file","params":{"sessionId":session,"path":"../outside.txt"}}}),
+            json!({"type":"expect_outbound","frame":{"kind":"response","method":"fs/read_text_file","error":"<any>"}}),
+        ],
+    );
+    let run = replay(&crate::antigravity::ANTIGRAVITY, &fixture).await;
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(run.errors.is_empty(), "{:?}", run.errors);
+    let state = crate::lock(&run.script);
+    assert!(state.complete(), "{:?}", state.failure);
+}
+
+#[tokio::test(start_paused = true)]
+async fn antigravity_agent_exit_fails_post_settle_reply_and_cancels_pending_requests() {
+    // Part 1: post-settle command completes, partial reply streams, agent crashes -> turn fails.
+    {
+        let mut fixture = antigravity_turn_with_thinking_level();
+        let script = fixture["transcripts"][0].as_array_mut().unwrap();
+        let prompt = script
+            .iter()
+            .position(|r| {
+                r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "request"
+            })
+            .unwrap();
+        let reply = script
+            .iter()
+            .position(|r| {
+                r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "response"
+            })
+            .unwrap();
+        let session = script
+            .iter()
+            .find(|r| r["frame"]["method"] == "session/new" && r["frame"]["kind"] == "response")
+            .unwrap()["frame"]["result"]["sessionId"]
+            .clone();
+        script.splice(
+            prompt + 1..reply,
+            [json!({"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"tool_call","toolCallId":"cmd-1","title":"Run command","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"build","WaitMsBeforeAsync":10000}}}}})],
+        );
+        let reply = script
+            .iter()
+            .position(|r| {
+                r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "response"
+            })
+            .unwrap();
+        script.truncate(reply + 1);
+        script.extend([
+            json!({"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"tool_call_update","toolCallId":"cmd-1","title":"Run command","kind":"execute","status":"completed","rawOutput":{"output":"Command exited with code 0.","exit_code":0}}}}}),
+            json!({"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Partial post-settle reply"}}}}}),
+            json!({"type":"runtime_exit","status":"failed"}),
+        ]);
+        let run = replay(&crate::antigravity::ANTIGRAVITY, &fixture).await;
+        assert!(run.errors.is_empty(), "{:?}", run.errors);
+        let terminal = run
+            .events
+            .iter()
+            .rfind(|e| e["type"] == "turn.terminal")
+            .expect("expected terminal event");
+        assert_eq!(terminal["status"], "failed");
+    }
+
+    // Part 2: post-settle pending question request, agent crashes -> request cancelled & turn fails.
+    {
+        let mut fixture = antigravity_turn_with_thinking_level();
+        let script = fixture["transcripts"][0].as_array_mut().unwrap();
+        let prompt = script
+            .iter()
+            .position(|r| {
+                r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "request"
+            })
+            .unwrap();
+        let reply = script
+            .iter()
+            .position(|r| {
+                r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "response"
+            })
+            .unwrap();
+        let session = script
+            .iter()
+            .find(|r| r["frame"]["method"] == "session/new" && r["frame"]["kind"] == "response")
+            .unwrap()["frame"]["result"]["sessionId"]
+            .clone();
+        script.splice(
+            prompt + 1..reply,
+            [json!({"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"tool_call","toolCallId":"cmd-2","title":"Run command","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"build","WaitMsBeforeAsync":10000}}}}})],
+        );
+        let reply = script
+            .iter()
+            .position(|r| {
+                r["frame"]["method"] == "session/prompt" && r["frame"]["kind"] == "response"
+            })
+            .unwrap();
+        script.truncate(reply + 1);
+        script.extend([
+            json!({"type":"emit_inbound","frame":{"kind":"request","method":"session/request_permission","params":{"sessionId":session,"toolCall":{"toolCallId":"interaction_crash_1","kind":"other","title":"Which branch should I deploy?","status":"pending"},"options":[{"optionId":"main","name":"main","kind":"allow_once"},{"optionId":"dev","name":"dev","kind":"allow_once"}]}}}),
+            json!({"type":"runtime_exit","status":"failed"}),
+        ]);
+        let run = replay(&crate::antigravity::ANTIGRAVITY, &fixture).await;
+        assert!(run.errors.is_empty(), "{:?}", run.errors);
+        assert!(
+            run.events
+                .iter()
+                .any(|e| e["type"] == "runtime_request.updated"
+                    && e["runtimeRequest"]["status"] == "cancelled"),
+            "pending runtime request must be cancelled when the agent exits: {:?}",
+            run.events
+        );
+        let terminal = run
+            .events
+            .iter()
+            .rfind(|e| e["type"] == "turn.terminal")
+            .expect("expected terminal event");
+        assert_eq!(terminal["status"], "failed");
+    }
+}

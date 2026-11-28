@@ -133,6 +133,10 @@ const COMPACTION_IDS_KEPT: usize = 128;
 pub(crate) struct PendingRequest {
     pub agent_id: RequestId,
     pub kind: Pending,
+    pub thread_id: String,
+    pub runtime_request: Value,
+    pub node: Value,
+    pub turn_item: Value,
 }
 
 #[derive(Debug, Clone)]
@@ -1319,7 +1323,7 @@ impl<E: Env> Mapper<E> {
     /// `terminalizeOpenForegroundTools` / `terminalizeOpenRunOwnedItems`: open tools end with
     /// the turn.
     fn terminalize_open_tools(&mut self, status: &str, out: &mut Vec<Out>) {
-        let foreground_only = status != "interrupted";
+        let foreground_only = status == "completed";
         let open: Vec<ToolState> = self
             .turn
             .as_ref()
@@ -1690,22 +1694,18 @@ impl<E: Env> Mapper<E> {
             PendingRequest {
                 agent_id: id,
                 kind: Pending::Approval(options),
+                thread_id: turn.thread_id.clone(),
+                runtime_request,
+                node,
+                turn_item,
             },
         );
         self.turn = Some(turn);
         out
     }
 
-    /// Answers a pending runtime request. `None` when no such request is pending, or when an
-    /// approval comes without a decision. The orchestrator resolves the request rows itself.
-    pub(crate) fn respond(
-        &mut self,
-        request_id: &str,
-        decision: Option<&str>,
-        answers: Option<&Value>,
-    ) -> Option<Vec<Out>> {
-        let pending = self.pending.get(request_id)?;
-        let result = match &pending.kind {
+    fn reply_for(kind: &Pending, decision: Option<&str>, answers: Option<&Value>) -> Option<J> {
+        Some(match kind {
             Pending::Form(schema) => crate::elicitation::form_response(schema, answers),
             Pending::AntigravityQuestion(questions) => {
                 crate::elicitation::permission_response(questions, answers)
@@ -1718,7 +1718,19 @@ impl<E: Env> Mapper<E> {
                 Some(answers) => crate::grok::question_response(params, answers),
                 None => obj().with("outcome", "cancelled"),
             },
-        };
+        })
+    }
+
+    /// Answers a pending runtime request. `None` when no such request is pending, or when an
+    /// approval comes without a decision. The orchestrator resolves the request rows itself.
+    pub(crate) fn respond(
+        &mut self,
+        request_id: &str,
+        decision: Option<&str>,
+        answers: Option<&Value>,
+    ) -> Option<Vec<Out>> {
+        let pending = self.pending.get(request_id)?;
+        let result = Self::reply_for(&pending.kind, decision, answers)?;
         let pending = self.pending.remove(request_id)?;
         let mut out = vec![Out::Reply {
             id: pending.agent_id,
@@ -1821,20 +1833,61 @@ impl<E: Env> Mapper<E> {
             json!({"type": "turn_item.updated", "turnItem": turn_item}),
             &mut out,
         );
-        self.pending
-            .insert(request_id, PendingRequest { agent_id: id, kind });
+        self.pending.insert(
+            request_id,
+            PendingRequest {
+                agent_id: id,
+                kind,
+                thread_id: turn.thread_id.clone(),
+                runtime_request,
+                node,
+                turn_item,
+            },
+        );
         self.turn = Some(turn);
         out
     }
 
-    /// `cancelPendingRuntimeRequests`: every open request of the turn is cancelled, and the
-    /// agent gets the cancelled outcome.
+    /// `cancelPendingRuntimeRequests`: every open request of the turn is cancelled, its
+    /// runtime request/node/item rows transition to `cancelled`, and the agent gets the
+    /// cancelled outcome when still connected.
     fn cancel_pending(&mut self, out: &mut Vec<Out>) {
-        let ids: Vec<String> = self.pending.keys().cloned().collect();
+        let mut ids: Vec<String> = self.pending.keys().cloned().collect();
+        ids.sort();
+        if ids.is_empty() {
+            return;
+        }
+        let now = self.env.now();
         for id in ids {
-            if let Some(more) = self.respond(&id, Some("cancel"), None) {
-                out.extend(more);
+            let Some(mut pending) = self.pending.remove(&id) else {
+                continue;
+            };
+            if let Some(result) = Self::reply_for(&pending.kind, Some("cancel"), None) {
+                out.push(Out::Reply {
+                    id: pending.agent_id,
+                    result,
+                });
             }
+            set(&mut pending.runtime_request, "status", json!("cancelled"));
+            set(&mut pending.runtime_request, "resolvedAt", json!(now));
+            set(&mut pending.node, "status", json!("cancelled"));
+            set(&mut pending.node, "completedAt", json!(now));
+            set(&mut pending.turn_item, "status", json!("cancelled"));
+            set(&mut pending.turn_item, "completedAt", json!(now));
+            set(&mut pending.turn_item, "updatedAt", json!(now));
+            self.event(
+                json!({
+                    "type": "runtime_request.updated",
+                    "threadId": pending.thread_id,
+                    "runtimeRequest": pending.runtime_request,
+                }),
+                out,
+            );
+            self.event(json!({"type": "node.updated", "node": pending.node}), out);
+            self.event(
+                json!({"type": "turn_item.updated", "turnItem": pending.turn_item}),
+                out,
+            );
         }
     }
 
@@ -2085,14 +2138,29 @@ impl<E: Env> Mapper<E> {
         self.event(json!({"type": "turn_item.updated", "turnItem": item}), out);
     }
 
-    /// The agent exited: an open turn fails, open requests go.
+    /// The agent exited: pending requests are cancelled, buffered post-settle state is
+    /// cleared, and any open turn (including an open post-settle reply) fails immediately.
     pub(crate) fn agent_exited(&mut self, detail: &str) -> Vec<Out> {
-        self.pending.clear();
+        let mut out = Vec::new();
+        // Stale any sleeping deferred finalize timer before cancelling requests or finalizing.
+        if let Some(turn) = self.turn.as_mut() {
+            turn.bg.finalize_generation += 1;
+            turn.bg.reply_open = false;
+            turn.bg.native_reply_pending = false;
+        }
+        self.bg.clear_exit_state();
+        self.cancel_pending(&mut out);
         if self.turn.is_none() {
-            return Vec::new();
+            self.carryover = None;
+            return out;
+        }
+        if !self.turn_interrupted() {
+            self.terminalize_open_tools("failed", &mut out);
         }
         let failure = (self.flavor.prompt_failure)(detail, None);
-        self.finalize("failed", Some(failure))
+        out.extend(self.finalize("failed", Some(failure)));
+        self.carryover = None;
+        out
     }
 
     /// Stop: open runtime requests are cancelled first (their replies go to the agent).
@@ -2318,5 +2386,87 @@ mod tests {
         assert!(mapper.compaction_marker().is_some());
         mapper.reset_compaction();
         assert_eq!(mapper.compaction_marker(), None);
+    }
+
+    #[test]
+    fn agent_exited_cancels_pending_requests_and_clears_post_settle_state_even_without_turn() {
+        let mut mapper = Mapper::new(
+            FixedEnv::default(),
+            &crate::antigravity::ANTIGRAVITY,
+            "antigravity",
+            "s",
+        );
+        mapper.set_root_session("sess-1");
+        let thread = mapper.make_provider_thread("t1", "sess-1");
+        let input = TurnInput {
+            native_thread_has_turns: None,
+            restart_continuation_of_run_id: None,
+            app_context: vec![],
+            app_thread: conn_contract::from_json(json!({
+                "createdBy": "user", "creationSource": "web", "id": "t1", "projectId": "p1",
+                "title": "T", "providerInstanceId": "antigravity",
+                "modelSelection": {"instanceId": "antigravity", "model": "gemini-3"},
+                "runtimeMode": "full-access", "interactionMode": "default", "branch": null,
+                "worktreePath": null, "activeProviderThreadId": null,
+                "lineage": {"parentThreadId": null, "relationshipToParent": null, "rootThreadId": "t1"},
+                "forkedFrom": null, "createdAt": "x", "updatedAt": "x", "archivedAt": null,
+            }))
+            .unwrap(),
+            thread_id: "t1".into(),
+            run_id: "r1".into(),
+            run_ordinal: 1,
+            provider_turn_ordinal: 1,
+            attempt_id: "a1".into(),
+            root_node_id: "n1".into(),
+            provider_thread: conn_contract::from_json(thread).unwrap(),
+            message: conn_provider::TurnMessage::user("m1".into(), "hi".into(), vec![]),
+            model_selection: conn_contract::from_json(
+                json!({"instanceId": "antigravity", "model": "gemini-3"}),
+            )
+            .unwrap(),
+            runtime_policy: conn_contract::from_json(
+                json!({"runtimeMode": "full-access", "interactionMode": "default", "cwd": "/w"}),
+            )
+            .unwrap(),
+        };
+        let _ = mapper.begin_turn(&input, "sess-1", "hi");
+        let _ = mapper.permission_request(
+            RequestId::Number(1),
+            &json!({
+                "sessionId": "sess-1",
+                "toolCall": {"toolCallId": "tc-1", "kind": "execute", "title": "Run", "status": "pending"},
+                "options": [{"optionId": "allow", "kind": "allow_once"}],
+            }),
+        );
+        let outs = mapper.agent_exited("process crashed");
+        let events: Vec<Value> = outs
+            .into_iter()
+            .filter_map(|o| match o {
+                Out::Event(e) => Some(serde_json::to_value(e).unwrap()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            events.iter().any(|e| e["type"] == "runtime_request.updated"
+                && e["runtimeRequest"]["status"] == "cancelled"),
+            "expected cancelled runtime_request.updated: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e["type"] == "turn.terminal" && e["status"] == "failed"),
+            "expected failed turn.terminal: {events:?}"
+        );
+        assert_eq!(mapper.pending_len(), 0);
+
+        // With turn.is_none(), buffered post-settle wake traffic is cleared cleanly on exit.
+        let _ = mapper.session_update(&json!({
+            "sessionId": "sess-1",
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Late post-settle reply"}}
+        }));
+        assert!(mapper.pending_background_work());
+        let outs = mapper.agent_exited("process crashed");
+        assert!(outs.is_empty());
+        assert!(!mapper.pending_background_work());
     }
 }

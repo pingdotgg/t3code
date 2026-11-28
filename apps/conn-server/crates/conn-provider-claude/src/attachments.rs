@@ -247,7 +247,14 @@ pub fn prompt_content(
             budget.pages += pages;
         }
         budget.bytes = budget.bytes.saturating_add(cost);
-        blocks.push(json!({"type":if pdf{"document"}else{"image"},"source":{"type":"base64","media_type":mime,"data":conn_support::base64::encode(&bytes)}}));
+        let media_type = if pdf {
+            mime.as_str()
+        } else {
+            conn_provider_support::attachments::image_mime_type_from_bytes(&bytes)
+                .filter(|sniffed| SUPPORTED_IMAGES.contains(sniffed))
+                .unwrap_or(mime.as_str())
+        };
+        blocks.push(json!({"type":if pdf{"document"}else{"image"},"source":{"type":"base64","media_type":media_type,"data":conn_support::base64::encode(&bytes)}}));
     }
     if !prompt.is_empty() {
         blocks.push(text_block)
@@ -327,5 +334,23 @@ mod tests {
             prompt_content("plain", &[], None, &mut used).unwrap(),
             json!("plain")
         );
+    }
+
+    #[test]
+    fn image_attachments_use_sniffed_mime_type_from_bytes() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-claude-sniff-{}", conn_support::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00];
+        std::fs::write(dir.join("img-1.jpg"), png_bytes).unwrap();
+        let attachments: Vec<ChatAttachment> = from_json(json!([
+            {"type": "image", "id": "img-1", "name": "screen.jpg", "mimeType": "image/jpeg", "sizeBytes": png_bytes.len()}
+        ]))
+        .unwrap();
+        let mut used = Budget::default();
+        let content = prompt_content("Look", &attachments, Some(&dir), &mut used).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["source"]["media_type"], "image/png");
     }
 }

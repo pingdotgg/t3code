@@ -575,7 +575,16 @@ pub(crate) fn active_children(profile: &Path, root: &str, ids: &[String]) -> Vec
         let mut budget = SCAN_BYTES as u64;
         let reported: HashSet<String> = inbox(profile, root, &mut budget)?
             .into_iter()
-            .filter_map(|m| m["sender"].as_str().map(str::to_owned))
+            .filter_map(|m| {
+                // A child that ends its turn without send_message is reported by the runtime's
+                // "has gone idle" notice, which names the child only in its metadata.
+                let id = if m["sender"] == "system" {
+                    m["sourceMetadata"]["conversationId"].as_str()
+                } else {
+                    m["sender"].as_str()
+                };
+                id.map(str::to_owned)
+            })
             .collect();
         let parts = [
             "antigravity-acp",
@@ -836,6 +845,58 @@ mod tests {
         assert!(terminal_error(&dir, "root", boundary, false).is_none());
         assert!(terminal_error(&dir, "root", -1, false).is_some());
         drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn detached_child_reported_idle_by_system_is_no_longer_active() {
+        let dir = test_folder();
+        let root = "root-session";
+        let idle_child = "child-idle";
+        let busy_child = "child-busy";
+        write(
+            &dir,
+            &format!("antigravity-acp/brain/{root}/.system_generated/subagents/{idle_child}.json"),
+            &format!(
+                r#"{{"conversationId":"{idle_child}","subagentDescriptor":{{"typeName":"self","role":"self"}},"state":"SUBAGENT_STATE_ALIVE"}}"#
+            ),
+        );
+        write(
+            &dir,
+            &format!("antigravity-acp/brain/{idle_child}/.system_generated/messages/launch.json"),
+            &format!(
+                r#"{{"sender":"{root}","content":"Reply directly with PONG.","sourceMetadata":{{"tool":{{"conversationId":"{root}","toolCall":{{"id":"call_idle","name":"invoke_subagent"}}}}}}}}"#
+            ),
+        );
+        write(
+            &dir,
+            &format!("antigravity-acp/brain/{root}/.system_generated/messages/idle.json"),
+            &format!(
+                r#"{{"id":"idle","recipient":"{root}","sender":"system","priority":"MESSAGE_PRIORITY_HIGH","content":"Subagent {idle_child} has gone idle.","sourceMetadata":{{"conversationId":"{idle_child}","stepIndex":1,"rootConversationId":"{root}","contentKind":"CONTENT_KIND_CONVERSATION"}}}}"#
+            ),
+        );
+        write(
+            &dir,
+            &format!("antigravity-acp/brain/{root}/.system_generated/subagents/{busy_child}.json"),
+            &format!(
+                r#"{{"conversationId":"{busy_child}","subagentDescriptor":{{"typeName":"self","role":"self"}},"state":"SUBAGENT_STATE_ALIVE"}}"#
+            ),
+        );
+        write(
+            &dir,
+            &format!("antigravity-acp/brain/{busy_child}/.system_generated/messages/launch.json"),
+            &format!(
+                r#"{{"sender":"{root}","content":"Still working.","sourceMetadata":{{"tool":{{"conversationId":"{root}","toolCall":{{"id":"call_busy","name":"invoke_subagent"}}}}}}}}"#
+            ),
+        );
+        assert_eq!(
+            active_children(&dir, root, &["call_idle".into()]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            active_children(&dir, root, &["call_idle".into(), "call_busy".into()]),
+            vec!["call_busy".to_owned()]
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

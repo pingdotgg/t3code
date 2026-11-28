@@ -336,7 +336,9 @@ fn ids_for(outs: &[Out]) -> String {
 fn a_request_codex_resolved_itself_gets_no_late_answer() {
     let dir = env!("CARGO_MANIFEST_DIR");
     let ts: Value = serde_json::from_str(&read(format!("{dir}/testdata/ts/simple.json"))).unwrap();
-    let input = turn_input(&ts["startTurn"][0]);
+    let mut start = ts["startTurn"][0].clone();
+    start["runtimePolicy"]["runtimeMode"] = json!("approval-required");
+    let input = turn_input(&start);
     let mut mapper = Mapper::new(FixedEnv::default());
     mapper.begin_turn("th", &input);
     let _ = mapper.turn_start_result("th", &json!({"turn": {"id": "tu", "startedAt": null}}));
@@ -429,7 +431,9 @@ fn answers_go_back_under_codexs_own_question_ids() {
 fn mapper_state_stays_bounded_over_many_turns() {
     let dir = env!("CARGO_MANIFEST_DIR");
     let ts: Value = serde_json::from_str(&read(format!("{dir}/testdata/ts/simple.json"))).unwrap();
-    let input = turn_input(&ts["startTurn"][0]);
+    let mut start = ts["startTurn"][0].clone();
+    start["runtimePolicy"]["runtimeMode"] = json!("approval-required");
+    let input = turn_input(&start);
     let mut mapper = Mapper::new(FixedEnv::default());
     let mut sizes = Vec::new();
     for round in 0..300 {
@@ -1414,4 +1418,113 @@ fn early_stop_marks_an_unacknowledged_prompt() {
         })
         .expect("ended provider turn");
     assert_eq!(row.prompt_dropped, Some(true));
+}
+
+#[test]
+fn full_access_auto_accepts_dangerous_commands_unless_managed_network_or_overridden() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let ts: Value = serde_json::from_str(&read(format!("{dir}/testdata/ts/simple.json"))).unwrap();
+
+    let run_case = |policy_patch: Value, extra_params: Value| -> Vec<Out> {
+        let mut start = ts["startTurn"][0].clone();
+        for (k, v) in policy_patch.as_object().unwrap() {
+            start["runtimePolicy"][k] = v.clone();
+        }
+        let input = turn_input(&start);
+        let mut mapper = Mapper::new(FixedEnv::default());
+        mapper.begin_turn("th", &input);
+        let _ = mapper.turn_start_result("th", &json!({"turn": {"id": "tu", "startedAt": null}}));
+        let mut params = json!({
+            "threadId": "th",
+            "turnId": "tu",
+            "itemId": "exec-rm",
+            "command": "/bin/bash -lc 'rm -rf ./node_modules'",
+            "startedAtMs": 0,
+        });
+        for (k, v) in extra_params.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        mapper.handle(Inbound::from_value(json!({
+            "method": "item/commandExecution/requestApproval",
+            "id": 0,
+            "params": params,
+        })))
+    };
+
+    // 1. Default full-access dangerous command: auto-accepted without prompting.
+    let outs = run_case(json!({"runtimeMode": "full-access"}), json!({}));
+    assert!(
+        json_events(&outs)
+            .iter()
+            .all(|e| e["type"] != "runtime_request.updated"),
+        "full-access dangerous command should not ask"
+    );
+    let reply: Value = outs
+        .iter()
+        .find_map(|o| match o {
+            Out::Write(line) => serde_json::from_str(line).ok(),
+            _ => None,
+        })
+        .expect("expected auto-accept reply");
+    assert_eq!(reply, json!({"id": 0, "result": {"decision": "accept"}}));
+
+    // 2. Managed-network ask in full-access: still prompts.
+    let outs = run_case(
+        json!({"runtimeMode": "full-access"}),
+        json!({"networkApprovalContext": {"host": "example.com", "protocol": "https"}}),
+    );
+    assert!(
+        json_events(&outs)
+            .iter()
+            .any(|e| e["type"] == "runtime_request.updated"
+                && e["runtimeRequest"]["kind"] == "command"
+                && e["runtimeRequest"]["status"] == "pending"),
+        "managed-network ask must still prompt"
+    );
+    assert!(outs.iter().all(|o| !matches!(o, Out::Write(_))));
+
+    // 3. Proposed network policy amendments in full-access: still prompts.
+    let outs = run_case(
+        json!({"runtimeMode": "full-access"}),
+        json!({"proposedNetworkPolicyAmendments": [{"host": "example.com", "action": "allow"}]}),
+    );
+    assert!(
+        json_events(&outs)
+            .iter()
+            .any(|e| e["type"] == "runtime_request.updated"
+                && e["runtimeRequest"]["status"] == "pending")
+    );
+
+    // 4. Custom approvalPolicy override in full-access: still prompts.
+    let outs = run_case(
+        json!({"runtimeMode": "full-access", "approvalPolicy": "on-request"}),
+        json!({}),
+    );
+    assert!(
+        json_events(&outs)
+            .iter()
+            .any(|e| e["type"] == "runtime_request.updated"
+                && e["runtimeRequest"]["status"] == "pending")
+    );
+
+    // 5. Custom sandboxPolicy override in full-access: still prompts.
+    let outs = run_case(
+        json!({"runtimeMode": "full-access", "sandboxPolicy": {"type": "readOnly"}}),
+        json!({}),
+    );
+    assert!(
+        json_events(&outs)
+            .iter()
+            .any(|e| e["type"] == "runtime_request.updated"
+                && e["runtimeRequest"]["status"] == "pending")
+    );
+
+    // 6. Non-full-access mode: still prompts.
+    let outs = run_case(json!({"runtimeMode": "approval-required"}), json!({}));
+    assert!(
+        json_events(&outs)
+            .iter()
+            .any(|e| e["type"] == "runtime_request.updated"
+                && e["runtimeRequest"]["status"] == "pending")
+    );
 }
