@@ -1,3 +1,30 @@
+import {
+  normalizeTerminalOutput,
+  terminalOutputCollapseRedraws,
+  terminalOutputPlainText,
+} from "./terminalOutput.ts";
+
+const ERASE_IN_LINE = /(\u001b\[0*[12]?K)/u;
+
+export function notebookStreamText(
+  text: string,
+  stripControls: (text: string) => string = terminalOutputPlainText,
+): string {
+  if (!ERASE_IN_LINE.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+
+  // Replay line erases before dropping controls. Keep other cursor commands out of the
+  // replay so a saved stream cannot move back and overwrite previous lines.
+  const lines = text.split(/(\r?\n)/u);
+  for (let index = 0; index < lines.length; index += 2) {
+    const parts = lines[index]!.split(ERASE_IN_LINE);
+    const line = parts
+      .map((part, index) => (index % 2 === 0 ? stripControls(part) : part))
+      .join("");
+    lines[index] = parts.length === 1 ? line : normalizeTerminalOutput(line, line.length).text;
+  }
+  return terminalOutputCollapseRedraws(lines.join(""));
+}
+
 function notebookStream(output: unknown) {
   if (
     !output ||
