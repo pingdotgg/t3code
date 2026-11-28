@@ -219,9 +219,196 @@ function assertMissing(path: string, message: string): void {
   }
 }
 
+// Release preflights run before `vp install`, from each workflow's own checkout. Rebuild that
+// checkout from tracked files, with no node_modules anywhere, and drive the real entrypoints the
+// way the workflow's github-script step does.
+function workflowCheckout(workflow: string): (path: string) => boolean {
+  const source = NodeFS.readFileSync(
+    NodePath.resolve(repoRoot, ".github/workflows", workflow),
+    "utf8",
+  );
+  const command = /git sparse-checkout set (--cone|--no-cone) ([^\n]+)/.exec(source);
+  if (!command) throw new Error(`${workflow} has no sparse checkout.`);
+  const patterns = command[2]!
+    .trim()
+    .split(/\s+/)
+    .map((pattern) => pattern.replace(/^'|'$/g, ""));
+  if (command[1] === "--no-cone") {
+    if (
+      patterns[0] !== "/*" ||
+      !patterns.slice(1).every((pattern) => /^!\/[^*]+\/$/.test(pattern))
+    ) {
+      throw new Error(`Unsupported sparse checkout patterns in ${workflow}: ${patterns.join(" ")}`);
+    }
+    const excluded = patterns.slice(1).map((pattern) => pattern.slice(2));
+    return (path) => !excluded.some((directory) => path.startsWith(directory));
+  }
+  // Cone mode: each directory recursively, plus the files directly inside each of its ancestors.
+  const ancestors = new Set(
+    patterns.flatMap((directory) =>
+      directory.split("/").map((_, index, parts) => parts.slice(0, index).join("/")),
+    ),
+  );
+  return (path) =>
+    patterns.some((directory) => path.startsWith(`${directory}/`)) ||
+    ancestors.has(NodePath.posix.dirname(path) === "." ? "" : NodePath.posix.dirname(path));
+}
+
+function copyWorkflowCheckout(workflow: string, targetRoot: string): void {
+  const included = workflowCheckout(workflow);
+  // Untracked files count too, so a smoke run before commit checks what the commit would check out.
+  const files = NodeChildProcess.execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  for (const path of files.split("\0")) {
+    const sourcePath = NodePath.resolve(repoRoot, path);
+    if (
+      !path ||
+      !included(path) ||
+      !NodeFS.statSync(sourcePath, { throwIfNoEntry: false })?.isFile()
+    ) {
+      continue;
+    }
+    const destinationPath = NodePath.resolve(targetRoot, path);
+    NodeFS.mkdirSync(NodePath.dirname(destinationPath), { recursive: true });
+    NodeFS.copyFileSync(sourcePath, destinationPath);
+  }
+  for (let directory = targetRoot; ; directory = NodePath.dirname(directory)) {
+    assertMissing(
+      NodePath.join(directory, "node_modules"),
+      `Pre-install smoke found node_modules above ${targetRoot}.`,
+    );
+    if (NodePath.dirname(directory) === directory) break;
+  }
+}
+
+const forkConnect = {
+  T3CODE_CLERK_PUBLISHABLE_KEY: `pk_live_${btoa("accounts.fork.example.test$")}`,
+  T3CODE_CLERK_JWT_TEMPLATE: "t3-relay",
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_fork",
+  T3CODE_RELAY_URL: "https://relay.fork.example.test",
+};
+const forkWeb = {
+  T3CODE_WEB_ROUTER_URL: "https://app.fork.example.test",
+  T3CODE_WEB_LATEST_DOMAIN: "latest.fork.example.test",
+  T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
+};
+const releaseCommit = "a".repeat(40);
+// The GitHub API is the only stub: a fork with no releases yet, and v1.2.3 published from main.
+const githubScriptStubs = `
+const context = {
+  eventName: "workflow_dispatch",
+  ref: "refs/heads/main",
+  repo: { owner: "YmSaki", repo: "t3codeJP" },
+  payload: { repository: { default_branch: "main" } },
+  sha: "${releaseCommit}",
+  runId: 100,
+  runNumber: 23,
+};
+const assets = ["darwin-arm64.tar.gz", "linux-x64.tar.gz", "linux-arm64.tar.gz", "win32-x64.zip", "win32-arm64.zip"]
+  .map((platform) => "t3-1.2.3-" + platform)
+  .concat(["SHA256SUMS", "t3code-release.json", "install.sh", "install.ps1"])
+  .map((name) => ({ name, state: "uploaded", size: 10 }));
+const github = {
+  graphql: async () => ({ repository: { releases: { nodes: [], pageInfo: { hasNextPage: false } } } }),
+  rest: {
+    actions: { getWorkflowRun: async () => ({ data: { created_at: "2026-11-24T23:55:00Z" } }) },
+    repos: {
+      compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }),
+      getCommit: async () => ({ data: { sha: context.sha } }),
+      getReleaseByTag: async () => ({
+        data: { tag_name: "v1.2.3", draft: false, prerelease: false, published_at: "2026-11-27T00:00:00Z", assets },
+      }),
+    },
+  },
+};`;
+
+function runPreflight(checkoutRoot: string, entry: string, env: Record<string, string>) {
+  const driver = `${githubScriptStubs}
+const outputs = {};
+const core = { setOutput: (name, value) => { outputs[name] = value; }, notice: () => {} };
+const { run } = require("./scripts/release/${entry}");
+Promise.resolve().then(() => run({ github, context, core, env: JSON.parse(process.env.PREFLIGHT_ENV) })).then(
+  () => process.stdout.write(JSON.stringify(outputs)),
+  (error) => {
+    process.stderr.write(error.name + (error.code ? " [" + error.code + "]" : "") + ": " + error.message);
+    process.exitCode = 1;
+  },
+);`;
+  const { NODE_OPTIONS: _nodeOptions, NODE_PATH: _nodePath, ...baseEnv } = process.env;
+  const result = NodeChildProcess.spawnSync(process.execPath, ["-e", driver], {
+    cwd: checkoutRoot,
+    encoding: "utf8",
+    env: { ...baseEnv, PREFLIGHT_ENV: JSON.stringify(env) },
+  });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr.trim() };
+}
+
+function assertPreInstallPreflights(root: string): void {
+  const cases = [
+    {
+      workflow: "fork-release.yml",
+      entry: "fork-release-preflight.ts",
+      env: { DISPATCH_CHANNEL: "nightly", PUBLISH_ENABLED: "true", WEB_PUBLISH_ENABLED: "true" },
+      valid: { ...forkWeb, ...forkConnect },
+      output: ["tag", "v1.0.0-nightly.20261124.23"],
+      invalid: forkConnect,
+      error: "Set the three fork hosted Web repository variables before publishing hosted Web.",
+    },
+    {
+      workflow: "fork-hosted-web.yml",
+      entry: "fork-hosted-web-preflight.ts",
+      env: { RELEASE_TAG: "v1.2.3", EXPECTED_RELEASE_SHA: releaseCommit, ...forkConnect },
+      valid: forkWeb,
+      output: ["routerUrl", "https://app.fork.example.test"],
+      invalid: { ...forkWeb, T3CODE_WEB_ROUTER_URL: "https://app.t3.codes" },
+      error: "T3CODE_WEB_ROUTER_URL must be a fork-owned HTTPS domain origin.",
+    },
+    {
+      workflow: "deploy-relay.yml",
+      entry: "deploy-relay-preflight.ts",
+      env: {
+        ...forkConnect,
+        CLERK_JWT_AUDIENCE: "relay",
+        RELAY_TUNNEL_ZONE_NAME: "tunnel.example.test",
+      },
+      valid: { RELAY_API_ZONE_NAME: "fork.example.test" },
+      output: ["domain", "relay.fork.example.test"],
+      invalid: { RELAY_API_ZONE_NAME: "t3.codes" },
+      error: "Set both relay DNS zones to fork-owned Cloudflare zones.",
+    },
+  ] as const;
+  for (const { workflow, entry, env, valid, output, invalid, error } of cases) {
+    const checkoutRoot = NodePath.join(root, workflow);
+    copyWorkflowCheckout(workflow, checkoutRoot);
+    const passed = runPreflight(checkoutRoot, entry, { ...env, ...valid });
+    if (passed.status !== 0 || JSON.parse(passed.stdout)[output[0]] !== output[1]) {
+      throw new Error(`${entry} failed before install: ${passed.stderr || passed.stdout}`);
+    }
+    for (const [overrides, expected] of [
+      [invalid, error],
+      [
+        { ...valid, T3CODE_MOBILE_UPDATES_ENABLED: "no" },
+        "T3CODE_MOBILE_UPDATES_ENABLED must be unset, 0, or 1.",
+      ],
+    ] as const) {
+      const rejected = runPreflight(checkoutRoot, entry, { ...env, ...overrides });
+      if (rejected.status !== 1 || rejected.stderr !== `Error: ${expected}`) {
+        throw new Error(
+          `${entry} did not reject with "${expected}" before install: ${rejected.stderr}`,
+        );
+      }
+    }
+  }
+}
+
 const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-release-smoke-"));
 
 try {
+  assertPreInstallPreflights(NodePath.join(tempRoot, "preflight"));
+
   NodeChildProcess.execFileSync(
     process.execPath,
     ["--test", NodePath.resolve(repoRoot, ".github/scripts/relay-state-output.test.cjs")],

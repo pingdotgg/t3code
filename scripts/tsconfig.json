@@ -5,5 +5,6 @@
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
-  "include": ["**/*.ts"]
+  // Release preflights import it by relative path because they run before dependencies install.
+  "include": ["**/*.ts", "../packages/shared/src/productConfig.ts"]
 }

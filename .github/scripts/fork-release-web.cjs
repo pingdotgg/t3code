@@ -5,7 +5,7 @@ const { forkReleaseCliAssets } = require("./fork-release-assets.cjs");
 const RELEASE_TAG = /^v([1-9]\d*(?:\.(?:0|[1-9]\d*)){2}(-nightly\.\d{8}\.[1-9]\d*)?)$/;
 
 function resolveForkWebRouting(env) {
-  const { hostedWeb } = resolveProductConfig({ ...env, T3CODE_DISTRIBUTION: "fork" });
+  const { hostedWeb } = resolveProductConfig(env);
   if (hostedWeb.kind === "disabled") return null;
   return {
     routerUrl: hostedWeb.router,
@@ -57,4 +57,4 @@ async function planForkWebRelease({ github, context, tag, expectedSha, env }) {
   return { sha: commit.sha, version, channel, ...routing };
 }
 
-module.exports = { planForkWebRelease, resolveForkWebRouting };
+module.exports = { planForkWebRelease };

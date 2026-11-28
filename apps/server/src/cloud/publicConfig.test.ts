@@ -13,27 +13,81 @@ import {
 const provideEnv = (env: Readonly<Record<string, string>>) =>
   Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })));
 
-it.effect("rejects an insecure runtime relay URL override", () =>
-  makeRelayUrlConfig("https://embedded.example.test").pipe(
-    provideEnv({ T3CODE_RELAY_URL: "http://runtime.example.test" }),
-    Effect.flip,
-  ),
-);
+const failureMessage = <A, E>(result: Result.Result<A, E>) =>
+  Result.isFailure(result) ? String(result.failure) : "succeeded";
 
-it.effect("rejects malformed or insecure hosted app URLs", () =>
+it.effect("accepts only secure relay URL overrides outside the upstream hosts", () =>
   Effect.gen(function* () {
-    for (const value of [
-      "app.t3.codes",
-      "http://app.t3.codes",
-      "https://app.t3.codes/nested",
-      "https://app.t3.codes?alias=true",
-      "https://user:password@app.t3.codes",
-    ]) {
-      const result = yield* hostedAppUrlConfig.pipe(
-        provideEnv({ T3CODE_HOSTED_APP_URL: value }),
+    const relay = (value: string) =>
+      makeRelayUrlConfig("https://embedded.example.test").pipe(
+        provideEnv({ T3CODE_RELAY_URL: value }),
         Effect.result,
       );
-      assert.isTrue(Result.isFailure(result), value);
+    assert.deepEqual(
+      yield* relay("https://relay.fork.example.test/"),
+      Result.succeed("https://relay.fork.example.test"),
+    );
+    for (const value of [
+      "http://runtime.example.test",
+      "http://localhost:8787",
+      "https://relay.t3.codes",
+      "https://T3.Codes.",
+    ]) {
+      assert.include(failureMessage(yield* relay(value)), "T3CODE_RELAY_URL must be", value);
+    }
+  }),
+);
+
+it.effect(
+  "accepts fork-owned hosted app URL overrides and loopback HTTP for local development",
+  () =>
+    Effect.gen(function* () {
+      const hostedApp = (value: string) =>
+        hostedAppUrlConfig.pipe(provideEnv({ T3CODE_HOSTED_APP_URL: value }), Effect.result);
+      for (const [value, origin] of [
+        ["https://app.fork.example.test/", "https://app.fork.example.test"],
+        ["http://localhost:5733", "http://localhost:5733"],
+        ["http://127.0.0.1:5733/", "http://127.0.0.1:5733"],
+        ["http://[::1]:5733", "http://[::1]:5733"],
+      ] as const) {
+        assert.deepEqual(yield* hostedApp(value), Result.succeed(origin), value);
+      }
+      for (const value of [
+        "app.fork.example.test",
+        "https://app.t3.codes",
+        "https://nightly.app.t3.codes",
+        "https://app.fork.example.test:8443",
+        "https://app.fork.example.test/nested",
+        "https://app.fork.example.test?alias=true",
+        "https://user:password@app.fork.example.test",
+        "http://app.fork.example.test",
+        "http://localhost:5733/nested",
+        "http://localhost:5733/?alias=true",
+        "http://localhost:5733/#hash",
+        "http://user:password@localhost:5733",
+        "http://localhost.example.test",
+      ]) {
+        assert.include(
+          failureMessage(yield* hostedApp(value)),
+          "T3CODE_HOSTED_APP_URL must be",
+          value,
+        );
+      }
+    }),
+);
+
+it.effect("rejects upstream or malformed Clerk publishable key overrides", () =>
+  Effect.gen(function* () {
+    for (const key of [`pk_live_${btoa("clerk.t3.codes$")}`, "pk_live_not-a-key", "invalid"]) {
+      const result = yield* makeCloudCliOAuthConfig({
+        clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+        clerkCliOAuthClientIdFallback: "oauth_client_embedded",
+      }).pipe(provideEnv({ T3CODE_CLERK_PUBLISHABLE_KEY: key }), Effect.result);
+      assert.include(
+        failureMessage(result),
+        "T3CODE_CLERK_PUBLISHABLE_KEY must be from the fork-owned Clerk instance.",
+        key,
+      );
     }
   }),
 );

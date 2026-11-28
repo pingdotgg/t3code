@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { run } from "./fork-release-preflight.ts";
+import { captureCore, specificationRejection } from "./preflightTesting.ts";
+
+const sha = "a".repeat(40);
+const web = {
+  T3CODE_WEB_ROUTER_URL: "https://app.fork.example.test",
+  T3CODE_WEB_LATEST_DOMAIN: "latest.fork.example.test",
+  T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
+};
+const connect = {
+  T3CODE_CLERK_PUBLISHABLE_KEY: `pk_live_${btoa("accounts.fork.example.test$")}`,
+  T3CODE_CLERK_JWT_TEMPLATE: "t3-relay",
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_fork",
+  T3CODE_RELAY_URL: "https://relay.fork.example.test",
+};
+// A published Nightly from main is not a draft, so it is the release that may deploy hosted Web.
+const nightly = { DISPATCH_CHANNEL: "nightly", PUBLISH_ENABLED: "true" };
+
+// Only the GitHub API is stubbed: main has no releases yet and every commit is on main.
+const github = {
+  graphql: async () => ({
+    repository: { releases: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+  }),
+  rest: {
+    actions: { getWorkflowRun: async () => ({ data: { created_at: "2026-11-24T23:55:00Z" } }) },
+    repos: { compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }) },
+  },
+};
+
+const plan = (env: Record<string, string>, core = captureCore(), eventName = "workflow_dispatch") =>
+  run({
+    github,
+    context: {
+      eventName,
+      ref: "refs/heads/main",
+      repo: { owner: "YmSaki", repo: "t3codeJP" },
+      payload: { repository: { default_branch: "main" } },
+      sha,
+      runId: 100,
+      runNumber: 23,
+    },
+    core,
+    env,
+  });
+
+describe("fork release preflight", () => {
+  it("plans a Nightly that deploys hosted Web with Connect", async () => {
+    const core = captureCore();
+    await plan({ ...nightly, WEB_PUBLISH_ENABLED: "true", ...web, ...connect }, core);
+    expect(core.outputs).toEqual({
+      should_build: true,
+      release_channel: "nightly",
+      ref: sha,
+      version: "1.0.0-nightly.20261124.23",
+      tag: "v1.0.0-nightly.20261124.23",
+      release_name: `T3CodeJP Nightly 1.0.0-nightly.20261124.23 (${sha.slice(0, 12)})`,
+      draft: false,
+      is_prerelease: true,
+      make_latest: false,
+      has_update_feed: true,
+      publish: true,
+      require_signing: true,
+      distribution: "all",
+    });
+  });
+
+  it.each([
+    ["publishing is off", { ...nightly, PUBLISH_ENABLED: "" }],
+    ["hosted Web publishing is off", nightly],
+    ["the release is a draft Preview", { PUBLISH_ENABLED: "true", WEB_PUBLISH_ENABLED: "true" }],
+  ])("enables Connect without hosted Web when %s", async (_, env) => {
+    const core = captureCore();
+    await plan({ ...env, ...connect }, core);
+    expect(core.outputs.should_build).toBe(true);
+  });
+
+  it("requires hosted Web only for a release that deploys it", async () => {
+    const core = captureCore();
+    expect(
+      await specificationRejection(
+        plan({ ...nightly, WEB_PUBLISH_ENABLED: "true", ...connect }, core),
+      ),
+    ).toBe("Set the three fork hosted Web repository variables before publishing hosted Web.");
+    expect(core.outputs).not.toHaveProperty("tag");
+  });
+
+  it.each([
+    [{ T3CODE_RELAY_URL: "https://relay.t3.codes" }, "T3CODE_RELAY_URL must be a fork-owned"],
+    [
+      { T3CODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("clerk.t3.codes$")}` },
+      "T3CODE_CLERK_PUBLISHABLE_KEY must be from the fork-owned Clerk instance.",
+    ],
+    [
+      { T3CODE_CLERK_PASSKEY_RP_DOMAINS: "accounts.fork.example.test,passkeys.t3.codes" },
+      "T3CODE_CLERK_PASSKEY_RP_DOMAINS must use fork-owned domains.",
+    ],
+    [
+      { ...web, T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.t3.codes" },
+      "T3CODE_WEB_NIGHTLY_DOMAIN must be a fork-owned",
+    ],
+    [
+      { T3CODE_WEB_LATEST_DOMAIN: web.T3CODE_WEB_LATEST_DOMAIN },
+      "Set all three hosted Web settings",
+    ],
+    [{ T3CODE_RELAY_URL: "" }, "Set all four Connect settings"],
+    [
+      { T3CODE_MOBILE_UPDATES_ENABLED: "invalid" },
+      "T3CODE_MOBILE_UPDATES_ENABLED must be unset, 0, or 1.",
+    ],
+  ])("rejects %j before planning outputs", async (overrides, message) => {
+    const core = captureCore();
+    expect(
+      await specificationRejection(plan({ ...nightly, ...connect, ...overrides }, core)),
+    ).toContain(message);
+    expect(core.outputs).not.toHaveProperty("tag");
+  });
+
+  it("reports a skipped release without validating build settings", async () => {
+    const core = captureCore();
+    await plan(
+      { PAUSE_NIGHTLY: "true", T3CODE_RELAY_URL: "https://relay.t3.codes" },
+      core,
+      "schedule",
+    );
+    expect(core.outputs).toEqual({ should_build: false, release_channel: "nightly" });
+    expect(core.notices).toEqual(["Scheduled Nightly is paused."]);
+  });
+});

@@ -78,7 +78,7 @@ jobs:
           git init .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
-          git sparse-checkout set --cone .github/scripts scripts/lib packages/shared/src
+          git sparse-checkout set --cone .github/scripts packages/shared/src scripts/release
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
       - name: Resolve fork release metadata
@@ -103,51 +103,10 @@ jobs:
           T3CODE_WEB_NIGHTLY_DOMAIN: ${{ vars.T3CODE_WEB_NIGHTLY_DOMAIN }}
         with:
           retries: 3
+          # Runs before install on github-script's Node, which strips the TypeScript types.
           script: |
-            const { planForkRelease } = require('./.github/scripts/fork-release-policy.cjs');
-            const plan = await planForkRelease({
-              github,
-              context,
-              dispatchChannel: process.env.DISPATCH_CHANNEL || 'preview',
-              dispatchVersion: process.env.DISPATCH_VERSION,
-              pauseNightly: process.env.PAUSE_NIGHTLY === 'true',
-              publishEnabled: (process.env.DISTRIBUTION === 'cli'
-                ? process.env.CLI_PUBLISH_ENABLED : process.env.PUBLISH_ENABLED) === 'true',
-              validateSigning: process.env.VALIDATE_SIGNING === 'true',
-              distribution: process.env.DISTRIBUTION,
-            });
-
-            core.setOutput('should_build', plan.shouldBuild);
-            core.setOutput('release_channel', plan.channel);
-            if (!plan.shouldBuild) {
-              core.notice(plan.reason);
-              return;
-            }
-            const { resolveForkConnectConfig } = require('./scripts/lib/public-config.ts');
-            const { resolveForkWebRouting } = require('./.github/scripts/fork-release-web.cjs');
-            const connect = resolveForkConnectConfig(process.env);
-            const routing = resolveForkWebRouting(process.env);
-            const deployWeb = plan.publish && !plan.draft && process.env.WEB_PUBLISH_ENABLED === 'true';
-            if ((connect.relayUrl || deployWeb) && !routing) {
-              throw new Error('Set the three fork hosted Web repository variables before enabling Connect or publishing hosted Web.');
-            }
-
-            for (const [key, value] of Object.entries({
-              ref: plan.ref,
-              version: plan.version,
-              tag: plan.tag,
-              release_name: plan.name,
-              draft: plan.draft,
-              is_prerelease: plan.isPrerelease,
-              make_latest: plan.makeLatest,
-              has_update_feed: plan.hasUpdateFeed,
-              publish: plan.publish,
-              require_signing: plan.requireSigning,
-              distribution: plan.distribution,
-            })) {
-              core.setOutput(key, value);
-            }
-            core.notice(`Planned ${plan.name} at ${plan.ref}.`);
+            const { run } = require('./scripts/release/fork-release-preflight.ts');
+            await run({ github, context, core, env: process.env });
 
       - name: Require fork release signing configuration
         if: steps.plan.outputs.require_signing == 'true'

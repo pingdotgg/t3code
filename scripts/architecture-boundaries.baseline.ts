@@ -44,15 +44,6 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
       "A hosted service depends on the client runtime; the shared wire pieces belong to contracts or shared.",
   },
   {
-    edge: "@t3tools/mobile -> @t3tools/web",
-    imports: {
-      "apps/mobile/app.config.test.ts -> ../web/public/.well-known/apple-app-site-association.json":
-        ["default"],
-      "apps/mobile/app.config.test.ts -> ../web/public/.well-known/assetlinks.json": ["default"],
-    },
-    reason: "A mobile test reads the web app's published well-known files by relative path.",
-  },
-  {
     edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
     imports: {
       "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
@@ -208,11 +199,10 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
       "app.t3.codes": 1,
       "latest.app.t3.codes": 1,
       "nightly.app.t3.codes": 1,
-      "clerk.t3.codes": 1,
       "t3.codes": 2,
     },
     reason:
-      "Single owner of upstream isolation: names the upstream hosts only to reject them for the fork and to accept old links.",
+      "Single owner of upstream isolation: names the upstream hosts only to reject them and to accept pasted upstream links.",
     tracking: ["#103"],
   },
   {

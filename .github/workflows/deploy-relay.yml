@@ -73,28 +73,10 @@ jobs:
           RELAY_API_ZONE_NAME: ${{ vars.RELAY_API_ZONE_NAME }}
           RELAY_TUNNEL_ZONE_NAME: ${{ vars.RELAY_TUNNEL_ZONE_NAME }}
         with:
+          # Runs before install on github-script's Node, which strips the TypeScript types.
           script: |
-            const { resolveForkConnectConfig } = require('./scripts/lib/public-config.ts');
-            const config = resolveForkConnectConfig(process.env);
-            if (!config.relayUrl || !process.env.CLERK_JWT_AUDIENCE?.trim()) {
-              throw new Error('Configure the fork Connect client settings and Clerk JWT audience before deploying.');
-            }
-            const host = new URL(config.relayUrl).hostname;
-            const [apiZone, tunnelZone] = ['RELAY_API_ZONE_NAME', 'RELAY_TUNNEL_ZONE_NAME']
-              .map(name => process.env[name]?.trim().toLowerCase() ?? '');
-            for (const zone of [apiZone, tunnelZone]) {
-              if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(zone) ||
-                  zone === 't3.codes' || zone.endsWith('.t3.codes')) {
-                throw new Error('Set both relay DNS zones to fork-owned Cloudflare zones.');
-              }
-            }
-            if (config.relayUrl !== `https://${host}` || (host !== apiZone && !host.endsWith(`.${apiZone}`))) {
-              throw new Error('The fork relay origin must use standard HTTPS on a hostname in the relay API zone.');
-            }
-            core.setOutput('domain', host);
-            core.setOutput('apiZone', apiZone);
-            core.setOutput('tunnelZone', tunnelZone);
-            core.setOutput('clerkPublishableKey', config.clerkPublishableKey);
+            const { run } = require('./scripts/release/deploy-relay-preflight.ts');
+            run({ core, env: process.env });
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0

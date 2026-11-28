@@ -18,7 +18,7 @@ process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 const product = resolveProductConfig(repoEnv);
-const release = { ...product.mobile, fork: product.distribution === "fork" };
+const release = product.mobile;
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -40,7 +40,7 @@ if (
   isIosPersonalTeamBuild &&
   (!personalTeamBundleIdentifier ||
     !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier) ||
-    (release.fork && /^com\.t3tools\.t3code(?:\.|$)/i.test(personalTeamBundleIdentifier)))
+    /^com\.t3tools\.t3code(?:\.|$)/i.test(personalTeamBundleIdentifier))
 ) {
   throw new Error(
     "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
@@ -87,27 +87,9 @@ const RELEASE_ASSETS = {
 } as const;
 
 const VARIANT_CONFIG = {
-  development: {
-    appName: "T3 Code Dev",
-    scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
-    assets: DEVELOPMENT_ASSETS,
-  },
-  preview: {
-    appName: "T3 Code Preview",
-    scheme: "t3code-preview",
-    iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
-    assets: PREVIEW_ASSETS,
-  },
-  production: {
-    appName: "T3 Code",
-    scheme: "t3code",
-    iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
-    assets: RELEASE_ASSETS,
-  },
+  development: { suffix: "dev", label: " Dev", assets: DEVELOPMENT_ASSETS },
+  preview: { suffix: "preview", label: " Preview", assets: PREVIEW_ASSETS },
+  production: { suffix: "", label: "", assets: RELEASE_ASSETS },
 } as const;
 
 function resolveAppVariant(value: string | undefined): AppVariant {
@@ -123,20 +105,15 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-const upstreamVariant = VARIANT_CONFIG[APP_VARIANT];
-const forkSuffix =
-  APP_VARIANT === "development" ? "dev" : APP_VARIANT === "preview" ? "preview" : "";
-const forkBundleId = forkSuffix ? `${DESKTOP_APP_ID}.${forkSuffix}` : DESKTOP_APP_ID;
-const variant = release.fork
-  ? {
-      ...upstreamVariant,
-      appName:
-        PRODUCT_NAME + (forkSuffix === "dev" ? " Dev" : forkSuffix === "preview" ? " Preview" : ""),
-      scheme: forkSuffix ? `${PRODUCT_SLUG}-${forkSuffix}` : PRODUCT_SLUG,
-      iosBundleIdentifier: forkBundleId,
-      androidPackage: forkBundleId,
-    }
-  : upstreamVariant;
+const { suffix, label, assets } = VARIANT_CONFIG[APP_VARIANT];
+const bundleId = suffix ? `${DESKTOP_APP_ID}.${suffix}` : DESKTOP_APP_ID;
+const variant = {
+  appName: PRODUCT_NAME + label,
+  scheme: suffix ? `${PRODUCT_SLUG}-${suffix}` : PRODUCT_SLUG,
+  iosBundleIdentifier: bundleId,
+  androidPackage: bundleId,
+  assets,
+};
 const hostedWeb = product.hostedWeb.kind === "enabled" ? product.hostedWeb : null;
 const hostedAppHost = hostedWeb ? new URL(hostedWeb.router).hostname : null;
 const iosBundleIdentifier = isIosPersonalTeamBuild
@@ -253,10 +230,10 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 const config: ExpoConfig = {
   name: variant.appName,
-  slug: release.fork ? PRODUCT_SLUG : "t3-code",
+  slug: PRODUCT_SLUG,
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? (release.fork ? "1.0.0" : "2.3.0"),
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "1.0.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -284,9 +261,7 @@ const config: ExpoConfig = {
       ...(hostedAppHost ? [`applinks:${hostedAppHost}`] : []),
     ],
     entitlements: {
-      "keychain-access-groups": [
-        `$(AppIdentifierPrefix)${release.fork ? iosBundleIdentifier : variant.iosBundleIdentifier}`,
-      ],
+      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [

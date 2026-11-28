@@ -1,9 +1,10 @@
 /**
- * Single owner of how a build or release resolves its product configuration.
+ * Single owner of how a T3CodeJP build or release resolves its product configuration.
  * Raw environment input is read and validated here once; every platform consumes the result.
- * Optional services are an explicit `disabled` state and never fall back to upstream values.
+ * Optional services are an explicit disabled state and never fall back to upstream values.
+ * Release workflows load this file before installing dependencies: keep it free of imports.
  */
-export type Distribution = "upstream" | "fork";
+export type Distribution = "fork";
 
 export type HostedWeb =
   | { readonly kind: "disabled" }
@@ -15,7 +16,6 @@ export type HostedWeb =
     };
 
 export type Connect =
-  | { readonly kind: "unmanaged" }
   | { readonly kind: "disabled" }
   | {
       readonly kind: "enabled";
@@ -56,31 +56,24 @@ export type PublicProductConfig = Pick<ProductConfig, "distribution" | "hostedWe
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-const UPSTREAM_HOSTED_WEB = {
-  kind: "enabled",
-  router: "https://app.t3.codes",
-  stable: "https://latest.app.t3.codes",
-  nightly: "https://nightly.app.t3.codes",
-} as const satisfies HostedWeb;
-
-/** Fork builds still open links shared from upstream clients. They are accepted, never generated. */
-const UPSTREAM_LINK_COMPATIBILITY_ORIGINS = [
-  UPSTREAM_HOSTED_WEB.router,
-  UPSTREAM_HOSTED_WEB.stable,
-  UPSTREAM_HOSTED_WEB.nightly,
+/** Links pasted from upstream clients still open here. They are accepted, never generated. */
+export const UPSTREAM_LINK_COMPATIBILITY_ORIGINS = [
+  "https://app.t3.codes",
+  "https://latest.app.t3.codes",
+  "https://nightly.app.t3.codes",
 ] as const;
 
-const UPSTREAM_MOBILE = {
+/** Upstream mobile release identities, named only to reject them. */
+const UPSTREAM_MOBILE_IDENTITY = {
   owner: "pingdotgg",
   projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
   appleTeamId: "ARK85ZXQ4Z",
-  clerkDomain: "clerk.t3.codes",
 } as const;
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const DOMAIN = /^[a-z0-9]+(?:[.-][a-z0-9]+)+$/;
 
-function isUpstreamHost(hostname: string): boolean {
+export function isUpstreamHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   return host === "t3.codes" || host.endsWith(".t3.codes");
 }
@@ -89,7 +82,11 @@ function value(env: Environment, name: string): string {
   return env[name]?.trim() ?? "";
 }
 
-function httpsOrigin(name: string, input: string): URL {
+/**
+ * The fork-owned origin rule shared by build-time settings and runtime overrides: an HTTPS
+ * domain origin with no credentials, port, path, query, or hash, outside upstream hosts.
+ */
+export function parseForkOwnedOrigin(name: string, input: string): string {
   const url = URL.parse(input);
   if (
     !url ||
@@ -101,57 +98,53 @@ function httpsOrigin(name: string, input: string): URL {
   ) {
     throw new Error(`${name} must be an HTTPS domain origin.`);
   }
-  return url;
-}
-
-function forkOwnedOrigin(name: string, input: string): string {
-  const url = httpsOrigin(name, input);
   if (isUpstreamHost(url.hostname) || !DOMAIN.test(url.hostname)) {
     throw new Error(`${name} must be a fork-owned HTTPS domain origin.`);
   }
   return url.origin;
 }
 
-function resolveDistribution(env: Environment): Distribution {
-  const distribution = value(env, "T3CODE_DISTRIBUTION") || "upstream";
-  if (distribution !== "upstream" && distribution !== "fork") {
-    throw new Error("T3CODE_DISTRIBUTION must be upstream or fork.");
+/** Returns the Clerk Frontend API hostname of a fork-owned publishable key. */
+export function parseForkClerkHostname(name: string, key: string): string {
+  const encoded = /^pk_(?:live|test)_(.+)$/.exec(key)?.[1];
+  let host: string | undefined;
+  try {
+    host = encoded ? /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\$$/i.exec(atob(encoded))?.[1] : undefined;
+  } catch {
+    host = undefined;
   }
-  return distribution;
+  if (!host || isUpstreamHost(host)) {
+    throw new Error(`${name} must be from the fork-owned Clerk instance.`);
+  }
+  return host;
 }
 
-const HOSTED_WEB_VARIABLES = [
-  "T3CODE_WEB_ROUTER_URL",
-  "T3CODE_WEB_LATEST_DOMAIN",
-  "T3CODE_WEB_NIGHTLY_DOMAIN",
-] as const;
+function resolveDistribution(env: Environment): Distribution {
+  const distribution = value(env, "T3CODE_DISTRIBUTION");
+  if (distribution !== "" && distribution !== "fork") {
+    throw new Error("T3CODE_DISTRIBUTION must be unset or fork; T3CodeJP builds only the fork.");
+  }
+  return "fork";
+}
 
-function resolveForkHostedWeb(env: Environment): HostedWeb {
-  const [routerUrl, latest, nightly] = HOSTED_WEB_VARIABLES.map((name) => value(env, name));
+function resolveHostedWeb(env: Environment): HostedWeb {
+  const routerUrl = value(env, "T3CODE_WEB_ROUTER_URL");
+  const latest = value(env, "T3CODE_WEB_LATEST_DOMAIN");
+  const nightly = value(env, "T3CODE_WEB_NIGHTLY_DOMAIN");
   if (!routerUrl && !latest && !nightly) return { kind: "disabled" };
   if (!routerUrl || !latest || !nightly) {
     throw new Error("Set all three hosted Web settings for the fork together.");
   }
-  const router = forkOwnedOrigin("T3CODE_WEB_ROUTER_URL", routerUrl);
-  const stable = forkOwnedOrigin("T3CODE_WEB_LATEST_DOMAIN", `https://${latest}`);
-  const nightlyOrigin = forkOwnedOrigin("T3CODE_WEB_NIGHTLY_DOMAIN", `https://${nightly}`);
+  const router = parseForkOwnedOrigin("T3CODE_WEB_ROUTER_URL", routerUrl);
+  const stable = parseForkOwnedOrigin("T3CODE_WEB_LATEST_DOMAIN", `https://${latest}`);
+  const nightlyOrigin = parseForkOwnedOrigin("T3CODE_WEB_NIGHTLY_DOMAIN", `https://${nightly}`);
   if (new Set([router, stable, nightlyOrigin]).size !== 3) {
     throw new Error("The hosted Web router, Stable, and Nightly must use distinct domains.");
   }
   return { kind: "enabled", router, stable, nightly: nightlyOrigin };
 }
 
-function forkClerkHostname(key: string): string | undefined {
-  const encoded = /^pk_(?:live|test)_(.+)$/.exec(key)?.[1];
-  if (!encoded) return undefined;
-  try {
-    return /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\$$/i.exec(atob(encoded))?.[1];
-  } catch {
-    return undefined;
-  }
-}
-
-function resolveForkConnect(env: Environment): Connect {
+function resolveConnect(env: Environment): Connect {
   const passkeyDomains = value(env, "T3CODE_CLERK_PASSKEY_RP_DOMAINS").split(",");
   if (passkeyDomains.some((domain) => isUpstreamHost(domain.trim()))) {
     throw new Error("T3CODE_CLERK_PASSKEY_RP_DOMAINS must use fork-owned domains.");
@@ -166,27 +159,30 @@ function resolveForkConnect(env: Environment): Connect {
   if (!clerkPublishableKey || !clerkJwtTemplate || !clerkCliOAuthClientId || !relay) {
     throw new Error("Set all four Connect settings for the fork together.");
   }
-  const clerkHost = forkClerkHostname(clerkPublishableKey);
-  if (!clerkHost || isUpstreamHost(clerkHost)) {
-    throw new Error("T3CODE_CLERK_PUBLISHABLE_KEY must be from the fork-owned Clerk instance.");
-  }
+  parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", clerkPublishableKey);
   return {
     kind: "enabled",
     clerkPublishableKey,
     clerkJwtTemplate,
     clerkCliOAuthClientId,
-    relayUrl: forkOwnedOrigin("T3CODE_RELAY_URL", relay),
+    relayUrl: parseForkOwnedOrigin("T3CODE_RELAY_URL", relay),
   };
 }
 
-function resolveForkMobile(env: Environment): MobileRelease {
-  const updates = env.T3CODE_MOBILE_UPDATES_ENABLED;
+function resolveMobile(env: Environment): MobileRelease {
+  const updates = value(env, "T3CODE_MOBILE_UPDATES_ENABLED");
+  if (updates !== "" && updates !== "0" && updates !== "1") {
+    throw new Error("T3CODE_MOBILE_UPDATES_ENABLED must be unset, 0, or 1.");
+  }
   const owner = value(env, "T3CODE_MOBILE_EAS_OWNER") || undefined;
   const projectId = value(env, "T3CODE_MOBILE_EAS_PROJECT_ID").toLowerCase() || undefined;
   if (Boolean(owner) !== Boolean(projectId)) {
     throw new Error("Set both T3CODE_MOBILE_EAS_OWNER and T3CODE_MOBILE_EAS_PROJECT_ID.");
   }
-  if (owner?.toLowerCase() === UPSTREAM_MOBILE.owner || projectId === UPSTREAM_MOBILE.projectId) {
+  if (
+    owner?.toLowerCase() === UPSTREAM_MOBILE_IDENTITY.owner ||
+    projectId === UPSTREAM_MOBILE_IDENTITY.projectId
+  ) {
     throw new Error("The fork must use its own Expo account and EAS project.");
   }
   if (projectId && !UUID.test(projectId)) {
@@ -198,7 +194,7 @@ function resolveForkMobile(env: Environment): MobileRelease {
   const appleTeamId = value(env, "T3CODE_MOBILE_APPLE_TEAM_ID") || undefined;
   if (
     appleTeamId &&
-    (!/^[A-Z0-9]{10}$/.test(appleTeamId) || appleTeamId === UPSTREAM_MOBILE.appleTeamId)
+    (!/^[A-Z0-9]{10}$/.test(appleTeamId) || appleTeamId === UPSTREAM_MOBILE_IDENTITY.appleTeamId)
   ) {
     throw new Error("T3CODE_MOBILE_APPLE_TEAM_ID must be the fork's 10-character Apple team ID.");
   }
@@ -223,60 +219,19 @@ function resolveForkMobile(env: Environment): MobileRelease {
   };
 }
 
-function hostedWebOrigins(hostedWeb: HostedWeb): readonly string[] {
-  return hostedWeb.kind === "enabled"
-    ? [hostedWeb.router, hostedWeb.stable, hostedWeb.nightly]
-    : [];
-}
-
-function forkOnlyVariables(env: Environment): string[] {
-  return Object.keys(env).filter(
-    (name) =>
-      (name.startsWith("T3CODE_MOBILE_EAS_") ||
-        name === "T3CODE_MOBILE_APPLE_TEAM_ID" ||
-        name === "T3CODE_MOBILE_ANDROID_CERT_SHA256" ||
-        name === "T3CODE_MOBILE_CLERK_DOMAIN" ||
-        (HOSTED_WEB_VARIABLES as readonly string[]).includes(name)) &&
-      value(env, name) !== "",
-  );
-}
-
 export function resolveProductConfig(env: Environment): ProductConfig {
   const distribution = resolveDistribution(env);
-  if (distribution === "upstream") {
-    const mixed = forkOnlyVariables(env);
-    if (mixed.length > 0) {
-      throw new Error(
-        `Fork-only settings require T3CODE_DISTRIBUTION=fork: ${[...mixed].sort().join(", ")}.`,
-      );
-    }
-    return {
-      distribution,
-      hostedWeb: UPSTREAM_HOSTED_WEB,
-      connect: { kind: "unmanaged" },
-      mobile: {
-        ...UPSTREAM_MOBILE,
-        androidCertSha256: undefined,
-        updatesEnabled: env.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-      },
-      links: {
-        generate: UPSTREAM_HOSTED_WEB.router,
-        accept: hostedWebOrigins(UPSTREAM_HOSTED_WEB),
-        authReturn: hostedWebOrigins(UPSTREAM_HOSTED_WEB),
-      },
-    };
-  }
-
-  const hostedWeb = resolveForkHostedWeb(env);
-  const own = hostedWebOrigins(hostedWeb);
+  const hostedWeb = resolveHostedWeb(env);
+  const own =
+    hostedWeb.kind === "enabled" ? [hostedWeb.router, hostedWeb.stable, hostedWeb.nightly] : [];
   return {
     distribution,
     hostedWeb,
-    connect: resolveForkConnect(env),
-    mobile: resolveForkMobile(env),
+    connect: resolveConnect(env),
+    mobile: resolveMobile(env),
     links: {
       generate: hostedWeb.kind === "enabled" ? hostedWeb.router : null,
-      accept: [...new Set([...own, ...UPSTREAM_LINK_COMPATIBILITY_ORIGINS])],
+      accept: [...own, ...UPSTREAM_LINK_COMPATIBILITY_ORIGINS],
       authReturn: own,
     },
   };
@@ -285,7 +240,3 @@ export function resolveProductConfig(env: Environment): ProductConfig {
 export function toPublicProductConfig(config: ProductConfig): PublicProductConfig {
   return { distribution: config.distribution, hostedWeb: config.hostedWeb, links: config.links };
 }
-
-export const UPSTREAM_PUBLIC_PRODUCT_CONFIG: PublicProductConfig = toPublicProductConfig(
-  resolveProductConfig({}),
-);

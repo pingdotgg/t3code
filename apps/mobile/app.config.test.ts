@@ -1,7 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
-import assetLinks from "../web/public/.well-known/assetlinks.json";
 import eas from "./eas.json";
 
 // Keep config parsing independent of local env files and build credentials.
@@ -24,7 +22,6 @@ afterEach(() => {
 });
 
 it("uses the fork router in native associations and the link settings sent to JavaScript", async () => {
-  vi.stubEnv("T3CODE_DISTRIBUTION", "fork");
   vi.stubEnv("T3CODE_WEB_ROUTER_URL", "https://fork.example.test");
   vi.stubEnv("T3CODE_WEB_LATEST_DOMAIN", "stable.fork.example.test");
   vi.stubEnv("T3CODE_WEB_NIGHTLY_DOMAIN", "nightly.fork.example.test");
@@ -60,34 +57,13 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 });
 
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["development", "com.t3tools.t3code.dev"],
-  ["preview", "com.t3tools.t3code.preview"],
-  ["production", "com.t3tools.t3code"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = "app.t3.codes";
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
-});
-
-it.each([
+  [undefined, "io.github.ymsaki.t3codejp", "t3codejp"],
   ["production", "io.github.ymsaki.t3codejp", "t3codejp"],
   ["development", "io.github.ymsaki.t3codejp.dev", "t3codejp-dev"],
   ["preview", "io.github.ymsaki.t3codejp.preview", "t3codejp-preview"],
 ])(
   "isolates the fork's %s app and disables OTA without a fork project",
   async (appVariant, id, scheme) => {
-    vi.stubEnv("T3CODE_DISTRIBUTION", "fork");
     const config = await loadConfig(appVariant);
     expect(config.ios?.bundleIdentifier).toBe(id);
     expect(config.ios?.appleTeamId).toBeUndefined();
@@ -125,16 +101,8 @@ it.each([
   ["fork-publisher", "d763fcb8-d37c-41ea-a773-b54a0ab4a454", "own Expo account and EAS project"],
   [undefined, undefined, "OTA updates require a fork EAS project"],
 ])("rejects an incomplete or upstream fork OTA configuration", async (owner, project, error) => {
-  vi.stubEnv("T3CODE_DISTRIBUTION", "fork");
   vi.stubEnv("T3CODE_MOBILE_EAS_OWNER", owner);
   vi.stubEnv("T3CODE_MOBILE_EAS_PROJECT_ID", project);
   vi.stubEnv("T3CODE_MOBILE_UPDATES_ENABLED", "1");
   await expect(loadConfig("production")).rejects.toThrow(error);
-});
-
-it("rejects fork settings in an upstream build, matching the release workflows", async () => {
-  vi.stubEnv("T3CODE_WEB_ROUTER_URL", "https://fork.example.test");
-  vi.stubEnv("T3CODE_WEB_LATEST_DOMAIN", "stable.fork.example.test");
-  vi.stubEnv("T3CODE_WEB_NIGHTLY_DOMAIN", "nightly.fork.example.test");
-  await expect(loadConfig("production")).rejects.toThrow("T3CODE_DISTRIBUTION=fork");
 });

@@ -1,5 +1,21 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+
+// An unbuilt tree has no hosted Web; a fork-owned one is what trusts a hosted return route.
+vi.mock("./hostedApp.ts", async () => {
+  const { resolveProductConfig } = await import("./productConfig.ts");
+  const { hostedWeb, links } = resolveProductConfig({
+    T3CODE_WEB_ROUTER_URL: "https://app.fork.example.test",
+    T3CODE_WEB_LATEST_DOMAIN: "latest.fork.example.test",
+    T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
+  });
+  return {
+    hostedWeb,
+    hostedAppGenerateOrigin: links.generate,
+    hostedAppLinkOrigins: links.accept,
+    hostedAppAuthOrigins: links.authReturn,
+  };
+});
 import {
   codexAuthorizationRequest,
   codexAuthDeliveryUrl,
@@ -23,7 +39,7 @@ const authorizationUrl = () => {
 };
 const input = {
   authorizationUrl: authorizationUrl(),
-  returnUrl: "https://app.t3.codes/welcome#agents:remote-environment",
+  returnUrl: "https://app.fork.example.test/welcome#agents:remote-environment",
   environmentId: EnvironmentId.make("remote-environment"),
   instanceId: ProviderInstanceId.make("work-codex"),
   flowId: "flow-one",

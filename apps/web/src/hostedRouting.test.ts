@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
 const fork = {
-  T3CODE_DISTRIBUTION: "fork",
   T3CODE_WEB_ROUTER_URL: "https://fork.example.test",
   T3CODE_WEB_LATEST_DOMAIN: "stable.fork.example.test",
   T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
@@ -42,7 +41,7 @@ it("uses fork channel origins in the hosted Web router", async () => {
 
 it("refuses to deploy hosted Web without fork routing", async () => {
   vi.resetModules();
-  vi.stubEnv("T3CODE_DISTRIBUTION", "fork");
+  for (const key of Object.keys(fork)) vi.stubEnv(key, "");
   try {
     await expect(import("../vercel.ts")).rejects.toThrow("hosted Web settings");
   } finally {

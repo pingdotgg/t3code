@@ -53,7 +53,7 @@ jobs:
           git init .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git sparse-checkout set --cone .github/actions/setup-ci-deps .github/scripts packages/shared/src scripts/lib
+          git sparse-checkout set --cone .github/actions/setup-ci-deps .github/scripts packages/shared/src scripts/release
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
       - name: Validate published fork release
@@ -66,19 +66,10 @@ jobs:
           T3CODE_WEB_LATEST_DOMAIN: ${{ vars.T3CODE_WEB_LATEST_DOMAIN }}
           T3CODE_WEB_NIGHTLY_DOMAIN: ${{ vars.T3CODE_WEB_NIGHTLY_DOMAIN }}
         with:
+          # Runs before install on github-script's Node, which strips the TypeScript types.
           script: |
-            const { resolveForkConnectConfig } = require('./scripts/lib/public-config.ts');
-            resolveForkConnectConfig(process.env);
-            const { planForkWebRelease } = require('./.github/scripts/fork-release-web.cjs');
-            const plan = await planForkWebRelease({
-              github,
-              context,
-              tag: process.env.RELEASE_TAG,
-              expectedSha: process.env.EXPECTED_RELEASE_SHA,
-              env: process.env,
-            });
-            for (const [name, value] of Object.entries(plan)) core.setOutput(name, value);
-            core.notice(`Deploying v${plan.version} from ${plan.sha} to the ${plan.channel} channel.`);
+            const { run } = require('./scripts/release/fork-hosted-web-preflight.ts');
+            await run({ github, context, core, env: process.env });
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
