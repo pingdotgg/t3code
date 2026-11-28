@@ -9180,6 +9180,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
           )
           OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
+          OR (
+            json_type(payload_json, '$.remoteChild.lost') = 'true'
+            AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
+          )
         )
     `.pipe(
       Effect.map((rows) =>

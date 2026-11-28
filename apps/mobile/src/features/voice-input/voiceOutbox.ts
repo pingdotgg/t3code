@@ -71,6 +71,11 @@ export type VoiceOutboxItem = {
   readonly queuePosition: number | null;
   readonly error: string | null;
   readonly createdAt: number;
+  /**
+   * Environment whose voice service has this recording; missing in items of older apps, which
+   * knew only one. The job lives there, so every later call for it goes there too.
+   */
+  readonly environmentId?: string;
 };
 
 export type VoiceOutboxStore = {
@@ -94,7 +99,8 @@ export type VoiceServerClient = {
 
 export type VoiceOutboxDependencies = {
   readonly store: VoiceOutboxStore;
-  readonly getClient: () => VoiceServerClient | null;
+  /** The client of the voice service in that environment; null while it is not known. */
+  readonly getClient: (environmentId: string | undefined) => VoiceServerClient | null;
   /** Must resolve only once the text is durably part of the draft. */
   readonly appendDraft: (ownerKey: string, text: string) => Promise<void>;
   /** Without a composer listening the text simply stays in the draft. */
@@ -122,6 +128,8 @@ export type VoiceOutboxDependencies = {
 
 export type VoiceHandoffTarget = {
   readonly ownerKey: string;
+  /** Whose voice service takes the recording. */
+  readonly environmentId: string;
   /** Null for a draft without a thread yet; such recordings can only return to the draft. */
   readonly threadId: string | null;
   /** The service only sends text, so attachments have to leave through the composer. */
@@ -183,10 +191,9 @@ export class VoiceOutbox {
 
   /** Scheduled uploads survive on their own; this covers a client that appeared later. */
   resumeUploads(): void {
-    const client = this.dependencies.getClient();
-    if (!client) return;
     for (const item of this.items.values()) {
-      if (item.phase === "uploading") client.enqueueUpload(item);
+      if (item.phase === "uploading")
+        this.dependencies.getClient(item.environmentId)?.enqueueUpload(item);
     }
     this.schedulePoll();
   }
@@ -220,6 +227,7 @@ export class VoiceOutbox {
         queuePosition: null,
         error: null,
         createdAt: this.dependencies.now(),
+        environmentId: target.environmentId,
       });
     };
     return {
@@ -347,7 +355,7 @@ export class VoiceOutbox {
         await this.deliver(item);
         return;
       }
-      await this.dependencies.getClient()?.retry(id);
+      await this.dependencies.getClient(item.environmentId)?.retry(id);
       await this.persist({ ...item, phase: "processing", error: null });
       this.schedulePoll();
     });
@@ -362,7 +370,7 @@ export class VoiceOutbox {
         await this.dependencies.appendDraft(item.ownerKey, item.prefixText);
       }
       await this.dependencies
-        .getClient()
+        .getClient(item.environmentId)
         ?.acknowledge(id)
         .catch(() => {});
       await this.forget(id);
@@ -371,9 +379,9 @@ export class VoiceOutbox {
 
   poll(): Promise<void> {
     return this.enqueue(async () => {
-      const client = this.dependencies.getClient();
-      if (!client) return;
       for (const item of [...this.items.values()].filter(isInFlight)) {
+        const client = this.dependencies.getClient(item.environmentId);
+        if (!client) continue;
         try {
           await this.pollItem(client, item);
         } catch {
@@ -406,7 +414,7 @@ export class VoiceOutbox {
   private async retarget(item: VoiceOutboxItem): Promise<void> {
     await this.persist(item);
     await this.dependencies.store.adoptAudio(item);
-    const client = this.dependencies.getClient();
+    const client = this.dependencies.getClient(item.environmentId);
     if (client && item.phase === "processing") await this.handOver(client, item).catch(() => {});
   }
 
@@ -540,7 +548,7 @@ export class VoiceOutbox {
       error: null,
     };
     await this.persist(uploading);
-    this.dependencies.getClient()?.enqueueUpload(uploading);
+    this.dependencies.getClient(uploading.environmentId)?.enqueueUpload(uploading);
     this.schedulePoll();
   }
 

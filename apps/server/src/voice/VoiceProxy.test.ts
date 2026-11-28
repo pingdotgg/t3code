@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - signs the expected payload independently of the proxy
 import * as NodeCrypto from "node:crypto";
 
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";

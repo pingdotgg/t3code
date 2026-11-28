@@ -3,16 +3,19 @@ import * as SecureStore from "expo-secure-store";
 
 import { writeFileAtomically } from "../../lib/atomic-file";
 import { enqueueVoiceUpload } from "../../native/voiceUpload";
+import type { VoiceServers } from "./voiceAccess";
 import type { VoiceLiveClient } from "./voiceLivePreview";
 import type { VoiceJob, VoiceServerClient } from "./voiceOutbox";
 import { voiceOutboxAudioFile, voiceOutboxMetaFile } from "./voiceOutboxStore";
 
-const VOICE_SERVER_STORAGE_KEY = "t3code.voice-server";
+/** The one service of app versions before every host had its own; read once to migrate. */
+const LEGACY_STORAGE_KEY = "t3code.voice-server";
+const VOICE_SERVERS_STORAGE_KEY = "t3code.voice-servers";
 
 /** Reached through the T3 server's `/api/voice` proxy; the URL carries its own access token. */
 export type VoiceServerConfig = {
   readonly url: string;
-  /** Sending needs this environment: the service reaches only the T3 server on its own machine. */
+  /** The service sends only into its own environment, the one whose T3 server proxies it. */
   readonly environmentId: string;
 };
 
@@ -26,24 +29,58 @@ const isVoiceServerConfig = (value: unknown): value is VoiceServerConfig =>
   // A paired config from before the proxy still holds a device token.
   !("token" in value);
 
-export async function readVoiceServerConfig(): Promise<VoiceServerConfig | null> {
-  const stored = await SecureStore.getItemAsync(VOICE_SERVER_STORAGE_KEY);
-  const config: unknown = stored ? JSON.parse(stored) : null;
-  return isVoiceServerConfig(config) ? config : null;
+const parse = (stored: string | null): unknown => {
+  try {
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+};
+
+export type StoredVoiceServers = {
+  readonly servers: VoiceServers;
+  /** Recordings stored by an older app carry no environment: they belong to this one. */
+  readonly legacyEnvironmentId: string | null;
+};
+
+export async function readVoiceServers(): Promise<StoredVoiceServers> {
+  const [stored, legacy] = await Promise.all([
+    SecureStore.getItemAsync(VOICE_SERVERS_STORAGE_KEY),
+    SecureStore.getItemAsync(LEGACY_STORAGE_KEY),
+  ]);
+  const value = parse(stored);
+  const list = Array.isArray(value) ? value.filter(isVoiceServerConfig) : [];
+  const legacyConfig = parse(legacy);
+  const legacyServer = isVoiceServerConfig(legacyConfig) ? legacyConfig : null;
+  if (stored === null && legacyServer) list.push(legacyServer);
+  return {
+    servers: new Map(list.map((server) => [server.environmentId, server.url])),
+    legacyEnvironmentId: legacyServer?.environmentId ?? null,
+  };
 }
 
 /** The background upload reads the URL from this file, so a renewed one reaches queued work. */
-const voiceEndpointFile = () => new File(Paths.document, "voice-endpoint");
+const voiceEndpointFile = (environmentId: string) =>
+  new File(Paths.document, `voice-endpoint-${encodeURIComponent(environmentId)}`);
+/** Uploads queued by an older app read this one. */
+const legacyVoiceEndpointFile = () => new File(Paths.document, "voice-endpoint");
 
-export async function writeVoiceServerConfig(config: VoiceServerConfig | null): Promise<void> {
-  const endpoint = voiceEndpointFile();
-  if (config) {
-    await writeFileAtomically(endpoint, config.url);
-    await SecureStore.setItemAsync(VOICE_SERVER_STORAGE_KEY, JSON.stringify(config));
-    return;
+/** Files first, then the list: a cold start never names a service whose endpoint is missing. */
+export async function writeVoiceServers(
+  servers: VoiceServers,
+  previous: VoiceServers,
+  legacyEnvironmentId: string | null,
+): Promise<void> {
+  for (const [environmentId, url] of servers) {
+    if (previous.get(environmentId) === url) continue;
+    await writeFileAtomically(voiceEndpointFile(environmentId), url);
+    if (environmentId === legacyEnvironmentId) {
+      await writeFileAtomically(legacyVoiceEndpointFile(), url);
+    }
   }
-  if (endpoint.exists) endpoint.delete();
-  await SecureStore.deleteItemAsync(VOICE_SERVER_STORAGE_KEY);
+  const list = [...servers].map(([environmentId, url]) => ({ environmentId, url }));
+  await SecureStore.setItemAsync(VOICE_SERVERS_STORAGE_KEY, JSON.stringify(list));
+  // A removed service keeps its endpoint file: uploads queued for it retry once it is back.
 }
 
 export function createVoiceServerClient(
@@ -59,7 +96,7 @@ export function createVoiceServerClient(
         id: item.id,
         audioUri: voiceOutboxAudioFile(item.id).uri,
         metaUri: voiceOutboxMetaFile(item.id).uri,
-        endpointUri: voiceEndpointFile().uri,
+        endpointUri: voiceEndpointFile(config.environmentId).uri,
         path: `/v1/jobs/${item.id}`,
       }),
     fetchJob: async (id) => {

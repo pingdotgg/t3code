@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  MessageId,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -20,6 +21,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -59,6 +61,11 @@ const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
+/**
+ * A task whose environment has not answered for this long fails here as lost, so it stops
+ * holding back its parent; its follower keeps looking for the environment to come back.
+ */
+const LOST_AFTER = Duration.minutes(30);
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -562,6 +569,7 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    lost?: true,
   ) {
     const attempt = yield* random.uuidV4();
     yield* threads
@@ -575,6 +583,7 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(lost === undefined ? {} : { lost }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -752,12 +761,16 @@ const make = Effect.gen(function* () {
       });
       return followOnce(parentThreadId, taskId).pipe(
         Effect.tap(noDefect),
+        Effect.tap(() => Effect.sync(() => silentSince.delete(taskId))),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
             const reason = yield* finalReason(parentThreadId, taskId, error);
-            if (reason === undefined) return yield* error;
+            if (reason === undefined) {
+              yield* markLostOnceSilent(parentThreadId, taskId, error);
+              return yield* error;
+            }
             // Gone there, or no link to reach it by: nothing left to stop there.
             const { task } = yield* readTask(parentThreadId, taskId);
             const stopCount = task?.remoteChild?.stopCount;
@@ -787,8 +800,76 @@ const make = Effect.gen(function* () {
           ),
         ),
         Effect.ignoreCause({ log: true }),
+        Effect.ensuring(Effect.sync(() => silentSince.delete(taskId))),
       );
     });
+
+  /** When each followed task's environment last stopped answering, while it stays silent. */
+  const silentSince = new Map<NodeId, number>();
+
+  const markLostOnceSilent = Effect.fn("RemoteDelegation.markLostOnceSilent")(
+    function* (parentThreadId: ThreadId, taskId: NodeId, error: OrchestratorMcpFailure) {
+      const now = yield* Clock.currentTimeMillis;
+      const since = silentSince.get(taskId) ?? now;
+      silentSince.set(taskId, since);
+      if (now - since < Duration.toMillis(LOST_AFTER)) return;
+      const { task } = yield* readTask(parentThreadId, taskId);
+      if (task?.remoteChild === undefined || task.result !== null) return;
+      const label = task.remoteChild.label;
+      const minutes = Math.round((now - since) / 60_000);
+      yield* complete(
+        parentThreadId,
+        taskId,
+        "failed",
+        `Lost: ${label} has not answered for ${minutes} minutes (${error.message}), so this task no longer holds your turn. Its thread there may still run. If ${label} answers again, a message tells you how the task ended there; cancel the task to stop it there instead.`,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
+  /** Tells the thread that owns a lost task how it ended there, once its environment is back. */
+  const reportReturn = Effect.fn("RemoteDelegation.reportReturn")(function* (
+    parentThreadId: ThreadId,
+    task: OrchestrationV2Subagent,
+    remote: OrchestrationV2RemoteTaskChild,
+    ended: { readonly status: string; readonly reply: string | undefined },
+  ) {
+    const { thread } = yield* readTask(parentThreadId, task.id);
+    if (thread.archivedAt === null && thread.deletedAt === null) {
+      yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:remote-task-returned:${task.id}`),
+          threadId: parentThreadId,
+          messageId: MessageId.make(`message:remote-task-returned:${task.id}`),
+          text: `${remote.label} answers again. Delegated task ${task.id}, reported to you as lost, ended there with status ${ended.status}. Its last reply:\n\n${ended.reply ?? noReply}`,
+          notification: {
+            source: { kind: "delegated_task", taskIds: [task.id] },
+            outcome: ended.status === "completed" ? "completed" : "failed",
+            summary: `Lost task on ${remote.label} ended there`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          // A thread closed meanwhile refuses it for good; the task there still settles.
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not report a lost remote task's end", {
+              taskId: task.id,
+              cause,
+            }),
+          ),
+        );
+    }
+    yield* complete(parentThreadId, task.id, "failed", task.result ?? noReply, "ran-out");
+    return yield* settled(parentThreadId, task.id);
+  });
 
   /**
    * One wait on the task's thread there; true once the task here is done.
@@ -839,7 +920,7 @@ const make = Effect.gen(function* () {
         );
         return yield* settled(parentThreadId, taskId);
       }
-      return true;
+      if (remote.lost !== true || remote.stoppedThere === true) return true;
     }
     const endedHere = threads
       .streamStoredEventsFrom({
@@ -852,7 +933,9 @@ const make = Effect.gen(function* () {
           (stored) =>
             stored.event.type === "subagent.updated" &&
             stored.event.payload.id === taskId &&
-            stored.event.payload.result !== null,
+            stored.event.payload.result !== null &&
+            // A lost task already has its result; only a cancel or Stop since is news.
+            (task.result === null || stored.event.payload.remoteChild?.stoppedThere === false),
         ),
         Stream.runHead,
         Effect.flatMap((ended) =>
@@ -873,6 +956,31 @@ const make = Effect.gen(function* () {
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
     if (waited.timedOut) return false;
+    if (task.result !== null) {
+      if (waited.runId === null) {
+        const reply = yield* lastReply(scope, remote, null);
+        return yield* reportReturn(parentThreadId, task, remote, {
+          status: reply.text === undefined ? "failed" : "completed",
+          reply: reply.text,
+        });
+      }
+      if (!isTerminal(waited.status)) return false;
+      const resultRun = waited.resultRun ?? {
+        runId: remote.runId ?? waited.runId,
+        status: waited.status,
+      };
+      const reply = yield* lastReply(
+        scope,
+        remote,
+        resultRun.runId,
+        resultRun.status === "failed",
+        resultRun.status === "completed",
+      );
+      return yield* reportReturn(parentThreadId, task, remote, {
+        status: terminalStatus(resultRun.status),
+        reply: reply.text,
+      });
+    }
     // A task recorded without its run waits on the thread's latest; a
     // thread there with none has nothing left to wait for.
     if (waited.runId === null) {

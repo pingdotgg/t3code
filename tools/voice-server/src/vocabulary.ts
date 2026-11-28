@@ -10,19 +10,21 @@ export type Vocabulary = {
   readonly prompt: string;
   /** Right spelling, then what whisper writes instead. For names the prompt cannot fix. */
   readonly corrections: Corrections;
+  /** Revision of the shared copy in gils-voice this file was pulled from; 0 for none. */
+  readonly revision?: number;
 };
 
-const NO_VOCABULARY: Vocabulary = { prompt: "", corrections: {} };
+const NO_VOCABULARY: Vocabulary = { prompt: "", corrections: {}, revision: 0 };
 
 export const vocabularyPath = (): string => NodePath.join(dataDirectory(), "vocabulary.json");
 
 /** Read per request, so a new word works at once. A broken file must never cost a recording. */
 export function readVocabulary(): Vocabulary {
   try {
-    const { prompt, corrections } = JSON.parse(
+    const { prompt, corrections, revision } = JSON.parse(
       NodeFS.readFileSync(vocabularyPath(), "utf8"),
     ) as Partial<Vocabulary>;
-    return { prompt: prompt ?? "", corrections: corrections ?? {} };
+    return { prompt: prompt ?? "", corrections: corrections ?? {}, revision: revision ?? 0 };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       console.error(`ignoring ${vocabularyPath()}: ${String(error)}`);

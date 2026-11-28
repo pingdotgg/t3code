@@ -1,27 +1,45 @@
 /** What a connected environment said about its voice service; "unknown" when it could not say. */
 export type VoiceAccessAnswer = { readonly url: string } | { readonly url: null } | "unknown";
 
-type VoiceServerChoice = { readonly url: string; readonly environmentId: string };
+/** Voice endpoints by environment id: every host runs its own voice service. */
+export type VoiceServers = ReadonlyMap<string, string>;
 
 /**
- * The phone keeps one voice service. An environment that offers one replaces the current choice
- * unless that one is still connected; only the chosen environment can take it away again, and a
- * failed lookup changes nothing, so a flaky connection never drops a working service.
+ * Records one environment's answer. A failed lookup changes nothing, so a flaky connection never
+ * drops a working service; only the environment itself can take its offer back.
  */
-export function chooseVoiceServer(
-  current: VoiceServerChoice | null,
+export function updateVoiceServers(
+  current: VoiceServers,
   environmentId: string,
   answer: VoiceAccessAnswer,
-  connectedEnvironmentIds: ReadonlyArray<string>,
-): VoiceServerChoice | null {
+): VoiceServers {
   if (answer === "unknown") return current;
-  if (answer.url === null) return current?.environmentId === environmentId ? null : current;
-  if (
-    current === null ||
-    current.environmentId === environmentId ||
-    !connectedEnvironmentIds.includes(current.environmentId)
-  ) {
-    return { url: answer.url, environmentId };
+  if (answer.url === null) {
+    if (!current.has(environmentId)) return current;
+    const next = new Map(current);
+    next.delete(environmentId);
+    return next;
   }
-  return current;
+  if (current.get(environmentId) === answer.url) return current;
+  return new Map(current).set(environmentId, answer.url);
+}
+
+/**
+ * Where a recording goes. The thread's own environment first: its service then sends the message
+ * itself, on the machine that runs the thread. Otherwise any other connected environment with a
+ * voice service transcribes it, and the phone sends the words. A known but unconnected service is
+ * the last resort: the upload waits for it in the background.
+ */
+export function pickVoiceEnvironment(
+  servers: VoiceServers,
+  threadEnvironmentId: string | null,
+  connectedEnvironmentIds: ReadonlyArray<string>,
+): string | null {
+  const connected = connectedEnvironmentIds.filter((id) => servers.has(id));
+  if (threadEnvironmentId !== null && connected.includes(threadEnvironmentId)) {
+    return threadEnvironmentId;
+  }
+  if (connected[0] !== undefined) return connected[0];
+  if (threadEnvironmentId !== null && servers.has(threadEnvironmentId)) return threadEnvironmentId;
+  return servers.keys().next().value ?? null;
 }

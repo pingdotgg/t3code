@@ -25,6 +25,7 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -34,9 +35,9 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -2765,6 +2766,73 @@ it.effect("a parent stopped while the box is unreachable still stops its task th
       expect(yield* Ref.get(thread.interrupted)).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a task whose box stops answering fails as lost and reports its end once it is back",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const a = yield* makeLaptop(database, offers).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* Ref.set(
+          thread.afterLaunch,
+          Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere")),
+        );
+        const delegated = yield* delegateToBox(a);
+        yield* Queue.take(retries.failed);
+        // A short silence is a sleeping box: the task stays open.
+        yield* TestClock.adjust(Duration.minutes(10));
+        yield* Queue.offer(retries.retry, undefined);
+        yield* Queue.take(retries.failed);
+        expect(
+          (yield* a.projections.getThreadRecords(parentThreadId, ["subagents"])).subagents[0]
+            ?.result,
+        ).toBeNull();
+
+        // Half an hour without an answer: the task fails as lost, so it holds nothing back.
+        yield* TestClock.adjust(Duration.minutes(25));
+        yield* Queue.offer(retries.retry, undefined);
+        const lost = yield* taskResult(a, delegated.taskId);
+        expect(lost).toMatchObject({ status: "failed", remoteChild: { lost: true } });
+        expect(lost?.result).toMatch(/^Lost: Box has not answered for 35 minutes/);
+        // ...but it is still followed, after a restart too.
+        expect(yield* a.projections.getOpenRemoteDelegatedTasks).toHaveLength(1);
+
+        // The box answers again, and the task there has ended meanwhile.
+        yield* Queue.take(retries.failed);
+        yield* Ref.set(b.descriptor, box);
+        yield* Ref.set(thread.reply, "Suite green on the box after all.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* Queue.offer(retries.retry, undefined);
+        yield* stoppedThere(a, delegated.taskId, null);
+        const { messages } = yield* a.projections.getThreadRecords(parentThreadId, ["messages"]);
+        const report = messages.find(
+          (message) => message.id === `message:remote-task-returned:${delegated.taskId}`,
+        );
+        expect(report?.text).toContain("ended there with status completed");
+        expect(report?.text).toContain("Suite green on the box after all.");
+        expect(report?.notification).toMatchObject({
+          source: { kind: "delegated_task", taskIds: [delegated.taskId] },
+          outcome: "completed",
+        });
+        // The lost result stands, and nothing is followed any more.
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "failed" });
+        expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+        expect(yield* Ref.get(thread.interrupted)).toBe(0);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a task cancelled while the box is unreachable is stopped there after a restart", () =>

@@ -97,6 +97,7 @@ import {
   subagentStopNotice,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
+  delegatedTaskWaitingOn,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
   DispatchModeLimit,
@@ -2028,8 +2029,9 @@ const make = Effect.gen(function* () {
           null);
     const resultTransfer = taskResultTransfer(scope.thread.threadId, childProjection, task) ?? null;
     const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
+    // A turn that ended while the child's own work runs still said something; show it.
     const latestTerminalSummary = canExposeTaskRunResult(terminalRun)
-      ? terminalRun.id === childRun?.id
+      ? terminalRun.id === childRun?.id && (derivedResult !== null || workState === "working")
         ? derivedResult
         : resultText(terminalRun)
       : null;
@@ -2057,6 +2059,9 @@ const make = Effect.gen(function* () {
       status,
       workState,
       hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
+      ...(workState === "waiting_for_children"
+        ? { waitingOn: delegatedTaskWaitingOn(childControls) }
+        : {}),
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),

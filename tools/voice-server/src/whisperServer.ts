@@ -1,9 +1,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import type { Config } from "./config.ts";
+import { type Config, whisperTool } from "./config.ts";
 import { readVocabulary } from "./vocabulary.ts";
 
 export type SpeechSegment = {
@@ -29,14 +28,24 @@ const ENCODER_MAX_FRAMES = 1_500;
 const ENCODER_MIN_FRAMES = 1_024;
 const ENCODER_SPARE_FRAMES = 64;
 
+/** What runs under `pid` now, lowercased; empty when nothing does. */
+async function processCommand(pid: number): Promise<string> {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- The voice server is a plain Node service without an Effect runtime.
+  if (process.platform === "win32") {
+    return NodeChildProcess.execFileSync("tasklist", ["/FI", `PID eq ${pid}`], {
+      encoding: "utf8",
+    }).toLowerCase();
+  }
+  const command = await NodeFSP.readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+  return command.toLowerCase();
+}
+
 /** A hard-killed service leaves its children behind, still holding their port or subdomain. */
 export async function closeLeftoverProcess(pidFile: string, executable: string): Promise<void> {
   const pid = Number(await NodeFSP.readFile(pidFile, "utf8").catch(() => ""));
   if (!pid) return;
-  const processes = NodeChildProcess.execFileSync("tasklist", ["/FI", `PID eq ${pid}`], {
-    encoding: "utf8",
-  });
-  if (processes.toLowerCase().includes(executable)) process.kill(pid);
+  // The pid may belong to another program by now; only ours is ended.
+  if ((await processCommand(pid)).includes(executable.toLowerCase())) process.kill(pid);
 }
 
 /**
@@ -143,7 +152,7 @@ export class WhisperServer {
   private async start(): Promise<void> {
     const startedAt = Date.now();
     const child = NodeChildProcess.spawn(
-      NodePath.join(NodePath.dirname(this.config.whisperCli), "whisper-server.exe"),
+      whisperTool(this.config, "whisper-server"),
       [
         "-m",
         this.config.model,

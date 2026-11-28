@@ -46,7 +46,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
-import { useVoiceServer } from "../voice-input/voiceOutboxRuntime";
+import { useVoiceServers } from "../voice-input/voiceOutboxRuntime";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -227,7 +227,7 @@ export function SettingsVoiceRouteScreen() {
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
   const grant = useAtomValue(voiceGrantAtom);
   // The voice service on the user's computer transcribes even where this device cannot.
-  const server = useVoiceServer();
+  const servers = useVoiceServers();
   const { environments, isReady } = useEnvironments();
   const grantEnvironment = grant
     ? environments.find(
@@ -344,7 +344,7 @@ export function SettingsVoiceRouteScreen() {
             }
           />
         ) : null}
-        {!grant && transcriber === null && server === null ? (
+        {!grant && transcriber === null && servers.size === 0 ? (
           <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
         ) : null}
         {permission === "ask" || permission === "denied" ? (

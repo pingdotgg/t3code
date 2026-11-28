@@ -32,9 +32,9 @@ vi.mock("../../state/preferences", async () => {
 });
 // The fork's voice outbox pulls in the connection runtime; these tests run without a voice server.
 vi.mock("./voiceOutboxRuntime", () => ({
-  getVoiceServer: () => null,
-  subscribeVoiceServer: () => () => {},
-  useVoiceServer: () => null,
+  hasVoiceServer: () => false,
+  subscribeVoiceServers: () => () => {},
+  useVoiceServers: () => new Map(),
 }));
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");

@@ -231,6 +231,9 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   }),
   workState: Schema.Literals(["working", "waiting_for_children", "result_available"]),
   hasPendingChildRuns: Schema.Boolean,
+  waitingOn: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "With waiting_for_children: the child's own work it waits on.",
+  }),
   latestTerminalRunId: Schema.NullOr(RunId),
   latestTerminalStatus: Schema.NullOr(OrchestratorMcpTerminalDelegatedTaskStatus),
   latestTerminalSummary: Schema.NullOr(Schema.String),

@@ -442,6 +442,35 @@ export function delegatedTaskProgress(projection: {
   };
 }
 
+/** What a child whose turn ended still waits on, one line each, for the parent agent. */
+export function delegatedTaskWaitingOn(projection: {
+  readonly subagents: ReadonlyArray<
+    Pick<
+      OrchestrationV2ThreadProjection["subagents"][number],
+      "id" | "status" | "title" | "prompt" | "remoteChild"
+    >
+  >;
+  readonly providerThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+  >;
+}): ReadonlyArray<string> {
+  const tasks = projection.subagents
+    .filter((task) => isOrchestrationV2WorkActive(task.status))
+    .map((task) => {
+      const label = trimmed(task.title) ?? trimmed(trimmed(task.prompt)?.split("\n")[0]);
+      const where = task.remoteChild === undefined ? "" : ` on ${task.remoteChild.label}`;
+      const named =
+        label === undefined ? "" : `: ${label.length > 120 ? `${label.slice(0, 119)}…` : label}`;
+      return `delegated task ${task.id}${where}${named}`;
+    });
+  const background = projection.providerThreads.flatMap((thread) =>
+    (thread.pendingBackgroundTasks ?? [])
+      .filter((task) => backgroundWorkHoldsCompletion([task]))
+      .map((task) => `${task.kind.replace("_", " ")}: ${trimmed(task.description) ?? task.taskId}`),
+  );
+  return [...new Set([...tasks, ...background])];
+}
+
 function writtenIds(
   emitted: ReadonlyArray<OrchestrationV2DomainEvent>,
   type: "subagent.updated" | "node.updated" | "turn-item.updated" | "provider-turn.updated",

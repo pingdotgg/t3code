@@ -25,7 +25,7 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder, createRecorderFormatGuard } from "./lazyVoiceRecorder";
-import { getVoiceServer, subscribeVoiceServer, useVoiceServer } from "./voiceOutboxRuntime";
+import { hasVoiceServer, subscribeVoiceServers, useVoiceServers } from "./voiceOutboxRuntime";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
@@ -110,8 +110,8 @@ export const voiceInputAtom = Atom.make((get) => {
   const recorder = createLazyVoiceRecorder({
     getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
     create: (destination) => {
-      // The voice server on the user's computer takes the recording whatever the route is.
-      const forServer = getVoiceServer() !== null;
+      // A voice server on a connected environment takes the recording whatever the route is.
+      const forServer = hasVoiceServer();
       recorderFormat.built(forServer);
       if (forServer) return new AudioModule.AudioRecorder(VOICE_SERVER_RECORDING_OPTIONS);
       return destination === "local"
@@ -190,9 +190,7 @@ export const voiceInputAtom = Atom.make((get) => {
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
   // Each reconnect renews the voice URL; only gaining or losing the service changes the format.
-  const unsubscribeServer = subscribeVoiceServer(() =>
-    recorderFormat.want(getVoiceServer() !== null),
-  );
+  const unsubscribeServer = subscribeVoiceServers(() => recorderFormat.want(hasVoiceServer()));
   const unsubscribeSession = session.subscribe(recorderFormat.settle);
   get.subscribe(voiceRouteAtom, () => session.controller.cancel());
   get.addFinalizer(() => {
@@ -233,11 +231,11 @@ export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const server = useVoiceServer();
+  const servers = useVoiceServers();
   return {
     ...snapshot,
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
-    server,
+    servers,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

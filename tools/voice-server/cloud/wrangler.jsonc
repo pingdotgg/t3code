@@ -1,0 +1,24 @@
+// Cloud part of the voice service (tools/voice-server): Workers AI transcription behind a daily cap
+// that every host shares, plus the shared vocabulary. Production only, deployed by `pnpm deploy`.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "gils-voice",
+  "account_id": "3cc9249ebe2cec2e9446030dfb608d73",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "limits": { "cpu_ms": 5000 },
+  "ai": { "binding": "AI" },
+  // Callers prove they are a host with their gils-hosts token; gils-hosts itself checks it.
+  "services": [{ "binding": "HOSTS", "service": "gils-hosts" }],
+  "durable_objects": { "bindings": [{ "name": "LEDGER", "class_name": "Ledger" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ledger"] }],
+  "vars": {
+    // Workers AI's 10,000 free neurons a day (~214 audio minutes at 46.63 neurons each) are the
+    // whole account's: regie takes up to 12 min (regie#69), voice the rest. test/account.test.ts
+    // pins the sum; change both together.
+    "DAILY_CAP_SECONDS": "12000",
+  },
+  "observability": { "enabled": true },
+}

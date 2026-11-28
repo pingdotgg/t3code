@@ -1032,6 +1032,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * Failed here because its environment stopped answering. Its follower keeps looking, and
+   * once the environment answers again it reports how the task there ended.
+   */
+  lost: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4001,6 +4006,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    /** The result says the environment stopped answering; sets `remoteChild.lost`. */
+    lost: Schema.optional(Schema.Literal(true)),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on

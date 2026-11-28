@@ -9,7 +9,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
-import { voiceOutbox } from "./voiceOutboxRuntime";
+import { chooseVoiceEnvironment, voiceOutbox } from "./voiceOutboxRuntime";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -64,16 +64,20 @@ export function useVoiceInputController(input: {
     const captured = latestInput.current;
     if (!captured.ownerKey || captured.disabled) return;
     const { ownerKey, serverTarget } = captured;
-    const server = global.server;
-    // Only the service's own environment can receive a message from it.
+    const environmentId = serverTarget
+      ? chooseVoiceEnvironment(String(serverTarget.environmentId))
+      : null;
+    // Only the service's own environment can receive a message from it; another one transcribes
+    // into the draft and the phone sends.
     const threadId =
-      serverTarget && server?.environmentId === serverTarget.environmentId
+      serverTarget && environmentId === String(serverTarget.environmentId)
         ? serverTarget.threadId
         : null;
     const handoff =
-      server && serverTarget
+      environmentId !== null && serverTarget
         ? voiceOutbox.createHandoff({
             ownerKey,
+            environmentId,
             threadId,
             sendsThroughDraft: serverTarget.sendsThroughDraft,
             readDraftText: () => captured.readDraftMessage() ?? "",
@@ -100,10 +104,10 @@ export function useVoiceInputController(input: {
       label: captured.label,
       handoff,
     });
-  }, [global.server, session]);
+  }, [session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
-  const usesServer = global.server !== null && input.serverTarget !== undefined;
+  const usesServer = global.servers.size > 0 && input.serverTarget !== undefined;
   return {
     isAvailable:
       (global.isAvailable || usesServer) && (!global.isBusy || global.ownerKey === input.ownerKey),
