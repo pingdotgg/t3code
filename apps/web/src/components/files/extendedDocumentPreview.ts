@@ -315,6 +315,11 @@ function odsCellText(cell: XmlNode): string {
     .map(text);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
 }
+function advanceOdsColumn(column: number, count = 1): number {
+  const next = column + count;
+  if (!Number.isSafeInteger(next)) throw new PreviewError({ code: "repeated-content-invalid" });
+  return next;
+}
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
@@ -349,9 +354,10 @@ export async function openDocument(
         const hiddenColumns: { start: number; end: number }[] = [];
         let sourceColumn = 0;
         for (const column of find(table, "table:table-column")) {
-          const end =
-            sourceColumn +
-            repeat(column.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
+          const end = advanceOdsColumn(
+            sourceColumn,
+            repeat(column.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER),
+          );
           if (!shown(column)) {
             const previous = hiddenColumns.at(-1);
             if (previous?.end === sourceColumn) previous.end = end;
@@ -374,7 +380,7 @@ export async function openDocument(
         let nextColumn = nextVisibleColumn(0);
         while (columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS) {
           columnIndexes.push(nextColumn);
-          nextColumn = nextVisibleColumn(nextColumn + 1);
+          nextColumn = nextVisibleColumn(advanceOdsColumn(nextColumn));
         }
         const firstOmittedColumn = nextColumn;
         let sourceRow = 0;
@@ -401,8 +407,10 @@ export async function openDocument(
                   cell.attrs["office:boolean-value"] ||
                   cell.attrs["office:string-value"] ||
                   "";
-            const end =
-              column + repeat(cell.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
+            const end = advanceOdsColumn(
+              column,
+              repeat(cell.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER),
+            );
             if (cells.length < TABLE_PREVIEW_MAX_COLUMNS) {
               if (value.length > 10_000) throw new PreviewError({ code: "ods-cell-too-large" });
               while (cells.length < TABLE_PREVIEW_MAX_COLUMNS && columnIndexes[cells.length]! < end)

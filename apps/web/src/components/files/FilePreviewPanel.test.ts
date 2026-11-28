@@ -797,6 +797,32 @@ Third}`;
     expect(result.sheets[0]!.rows[0]![0]).toBe("Research & design");
   });
 
+  const maxRepeat = `table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}"`;
+  it.each([
+    ["column declarations", `<table:table-column ${maxRepeat}/><table:table-column/>`, ""],
+    [
+      "column label lookahead",
+      `<table:table-column ${maxRepeat} table:visibility="collapse"/>`,
+      "",
+    ],
+    [
+      "repeated cells",
+      "",
+      `<table:table-cell ${maxRepeat}/><table:table-cell office:string-value="Last"/>`,
+    ],
+  ])(
+    "rejects ODS column positions outside the safe integer range in %s",
+    async (_, columns, cells) => {
+      const archive = new JSZip().file(
+        "content.xml",
+        `<office:document><table:table>${columns}<table:table-row>${cells}</table:table-row></table:table></office:document>`,
+      );
+      await expect(openDocument(archive, "ods")).rejects.toMatchObject({
+        code: "repeated-content-invalid",
+      });
+    },
+  );
+
   it("hides ODS values kept in cells a merge covers", async () => {
     const archive = new JSZip().file(
       "content.xml",
