@@ -2,7 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { NodeId, RunAttemptId, TrimmedNonEmptyString } from "./index.ts";
+import {
+  MessageId,
+  NodeId,
+  RunAttemptId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./index.ts";
 import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
@@ -495,6 +502,160 @@ describe("thread open stats", () => {
     const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
     expect(decode({ ...shell, opens }).opens).toEqual(opens);
     expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
+  });
+});
+
+describe("command presentation item JSON", () => {
+  const updatedAt = "2026-04-20T00:00:00.000Z";
+  const base = {
+    id: TurnItemId.make("item-1"),
+    threadId: ThreadId.make("thread-1"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: now,
+  } as const;
+  const command = { ...base, type: "command_execution", input: "glab mr view -F json" } as const;
+  const userMessage = {
+    ...base,
+    type: "user_message",
+    messageId: MessageId.make("message-1"),
+    createdBy: "user",
+    creationSource: "server",
+    inputIntent: "turn_start",
+    text: "Example",
+    attachments: [],
+  } as const;
+  const chip = { fact: "status", value: " open ", tone: "info" } as const;
+  const summary = { view: "glab.mr.view", chips: [chip] } as const;
+  const codecs = [
+    { name: "item wire codec", codec: Schema.toCodecJson(OrchestrationV2TurnItem) },
+    { name: "item JSON twin", codec: OrchestrationV2TurnItemJson },
+  ];
+
+  describe.each(codecs)("$name", ({ codec }) => {
+    const encode = Schema.encodeSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+
+    it.each([
+      { name: "an absent summary", item: command },
+      { name: "zero chips", item: { ...command, summary: { ...summary, chips: [] } } },
+      { name: "one chip with verbatim text", item: { ...command, summary } },
+      {
+        name: "empty strings and integer counts",
+        item: {
+          ...command,
+          summary: {
+            ...summary,
+            subject: "",
+            service: "",
+            chips: [
+              { fact: "jobs", count: 0, total: -1, value: "" },
+              { fact: "results", count: -1, total: 0 },
+            ],
+          },
+        },
+      },
+      {
+        name: "three ordered chips, duplicates and maximum string lengths",
+        item: {
+          ...command,
+          summary: {
+            ...summary,
+            subject: "s".repeat(80),
+            service: "g".repeat(24),
+            chips: [chip, { fact: "results", value: "v".repeat(40) }, chip],
+          },
+        },
+      },
+      { name: "an absent command record", item: userMessage },
+      {
+        name: "a command record",
+        item: { ...userMessage, text: "/model opus", commandRecord: "command" },
+      },
+      {
+        name: "an output record",
+        item: { ...userMessage, text: "Set model to Opus", commandRecord: "output" },
+      },
+    ] as const)("round-trips $name", ({ item }) => {
+      const json: unknown = JSON.parse(JSON.stringify(encode(item)));
+      expect(json).toEqual({ ...item, updatedAt });
+      expect(decode(json)).toEqual(item);
+    });
+
+    it.each([
+      [
+        "glab.mr.view",
+        [
+          { fact: "status", tone: "info" },
+          { fact: "approvals", tone: "success" },
+          { fact: "unresolvedThreads" },
+        ],
+      ],
+      [
+        "glab.ci.get",
+        [{ fact: "jobs" }, { fact: "failedJobs", tone: "error" }, { fact: "stages" }],
+      ],
+      ["glab.ci.status", [{ fact: "status" }, { fact: "error" }]],
+      ["recall.turns", [{ fact: "sessions" }, { fact: "messages" }, { fact: "channels" }]],
+      ["recall.find", [{ fact: "results" }, { fact: "passages" }]],
+      ["mcp-gateway.call", [{ fact: "issueType" }, { fact: "priority" }]],
+      [
+        "dp.pair.digest",
+        [{ fact: "flags" }, { fact: "flag", tone: "warning" }, { fact: "spendUsd" }],
+      ],
+      ["dp.initiative.show", [{ fact: "parts" }, { fact: "mergedParts" }, { fact: "wave" }]],
+    ] as const)("round-trips the %s view and its fact and tone literals", (view, chips) => {
+      const item = { ...command, summary: { view, chips } };
+      const json: unknown = JSON.parse(JSON.stringify(encode(item)));
+      expect(json).toEqual({ ...item, updatedAt });
+      expect(decode(json)).toEqual(item);
+    });
+
+    it.each([
+      ["four chips", { ...summary, chips: [chip, chip, chip, chip] }],
+      ["a missing view", { chips: [] }],
+      ["an unknown view", { ...summary, view: "glab.issue.view" }],
+      ["a missing chip array", { view: "glab.mr.view" }],
+      ["a non-array chip list", { ...summary, chips: chip }],
+      ["a missing fact", { ...summary, chips: [{ value: "open" }] }],
+      ["an unknown fact", { ...summary, chips: [{ fact: "unknown" }] }],
+      ["a fractional count", { ...summary, chips: [{ ...chip, count: 1.5 }] }],
+      ["a fractional total", { ...summary, chips: [{ ...chip, total: 1.5 }] }],
+      ["a string count", { ...summary, chips: [{ ...chip, count: "1" }] }],
+      ["a string total", { ...summary, chips: [{ ...chip, total: "1" }] }],
+      ["a non-string value", { ...summary, chips: [{ ...chip, value: 1 }] }],
+      ["an unknown tone", { ...summary, chips: [{ ...chip, tone: "muted" }] }],
+      ["a non-string subject", { ...summary, subject: 1 }],
+      ["a non-string service", { ...summary, service: 1 }],
+      ["a subject longer than 80", { ...summary, subject: "s".repeat(81) }],
+      ["a service longer than 24", { ...summary, service: "g".repeat(25) }],
+      ["a value longer than 40", { ...summary, chips: [{ ...chip, value: "v".repeat(41) }] }],
+    ] as const)("rejects %s", (_name, invalidSummary) => {
+      expect(() => decode({ ...command, summary: invalidSummary, updatedAt })).toThrow();
+    });
+
+    it.each(["", "stdout", 1])("rejects commandRecord %j", (commandRecord) => {
+      expect(() => decode({ ...userMessage, commandRecord, updatedAt })).toThrow();
+    });
+  });
+
+  it.each([
+    { field: "summary", item: command },
+    { field: "commandRecord", item: userMessage },
+  ] as const)("decodes a null $field only through the wire codec", ({ field, item }) => {
+    const input = { ...item, [field]: null, updatedAt };
+    const decodeWireItem = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2TurnItem));
+    expect(decodeWireItem(input)).toStrictEqual({ ...item, [field]: undefined });
+    expect(() => decodeOrchestrationV2TurnItemJson(input)).toThrow();
   });
 });
 
