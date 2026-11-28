@@ -1620,6 +1620,7 @@ function ThreadDetailBody(
                   onPrepareFeedback={
                     canCiteAssistantText &&
                     props.canOperateThread &&
+                    props.activityRun?.status === "completed" &&
                     !props.activeThreadBusy &&
                     props.queuedRunEdit === null &&
                     props.serverConfig?.environment.capabilities.agentFeedback === true &&

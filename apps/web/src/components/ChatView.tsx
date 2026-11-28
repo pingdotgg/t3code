@@ -3715,6 +3715,7 @@ export default function ChatView(props: ChatViewProps) {
                   onReplyToResponse={replyToResponseStable}
                   onPrepareFeedback={
                     canOperateThread &&
+                    activeLatestRun?.status === "completed" &&
                     !isWorking &&
                     !isProviderSubagent &&
                     !queuedRunEdit.isEditing &&
