@@ -435,6 +435,10 @@
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
     },
+    "./state/workspace": {
+      "types": "./src/state/workspace.ts",
+      "default": "./src/state/workspace.ts"
+    },
     "./state/thread-list": {
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"

@@ -13073,5 +13073,22 @@
   "c74e51763d26bd1d": "{count}min",
   "cd625fe969e84626": "Mais",
   "e4c22e8809f2f431": "Desafixar",
-  "e7361a2ca81a2178": "Reordenar"
+  "e7361a2ca81a2178": "Reordenar",
+  "1a75f83e4b8bb3ed": "{count, plural, one {Reconectando {count} ambiente} other {Reconectando {count} ambientes}}",
+  "25ff20870084dd65": "Crie uma tarefa para iniciar um novo runtime de programação em um dos seus projetos conectados.",
+  "2790780f2f29ae53": "Carregando ambientes",
+  "6774145d05753c9f": "Você está offline",
+  "7403c723c0ec360d": "Nenhum projeto encontrado",
+  "7701d3f6354f710b": "O ambiente conectado não informou nenhum projeto.",
+  "7832b2d3d77a4df6": "Carregando projetos e threads do ambiente salvo.",
+  "a044effb791c0a10": "Carregando threads",
+  "afb63bc18ff5c350": "Carregando threads...",
+  "b3ef0d49fe0d9702": "O ambiente salvo está offline. Verifique a URL ou inicie o ambiente e tente novamente.",
+  "bfbcb7fa64c13d58": "Adicione um ambiente para carregar projetos e iniciar sessões de programação.",
+  "c09dc9664af6b4c8": "Nenhuma thread ainda",
+  "c75f05f51a13b5f9": "Verificando os ambientes salvos neste dispositivo.",
+  "cc82c3c58914458d": "Nenhum ambiente conectado",
+  "dd0139880608045b": "Reconectando a {environment}",
+  "f0012a3712175bbd": "Sincronizando threads...",
+  "f1a2d9a807e69569": "Conectando ao ambiente"
 }

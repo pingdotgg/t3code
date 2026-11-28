@@ -13080,5 +13080,22 @@
   "c74e51763d26bd1d": "{count} min",
   "cd625fe969e84626": "Mer",
   "e4c22e8809f2f431": "Lossa",
-  "e7361a2ca81a2178": "Ändra ordning"
+  "e7361a2ca81a2178": "Ändra ordning",
+  "1a75f83e4b8bb3ed": "{count, plural, one {Återansluter {count} miljö} other {Återansluter {count} miljöer}}",
+  "25ff20870084dd65": "Skapa en uppgift för att starta en ny kodkörning i ett av dina anslutna projekt.",
+  "2790780f2f29ae53": "Läser in miljöer",
+  "6774145d05753c9f": "Du är offline",
+  "7403c723c0ec360d": "Inga projekt hittades",
+  "7701d3f6354f710b": "Den anslutna miljön rapporterade inga projekt.",
+  "7832b2d3d77a4df6": "Läser in projekt och trådar från den sparade miljön.",
+  "a044effb791c0a10": "Läser in trådar",
+  "afb63bc18ff5c350": "Läser in trådar...",
+  "b3ef0d49fe0d9702": "Den sparade miljön är offline. Kontrollera URL:en eller starta miljön och försök sedan igen.",
+  "bfbcb7fa64c13d58": "Lägg till en miljö för att läsa in projekt och starta kodsessioner.",
+  "c09dc9664af6b4c8": "Inga trådar än",
+  "c75f05f51a13b5f9": "Kontrollerar sparade miljöer på den här enheten.",
+  "cc82c3c58914458d": "Inga miljöer anslutna",
+  "dd0139880608045b": "Återansluter till {environment}",
+  "f0012a3712175bbd": "Synkroniserar trådar...",
+  "f1a2d9a807e69569": "Ansluter till miljön"
 }

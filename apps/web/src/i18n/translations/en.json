@@ -13081,5 +13081,22 @@
   "c74e51763d26bd1d": "{count}m",
   "cd625fe969e84626": "More",
   "e4c22e8809f2f431": "Unpin",
-  "e7361a2ca81a2178": "Reorder"
+  "e7361a2ca81a2178": "Reorder",
+  "1a75f83e4b8bb3ed": "{count, plural, one {Reconnecting {count} environment} other {Reconnecting {count} environments}}",
+  "25ff20870084dd65": "Create a task to start a new coding runtime in one of your connected projects.",
+  "2790780f2f29ae53": "Loading environments",
+  "6774145d05753c9f": "You are offline",
+  "7403c723c0ec360d": "No projects found",
+  "7701d3f6354f710b": "The connected environment did not report any projects.",
+  "7832b2d3d77a4df6": "Loading projects and threads from the saved environment.",
+  "a044effb791c0a10": "Loading threads",
+  "afb63bc18ff5c350": "Loading threads...",
+  "b3ef0d49fe0d9702": "The saved environment is offline. Check the URL or start the environment, then retry.",
+  "bfbcb7fa64c13d58": "Add an environment to load projects and start coding sessions.",
+  "c09dc9664af6b4c8": "No threads yet",
+  "c75f05f51a13b5f9": "Checking saved environments on this device.",
+  "cc82c3c58914458d": "No environments connected",
+  "dd0139880608045b": "Reconnecting to {environment}",
+  "f0012a3712175bbd": "Syncing threads...",
+  "f1a2d9a807e69569": "Connecting to environment"
 }

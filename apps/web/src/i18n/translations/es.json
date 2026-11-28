@@ -13068,5 +13068,22 @@
   "c74e51763d26bd1d": "{count} min",
   "cd625fe969e84626": "Más",
   "e4c22e8809f2f431": "Desfijar",
-  "e7361a2ca81a2178": "Reordenar"
+  "e7361a2ca81a2178": "Reordenar",
+  "1a75f83e4b8bb3ed": "{count, plural, one {Reconectando {count} entorno} other {Reconectando {count} entornos}}",
+  "25ff20870084dd65": "Crea una tarea para iniciar un nuevo entorno de código en uno de tus proyectos conectados.",
+  "2790780f2f29ae53": "Cargando entornos",
+  "6774145d05753c9f": "Estás sin conexión",
+  "7403c723c0ec360d": "No se encontraron proyectos",
+  "7701d3f6354f710b": "El entorno conectado no informó de ningún proyecto.",
+  "7832b2d3d77a4df6": "Cargando proyectos e hilos del entorno guardado.",
+  "a044effb791c0a10": "Cargando hilos",
+  "afb63bc18ff5c350": "Cargando hilos...",
+  "b3ef0d49fe0d9702": "El entorno guardado está sin conexión. Revisa la URL o inicia el entorno y vuelve a intentarlo.",
+  "bfbcb7fa64c13d58": "Añade un entorno para cargar proyectos e iniciar sesiones de código.",
+  "c09dc9664af6b4c8": "Aún no hay hilos",
+  "c75f05f51a13b5f9": "Comprobando los entornos guardados en este dispositivo.",
+  "cc82c3c58914458d": "No hay entornos conectados",
+  "dd0139880608045b": "Reconectando con {environment}",
+  "f0012a3712175bbd": "Sincronizando hilos...",
+  "f1a2d9a807e69569": "Conectando con el entorno"
 }
