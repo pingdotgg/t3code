@@ -16,4 +16,4 @@ fleet phone install s25-nils   ~/Downloads/t3-apk/t3-preview-<sha>.apk
 - The work tree is `~/fleet/work/t3code-apk`. It is kept between builds, so `node_modules` and Gradle caches are reused. Other builds should not share it; a second `build.sh` waits for the first (lock `~/fleet/work/t3code-apk.lock`).
 - The APK is signed with Expo's prebuild debug keystore, the same key as the installed app. The script refuses an APK with a different signer, because installing it would force an uninstall and wipe the app's data.
 - `fleet phone install` waits while the app is open on a personal phone, or the phone is away, and installs it later.
-- Node 24 and JDK 17 come from `~/fleet/tools/node24` and `~/fleet-tools/jdk-17.0.21+9`; override with `T3_APK_NODE_BIN` and `T3_APK_JAVA_HOME`.
+- Node 24 and JDK 17 come from the fleet toolbox (`~/fleet/tools/node24` or `node`, `~/fleet/tools/jdk17`); override with `T3_APK_NODE_BIN` and `T3_APK_JAVA_HOME`. Fleet jobs run as the user `fleet`, which has no git login: pass `--secret GH_TOKEN` so the clone and fetch work.
