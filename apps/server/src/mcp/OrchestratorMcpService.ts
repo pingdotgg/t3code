@@ -2635,7 +2635,15 @@ const make = Effect.gen(function* () {
           input.enabled === false &&
           Object.entries(input).every(
             ([key, value]) => value === undefined || key === "scheduledTaskId" || key === "enabled",
-          )
+          ) &&
+          (yield* Effect.serviceOption(TeamService.TeamService).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.succeed(false),
+                onSome: (team) => team.isTeamConfigured(),
+              }),
+            ),
+          ))
         ) {
           yield* TeamMcpAccess.assertCanMutateScheduledTask(existing.id, existing.threadId, {
             action: "pause",
