@@ -5,6 +5,7 @@ import {
   CodexSettings,
   EasDeviceHostConfig,
   InferenceServerConfig,
+  type InferenceServerId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
@@ -388,6 +389,12 @@ export function withoutRedirectedSecrets(
         rebound(generator, current.textGenerators[id as ProviderInstanceId], "apiKey", "baseUrl"),
       ]),
     ) as ServerSettings["textGenerators"],
+    inferenceServers: Object.fromEntries(
+      Object.entries(next.inferenceServers).map(([id, server]) => [
+        id,
+        rebound(server, current.inferenceServers[id as InferenceServerId], "apiKey", "baseUrl"),
+      ]),
+    ) as ServerSettings["inferenceServers"],
     simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
       rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
     ),

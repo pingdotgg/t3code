@@ -1994,6 +1994,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const openCode = ProviderInstanceId.make("opencode");
       const hub = UsageLimitSourceId.make("hub");
       const router = ProviderInstanceId.make("openrouter");
+      const rtx = InferenceServerId.make("rtx");
       const reference = {
         provider: SecretProviderId.make("personal"),
         reference: "op://Private/Hub/key",
@@ -2026,6 +2027,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             enabled: true,
           },
         },
+        inferenceServers: {
+          [rtx]: { baseUrl: input.baseUrl, apiKey: input.secret, enabled: false },
+        },
       });
       const saved = {
         serverUrl: "http://127.0.0.1:4096",
@@ -2042,8 +2046,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ?.serverPassword,
         settings.usageLimitSources[hub]?.managementKey,
         settings.textGenerators[router]?.apiKey,
+        settings.inferenceServers[rtx]?.apiKey,
       ];
-      const kept = (secret: SettingsSecretValue) => [secret, secret, secret];
+      const kept = (secret: SettingsSecretValue) => [secret, secret, secret, secret];
       yield* decodeServerSettingsPatch({
         secretProviders: {
           personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
