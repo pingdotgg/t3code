@@ -5,7 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
+import {
+  discoverClaudeProjectCommands,
+  discoverClaudeSkills as discoverSkills,
+} from "./ClaudeSkills.ts";
 import { planClaudeSkillDispatch } from "./ClaudeSkillDispatch.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
@@ -1419,6 +1422,113 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           ["user-only-yes", true, false],
         ],
       );
+    }),
+  );
+});
+
+// Expected values were read from Claude Code 2.1.332's initialize response for the same tree.
+it.layer(NodeServices.layer)("discoverClaudeProjectCommands", (it) => {
+  const writeFiles = Effect.fn(function* (root: string, files: Record<string, string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    for (const [relativePath, contents] of Object.entries(files)) {
+      const filePath = path.join(root, relativePath);
+      yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+      yield* fs.writeFileString(filePath, contents);
+    }
+  });
+
+  it.effect("lists the checkout's commands the way Claude names and describes them", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-commands-" });
+      const repo = path.join(tempDir, "repo");
+      yield* writeFiles(tempDir, {
+        ".claude/commands/above.md": "Above the checkout\n",
+        "repo/.git/HEAD": "ref: refs/heads/main\n",
+        "repo/.claude/commands/review.md":
+          "---\ndescription: Review changes\nargument-hint: <file> [mode]\n---\nbody\n",
+        "repo/.claude/commands/a/b/deep.md": "---\ndescription: Deep\n---\n",
+        "repo/.claude/commands/Upper.md": "---\ndescription: Kept case\n---\n",
+        "repo/.claude/commands/plain.md": "\n\n  # First line  \nsecond\n",
+        "repo/.claude/commands/empty.md": "---\nargument-hint: [a, b]\n---\n",
+        "repo/.claude/commands/number.md": "---\nargument-hint: 5\nname: ignored\n---\nnum\n",
+        "repo/.claude/commands/colon.md": "---\ndescription: has: colon inside\n---\n",
+        "repo/.claude/commands/dup.md": "---\ndescription: From the root\n---\n",
+        "repo/.claude/commands/notes.txt": "not a command\n",
+        "repo/.claude/commands/Shout.MD": "not a command either\n",
+        "repo/pkg/.claude/commands/dup.md": "---\ndescription: From the package\n---\n",
+        "repo/pkg/.claude/commands/pkg.md": "Package command\n",
+      });
+
+      const commands = yield* discoverClaudeProjectCommands(path.join(repo, "pkg")).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, path.join(tempDir, "home")),
+      );
+
+      assert.deepEqual(commands, [
+        { name: "dup", description: "From the package (project)" },
+        { name: "pkg", description: "Package command (project)" },
+        { name: "Upper", description: "Kept case (project)" },
+        { name: "a:b:deep", description: "Deep (project)" },
+        { name: "colon", description: "has: colon inside (project)" },
+        { name: "empty", description: "Custom command (project)", input: { hint: "a,b" } },
+        { name: "number", description: "num (project)", input: { hint: "5" } },
+        { name: "plain", description: "First line (project)" },
+        {
+          name: "review",
+          description: "Review changes (project)",
+          input: { hint: "<file> [mode]" },
+        },
+      ]);
+    }),
+  );
+
+  it.effect("stops below the home folder outside a git checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-commands-home-" });
+      yield* writeFiles(home, {
+        ".claude/commands/user-level.md": "Belongs to the user\n",
+        "work/.claude/commands/work.md": "Work command\n",
+      });
+
+      const commands = yield* discoverClaudeProjectCommands(path.join(home, "work", "deep")).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+
+      assert.deepEqual(commands, [{ name: "work", description: "Work command (project)" }]);
+    }),
+  );
+
+  it.effect("walks no folder link that leaves the commands folder", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-commands-links-" });
+      const commandsDirectory = path.join(tempDir, "repo", ".claude", "commands");
+      yield* writeFiles(tempDir, {
+        "repo/.git/HEAD": "ref: refs/heads/main\n",
+        "repo/.claude/commands/real.md": "Real\n",
+        "outside/leak.md": "Leak\n",
+      });
+      yield* fs.symlink(commandsDirectory, path.join(commandsDirectory, "self"));
+      yield* fs.symlink(path.join(tempDir, "outside"), path.join(commandsDirectory, "outside"));
+      yield* fs.symlink(
+        path.join(tempDir, "outside", "leak.md"),
+        path.join(commandsDirectory, "linked.md"),
+      );
+
+      const commands = yield* discoverClaudeProjectCommands(path.join(tempDir, "repo")).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, path.join(tempDir, "home")),
+      );
+
+      assert.deepEqual(commands, [
+        { name: "linked", description: "Leak (project)" },
+        { name: "real", description: "Real (project)" },
+      ]);
     }),
   );
 });

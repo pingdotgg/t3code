@@ -74,6 +74,54 @@ it.effect("reports a deleted worktree's scan as finished, not pending", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+// Initializing Claude in a checkout runs that checkout's apiKeyHelper and settings env.
+it.effect("lists a checkout's commands without starting Claude in it", () =>
+  Effect.gen(function* () {
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(() => {
+      throw new Error("the workspace scan must not start Claude");
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const fileSystem = yield* FileSystem.FileSystem;
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-checkout-" });
+    yield* fileSystem.makeDirectory(`${checkout}/.git`);
+    yield* fileSystem.makeDirectory(`${checkout}/.claude/commands`, { recursive: true });
+    yield* fileSystem.writeFileString(
+      `${checkout}/.claude/commands/deploy.md`,
+      "---\ndescription: Deploy it\n---\n",
+    );
+
+    const snapshot = yield* probeClaudeWorkspaceSnapshot(
+      yield* decodeClaudeSettings({}),
+      {
+        skills: [],
+        slashCommands: [{ name: "review", description: "Review changes (user)" }],
+      } as unknown as ServerProvider,
+      checkout,
+      { HOME: "/nonexistent/t3-home" },
+    );
+
+    assert.equal(query.mock.calls.length, 0);
+    assert.deepEqual(
+      snapshot.slashCommands.map((command) => command.name),
+      ["compact", "review", "deploy"],
+    );
+    assert.strictEqual(snapshot.slashCommandsPending, false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stays pending until the machine check has listed Claude's own commands", () =>
+  Effect.gen(function* () {
+    const snapshot = yield* probeClaudeWorkspaceSnapshot(
+      yield* decodeClaudeSettings({}),
+      { skills: [], slashCommands: [] } as unknown as ServerProvider,
+      "/nonexistent/t3-deleted-worktree",
+      { HOME: "/nonexistent/t3-home" },
+      true,
+    );
+    assert.strictEqual(snapshot.slashCommandsPending, true);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>
   Effect.gen(function* () {
     let abortSignal: AbortSignal | undefined;

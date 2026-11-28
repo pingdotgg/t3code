@@ -1,4 +1,8 @@
-import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
+import type {
+  ClaudeSettings,
+  ServerProviderSkill,
+  ServerProviderSlashCommand,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -31,6 +35,7 @@ type SkillFrontmatter =
       readonly kind: "parsed";
       readonly name?: string;
       readonly description?: string;
+      readonly argumentHint?: string;
       readonly userInvocationOnly?: boolean;
       readonly userInvocable?: boolean;
     };
@@ -93,10 +98,20 @@ function parseSkillFrontmatter(contents: string): SkillFrontmatter {
   const record = parsed as Record<string, unknown>;
   const name = typeof record.name === "string" ? record.name.trim() : "";
   const description = typeof record.description === "string" ? record.description.trim() : "";
+  const hint = record["argument-hint"];
+  // Claude joins a YAML list hint with commas: `[a, b]` reads as "a,b".
+  const argumentHint = (
+    Array.isArray(hint)
+      ? hint.join(",")
+      : typeof hint === "string" || typeof hint === "number" || typeof hint === "boolean"
+        ? String(hint)
+        : ""
+  ).trim();
   return {
     kind: "parsed",
     ...(name ? { name } : {}),
     ...(description ? { description } : {}),
+    ...(argumentHint ? { argumentHint } : {}),
     ...(parseFrontmatterBoolean(record["disable-model-invocation"]) === true
       ? { userInvocationOnly: true }
       : {}),
@@ -853,6 +868,93 @@ export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyA
   }
   return directories;
 }
+
+/**
+ * The checkout's custom commands, named and described as Claude Code lists them, so listing them
+ * never initializes Claude in a checkout whose settings and apiKeyHelper it would run.
+ * Claude reads each folder's .claude/commands from cwd up to the checkout root, nearest first.
+ */
+export const discoverClaudeProjectCommands = Effect.fn("discoverClaudeProjectCommands")(function* (
+  cwd: string,
+): Effect.fn.Return<
+  ReadonlyArray<ServerProviderSlashCommand>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Commands in the home folder are the user's own; the machine probe already lists them.
+  const home = path.resolve(yield* HostProcess.HomeDirectory);
+
+  const collect = Effect.fnUntraced(function* (
+    directory: string,
+    prefix: ReadonlyArray<string>,
+    realRoot: string,
+    visited: Set<string>,
+  ): Effect.fn.Return<ReadonlyArray<ServerProviderSlashCommand>, never, never> {
+    const commands: Array<ServerProviderSlashCommand> = [];
+    const entries = yield* fileSystem
+      .readDirectory(directory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const entry of [...entries].sort()) {
+      const entryPath = path.join(directory, entry);
+      const info = yield* fileSystem.stat(entryPath).pipe(Effect.option);
+      if (Option.isNone(info)) continue;
+      if (info.value.type === "Directory") {
+        // A checkout's symlink to / or to itself must not walk the disk.
+        const realDirectory = yield* fileSystem.realPath(entryPath).pipe(Effect.option);
+        if (
+          Option.isNone(realDirectory) ||
+          !realDirectory.value.startsWith(realRoot + path.sep) ||
+          visited.has(realDirectory.value)
+        ) {
+          continue;
+        }
+        visited.add(realDirectory.value);
+        commands.push(...(yield* collect(entryPath, [...prefix, entry], realRoot, visited)));
+        continue;
+      }
+      if (info.value.type !== "File" || !entry.endsWith(".md")) continue;
+      const contents = yield* fileSystem.readFileString(entryPath).pipe(Effect.option);
+      if (Option.isNone(contents)) continue;
+      const frontmatter = parseSkillFrontmatter(contents.value);
+      const parsed = frontmatter.kind === "parsed" ? frontmatter : undefined;
+      const firstLine = contents.value
+        .replace(FRONTMATTER_PATTERN, "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0)
+        ?.replace(/^#+\s*/, "");
+      commands.push({
+        name: [...prefix, entry.slice(0, -".md".length)].join(":"),
+        description: `${parsed?.description || firstLine || "Custom command"} (project)`,
+        ...(parsed?.argumentHint ? { input: { hint: parsed.argumentHint } } : {}),
+      });
+    }
+    return commands;
+  });
+
+  const commandsByName = new Map<string, ServerProviderSlashCommand>();
+  let current = path.resolve(cwd);
+  while (current !== home) {
+    const commandsDirectory = path.join(current, ".claude", "commands");
+    const realRoot = yield* fileSystem.realPath(commandsDirectory).pipe(Effect.option);
+    if (Option.isSome(realRoot)) {
+      const found = yield* collect(commandsDirectory, [], realRoot.value, new Set());
+      for (const command of found) {
+        const key = command.name.toLowerCase();
+        if (!commandsByName.has(key)) commandsByName.set(key, command);
+      }
+    }
+    const isCheckoutRoot = yield* fileSystem
+      .exists(path.join(current, ".git"))
+      .pipe(Effect.orElseSucceed(() => false));
+    const parent = path.dirname(current);
+    if (isCheckoutRoot || parent === current) break;
+    current = parent;
+  }
+  return [...commandsByName.values()];
+});
 
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (

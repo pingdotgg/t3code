@@ -55,6 +55,7 @@ import {
 } from "./Drivers/ClaudeHome.ts";
 import {
   customClaudeApiEndpointHost,
+  discoverClaudeProjectCommands,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
@@ -490,7 +491,6 @@ const probeClaudeCapabilities = (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
-  includeStatus = true,
 ) => {
   const abort = new AbortController();
   const abortProbe = Effect.sync(() => {
@@ -503,13 +503,10 @@ const probeClaudeCapabilities = (
       claudeEnvironment,
     );
     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
-    // Workspace probes (no usage) discard models; the machine probe refreshes the shared cache.
-    const graceMs = includeStatus
-      ? claudeGatewayDiscoveryGraceMs({
-          ...claudeEnvironment,
-          ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
-        })
-      : 0;
+    const graceMs = claudeGatewayDiscoveryGraceMs({
+      ...claudeEnvironment,
+      ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
+    });
     const platform = yield* HostProcess.Platform;
     const spawnVia =
       platform === "win32"
@@ -547,22 +544,19 @@ const probeClaudeCapabilities = (
         // Usage has its own deadline so a slow optional request cannot discard initialization.
         // Only the rate limits are read, so skip the local transcript scan that fills
         // `behaviors`: with a few GB of transcripts it outlasts the deadline.
-        // The effort caps are read in parallel under the same deadline; workspace probes skip both.
+        // The effort caps are read in parallel under the same deadline.
         const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
         const { getSettings } = q as ClaudeSettingsQuery;
         const [usageResult, settingsResult] = yield* Effect.all(
           [
-            includeStatus
-              ? Effect.tryPromise({
-                  try: () =>
-                    q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-                      skipBehaviors: true,
-                    }),
-                  catch: (cause) =>
-                    new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
-                }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
-              : Effect.undefined,
-            includeStatus && getSettings
+            Effect.tryPromise({
+              try: () =>
+                q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+                  skipBehaviors: true,
+                }),
+              catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
+            }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result),
+            getSettings
               ? Effect.tryPromise({
                   try: () => getSettings.call(q),
                   catch: (cause) =>
@@ -572,13 +566,12 @@ const probeClaudeCapabilities = (
           ],
           { concurrency: "unbounded" },
         );
-        const usage =
-          usageResult && Result.isSuccess(usageResult)
-            ? {
-                rate_limits_available: usageResult.success.rate_limits_available,
-                rate_limits: usageResult.success.rate_limits,
-              }
-            : undefined;
+        const usage = Result.isSuccess(usageResult)
+          ? {
+              rate_limits_available: usageResult.success.rate_limits_available,
+              rate_limits: usageResult.success.rate_limits,
+            }
+          : undefined;
         const effortCapSources = parseClaudeEffortCapSources(
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined,
         );
@@ -642,25 +635,23 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   machineSnapshot: ServerProvider,
   cwd: string,
   environment?: NodeJS.ProcessEnv,
+  /** The machine snapshot is still the placeholder, without Claude's own commands. */
+  machinePending = false,
 ): Effect.fn.Return<ProviderWorkspaceSnapshot, never, FileSystem.FileSystem | Path.Path> {
   if (!claudeSettings.enabled) return machineSnapshot;
-  const skills = yield* discoverClaudeSkills(claudeSettings, cwd, environment);
-  const fileSystem = yield* FileSystem.FileSystem;
-  // A deleted worktree can never answer the probe. Pending would make clients rescan it forever.
-  const cwdExists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true));
-  const probeResult = cwdExists
-    ? yield* probeClaudeCapabilities(claudeSettings, environment, cwd, false).pipe(Effect.result)
-    : undefined;
-  const capabilities =
-    probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
+  const [skills, projectCommands] = yield* Effect.all(
+    [discoverClaudeSkills(claudeSettings, cwd, environment), discoverClaudeProjectCommands(cwd)],
+    { concurrency: "unbounded" },
+  );
   return {
     ...machineSnapshot,
     skills,
     slashCommands: dedupeSlashCommands([
       COMPACT_SLASH_COMMAND,
-      ...(capabilities?.slashCommands ?? []),
+      ...machineSnapshot.slashCommands,
+      ...projectCommands,
     ]),
-    slashCommandsPending: cwdExists && !capabilities,
+    slashCommandsPending: machinePending,
   };
 });
 

@@ -626,6 +626,65 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Initializing Claude in a checkout runs that checkout's apiKeyHelper and settings env.
+  it.effect("lists a checkout's Claude commands without starting Claude in the checkout", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+
+      const fixtures = yield* makeTildeProviderFixtures();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-checkout-" });
+      yield* fs.makeDirectory(path.join(checkout, ".git"));
+      yield* fs.makeDirectory(path.join(checkout, ".claude", "commands"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(checkout, ".claude", "commands", "deploy.md"),
+        "---\ndescription: Deploy it\n---\n",
+      );
+      const queriedFrom: Array<string | undefined> = [];
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+        queriedFrom.push(options?.cwd);
+        return {
+          initializationResult: async () => ({
+            commands: [{ name: "machine-review", description: "Review", argumentHint: "" }],
+            account: { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
+          }),
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+            rate_limits_available: false,
+          }),
+        } as ReturnType<typeof ClaudeSdk.query>;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const claudeId = ProviderInstanceId.make("claude_checkout_commands");
+      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [ClaudeDriver],
+        configMap: {
+          [claudeId]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: makeClaudeConfig({
+              enabled: true,
+              binaryPath: fixtures.claudeBinaryPath,
+              homePath: fixtures.claudeHomePath,
+            }),
+          },
+        },
+      });
+      const claude = yield* registry.getInstance(claudeId);
+      yield* claude!.snapshot.refresh;
+
+      const scan = yield* claude!.snapshotForCwd!(checkout);
+
+      expect(queriedFrom).not.toContain(checkout);
+      expect(scan.slashCommandsPending).toBe(false);
+      expect(scan.slashCommands.map((command) => command.name)).toEqual([
+        "compact",
+        "machine-review",
+        "deploy",
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("scopes Claude's one-probe fallback to the logged-in organization", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
