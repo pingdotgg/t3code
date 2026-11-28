@@ -2824,6 +2824,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
+  const selfSignMac =
+    platform === "mac" &&
+    !signed &&
+    Boolean(
+      Option.getOrUndefined(
+        yield* Config.String("T3CODE_DESKTOP_MAC_SELF_SIGN_P12").pipe(Config.option),
+      )?.trim(),
+    );
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
@@ -2835,7 +2843,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     electronFuses: {
       enableNodeCliInspectArguments: false,
       // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
-      resetAdHocDarwinSignature: platform === "mac" && !signed,
+      resetAdHocDarwinSignature: platform === "mac" && !signed && !selfSignMac,
     },
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2881,13 +2889,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
-    // A stable self-signed identity is what lets Squirrel.Mac install updates of builds without a Developer ID.
-    const selfSignP12 = yield* Config.String("T3CODE_DESKTOP_MAC_SELF_SIGN_P12").pipe(
-      Config.option,
-    );
-    if (!signed && Option.getOrUndefined(selfSignP12)?.trim()) {
-      buildConfig.afterPack = path.join(repoRoot, "scripts/self-sign-macos.ts");
-    }
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -2936,6 +2937,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         },
       ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      // The custom signer runs after Electron Builder flips the fuses. The ad-hoc
+      // identity lets the builder invoke it without looking for a Developer ID.
+      ...(selfSignMac
+        ? {
+            identity: "-",
+            hardenedRuntime: false,
+            notarize: false,
+            sign: path.join(repoRoot, "scripts/self-sign-macos.ts"),
+          }
+        : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,

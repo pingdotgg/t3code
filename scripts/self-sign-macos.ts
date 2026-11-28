@@ -2,20 +2,10 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { sign as signApplication } from "@electron/osx-sign";
-
-const prepareServerCompileCache: (context: AfterPackContext) => Promise<void> =
-  NodeModule.createRequire(import.meta.url)("./prepare-server-compile-cache.cjs");
-
-interface AfterPackContext {
-  readonly appOutDir: string;
-  readonly electronPlatformName: string;
-  readonly packager: { readonly appInfo: { readonly productFilename: string } };
-}
 
 const security = (...args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("security", args, {
@@ -24,21 +14,17 @@ const security = (...args: ReadonlyArray<string>) =>
   });
 
 /**
- * electron-builder `afterPack` hook for builds without an Apple Developer ID.
- * Signs with the self-signed certificate in T3CODE_DESKTOP_MAC_SELF_SIGN_P12 (base64
- * PKCS#12, password in T3CODE_DESKTOP_MAC_SELF_SIGN_PASSWORD). Squirrel.Mac only installs
- * updates satisfying the running app's designated requirement, so the certificate must stay stable across builds.
+ * The stable fork certificate lets Squirrel.Mac verify that the update
+ * satisfies the installed app's designated requirement.
  */
-export default async function selfSignMacApp(context: AfterPackContext): Promise<void> {
-  if (context.electronPlatformName !== "darwin") return;
-  await prepareServerCompileCache(context);
+export default async function selfSignMacApp({
+  app: appPath,
+}: {
+  readonly app: string;
+}): Promise<void> {
   const p12 = process.env.T3CODE_DESKTOP_MAC_SELF_SIGN_P12?.trim();
-  if (!p12) return;
+  if (!p12) throw new Error("T3CODE_DESKTOP_MAC_SELF_SIGN_P12 is required for fork signing.");
 
-  const appPath = NodePath.join(
-    context.appOutDir,
-    `${context.packager.appInfo.productFilename}.app`,
-  );
   const workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-self-sign-"));
   const keychain = NodePath.join(workDir, "signing.keychain-db");
   const keychainPassword = NodeCrypto.randomBytes(16).toString("hex");
