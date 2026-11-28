@@ -50,10 +50,10 @@ const mobileEndorsementRows = [
 
     <div class="hero-float" aria-hidden="true">
       {[
-        { icon: "/harnesses/opencode-dark.svg", cls: "hf-opencode" },
-        { icon: "/harnesses/antigravity.svg", cls: "hf-antigravity" },
-        { icon: "/harnesses/claude-ai-icon.svg", cls: "hf-claude" },
-        { icon: "/harnesses/openai_dark.svg", cls: "hf-codex" },
+        { key: "opencode", icon: "/harnesses/opencode-dark.svg", cls: "hf-opencode" },
+        { key: "antigravity", icon: "/harnesses/antigravity.svg", cls: "hf-antigravity" },
+        { key: "claude", icon: "/harnesses/claude-ai-icon.svg", cls: "hf-claude" },
+        { key: "codex", icon: "/harnesses/openai_dark.svg", cls: "hf-codex" },
       ].map((m) => (
         <span class:list={["hero-float-mark", m.cls]}>
           <span class="hero-float-card"><img src={m.icon} alt="" /></span>
@@ -106,8 +106,8 @@ const mobileEndorsementRows = [
 
       <div class="hero-float-low" aria-hidden="true">
         {[
-          { icon: "/harnesses/grok-dark.svg", cls: "hf-grok" },
-          { icon: "/harnesses/cursor_light.svg", cls: "hf-cursor" },
+          { key: "grok", icon: "/harnesses/grok-dark.svg", cls: "hf-grok" },
+          { key: "cursor", icon: "/harnesses/cursor_light.svg", cls: "hf-cursor" },
         ].map((m) => (
           <span class:list={["hero-float-mark", m.cls]}>
             <span class="hero-float-card"><img src={m.icon} alt="" /></span>
@@ -1051,7 +1051,7 @@ const mobileEndorsementRows = [
   .pr-files > div:first-child { border-top: 0; }
   .pr-files code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pr-files span { flex: none; color: var(--fg-dim); }
-  .pr-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .pr-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
   .pr-trail {
     display: flex; flex-direction: column;
