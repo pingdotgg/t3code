@@ -9,22 +9,28 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+#[cfg(feature = "runner")]
 mod cells;
+pub mod client;
+pub mod protocol;
+#[cfg(feature = "runner")]
 mod runner;
 mod sql;
+#[cfg(feature = "runner")]
 pub mod ssh_tunnel;
 mod types;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runner"))]
 mod tests;
 
-pub use runner::{
-    CredentialFuture, DatabaseCredentialResolver, DatabaseRunner, IDLE, MAX_SQL_LENGTH, ROW_LIMIT,
-    ResolvedDatabaseCredential, TIMEOUT, VAULT_UNSUPPORTED,
-};
+pub use client::DatabaseHelperClient;
+#[cfg(feature = "runner")]
+pub use runner::{DatabaseRunner, IDLE, MAX_SQL_LENGTH, ROW_LIMIT, TIMEOUT};
 pub use types::{
-    DatabaseColumn, DatabaseConnection, DatabaseDriver, DatabaseOperation, DatabaseRequest,
-    DatabaseResponse, DatabaseRow, DatabaseSsh, DatabaseTls,
+    CredentialFuture, DatabaseColumn, DatabaseConnection, DatabaseCredentialResolver,
+    DatabaseDriver, DatabaseExecutor, DatabaseOperation, DatabaseRequest, DatabaseResponse,
+    DatabaseRow, DatabaseSsh, DatabaseTls, ResolvedDatabaseCredential, RunFuture,
+    VAULT_UNSUPPORTED,
 };
 
 /// Whether `sql` starts with a statement the panel runs (`select`, `with`, `show`, `describe`,

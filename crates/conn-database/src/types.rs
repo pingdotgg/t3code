@@ -2,9 +2,51 @@
 //! `DesktopDatabaseResponse` (`packages/contracts/src/ipc.ts`).
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+/// The error for a Vault entry. Vault's relay only accepts Conn's code signature.
+pub const VAULT_UNSUPPORTED: &str =
+    "Vault connections need the Conn desktop app. Add this database here by hand to open it.";
+
+/// Future returned by [`DatabaseCredentialResolver::resolve`].
+pub type CredentialFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<ResolvedDatabaseCredential, String>> + Send + 'a>>;
+
+/// Resolved connection and TLS requirement returned by a [`DatabaseCredentialResolver`].
+#[derive(Clone)]
+pub struct ResolvedDatabaseCredential {
+    pub connection: DatabaseConnection,
+    pub tls: Option<DatabaseTls>,
+}
+
+impl fmt::Debug for ResolvedDatabaseCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedDatabaseCredential")
+            .field("connection", &self.connection)
+            .field("tls", &self.tls)
+            .finish()
+    }
+}
+
+/// Resolves external/Vault database references (`vault_item_id`) on demand.
+pub trait DatabaseCredentialResolver: fmt::Debug + Send + Sync {
+    /// Resolves `item_id` into concrete connection parameters.
+    fn resolve<'a>(&'a self, item_id: &'a str, allow_unlock: bool) -> CredentialFuture<'a>;
+}
+
+/// Future returned by [`DatabaseExecutor::run`].
+pub type RunFuture<'a> = Pin<Box<dyn Future<Output = DatabaseResponse> + Send + 'a>>;
+
+/// Executes a [`DatabaseRequest`] either in-process (`DatabaseRunner`) or via the out-of-process
+/// helper (`DatabaseHelperClient`).
+pub trait DatabaseExecutor: fmt::Debug + Send + Sync {
+    /// Runs one call. Failures come back in `DatabaseResponse::error`.
+    fn run<'a>(&'a self, request: &'a DatabaseRequest) -> RunFuture<'a>;
+}
 
 /// The rows of the result: column name to cell. Cells are strings, numbers, booleans or null.
 pub type DatabaseRow = Map<String, Value>;
@@ -47,6 +89,7 @@ impl DatabaseDriver {
     /// Every driver, in the order the connection form lists them.
     pub const ALL: [Self; 3] = [Self::Mysql, Self::Pgsql, Self::Sqlite];
 
+    #[cfg(feature = "runner")]
     pub(crate) const fn default_port(self) -> u16 {
         match self {
             Self::Pgsql => 5432,
@@ -140,6 +183,10 @@ pub struct DatabaseRequest {
     pub table: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
+    /// Optional TLS requirement resolved from an external/Vault credential before forwarding to
+    /// the helper binary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<DatabaseTls>,
 }
 
 impl DatabaseRequest {
@@ -152,6 +199,7 @@ impl DatabaseRequest {
             operation,
             table: None,
             sql: None,
+            tls: None,
         }
     }
 

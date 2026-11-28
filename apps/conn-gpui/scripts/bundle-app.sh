@@ -31,6 +31,18 @@ fi
 [[ -x "$BIN" ]] || { echo "missing $BIN; build conn-app first" >&2; exit 1; }
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/conn-app"
+HELPER_BIN=""
+for candidate in \
+  "$ROOT/target/$PROFILE/conn-database-helper" \
+  "$ROOT/../../target/$PROFILE/conn-database-helper"; do
+  if [[ -x "$candidate" ]]; then
+    HELPER_BIN="$candidate"
+    break
+  fi
+done
+if [[ -n "$HELPER_BIN" ]]; then
+  cp "$HELPER_BIN" "$APP/Contents/MacOS/conn-database-helper"
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,6 +89,9 @@ IDENTITY="$(pick_signing_identity)"
 # Sign without hardened runtime in debug so CEF's on-demand framework dlopen works cleanly,
 # while still satisfying Vault's team + bundle-identifier code requirement.
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP/Contents/MacOS/conn-app"
+if [[ -x "$APP/Contents/MacOS/conn-database-helper" ]]; then
+  codesign --force --sign "$IDENTITY" --identifier "${BUNDLE_ID}.database-helper" --timestamp=none "$APP/Contents/MacOS/conn-database-helper"
+fi
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
 
 if [[ "$INSTALL" == "1" ]]; then

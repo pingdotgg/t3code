@@ -21,7 +21,7 @@ use conn_database::api::{
     connection_key, connection_target, describe_database_table, list_database_tables,
     new_connection, run_read_only_query,
 };
-use conn_database::{DatabaseColumn, DatabaseRunner};
+use conn_database::{DatabaseColumn, DatabaseHelperClient};
 use conn_desktop::vault::{VaultClient, VaultErrorKind};
 use conn_theme::Tokens;
 use gpui_kit::TestSupportExt as _;
@@ -111,7 +111,7 @@ pub struct DatabasePanel {
     owner: Option<conn_state::PanelOwner>,
     pending: PendingQueries,
     store: DatabaseStore,
-    runner: DatabaseRunner,
+    runner: DatabaseHelperClient,
     vault: VaultClient,
     env_connection: Option<PanelConnection>,
     vault_connections: Vec<PanelConnection>,
@@ -207,10 +207,9 @@ impl DatabasePanel {
         });
 
         let vault = VaultClient::new();
-        let runner = DatabaseRunner::with_resolver(
-            conn_database::ssh_tunnel::SSH_BINARY,
-            Arc::new(VaultCredentialResolver::new(vault.clone())),
-        );
+        let runner = DatabaseHelperClient::with_resolver(Arc::new(VaultCredentialResolver::new(
+            vault.clone(),
+        )));
         Self {
             tokens,
             project_key: None,

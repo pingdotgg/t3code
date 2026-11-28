@@ -300,7 +300,6 @@ pub(crate) fn measure_column_widths(result: &DatabaseQueryResult) -> Vec<f32> {
     reason = "tests assert and use ? for setup"
 )]
 mod tests {
-    use conn_database::DatabaseRunner;
     use conn_database::api::{
         CallOptions, ConnectionSource, browse_table_sql, describe_database_table,
         list_database_tables, new_connection, run_read_only_query,
@@ -496,7 +495,76 @@ mod tests {
             "driver detected as sqlite"
         );
 
-        let runner = DatabaseRunner::new();
+        #[derive(Debug)]
+        struct StubExecutor;
+
+        impl conn_database::DatabaseExecutor for StubExecutor {
+            fn run<'a>(
+                &'a self,
+                request: &'a conn_database::DatabaseRequest,
+            ) -> conn_database::RunFuture<'a> {
+                Box::pin(async move {
+                    match request.operation {
+                        conn_database::DatabaseOperation::Tables => {
+                            conn_database::DatabaseResponse {
+                                tables: vec!["users".to_owned()],
+                                ..conn_database::DatabaseResponse::default()
+                            }
+                        }
+                        conn_database::DatabaseOperation::Describe => {
+                            conn_database::DatabaseResponse {
+                                columns: vec![
+                                    DatabaseColumn {
+                                        name: "id".to_owned(),
+                                        data_type: "INTEGER".to_owned(),
+                                        nullable: false,
+                                        default_value: None,
+                                        primary: true,
+                                    },
+                                    DatabaseColumn {
+                                        name: "email".to_owned(),
+                                        data_type: "TEXT".to_owned(),
+                                        nullable: false,
+                                        default_value: None,
+                                        primary: false,
+                                    },
+                                    DatabaseColumn {
+                                        name: "bio".to_owned(),
+                                        data_type: "TEXT".to_owned(),
+                                        nullable: true,
+                                        default_value: None,
+                                        primary: false,
+                                    },
+                                ],
+                                ..conn_database::DatabaseResponse::default()
+                            }
+                        }
+                        conn_database::DatabaseOperation::Query => {
+                            let mut row1 = conn_database::DatabaseRow::new();
+                            row1.insert("id".to_owned(), serde_json::json!(1));
+                            row1.insert("email".to_owned(), serde_json::json!("nick@example.com"));
+                            row1.insert("bio".to_owned(), serde_json::Value::Null);
+                            let mut row2 = conn_database::DatabaseRow::new();
+                            row2.insert("id".to_owned(), serde_json::json!(2));
+                            row2.insert("email".to_owned(), serde_json::json!("ada@example.com"));
+                            row2.insert("bio".to_owned(), serde_json::json!("hello world"));
+                            conn_database::DatabaseResponse {
+                                result_columns: vec![
+                                    "id".to_owned(),
+                                    "email".to_owned(),
+                                    "bio".to_owned(),
+                                ],
+                                rows: vec![row1, row2],
+                                row_count: 2,
+                                ..conn_database::DatabaseResponse::default()
+                            }
+                        }
+                    }
+                })
+            }
+        }
+
+        let runner = StubExecutor;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;

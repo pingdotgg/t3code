@@ -9,10 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::runner::DatabaseRunner;
 use super::types::{
-    DatabaseColumn, DatabaseConnection, DatabaseDriver, DatabaseRequest, DatabaseResponse,
-    DatabaseRow,
+    DatabaseColumn, DatabaseConnection, DatabaseDriver, DatabaseExecutor, DatabaseRequest,
+    DatabaseResponse, DatabaseRow,
 };
 
 /// Where a panel connection comes from.
@@ -384,7 +383,7 @@ pub fn call_error_message(error: &str) -> String {
 }
 
 async fn call(
-    runner: &DatabaseRunner,
+    runner: &(impl DatabaseExecutor + ?Sized),
     request: DatabaseRequest,
     options: CallOptions,
 ) -> Result<DatabaseResponse, DatabaseCallError> {
@@ -399,7 +398,7 @@ async fn call(
 
 /// The tables and views of the database.
 pub async fn list_database_tables(
-    runner: &DatabaseRunner,
+    runner: &(impl DatabaseExecutor + ?Sized),
     connection: &DatabaseConnection,
     options: CallOptions,
 ) -> Result<Vec<String>, DatabaseCallError> {
@@ -412,7 +411,7 @@ pub async fn list_database_tables(
 
 /// The columns of `table`.
 pub async fn describe_database_table(
-    runner: &DatabaseRunner,
+    runner: &(impl DatabaseExecutor + ?Sized),
     connection: &DatabaseConnection,
     table: &str,
     options: CallOptions,
@@ -428,7 +427,7 @@ pub async fn describe_database_table(
 
 /// Runs a read-only statement.
 pub async fn run_read_only_query(
-    runner: &DatabaseRunner,
+    runner: &(impl DatabaseExecutor + ?Sized),
     connection: &DatabaseConnection,
     sql: &str,
     options: CallOptions,

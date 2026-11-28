@@ -348,15 +348,19 @@ async fn live_round_trip(connection: DatabaseConnection) -> TestResult {
     let tables = runner
         .run(&DatabaseRequest::tables(connection.clone()))
         .await;
-    assert_eq!(tables.error, None);
+    assert_eq!(tables.error, None, "listing tables succeeds");
     let query = runner
         .run(&DatabaseRequest::query(
             connection.clone(),
             "select 1 as one",
         ))
         .await;
-    assert_eq!(query.error, None);
-    assert_eq!(query.rows, [row(&[("one", json!(1))])]);
+    assert_eq!(query.error, None, "select 1 succeeds");
+    assert_eq!(
+        query.rows,
+        [row(&[("one", json!(1))])],
+        "select 1 returns expected row"
+    );
     // One statement only, and the session is read-only.
     let stacked = runner
         .run(&DatabaseRequest::query(
@@ -376,9 +380,9 @@ async fn live_round_trip(connection: DatabaseConnection) -> TestResult {
     let again = runner
         .run(&DatabaseRequest::query(connection, "select 2 as two").reconnecting(true))
         .await;
-    assert_eq!(again.error, None);
+    assert_eq!(again.error, None, "reconnected query succeeds");
     runner.close_all().await;
-    assert_eq!(runner.open_connections(), 0);
+    assert_eq!(runner.open_connections(), 0, "all connections closed");
     Ok(())
 }
 

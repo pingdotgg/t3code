@@ -8,6 +8,7 @@ const READING_KEYWORDS: [&str; 9] = [
 ];
 
 /// The message for a statement the panel refuses to send.
+#[cfg(any(feature = "runner", test))]
 pub(crate) const READ_ONLY_MESSAGE: &str =
     "The Database panel is read-only. Run select, with, show, describe or explain statements.";
 
@@ -43,6 +44,7 @@ pub(crate) fn is_reading(sql: &str) -> bool {
 }
 
 /// `Err` with the read-only message unless `sql` is a reading statement.
+#[cfg(any(feature = "runner", test))]
 pub(crate) fn assert_reading(sql: &str) -> Result<(), String> {
     if is_reading(sql) {
         Ok(())
@@ -55,6 +57,7 @@ pub(crate) fn assert_reading(sql: &str) -> Result<(), String> {
 ///
 /// Node's `DatabaseSync.prepare` compiles only the first statement; sqlx's SQLite driver runs
 /// them all, so the runner cuts the text first.
+#[cfg(any(feature = "runner", test))]
 pub(crate) fn first_statement(sql: &str) -> &str {
     let bytes = sql.as_bytes();
     let mut index = 0;

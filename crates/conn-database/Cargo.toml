@@ -7,15 +7,24 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["runner"]
+runner = ["dep:chrono", "dep:futures", "dep:sqlx", "tokio/io-std", "tokio/rt-multi-thread", "tokio/macros"]
+
+[[bin]]
+name = "conn-database-helper"
+path = "src/bin/conn-database-helper.rs"
+required-features = ["runner"]
+
 [dependencies]
-chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"], optional = true }
 conn-process.workspace = true
-futures.workspace = true
+futures = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "mysql", "postgres", "sqlite-bundled", "json", "chrono", "uuid", "bigdecimal"] }
+sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "mysql", "postgres", "sqlite-bundled", "json", "chrono", "uuid", "bigdecimal"], optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["process", "io-util"] }
+tokio = { workspace = true, features = ["process", "io-util", "sync", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true

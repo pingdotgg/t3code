@@ -6,9 +6,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
@@ -29,35 +27,10 @@ use super::cells::{mysql_cell, postgres_cell, sqlite_cell, text};
 use super::sql::{assert_reading, first_statement};
 use super::ssh_tunnel::{SSH_BINARY, SshTunnel, SshTunnelTarget, open_ssh_tunnel};
 use super::types::{
-    DatabaseColumn, DatabaseConnection, DatabaseDriver, DatabaseOperation, DatabaseRequest,
-    DatabaseResponse, DatabaseRow, DatabaseTls,
+    DatabaseColumn, DatabaseConnection, DatabaseCredentialResolver, DatabaseDriver,
+    DatabaseExecutor, DatabaseOperation, DatabaseRequest, DatabaseResponse, DatabaseRow,
+    DatabaseTls, RunFuture, VAULT_UNSUPPORTED,
 };
-
-/// Future returned by [`DatabaseCredentialResolver::resolve`].
-pub type CredentialFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<ResolvedDatabaseCredential, String>> + Send + 'a>>;
-
-/// Resolved connection and TLS requirement returned by a [`DatabaseCredentialResolver`].
-#[derive(Clone)]
-pub struct ResolvedDatabaseCredential {
-    pub connection: DatabaseConnection,
-    pub tls: Option<DatabaseTls>,
-}
-
-impl fmt::Debug for ResolvedDatabaseCredential {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ResolvedDatabaseCredential")
-            .field("connection", &self.connection)
-            .field("tls", &self.tls)
-            .finish()
-    }
-}
-
-/// Resolves external/Vault database references (`vault_item_id`) on demand.
-pub trait DatabaseCredentialResolver: fmt::Debug + Send + Sync {
-    /// Resolves `item_id` into concrete connection parameters.
-    fn resolve<'a>(&'a self, item_id: &'a str, allow_unlock: bool) -> CredentialFuture<'a>;
-}
 
 /// The panel keeps the first rows of a result.
 pub const ROW_LIMIT: usize = 500;
@@ -69,10 +42,6 @@ pub const IDLE: Duration = Duration::from_secs(5 * 60);
 pub const MAX_SQL_LENGTH: usize = 200_000;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The error for a Vault entry. Vault's relay only accepts Conn's code signature.
-pub const VAULT_UNSUPPORTED: &str =
-    "Vault connections need the Conn desktop app. Add this database here by hand to open it.";
 
 /// Why one call failed.
 #[derive(Debug)]
@@ -725,6 +694,12 @@ impl Default for DatabaseRunner {
     }
 }
 
+impl DatabaseExecutor for DatabaseRunner {
+    fn run<'a>(&'a self, request: &'a DatabaseRequest) -> RunFuture<'a> {
+        Box::pin(async move { DatabaseRunner::run(self, request).await })
+    }
+}
+
 /// Connections by everything that reaches the database.
 fn session_key(connection: &DatabaseConnection) -> String {
     if let Some(id) = &connection.vault_item_id {
@@ -897,7 +872,7 @@ impl DatabaseRunner {
         request: &DatabaseRequest,
     ) -> CallResult<(DatabaseConnection, Option<DatabaseTls>)> {
         let Some(item_id) = request.connection.vault_item_id.as_deref() else {
-            return Ok((request.connection.clone(), None));
+            return Ok((request.connection.clone(), request.tls));
         };
         let Some(resolver) = &self.inner.resolver else {
             return Err(CallError::plain(VAULT_UNSUPPORTED));
