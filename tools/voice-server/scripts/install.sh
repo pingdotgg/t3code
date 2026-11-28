@@ -51,6 +51,19 @@ encoders="$("$ffmpeg_bin" -hide_banner -encoders 2>/dev/null)"
 
 mkdir -p "$home_dir" "$models"
 
+# An NVIDIA GPU with the CUDA toolkit gets a CUDA build (the PC); every other host builds for its CPU.
+gpu_flags=()
+if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+  nvcc_bin="$(command -v nvcc || true)"
+  [[ -z "$nvcc_bin" && -x /usr/local/cuda/bin/nvcc ]] && nvcc_bin=/usr/local/cuda/bin/nvcc
+  if [[ -n "$nvcc_bin" ]]; then
+    gpu_flags=(-DGGML_CUDA=ON "-DCMAKE_CUDA_COMPILER=$nvcc_bin")
+    WHISPER_BUILD="$WHISPER_BUILD cuda"
+  else
+    say "found an NVIDIA GPU but no CUDA toolkit (nvcc): building for the CPU; install the toolkit and rerun for the GPU"
+  fi
+fi
+
 build_whisper() {
   local cmake
   if command -v cmake >/dev/null; then
@@ -60,11 +73,12 @@ build_whisper() {
   else
     fail "needs cmake (or uv to fetch it)"
   fi
-  say "building whisper.cpp $WHISPER_VERSION for this CPU (a few minutes)"
+  say "building whisper.cpp $WHISPER_BUILD (a few minutes, longer with CUDA)"
   rm -rf "$whisper_dir.tmp"
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp "$whisper_dir.tmp"
   "${cmake[@]}" -S "$whisper_dir.tmp" -B "$whisper_dir.tmp/build" -DCMAKE_BUILD_TYPE=Release \
-    -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON >/dev/null
+    -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON \
+    "${gpu_flags[@]}" >/dev/null
   # Half the cores: the host keeps serving sessions while this builds.
   "${cmake[@]}" --build "$whisper_dir.tmp/build" --config Release -j "$(( ($(nproc) + 1) / 2 ))" \
     --target whisper-cli whisper-server whisper-vad-speech-segments >/dev/null
