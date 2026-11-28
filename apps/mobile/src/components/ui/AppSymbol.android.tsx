@@ -74,7 +74,6 @@ import IconGitPullRequestClosed from "@tabler/icons-react-native/IconGitPullRequ
 import IconGitPullRequestDraft from "@tabler/icons-react-native/IconGitPullRequestDraft";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
 import IconGitBranch from "@tabler/icons-react-native/IconGitBranch";
-import IconGitFork from "@tabler/icons-react-native/IconGitFork";
 import IconGauge from "@tabler/icons-react-native/IconGauge";
 import IconGitMerge from "@tabler/icons-react-native/IconGitMerge";
 import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
@@ -149,7 +148,6 @@ import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
-  "git.fork": IconGitFork,
   "gauge.with.dots.needle.67percent": IconGauge,
   plusminus: IconPlusMinus,
   "git.pull-request.closed": IconGitPullRequestClosed,
@@ -311,7 +309,6 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.pull-request.closed"
     | "git.pull-request.draft"
     | "git.commit"
-    | "git.fork"
     | "git.issue"
     | "file.diff"
     | "robot",
@@ -324,7 +321,6 @@ const SF_ICON_LOOKUP: Partial<
     | "git.pull-request.closed"
     | "git.pull-request.draft"
     | "git.commit"
-    | "git.fork"
     | "git.issue"
     | "file.diff"
     | "robot",
