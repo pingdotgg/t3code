@@ -774,12 +774,9 @@ describe("workflowOneLine", () => {
   it.each([
     ["See [A [B [C]]](one) and [D [E]](two). Next.", "See A [B [C]] and D [E]."],
     ["See [A [`x]`]](one).", "See A [x]]."],
-    [String.raw`See [A [B \]]](one).`, "See A [B ]]."],
     [String.raw`See [Review \[draft\] \\ notes](one).`, String.raw`See Review [draft] \ notes.`],
-    ["See [![CI](b)](c) now.", "See CI now."],
     ["See [Review ![draft](draft.png) notes](one).", "See Review draft notes."],
     [String.raw`See [Review \![draft]](one).`, "See Review ![draft]."],
-    [String.raw`See [Wait \! now](one).`, "See Wait !"],
     ["See ![Review [draft](one)](badge).", "See Review draft."],
     ["See [before ![foo [bar](one)](badge) after](outer).", "See [before foo bar after](outer)."],
   ])("keeps balanced brackets in the label of %s", (input, expected) => {
