@@ -2,6 +2,7 @@ import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,6 +31,27 @@ const TAILSCALE_PROBE_TIMEOUT = Duration.millis(2_500);
 
 const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "tailscale.exe" =>
   platform === "win32" ? "tailscale.exe" : "tailscale";
+
+// Windows searches the child's cwd before PATH for a bare name, so only absolute paths spawn there.
+// Without an install the absolute path fails as the spawner's own ENOENT, read as not installed.
+const tailscaleSpawnPath = Effect.fn("tailscale.spawnPath")(function* (platform: NodeJS.Platform) {
+  const executable = tailscaleCommandForPlatform(platform);
+  if (platform !== "win32") return executable;
+  const environment = yield* HostProcess.Environment;
+  const resolveExecutable = yield* SpawnExecutableResolution;
+  const onPath = yield* Effect.promise(async () =>
+    resolveExecutable(executable, platform, environment),
+  );
+  if (onPath !== undefined) return onPath;
+  const programFiles = Object.entries(environment).find(
+    ([name]) => name.toLowerCase() === "programfiles",
+  )?.[1];
+  const root =
+    programFiles && /^[A-Za-z]:[\\/]/.test(programFiles)
+      ? programFiles.replace(/[\\/]+$/, "")
+      : "C:\\Program Files";
+  return `${root}\\Tailscale\\${executable}`;
+});
 
 const TailscaleCommandContext = {
   executable: Schema.Literals(["tailscale", "tailscale.exe"]),
@@ -253,7 +275,7 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
     subcommand,
     argumentCount: args.length,
   };
-  const command = ChildProcess.make(executable, [...args], {
+  const command = ChildProcess.make(yield* tailscaleSpawnPath(hostPlatform), [...args], {
     forceKillAfter: TAILSCALE_KILL_GRACE,
   });
   return yield* Effect.gen(function* () {
@@ -408,9 +430,10 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
     argumentCount: args.length,
   };
   const timeout = Duration.fromInputUnsafe(timeoutInput);
+  const spawnPath = yield* tailscaleSpawnPath(hostPlatform);
   return yield* Effect.gen(function* () {
     const child = yield* spawner
-      .spawn(ChildProcess.make(executable, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))
+      .spawn(ChildProcess.make(spawnPath, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))
       .pipe(
         Effect.mapError((cause) => new TailscaleCommandSpawnError({ ...commandContext, cause })),
         Effect.catchDefect((cause) =>

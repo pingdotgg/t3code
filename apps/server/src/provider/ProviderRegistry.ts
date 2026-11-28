@@ -1278,11 +1278,17 @@ export const layer = Layer.effect(
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;
       }
+      const reprobeMachine = (instance.invalidateCaches ?? Effect.void).pipe(
+        Effect.andThen(refreshInstance(input.instanceId)),
+      );
+      // Probing a missing CLI in a workspace would let Windows run a same-named file found there.
+      if (!provider.installed) {
+        return input.fresh ? yield* reprobeMachine : providers;
+      }
       const token = yield* Deferred.make<void>();
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
       const refreshMachineSnapshot = input.fresh
-        ? (instance.invalidateCaches ?? Effect.void).pipe(
-            Effect.andThen(refreshInstance(input.instanceId)),
+        ? reprobeMachine.pipe(
             Effect.andThen(Ref.get(providersRef)),
             Effect.map((current) =>
               workspaceSnapshotOf(

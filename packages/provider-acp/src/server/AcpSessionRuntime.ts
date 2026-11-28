@@ -1469,7 +1469,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : yield* resolveSpawnCommand(options.spawn.command, options.spawn.args, {
           ...(options.spawn.env ? { env: options.spawn.env } : {}),
           extendEnv: spawnExtendsEnv(options.spawn),
-        });
+        }).pipe(
+          Effect.mapError(
+            (cause) => new EffectAcpErrors.AcpSpawnError({ command: options.spawn.command, cause }),
+          ),
+        );
   const commandLookupEnv = spawnExtendsEnv(options.spawn)
     ? { ...process.env, ...options.spawn.env }
     : (options.spawn.env ?? {});

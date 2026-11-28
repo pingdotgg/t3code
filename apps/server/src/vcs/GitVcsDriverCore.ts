@@ -1431,13 +1431,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? commandInput.args
             : ["-c", `core.hooksPath=${limits.hooksPath}`, ...commandInput.args];
         const spawnEnv = { ...env, ...windowsLongPathConfigEnv(hostPlatform, env) };
-        const resolved = yield* resolveSpawnCommand("git", [], { env: spawnEnv });
         const spawnError = (cause: unknown) =>
           new GitCommandError({
             ...gitCommandContext(commandInput),
             detail: "Failed to spawn Git process.",
             cause,
           });
+        const resolved = yield* resolveSpawnCommand("git", [], { env: spawnEnv }).pipe(
+          Effect.mapError(spawnError),
+        );
         // cmd wrappers truncate multiline commits; leave git.cmd handling to Node lookup.
         const executable = resolved.shell ? "git" : resolved.command;
         const child = yield* commandSpawner

@@ -125,7 +125,10 @@ async function resolveSpawnExecutableWithNode(
     // A raw empty component of a nonempty POSIX PATH is the current directory.
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
-    if (normalizedPathEntry.length === 0 || isRelativeWindowsPathEntry(normalizedPathEntry, platform)) {
+    if (
+      normalizedPathEntry.length === 0 ||
+      isRelativeWindowsPathEntry(normalizedPathEntry, platform)
+    ) {
       continue;
     }
     const names =

@@ -5,12 +5,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import {
   ensureTailscaleServe,
@@ -467,6 +469,131 @@ describe("tailscale", () => {
         Effect.exit,
       );
       assert.isTrue(Exit.isFailure(exit), "no Serve route was configured");
+    });
+  });
+
+  describe("Windows executable", () => {
+    const missingProcess = (command: string) =>
+      PlatformError.systemError({
+        _tag: "NotFound",
+        module: "ChildProcess",
+        method: "spawn",
+        pathOrDescriptor: command,
+        syscall: `spawn ${command}`,
+      });
+
+    function layerResolvedSpawner(input: {
+      readonly platform: NodeJS.Platform;
+      readonly onPath?: string;
+      readonly environment?: NodeJS.ProcessEnv;
+      readonly installed?: boolean;
+      readonly lookups: Array<string>;
+      readonly spawned: Array<string>;
+    }) {
+      return Layer.mergeAll(
+        Layer.succeed(HostProcess.Platform, input.platform),
+        Layer.succeed(HostProcess.Environment, input.environment ?? {}),
+        Layer.succeed(SpawnExecutableResolution, async (command: string) => {
+          input.lookups.push(command);
+          return command === "tailscale.exe" ? input.onPath : undefined;
+        }),
+        Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            const spawned = command._tag === "StandardCommand" ? command.command : "";
+            input.spawned.push(spawned);
+            return input.installed === false
+              ? Effect.fail(missingProcess(spawned))
+              : Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
+          }),
+        ),
+      );
+    }
+
+    it.effect("spawns tailscale from its absolute PATH match", () => {
+      const lookups: Array<string> = [];
+      const spawned: Array<string> = [];
+      const layer = layerResolvedSpawner({
+        platform: "win32",
+        onPath: "C:\\Tools\\tailscale.exe",
+        lookups,
+        spawned,
+      });
+      return Effect.gen(function* () {
+        yield* readTailscaleStatus.pipe(Effect.provide(layer));
+        yield* ensureTailscaleServe({ localPort: 13773 }).pipe(Effect.provide(layer));
+        assert.deepEqual(spawned, [
+          "C:\\Tools\\tailscale.exe",
+          "C:\\Tools\\tailscale.exe",
+          "C:\\Tools\\tailscale.exe",
+        ]);
+      });
+    });
+
+    it.effect("falls back to the Program Files install when PATH has no tailscale", () => {
+      const lookups: Array<string> = [];
+      const spawned: Array<string> = [];
+      const layer = layerResolvedSpawner({
+        platform: "win32",
+        environment: { PROGRAMFILES: "D:\\Apps" },
+        lookups,
+        spawned,
+      });
+      return Effect.gen(function* () {
+        yield* readTailscaleStatus.pipe(Effect.provide(layer));
+        yield* ensureTailscaleServe({ localPort: 13773 }).pipe(Effect.provide(layer));
+        assert.deepEqual(spawned, [
+          "D:\\Apps\\Tailscale\\tailscale.exe",
+          "D:\\Apps\\Tailscale\\tailscale.exe",
+          "D:\\Apps\\Tailscale\\tailscale.exe",
+        ]);
+      });
+    });
+
+    it.effect("reports a host without Tailscale as a missing executable", () => {
+      const lookups: Array<string> = [];
+      const spawned: Array<string> = [];
+      const layer = layerResolvedSpawner({
+        platform: "win32",
+        installed: false,
+        lookups,
+        spawned,
+      });
+      return Effect.gen(function* () {
+        const statusError = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
+        assert.instanceOf(statusError, TailscaleCommandSpawnError);
+        assert.equal(statusError.executable, "tailscale.exe");
+        const serveError = yield* ensureTailscaleServe({ localPort: 13773 }).pipe(
+          Effect.flip,
+          Effect.provide(layer),
+        );
+        assert.instanceOf(serveError, TailscaleCommandSpawnError);
+        for (const error of [statusError, serveError]) {
+          assert.isTrue(PlatformError.isPlatformError(error.cause));
+          assert.equal((error.cause as PlatformError.PlatformError).reason._tag, "NotFound");
+        }
+        assert.deepEqual(spawned, [
+          "C:\\Program Files\\Tailscale\\tailscale.exe",
+          "C:\\Program Files\\Tailscale\\tailscale.exe",
+          "C:\\Program Files\\Tailscale\\tailscale.exe",
+        ]);
+      });
+    });
+
+    it.effect("keeps spawning the bare name off Windows", () => {
+      const lookups: Array<string> = [];
+      const spawned: Array<string> = [];
+      const layer = layerResolvedSpawner({
+        platform: "linux",
+        onPath: "/opt/tailscale",
+        lookups,
+        spawned,
+      });
+      return Effect.gen(function* () {
+        yield* readTailscaleStatus.pipe(Effect.provide(layer));
+        assert.deepEqual(spawned, ["tailscale"]);
+        assert.deepEqual(lookups, []);
+      });
     });
   });
 

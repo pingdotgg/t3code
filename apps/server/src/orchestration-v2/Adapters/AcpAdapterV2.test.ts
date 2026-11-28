@@ -602,7 +602,10 @@ it.effect("detaches owned ACP processes on POSIX hosts but not on Windows", () =
     ] as const) {
       let detached: boolean | undefined;
       yield* AcpSessionRuntime.make({
-        spawn: { command: "acp-agent", args: [] },
+        spawn: {
+          command: platform === "win32" ? "C:\\agents\\acp-agent.exe" : "acp-agent",
+          args: [],
+        },
         cwd: process.cwd(),
         clientInfo: { name: "test", version: "1" },
         ownDetachedProcessGroup: true,

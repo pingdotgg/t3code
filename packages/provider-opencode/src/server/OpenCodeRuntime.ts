@@ -622,7 +622,15 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       env: input.environment,
       shared: true,
     });
-    const spawnCommand = yield* resolveCommand(launch.command, launch.args, input.environment);
+    const toSpawnError = (cause: unknown) =>
+      new OpenCodeRuntimeError({
+        operation: "startOpenCodeServerProcess",
+        detail: `Failed to spawn OpenCode server process: ${openCodeRuntimeErrorDetail(cause)}`,
+        cause,
+      });
+    const spawnCommand = yield* resolveCommand(launch.command, launch.args, input.environment).pipe(
+      Effect.mapError(toSpawnError),
+    );
     // A server T3 starts always has a password; without a configured one it is generated and
     // kept in memory.
     const serverPassword =
@@ -650,17 +658,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           extendEnv: input.environment === undefined,
         }),
       )
-      .pipe(
-        Effect.provideService(Scope.Scope, runtimeScope),
-        Effect.mapError(
-          (cause) =>
-            new OpenCodeRuntimeError({
-              operation: "startOpenCodeServerProcess",
-              detail: `Failed to spawn OpenCode server process: ${openCodeRuntimeErrorDetail(cause)}`,
-              cause,
-            }),
-        ),
-      );
+      .pipe(Effect.provideService(Scope.Scope, runtimeScope), Effect.mapError(toSpawnError));
 
     // Signals the server's own group and force-kills only what outlives the grace,
     // so a group that exits promptly does not hold up the scope that closes it.

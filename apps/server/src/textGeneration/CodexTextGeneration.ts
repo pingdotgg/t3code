@@ -321,6 +321,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
+      const toSpawnError = (cause: unknown) =>
+        normalizeCliError("codex", operation, cause, "Failed to spawn Codex CLI process");
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
@@ -356,7 +358,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "-",
         ],
         { env: effectiveEnvironment },
-      );
+      ).pipe(Effect.mapError(toSpawnError));
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
         cwd,
@@ -367,13 +369,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         forceKillAfter: "1 second",
       });
 
-      const child = yield* commandSpawner
-        .spawn(command)
-        .pipe(
-          Effect.mapError((cause) =>
-            normalizeCliError("codex", operation, cause, "Failed to spawn Codex CLI process"),
-          ),
-        );
+      const child = yield* commandSpawner.spawn(command).pipe(Effect.mapError(toSpawnError));
 
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [

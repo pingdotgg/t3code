@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -736,6 +737,29 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
     ),
   );
 
+  it.effect("skips relative Windows PATH entries", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const executable = path.join(directory, "tool.EXE");
+      yield* fs.writeFileString(executable, "");
+      const relative = new Set([".", "bin", "tool.EXE", path.join("bin", "tool.EXE")]);
+      const env = { PATH: `.;bin;${directory}`, PATHEXT: ".EXE" };
+      const resolved = yield* resolveCommandPath("tool", { env }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (file) => fs.stat(relative.has(file) ? executable : file),
+        }),
+      );
+      expect(resolved).toBe(executable);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(CommandResolutionCache, new Map()),
+      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+    ),
+  );
+
   // A POSIX directory joined with win32 separators names nothing, so this needs a Windows host.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
     "relists a changed PATH directory in the spawn resolver",
@@ -1357,7 +1381,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         const lookup = resolveSpawnCommand("tool", ["status"], {
           env: { PATH: "C:\\first;C:\\later", PATHEXT: ".EXE;.CMD" },
         });
-        expect((yield* lookup).command).toBe("tool");
+        expect((yield* Effect.flip(lookup)).reason._tag).toBe("NotFound");
         files.add("C:\\first\\tool.CMD");
         files.add("C:\\first\\tool.EXE");
         files.add("C:\\later\\tool.EXE");
@@ -1390,10 +1414,11 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
       }).pipe(
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideService(SpawnExecutableResolution, () => "C:\\nodejs\\node.exe"),
       );
 
       expect(command).toEqual({
-        command: "node.exe",
+        command: "C:\\nodejs\\node.exe",
         args: ["script.js", "hello & goodbye"],
         shell: false,
       });
@@ -1570,21 +1595,81 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     );
   });
 
-  it.effect("does not fall back to a shell for unresolved Windows commands", () =>
+  it.effect("fails an unresolved bare Windows command as a missing executable", () =>
     Effect.gen(function* () {
-      const command = yield* resolveSpawnCommand("missing & calc", ["unsafe & value"], {
+      const error = yield* resolveSpawnCommand("missing & calc", ["unsafe & value"], {
         env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
       }).pipe(
+        Effect.flip,
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(CommandResolutionCache, new Map()),
       );
 
-      expect(command).toEqual({
-        command: "missing & calc",
-        args: ["unsafe & value"],
-        shell: false,
+      expect(PlatformError.isPlatformError(error)).toBe(true);
+      expect(error.reason).toMatchObject({
+        _tag: "NotFound",
+        module: "ChildProcess",
+        method: "spawn",
+        syscall: "spawn missing & calc",
       });
+      expect(error.reason.cause).toMatchObject({ code: "ENOENT", path: "missing & calc" });
     }),
+  );
+
+  it.effect("still passes an unresolved explicit Windows path to the spawner", () =>
+    Effect.gen(function* () {
+      const command = yield* resolveSpawnCommand("C:\\missing\\tool.exe", ["status"], {
+        env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideService(SpawnExecutableResolution, () => undefined),
+      );
+
+      expect(command).toEqual({ command: "C:\\missing\\tool.exe", args: ["status"], shell: false });
+    }),
+  );
+
+  it.effect("leaves an unresolved command unchanged on POSIX", () =>
+    Effect.gen(function* () {
+      const command = yield* resolveSpawnCommand("missing", ["status"], {
+        env: { PATH: "" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(SpawnExecutableResolution, () => undefined),
+      );
+
+      expect(command).toEqual({ command: "missing", args: ["status"], shell: false });
+    }),
+  );
+
+  it.effect("searches only absolute PATH entries on Windows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-spawn-" });
+        const fixture = NodePath.join(directory, "tool.EXE");
+        yield* fs.writeFileString(fixture, "");
+        const stat = yield* Effect.promise(() => NodeFS.promises.stat(fixture));
+        const files = new Set([
+          "tool.EXE",
+          "bin\\tool.EXE",
+          "C:foo\\tool.EXE",
+          "C:\\tools\\tool.EXE",
+        ]);
+        using _stat = vi.spyOn(NodeFS.promises, "stat").mockImplementation(async (candidate) => {
+          if (!files.has(String(candidate))) throw new Error("not found");
+          return stat;
+        });
+        const resolve = (PATH: string) =>
+          Effect.promise(async () =>
+            SpawnExecutableResolution.defaultValue()("tool", "win32", { PATH, PATHEXT: ".EXE" }),
+          );
+
+        expect(yield* resolve(".;bin;C:foo;C:\\tools")).toBe("C:\\tools\\tool.EXE");
+        expect(yield* resolve(".;bin;C:foo")).toBeUndefined();
+      }),
+    ),
   );
 });
 

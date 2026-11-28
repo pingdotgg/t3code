@@ -7,6 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1151,12 +1152,15 @@ it.layer(
           HttpClient.HttpClient,
           HttpClient.make(() => Effect.die("the installer's latest should not come from npm")),
         ),
+        Effect.provideService(SpawnExecutableResolution, async (command) =>
+          command === "choco" ? "C:\\ProgramData\\chocolatey\\bin\\choco.exe" : undefined,
+        ),
       );
 
       expect(latest).toBe("2.1.304");
-      expect(probes.map(({ command }) => NodePath.basename(command).replace(/\.\w+$/, ""))).toEqual(
-        ["choco"],
-      );
+      expect(probes.map(({ command }) => command)).toEqual([
+        "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+      ]);
       expect(probes[0]?.args).toEqual(["search", "claude-code", "--exact", "--limit-output"]);
       expect(
         createProviderVersionAdvisory({

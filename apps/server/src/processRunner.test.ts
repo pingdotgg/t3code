@@ -207,7 +207,9 @@ describe("runProcess", () => {
         const error = yield* run("C:\\tools\\vp.cmd", ["run", unsafe]).pipe(Effect.flip);
         expect(error).toMatchObject({ _tag: "ProcessSpawnError", command: "vp", shell: true });
         if (error._tag !== "ProcessSpawnError") return expect.fail("Expected ProcessSpawnError");
-        expect(String(error.cause)).toContain("cannot be passed safely through a .cmd/.bat launcher");
+        expect(String(error.cause)).toContain(
+          "cannot be passed safely through a .cmd/.bat launcher",
+        );
       }
       expect(spawned).toEqual([]);
 

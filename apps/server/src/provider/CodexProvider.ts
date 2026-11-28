@@ -647,11 +647,13 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* codexProcessEnvironment(input);
+  const toSpawnError = (cause: unknown) =>
+    new CodexErrors.CodexAppServerSpawnError({ command: `${input.binaryPath} app-server`, cause });
   const spawnCommand = yield* resolveSpawnCommand(
     input.binaryPath,
     codexAppServerArgs(input.launchArgs),
     { env: environment, extendEnv: true },
-  );
+  ).pipe(Effect.mapError(toSpawnError));
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -662,15 +664,7 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
         shell: spawnCommand.shell,
       }),
     )
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new CodexErrors.CodexAppServerSpawnError({
-            command: `${input.binaryPath} app-server`,
-            cause,
-          }),
-      ),
-    );
+    .pipe(Effect.mapError(toSpawnError));
   const clientContext = yield* Layer.build(CodexClient.layerChildProcess(child));
   const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
     Effect.provide(clientContext),

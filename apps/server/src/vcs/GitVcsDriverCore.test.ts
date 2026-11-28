@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
@@ -8917,9 +8918,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         NodeFS.symlinkSync(outside, pathService.join(worktreePath, "shared"), "junction");
 
         const platform = yield* HostProcess.Platform;
-        yield* driver
-          .removeWorktree({ cwd, path: worktreePath, force: true })
-          .pipe(Effect.provideService(HostProcess.Platform, suffix ? "win32" : platform));
+        yield* driver.removeWorktree({ cwd, path: worktreePath, force: true }).pipe(
+          Effect.provideService(HostProcess.Platform, suffix ? "win32" : platform),
+          // Simulated Windows path rules still spawn this host's real Git.
+          Effect.provideService(SpawnExecutableResolution, (command, _platform, env) =>
+            SpawnExecutableResolution.defaultValue()(command, platform, env),
+          ),
+        );
 
         assert.deepEqual(NodeFS.readdirSync(pathService.dirname(worktreePath)), []);
         assert.isFalse(
