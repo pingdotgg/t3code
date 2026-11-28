@@ -1478,7 +1478,10 @@ export function parsePermissionRequest(
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
-    (toolCall?.title !== undefined && toolCall.title === sentTitle?.trim()
+    (sentTitle?.trim() &&
+    (toolCall?.title === sentTitle.trim() ||
+      // A file change's own summary is "Changed files", which drops the file being approved.
+      canonicalItemTypeFromAcpToolKind(toolCall?.kind) === "file_change")
       ? sentTitle
       : toolCall?.title) ??
     toolCall?.detail ??

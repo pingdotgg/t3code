@@ -551,6 +551,21 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
+  it("asks about an edit in the agent's own words", () => {
+    const request = parsePermissionRequest({
+      sessionId: "session-1",
+      options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+      toolCall: {
+        toolCallId: "tool-1",
+        title: "Edit src/math.ts",
+        kind: "edit",
+        rawInput: { path: "/repo/src/math.ts" },
+      },
+    });
+
+    expect(request.detail).toBe("Edit src/math.ts");
+  });
+
   it("keeps an explicit permission request kind over the tracked tool call's kind", () => {
     const request = withTrackedPermissionToolCall(
       {
