@@ -2784,6 +2784,49 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy streams a swarm worker's own tool calls on the coordinator's session, id'd `<worker conversation>:<call>`.
+  it.effect("keeps a swarm worker's tool calls off the coordinator's timeline", () =>
+    Effect.gen(function* () {
+      const worker = "6f7a1cc7-31cf-4220-b2bb-e0644d38e44b";
+      const workerEdit = `${worker}:call_14795061380707245429`;
+      const { startTurn, throughPromptSettled } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_add",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "integrator", brief: "Apply the fixes" },
+              rawOutput: { conversation_id: worker },
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: workerEdit,
+              kind: "edit",
+              title: "b.txt",
+              status: "completed",
+              rawInput: { TargetFile: "b.txt" },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const prompt = yield* throughPromptSettled;
+      const leaked = prompt.filter(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === ThreadId.make("thread-antigravity-wake") &&
+          event.turnItem.nativeItemRef?.nativeId === workerEdit,
+      );
+      assert.lengthOf(leaked, 0, "the worker's edit belongs to its own subagent thread");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy answers a steered prompt only when the next one arrives, so a steered turn can stay open
   // for hours; a child that reported meanwhile must not keep showing as running.
   it.effect("idles a detached subagent that reports while a steered prompt is still open", () =>
