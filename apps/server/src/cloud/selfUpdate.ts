@@ -43,6 +43,7 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
+import { forkUpdateRefusal } from "./forkRelease.ts";
 import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
@@ -178,6 +179,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     );
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
+    }
+    const forkRefusal = forkUpdateRefusal({
+      currentVersion: packageJson.version,
+      targetVersion: input.targetVersion,
+    });
+    if (forkRefusal !== undefined) {
+      return yield* failWith(forkRefusal);
     }
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
