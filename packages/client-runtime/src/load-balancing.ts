@@ -1,6 +1,11 @@
 import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import { chooseByLoad, fleetReservationFor } from "@t3tools/shared/loadBalancing";
 
-/** Callers supply only connected machines hosting the project and selected provider. */
+/**
+ * Callers supply only connected machines hosting the project and selected provider. A machine's
+ * fleet reservation may come from any candidate's sample: the host running the fleet controller
+ * sees the leases on every node.
+ */
 export function chooseLoadBalancedEnvironment(
   candidates: ReadonlyArray<{
     environmentId: string;
@@ -11,30 +16,12 @@ export function chooseLoadBalancedEnvironment(
   }>,
   now: number,
 ): string | null {
-  let selected: string | null = null;
-  let bestScore = 0;
-  for (const { environmentId, resources, receivedAt, weight } of candidates) {
-    const sampledAt = receivedAt ?? resources?.sampledAt ?? 0;
-    if (
-      !resources ||
-      !Number.isFinite(weight) ||
-      weight <= 0 ||
-      now - sampledAt > 15_000 ||
-      sampledAt > now + 5_000 ||
-      resources.cpuUtilization === null ||
-      resources.cpuUtilization >= 0.95 ||
-      resources.totalMemoryBytes <= 0 ||
-      resources.cpuCount <= 0
-    ) {
-      continue;
-    }
-    const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
-    if (memoryAvailable <= 0.05) continue;
-    const score = weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
-    if (score > bestScore) {
-      selected = environmentId;
-      bestScore = score;
-    }
-  }
-  return selected;
+  const samples = candidates.map((candidate) => candidate.resources);
+  return chooseByLoad(
+    candidates.map((candidate) => ({
+      ...candidate,
+      fleetReservedMemoryBytes: fleetReservationFor(candidate.resources?.fleetNode, samples),
+    })),
+    now,
+  );
 }

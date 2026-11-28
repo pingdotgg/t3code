@@ -12,6 +12,10 @@ export const HostResourcesSnapshot = Schema.Struct({
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
+  /** This host's fleet node name. Absent without a fleet controller here. */
+  fleetNode: Schema.optionalKey(TrimmedNonEmptyString),
+  /** RAM fleet leases hold, by fleet node, as the fleet controller here sees them. */
+  fleetReservedMemoryBytes: Schema.optionalKey(Schema.Record(Schema.String, NonNegativeInt)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 

@@ -80,6 +80,7 @@ import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as FleetActivity from "./fleet/FleetActivity.ts";
+import * as FleetReservations from "./fleet/FleetReservations.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as VoiceProxy from "./voice/VoiceProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -177,6 +178,8 @@ import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as ClusterNode from "./cluster/ClusterNode.ts";
+import * as ClusterRegistry from "./cluster/ClusterRegistry.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -300,7 +303,9 @@ const layerUsage = UsageService.layer.pipe(
 );
 
 const layerResourceDiagnostics = Layer.mergeAll(
-  HostResources.layer,
+  HostResources.layer.pipe(
+    Layer.provide(FleetReservations.layer.pipe(Layer.provide(ProcessRunner.layer))),
+  ),
   layerResourceTelemetry,
   ProcessDiagnostics.layer.pipe(Layer.provide(layerResourceTelemetry)),
   ProcessResourceMonitor.layer.pipe(Layer.provide(layerResourceTelemetry)),
@@ -1176,6 +1181,7 @@ const layerMakeServer = Layer.unwrap(
       layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
+      ClusterNode.layer.pipe(Layer.provide(ClusterRegistry.layer)),
     );
 
     return layerServerApplication.pipe(

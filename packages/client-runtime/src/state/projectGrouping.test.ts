@@ -67,6 +67,40 @@ describe("load balancing shared project machines", () => {
     ).toBeNull();
   });
 
+  it("counts RAM the fleet holds on a machine, as any machine's controller reports it", () => {
+    const gib = 1024 ** 3;
+    const host = { ...resources, availableMemoryBytes: 10 * gib, totalMemoryBytes: 16 * gib };
+    const candidates = [
+      { environmentId: "pop-os", resources: { ...host, fleetNode: "pop-os" }, weight: 1 },
+      {
+        environmentId: "pc",
+        resources: {
+          ...host,
+          availableMemoryBytes: 6 * gib,
+          fleetNode: "pc",
+          fleetReservedMemoryBytes: { "pop-os": 8 * gib },
+        },
+        weight: 1,
+      },
+    ];
+    expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("pc");
+    expect(chooseLoadBalancedEnvironment(candidates.slice(0, 1), now)).toBe("pop-os");
+    expect(
+      chooseLoadBalancedEnvironment(
+        [
+          {
+            ...candidates[0]!,
+            resources: {
+              ...candidates[0]!.resources,
+              fleetReservedMemoryBytes: { "pop-os": 10 * gib },
+            },
+          },
+        ],
+        now,
+      ),
+    ).toBeNull();
+  });
+
   it("uses client receipt time when host clocks differ", () => {
     const candidate = {
       environmentId: "different-clock",
