@@ -5,7 +5,7 @@
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { instructions } from "../../apps/server/src/kin/lead/instructions.ts";
+import { systemInstructionsFromSource } from "../kin-branch-checks.ts";
 
 import { agentOf, directChat, rpcAs, runTurn } from "../kin-verify/actors.ts";
 import { type Instance, ORG, ROOT, readSeed, sleep } from "../kin-verify/instance.ts";
@@ -316,7 +316,13 @@ export async function capturePrompts(
   }
   NodeFS.rmSync(flag, { force: true });
 
-  const systemTokens = tokensOf(instructions);
+  const instructionSource = NodeFS.readFileSync(
+    NodePath.join(ROOT, "apps/server/src/kin/lead/instructions.ts"),
+    "utf8",
+  );
+  const systemText = systemInstructionsFromSource(instructionSource);
+  if (systemText === undefined) throw new Error("Could not read Kin's instructions.");
+  const systemTokens = tokensOf(systemText);
   const anyTools =
     results.find((one) => one.captured?.tools?.result?.tools !== undefined)?.captured?.tools?.result
       ?.tools ?? [];

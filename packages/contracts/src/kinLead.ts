@@ -1049,6 +1049,7 @@ export const KinEvent = Schema.Union([
     chatId: KinChatId,
     batchId: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
     photosPrepared: Schema.optionalKey(Schema.Literal(true)),
+    whole: Schema.optionalKey(Schema.Literal(true)),
     note: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(300))),
     keptBoxes: Schema.optionalKey(Schema.Array(KinBillBox)),
     dismissedBoxes: Schema.optionalKey(Schema.Array(KinBillBox)),

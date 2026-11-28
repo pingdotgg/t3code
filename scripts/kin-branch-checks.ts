@@ -92,6 +92,15 @@ const instructionParts = (source: string) => {
 };
 export const instructionsVersion = (source: string) => instructionParts(source)?.version;
 
+/** The system rendering used by the offline prompt-size benchmark, without running git source. */
+export const systemInstructionsFromSource = (source: string) => {
+  const parts = instructionParts(source);
+  const body = parts?.body.split("`;", 1)[0];
+  return parts === undefined || body === undefined
+    ? undefined
+    : `instructions-version: ${parts.version}\n${body}`;
+};
+
 /**
  * `mergeBase` is where the branch left the ref, `tip` the ref now, `head` the branch.
  * `mergedPrs` counts PRs already merged between the ref and head, as in a release range.

@@ -17,6 +17,29 @@ export interface KinProvider<Seam> {
   readonly install: <E, R>(base: Layer.Layer<Seam, E, R>) => Layer.Layer<Seam, unknown, unknown>;
 }
 
+const claudeOpusAndSonnetWeights = {
+  input: 1,
+  read: 0.05,
+  write5m: 1.25,
+  write1h: 2,
+  output: 5,
+} as const;
+const claudeHaikuWeights = { ...claudeOpusAndSonnetWeights, read: 0.1 } as const;
+
+/** Relative token prices in units of plain input. Unpriced models have no cost comparison. */
+export const cacheWeights = (driver: string, model: string) => {
+  if (driver !== "claudeAgent") return undefined;
+  switch (model) {
+    case "claude-opus-5-5":
+    case "claude-sonnet-5-5":
+      return claudeOpusAndSonnetWeights;
+    case "claude-haiku-5-5":
+      return claudeHaikuWeights;
+    default:
+      return undefined;
+  }
+};
+
 /** Placement of a stable, cacheable instruction block on a provider's request. */
 export type InstructionPlacement = "system" | "leadingBlock";
 
