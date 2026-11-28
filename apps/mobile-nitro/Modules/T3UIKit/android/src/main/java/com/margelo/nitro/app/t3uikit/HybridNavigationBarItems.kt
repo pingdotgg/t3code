@@ -14,10 +14,13 @@ private constructor(
 ) : HybridNavigationBarItemsSpec(), NativeView, ViewOperations by nativeState {
   override var searchPlaceholder: String? = null
   override var filters: Array<NavigationFilter> = emptyArray()
+  override var actions: Array<NavigationAction> = emptyArray()
 
   override fun setOnSearchTextChanged(listener: Callback<(text: String) -> Unit>?) = Unit
 
   override fun setOnFilterSelected(listener: Callback<(id: String) -> Unit>?) = Unit
+
+  override fun setOnActionSelected(listener: Callback<(id: String) -> Unit>?) = Unit
 
   init {
     nativeState.bind(this)

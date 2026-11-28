@@ -41,6 +41,12 @@ Native modules in `Modules/`:
   prepare`. `native/` replaces the Fabric component with a plain `UIView` and shims the few React
   Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
   `apps/mobile` uses. Math, video, block slots, menus and press events are off.
+- `T3ReviewDiff`: `apps/mobile`'s review diff surface (`modules/t3-review-diff/ios`), its
+  drawing code copied unchanged behind a HybridView. It scrolls itself, so screens give it
+  `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
+  PR "Files changed" screens and a thread's Review screen use it with `apps/mobile`'s row building
+  (`src/features/review`). Syntax tokens are not ported: `apps/mobile` lexes with its native
+  `T3Highlights` module, so diffs draw without highlighting. Android is a stub.
 
 ## Building
 

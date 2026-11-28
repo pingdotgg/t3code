@@ -18,8 +18,16 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.filters = filters }
   }
 
+  var actions: [NavigationAction] = [] {
+    didSet { view.actions = actions }
+  }
+
   func setOnSearchTextChanged(listener: (any Callback<(String), Void>)?) throws {
     view.onSearchTextChanged = listener
+  }
+
+  func setOnActionSelected(listener: (any Callback<(String), Void>)?) throws {
+    view.onActionSelected = listener
   }
 
   func setOnFilterSelected(listener: (any Callback<(String), Void>)?) throws {
@@ -32,9 +40,12 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var searchPlaceholder: String? { didSet { apply() } }
   var filters: [NavigationFilter] = [] { didSet { apply() } }
   var onSearchTextChanged: (any Callback<(String), Void>)?
+  var actions: [NavigationAction] = [] { didSet { apply() } }
   var onFilterSelected: (any Callback<(String), Void>)?
+  var onActionSelected: (any Callback<(String), Void>)?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
+  private var actionButtons: [UIBarButtonItem] = []
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -78,6 +89,21 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     } else if item.searchController === searchController {
       item.searchController = nil
     }
+
+    // Action buttons sit right of the filter button, in their given order.
+    let others = (item.rightBarButtonItems ?? []).filter { button in
+      !actionButtons.contains { $0 === button }
+    }
+    actionButtons = actions.map { action in
+      let button = UIBarButtonItem(
+        image: UIImage(systemName: action.systemImage),
+        primaryAction: UIAction(title: action.title) { [weak self] _ in
+          self?.onActionSelected?.callAndForget(action.id)
+        })
+      button.accessibilityLabel = action.title
+      return button
+    }
+    item.rightBarButtonItems = actionButtons.reversed() + others
 
     if filters.isEmpty {
       if let filterButton, item.rightBarButtonItems?.contains(filterButton) == true {

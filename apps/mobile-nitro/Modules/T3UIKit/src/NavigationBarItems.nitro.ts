@@ -11,6 +11,13 @@ export interface NavigationFilter {
   readonly on: boolean;
 }
 
+/** A header button with an SF Symbol, reported by id. */
+export interface NavigationAction {
+  readonly id: string;
+  readonly title: string;
+  readonly systemImage: string;
+}
+
 /**
  * Configures the navigation bar of the screen it is rendered in, as apps/mobile's headers do:
  * an inline title (never large), a native search field (iOS 26 integrated search button, allowed
@@ -23,6 +30,8 @@ export declare class NavigationBarItems extends View {
   public constructor();
   searchPlaceholder: string | undefined;
   filters: NavigationFilter[];
+  actions: NavigationAction[];
   setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
+  setOnActionSelected(listener: ((id: string) => void) | undefined): void;
 }

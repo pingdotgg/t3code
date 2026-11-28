@@ -1,10 +1,11 @@
-import { NavigationBarItems, type NavigationFilter } from "app-t3uikit";
+import { type NavigationAction, NavigationBarItems, type NavigationFilter } from "app-t3uikit";
 import { useEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
 
 interface NativeProps extends SharedViewProps {
   searchPlaceholder?: string;
   filters?: NavigationFilter[];
+  actions?: NavigationAction[];
 }
 
 declare module "react-nitro-renderer" {
@@ -21,9 +22,12 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   filters: (view, value) => {
     view.filters = value ?? [];
   },
+  actions: (view, value) => {
+    view.actions = value ?? [];
+  },
 });
 
-export type { NavigationFilter };
+export type { NavigationAction, NavigationFilter };
 
 /**
  * The screen's native navigation bar, like apps/mobile's headers: inline title, a search field
@@ -40,8 +44,13 @@ export function NavigationBar(props: {
     readonly items: ReadonlyArray<NavigationFilter>;
     readonly onSelect: (id: string) => void;
   };
+  /** Header buttons, left to right. */
+  readonly actions?: {
+    readonly items: ReadonlyArray<NavigationAction>;
+    readonly onSelect: (id: string) => void;
+  };
 }) {
-  const { search, filters } = props;
+  const { search, filters, actions } = props;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drops a pending search when the screen leaves.
   useEffect(
@@ -63,13 +72,16 @@ export function NavigationBar(props: {
       layout={{ position: "absolute", width: 0, height: 0 }}
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
+      actions={actions === undefined ? [] : [...actions.items]}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);
         view.setOnFilterSelected(filters?.onSelect);
+        view.setOnActionSelected(actions?.onSelect);
         return () => {
           view.setOnSearchTextChanged(undefined);
           view.setOnFilterSelected(undefined);
+          view.setOnActionSelected(undefined);
         };
       }}
     />

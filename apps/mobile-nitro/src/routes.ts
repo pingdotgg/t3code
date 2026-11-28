@@ -17,6 +17,14 @@ export type RootRoutes = {
     readonly number: number;
     readonly title: string;
   };
+  /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
+  PullRequestFiles: RootRoutes["PullRequest"];
+  PullRequestDiff: RootRoutes["PullRequest"] & { readonly path?: string };
+  /** The thread's working tree and branch changes, like apps/mobile's ReviewSheet. */
+  ThreadReview: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  };
   Issue: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;

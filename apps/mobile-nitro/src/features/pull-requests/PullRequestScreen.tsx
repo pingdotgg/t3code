@@ -14,7 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
   createListDataSource,
   List,
@@ -162,8 +162,17 @@ function StatusRows(props: {
   const checks = pullRequestChecksSummary(props.pr.checks);
   const review = pullRequestReviewSummary(props.pr, props.activity);
   const shownChecks = props.pr.checks.filter((check) => check.placeholder !== true);
+  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const params = useRoute().params as RootRoutes["PullRequest"];
   return (
     <GroupedSection>
+      <GroupedRow
+        icon="doc.on.doc"
+        title="Files changed"
+        subtitle={`${props.pr.changedFiles} ${props.pr.changedFiles === 1 ? "file" : "files"} · +${props.pr.additions} −${props.pr.deletions}`}
+        chevron
+        onPress={() => navigation.push("PullRequestFiles", params)}
+      />
       <GroupedRow
         icon={review.icon}
         iconColor={toneColor(theme, review.tone)}

@@ -1,0 +1,186 @@
+import { T3ReviewDiffView } from "app-t3reviewdiff";
+import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  registerView,
+  type SharedViewProps,
+  useColorScheme,
+  useSafeAreaInsets,
+  viewPropsSetters,
+} from "react-nitro-renderer";
+
+import { useTheme } from "../../ui/theme.ts";
+import {
+  createNativeReviewDiffStyle,
+  createNativeReviewDiffTheme,
+  NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
+  NATIVE_REVIEW_DIFF_ROW_HEIGHT,
+  type NativeReviewDiffData,
+} from "./nativeReviewDiffAdapter.ts";
+
+interface NativeProps extends SharedViewProps {
+  contentInsetTop?: number;
+  contentInsetBottom?: number;
+  collapsedFileIdsJson?: string;
+  viewedFileIdsJson?: string;
+  appearanceScheme?: string;
+  themeJson?: string;
+  styleJson?: string;
+  rowHeight?: number;
+  contentWidth?: number;
+  initialFileId?: string;
+  refreshing?: boolean;
+}
+
+declare module "react-nitro-renderer" {
+  interface ViewDefinitionMap {
+    T3ReviewDiffView: { view: T3ReviewDiffView; props: NativeProps };
+  }
+}
+
+const NativeReviewDiff = registerView("T3ReviewDiffView", () => new T3ReviewDiffView(), {
+  ...viewPropsSetters,
+  contentInsetTop: (view, value) => {
+    view.contentInsetTop = value ?? 0;
+  },
+  contentInsetBottom: (view, value) => {
+    view.contentInsetBottom = value ?? 0;
+  },
+  collapsedFileIdsJson: (view, value) => {
+    view.collapsedFileIdsJson = value ?? "[]";
+  },
+  viewedFileIdsJson: (view, value) => {
+    view.viewedFileIdsJson = value ?? "[]";
+  },
+  appearanceScheme: (view, value) => {
+    view.appearanceScheme = value ?? "light";
+  },
+  themeJson: (view, value) => {
+    view.themeJson = value ?? "";
+  },
+  styleJson: (view, value) => {
+    view.styleJson = value ?? "";
+  },
+  rowHeight: (view, value) => {
+    view.rowHeight = value ?? NATIVE_REVIEW_DIFF_ROW_HEIGHT;
+  },
+  contentWidth: (view, value) => {
+    view.contentWidth = value ?? NATIVE_REVIEW_DIFF_CONTENT_WIDTH;
+  },
+  initialFileId: (view, value) => {
+    view.initialFileId = value ?? "";
+  },
+  refreshing: (view, value) => {
+    view.refreshing = value ?? false;
+  },
+});
+
+export interface ReviewDiffHandle {
+  readonly scrollToFile: (fileId: string) => void;
+}
+
+interface ReviewDiffEvents {
+  readonly onVisibleFileChange?: (fileId: string | null) => void;
+  readonly onToggleFile?: (fileId: string) => void;
+  readonly onToggleViewedFile?: (fileId: string) => void;
+  readonly onPressLine?: (rowId: string, gesture: "tap" | "longPress") => void;
+  readonly onPressNotice?: (fileId: string) => void;
+  readonly onPullToRefresh?: () => void;
+}
+
+/**
+ * apps/mobile's native review diff, filling its parent. It scrolls itself and draws under the
+ * navigation bar, so it insets its own content by the safe area.
+ */
+export function ReviewDiffView(
+  props: ReviewDiffEvents & {
+    readonly data: NativeReviewDiffData;
+    /** A new key drops the drawn rows and scrolls back to the top. */
+    readonly contentResetKey: string;
+    readonly collapsedFileIds: ReadonlyArray<string>;
+    readonly viewedFileIds: ReadonlyArray<string>;
+    readonly initialFileId?: string;
+    readonly wordWrap: boolean;
+    readonly refreshing?: boolean;
+    readonly handle?: Ref<ReviewDiffHandle>;
+  },
+) {
+  const theme = useTheme();
+  const dark = useColorScheme() === "dark";
+  const insets = useSafeAreaInsets();
+  const [view, setView] = useState<T3ReviewDiffView | null>(null);
+  const events = useRef<ReviewDiffEvents>(props);
+  // Native events read the latest handlers.
+  useEffect(() => {
+    events.current = props;
+  });
+  const rowsJson = useMemo(() => JSON.stringify(props.data.rows), [props.data.rows]);
+  const themeJson = useMemo(
+    () => JSON.stringify(createNativeReviewDiffTheme(theme, dark)),
+    [theme, dark],
+  );
+  const styleJson = useMemo(
+    () => JSON.stringify(createNativeReviewDiffStyle(props.wordWrap)),
+    [props.wordWrap],
+  );
+  const refreshable = props.onPullToRefresh !== undefined;
+  // Stable, so a re-render does not detach and re-attach the view's listeners.
+  const [attach] = useState(() => (native: T3ReviewDiffView | null) => {
+    if (native === null) return;
+    setView(native);
+    native.setOnVisibleFileChange((fileId) =>
+      events.current.onVisibleFileChange?.(fileId === "" ? null : fileId),
+    );
+    native.setOnToggleFile((fileId) => events.current.onToggleFile?.(fileId));
+    native.setOnToggleViewedFile((fileId) => events.current.onToggleViewedFile?.(fileId));
+    native.setOnPressLine((rowId, _fileId, gesture) =>
+      events.current.onPressLine?.(rowId, gesture === "longPress" ? "longPress" : "tap"),
+    );
+    native.setOnPressNotice((_rowId, fileId) => events.current.onPressNotice?.(fileId));
+    native.setOnDebug((message, error) => console.error(`[review-diff] ${message}`, error));
+    return () => {
+      setView(null);
+      native.setOnVisibleFileChange(undefined);
+      native.setOnToggleFile(undefined);
+      native.setOnToggleViewedFile(undefined);
+      native.setOnPressLine(undefined);
+      native.setOnPressNotice(undefined);
+      native.setOnPullToRefresh(undefined);
+      native.setOnDebug(undefined);
+    };
+  });
+
+  // Rows are too large for a prop; they go through the native view's method.
+  useEffect(() => {
+    view?.setRowsJson(rowsJson, props.contentResetKey);
+  }, [view, rowsJson, props.contentResetKey]);
+
+  // Pull to refresh is on while a listener is set.
+  useEffect(() => {
+    if (view === null) return;
+    view.setOnPullToRefresh(refreshable ? () => events.current.onPullToRefresh?.() : undefined);
+  }, [view, refreshable]);
+
+  useImperativeHandle(
+    props.handle,
+    () => ({ scrollToFile: (fileId) => view?.scrollToFile(fileId, false) }),
+    [view],
+  );
+
+  return (
+    <NativeReviewDiff
+      layout={{ flex: 1 }}
+      contentInsetTop={insets.top}
+      contentInsetBottom={insets.bottom}
+      collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
+      viewedFileIdsJson={JSON.stringify(props.viewedFileIds)}
+      appearanceScheme={dark ? "dark" : "light"}
+      themeJson={themeJson}
+      styleJson={styleJson}
+      rowHeight={NATIVE_REVIEW_DIFF_ROW_HEIGHT}
+      contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
+      initialFileId={props.initialFileId ?? ""}
+      refreshing={props.refreshing ?? false}
+      ref={attach}
+    />
+  );
+}

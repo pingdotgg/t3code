@@ -12,3 +12,12 @@ export function hideFlippedScrollEdgeEffects(): void {
   native ??= new T3UIKit();
   native.hideFlippedScrollEdgeEffects();
 }
+
+/** A native action sheet; resolves the chosen index, or -1. */
+export function chooseOption(
+  title: string,
+  options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,
+): Promise<number> {
+  native ??= new T3UIKit();
+  return native.chooseOption(title, [...options]);
+}

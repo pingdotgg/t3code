@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createContext, useContext, useEffect, useState } from "react";
-import { useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
   createListDataSource,
   List,
@@ -16,6 +16,7 @@ import type { RootRoutes } from "../../routes.ts";
 import { environmentThreadDetails, visitThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -157,6 +158,7 @@ const renderers: ListRenderers<Rows> = {
 export function ThreadScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
   const { environmentId, threadId } = useRoute().params as RootRoutes["Thread"];
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
@@ -211,6 +213,12 @@ export function ThreadScreen() {
     <ToggleRunContext.Provider value={toggleRun}>
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          actions={{
+            items: [{ id: "review", title: "Review changes", systemImage: "plusminus" }],
+            onSelect: () => navigation.push("ThreadReview", { environmentId, threadId }),
+          }}
+        />
         <List
           dataSource={rows}
           renderers={renderers}

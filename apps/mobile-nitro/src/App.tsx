@@ -9,7 +9,10 @@ import {
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
+import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
+import { PullRequestFilesScreen } from "./features/pull-requests/PullRequestFilesScreen.tsx";
 import { PullRequestScreen } from "./features/pull-requests/PullRequestScreen.tsx";
+import { ThreadReviewScreen } from "./features/review/ThreadReviewScreen.tsx";
 import { PullRequestsScreen } from "./features/pull-requests/PullRequestsScreen.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
@@ -90,6 +93,21 @@ export function App() {
             name="PullRequest"
             component={PullRequestScreen}
             options={({ route }) => ({ title: route.params.title })}
+          />
+          <RootStack.Screen
+            name="PullRequestFiles"
+            component={PullRequestFilesScreen}
+            options={{ title: "Files changed" }}
+          />
+          <RootStack.Screen
+            name="PullRequestDiff"
+            component={PullRequestDiffScreen}
+            options={({ route }) => ({ title: `#${route.params.number} changes` })}
+          />
+          <RootStack.Screen
+            name="ThreadReview"
+            component={ThreadReviewScreen}
+            options={{ title: "Review" }}
           />
           <RootStack.Screen
             name="Issue"
