@@ -25,6 +25,8 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   type ContextMenuItem,
   type EnvironmentId,
+  type PluginRunPairState,
+  type PluginRunRole,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
@@ -252,6 +254,8 @@ type SidebarKeyedItem =
   | { readonly kind: "marker"; readonly marker: SidebarListMarker }
   | { readonly kind: "initiative-header"; readonly groupKey: string }
   | { readonly kind: "spawned-child"; readonly key: string }
+  | { readonly kind: "run-group"; readonly groupKey: string }
+  | { readonly kind: "folded-group"; readonly groupKey: string; readonly expanded: boolean }
   | { readonly kind: "needs-you-header" };
 
 /** The kind is part of the key: one thread can render as a standalone row and as an initiative member. */
@@ -266,7 +270,10 @@ export function sidebarListItemsKey(items: readonly SidebarKeyedItem[]): string 
         case "marker":
           return `marker:${item.marker}`;
         case "initiative-header":
+        case "run-group":
           return `${item.kind}:${item.groupKey}`;
+        case "folded-group":
+          return `${item.kind}:${item.groupKey}:${item.expanded}`;
         case "spawned-child":
           return `${item.kind}:${item.key}`;
         case "needs-you-header":
@@ -1305,16 +1312,18 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-export interface SidebarFolder<TGroup, TThread, TInitiative> {
+export interface SidebarFolder<TGroup, TThread, TInitiative, TRun = never> {
   readonly group: TGroup;
   readonly threads: ReadonlyArray<TThread>;
   readonly initiatives: ReadonlyArray<TInitiative>;
+  readonly runs: ReadonlyArray<TRun>;
 }
 
 /**
- * Project folders holding their threads, as `groupSidebarThreadsByProject` places them, and
- * each initiative in the folder of its first member's project. A folder holding only an
- * initiative is kept; an initiative whose project has no folder is returned as unplaced.
+ * Project folders holding their threads, as `groupSidebarThreadsByProject` places them, each
+ * initiative in the folder of its first member's project, and each run in its driver's project
+ * (else its supervisor's). A folder holding only an initiative or a run is kept; one whose
+ * project has no folder is returned as unplaced.
  */
 export function groupSidebarFolders<
   TGroup extends {
@@ -1325,19 +1334,26 @@ export function groupSidebarFolders<
   },
   TThread extends Pick<SidebarThreadSummary, "environmentId" | "projectId">,
   TInitiative extends { readonly members: ReadonlyArray<{ readonly thread: TThread }> },
+  TRun extends {
+    readonly driver: TThread | null;
+    readonly supervisor: TThread | null;
+  } = never,
 >(input: {
   readonly groups: ReadonlyArray<TGroup>;
   readonly threads: ReadonlyArray<TThread>;
   readonly initiatives: ReadonlyArray<TInitiative>;
+  readonly runs?: ReadonlyArray<TRun>;
   readonly keepEmpty: (group: TGroup) => boolean;
 }): {
-  readonly folders: ReadonlyArray<SidebarFolder<TGroup, TThread, TInitiative>>;
+  readonly folders: ReadonlyArray<SidebarFolder<TGroup, TThread, TInitiative, TRun>>;
   readonly unplacedInitiatives: ReadonlyArray<TInitiative>;
+  readonly unplacedRuns: ReadonlyArray<TRun>;
 } {
   const folders = input.groups.map((group) => ({
     group,
     threads: [] as TThread[],
     initiatives: [] as TInitiative[],
+    runs: [] as TRun[],
   }));
   const folderByProject = new Map<string, (typeof folders)[number]>();
   for (const folder of folders) {
@@ -1345,25 +1361,33 @@ export function groupSidebarFolders<
       folderByProject.set(`${ref.environmentId}:${ref.projectId}`, folder);
     }
   }
-  for (const thread of input.threads) {
-    folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
-  }
+  const folderOf = (thread: TThread | null | undefined) =>
+    thread === null || thread === undefined
+      ? undefined
+      : folderByProject.get(`${thread.environmentId}:${thread.projectId}`);
+  for (const thread of input.threads) folderOf(thread)?.threads.push(thread);
   const unplacedInitiatives: TInitiative[] = [];
   for (const initiative of input.initiatives) {
-    const first = initiative.members[0]?.thread;
-    const folder =
-      first === undefined
-        ? undefined
-        : folderByProject.get(`${first.environmentId}:${first.projectId}`);
+    const folder = folderOf(initiative.members[0]?.thread);
     if (folder === undefined) unplacedInitiatives.push(initiative);
     else folder.initiatives.push(initiative);
+  }
+  const unplacedRuns: TRun[] = [];
+  for (const run of input.runs ?? []) {
+    const folder = folderOf(run.driver) ?? folderOf(run.supervisor);
+    if (folder === undefined) unplacedRuns.push(run);
+    else folder.runs.push(run);
   }
   return {
     folders: folders.filter(
       (folder) =>
-        folder.threads.length > 0 || folder.initiatives.length > 0 || input.keepEmpty(folder.group),
+        folder.threads.length > 0 ||
+        folder.initiatives.length > 0 ||
+        folder.runs.length > 0 ||
+        input.keepEmpty(folder.group),
     ),
     unplacedInitiatives,
+    unplacedRuns,
   };
 }
 
@@ -1392,9 +1416,9 @@ export interface InitiativeThreadGroup<TGroup, TThread> {
 }
 
 /**
- * Moves the threads an initiative lists out of the inbox, Working and Settled lists into
- * its group. Pinned and snoozed threads stay where the user put them, a thread joins only
- * the first group listing it, and a group that lists no movable thread is dropped.
+ * Moves the threads an initiative lists out of the inbox, Working and Settled lists into its
+ * group; pinned and snoozed threads stay put, and a thread joins only the first group. A
+ * group with no movable thread is dropped; one with only settled threads goes to `settledGroups`.
  */
 export function partitionInitiativeThreads<
   TGroup extends {
@@ -1412,9 +1436,10 @@ export function partitionInitiativeThreads<
   },
 ): {
   readonly groups: ReadonlyArray<InitiativeThreadGroup<TGroup, TThread>>;
+  readonly settledGroups: ReadonlyArray<InitiativeThreadGroup<TGroup, TThread>>;
   readonly remaining: SidebarSectionLists<TThread>;
 } {
-  if (groups.length === 0) return { groups: [], remaining: sections };
+  if (groups.length === 0) return { groups: [], settledGroups: [], remaining: sections };
   const placement = new Map<string, { readonly groupIndex: number; readonly rank: number }>();
   for (const [groupIndex, group] of groups.entries()) {
     for (const [rank, threadId] of group.threadIds.entries()) {
@@ -1440,12 +1465,17 @@ export function partitionInitiativeThreads<
     settled: take(sections.settled, "settled"),
   };
   const result: Array<InitiativeThreadGroup<TGroup, TThread>> = [];
+  const settledGroups: Array<InitiativeThreadGroup<TGroup, TThread>> = [];
   for (const [groupIndex, group] of groups.entries()) {
     const bucket = buckets[groupIndex]!;
     if (bucket.length === 0) continue;
     const members = bucket
       .toSorted((left, right) => left.rank - right.rank)
       .map(({ thread, section }) => ({ thread, section }));
+    if (members.every(({ section }) => section === "settled")) {
+      settledGroups.push({ group, members, threads: members, hiddenCount: 0 });
+      continue;
+    }
     const threads =
       options.collapsedKeys[group.key] === true
         ? members.filter(
@@ -1456,7 +1486,102 @@ export function partitionInitiativeThreads<
         : members;
     result.push({ group, members, threads, hiddenCount: members.length - threads.length });
   }
-  return { groups: result, remaining };
+  return { groups: result, settledGroups, remaining };
+}
+
+/** @public */
+export interface RunThreadGroup<TGroup, TThread> {
+  readonly group: TGroup;
+  /** The current incarnation of each role, or null when that thread is in none of the lists. */
+  readonly driver: TThread | null;
+  readonly supervisor: TThread | null;
+  /** Every incarnation taken out of the lists, in the group's order. */
+  readonly members: ReadonlyArray<InitiativeGroupThread<TThread>>;
+  /** The role whose incarnation is open, even when that thread is in none of the lists. */
+  readonly routeRole: PluginRunRole | null;
+}
+
+/**
+ * Moves every incarnation of a run's driver and supervisor out of the inbox, Working and
+ * Settled lists; pinned and snoozed threads stay put. A run group always renders, and folds
+ * into `settledGroups` only when the run is closed and nothing it took is unsettled.
+ * @public
+ */
+export function partitionRunThreads<
+  TGroup extends {
+    readonly key: string;
+    readonly environmentId: EnvironmentId;
+    readonly threadIds: ReadonlyArray<ThreadId>;
+    readonly driverThreadId: ThreadId | null;
+    readonly supervisorThreadId: ThreadId | null;
+    readonly run: {
+      readonly state: PluginRunPairState;
+      readonly roles: {
+        readonly driver: { readonly threadIds: ReadonlyArray<ThreadId> };
+        readonly supervisor: { readonly threadIds: ReadonlyArray<ThreadId> };
+      };
+    };
+  },
+  TThread extends Pick<SidebarThreadSummary, "environmentId" | "id">,
+>(
+  sections: SidebarSectionLists<TThread>,
+  groups: readonly TGroup[],
+  options: { readonly routeThreadKey: string | null },
+): {
+  readonly groups: ReadonlyArray<RunThreadGroup<TGroup, TThread>>;
+  readonly settledGroups: ReadonlyArray<RunThreadGroup<TGroup, TThread>>;
+  readonly remaining: SidebarSectionLists<TThread>;
+} {
+  if (groups.length === 0) return { groups: [], settledGroups: [], remaining: sections };
+  const placement = new Map<string, { readonly groupIndex: number; readonly rank: number }>();
+  for (const [groupIndex, group] of groups.entries()) {
+    for (const [rank, threadId] of group.threadIds.entries()) {
+      const key = scopedThreadKey(scopeThreadRef(group.environmentId, threadId));
+      if (!placement.has(key)) placement.set(key, { groupIndex, rank });
+    }
+  }
+  const buckets = groups.map(() => [] as Array<InitiativeGroupThread<TThread> & { rank: number }>);
+  const take = (list: readonly TThread[], section: InitiativeGroupableSection) => {
+    const kept = list.filter((thread) => {
+      const place = placement.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+      if (place === undefined) return true;
+      buckets[place.groupIndex]!.push({ thread, section, rank: place.rank });
+      return false;
+    });
+    return kept.length === list.length ? list : kept;
+  };
+  const remaining = {
+    pinned: sections.pinned,
+    active: take(sections.active, "active"),
+    working: take(sections.working, "working"),
+    snoozed: sections.snoozed,
+    settled: take(sections.settled, "settled"),
+  };
+  const result: Array<RunThreadGroup<TGroup, TThread>> = [];
+  const settledGroups: Array<RunThreadGroup<TGroup, TThread>> = [];
+  for (const [groupIndex, group] of groups.entries()) {
+    const members = buckets[groupIndex]!.toSorted((left, right) => left.rank - right.rank).map(
+      ({ thread, section }) => ({ thread, section }),
+    );
+    const holdsRoute = (role: PluginRunRole) =>
+      options.routeThreadKey !== null &&
+      group.run.roles[role].threadIds.some(
+        (threadId) =>
+          scopedThreadKey(scopeThreadRef(group.environmentId, threadId)) === options.routeThreadKey,
+      );
+    const entry: RunThreadGroup<TGroup, TThread> = {
+      group,
+      driver: members.find(({ thread }) => thread.id === group.driverThreadId)?.thread ?? null,
+      supervisor:
+        members.find(({ thread }) => thread.id === group.supervisorThreadId)?.thread ?? null,
+      members,
+      routeRole: holdsRoute("driver") ? "driver" : holdsRoute("supervisor") ? "supervisor" : null,
+    };
+    const folds =
+      group.run.state === "closed" && members.every(({ section }) => section === "settled");
+    (folds ? settledGroups : result).push(entry);
+  }
+  return { groups: result, settledGroups, remaining };
 }
 
 /** Pinned and snoozed threads are never taken: they stay where the user put them. */

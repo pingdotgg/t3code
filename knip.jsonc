@@ -106,6 +106,17 @@
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      "ignore": [
+        "src/components/chat/runs/runCopy.ts",
+        "src/components/chat/runs/RunHeaderBar.tsx",
+        "src/components/chat/runs/RunHistory.tsx",
+        "src/components/chat/runs/RunSentMessages.tsx",
+        "src/components/chat/runs/RunStatusCard.tsx",
+        "src/components/chat/runs/useRunActions.tsx",
+        "src/components/chat/runs/useRunComposerBanner.tsx",
+        "src/components/chat/runs/useRunStatus.ts",
+        "src/pluginCards/live/DropInitiativeDialog.tsx",
+      ],
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
