@@ -277,26 +277,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
   const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
-  const initialOptionIdRef = useRef<string | undefined>(undefined);
+  const presentSettings = (initialOptionId?: string) => {
+    if (settingsRoutePresentedRef.current) return;
+    settingsRoutePresentedRef.current = true;
+    // The draft composer edits the new-task flow, which owns its own settings route.
+    navigation.dispatch(
+      props.isDraft
+        ? StackActions.push("NewTaskThreadSettings", { initialOptionId })
+        : StackActions.push("ThreadSettingsSheet", {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+            draftKey: composerDraftKey,
+            initialOptionId,
+          } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
-    onPresent: () => {
-      if (settingsRoutePresentedRef.current) return;
-      settingsRoutePresentedRef.current = true;
-      const initialOptionId = initialOptionIdRef.current;
-      initialOptionIdRef.current = undefined;
-      // The draft composer edits the new-task flow, which owns its own settings route.
-      navigation.dispatch(
-        props.isDraft
-          ? StackActions.push("NewTaskThreadSettings", { initialOptionId })
-          : StackActions.push("ThreadSettingsSheet", {
-              environmentId: props.environmentId,
-              threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
-              initialOptionId,
-            } satisfies ExistingThreadSettingsRouteParams),
-      );
-    },
+    onPresent: () => presentSettings(),
   });
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
@@ -722,8 +720,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         iconOnly={!compactEditor.isExpanded}
         onPress={openSettings}
         onPressReasoning={(optionId) => {
-          initialOptionIdRef.current = optionId;
-          settingsSheetPresentation.open();
+          settingsSheetPresentation.open(() => presentSettings(optionId));
         }}
       />
     </View>

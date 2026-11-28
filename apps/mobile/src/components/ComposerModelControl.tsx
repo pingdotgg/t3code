@@ -143,11 +143,12 @@ export function ComposerModelControl(props: {
           onPress={props.onPress}
         />
       </View>
-      {reasoning && !props.iconOnly ? (
+      {reasoning ? (
         <ComposerInlineControl
           size={props.size}
           disabled={props.disabled}
           icon="gauge.with.dots.needle.67percent"
+          iconOnly={props.iconOnly}
           label={reasoningLabel || reasoning.label}
           accessibilityLabel={[reasoning.label, reasoningLabel].filter(Boolean).join(", ")}
           onPress={() => props.onPressReasoning(reasoning.id)}

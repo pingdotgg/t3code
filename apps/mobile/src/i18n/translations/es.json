@@ -5767,5 +5767,5 @@
   "7bb6d3c4fe5cea0f": "{count} máquinas están sobrecargadas",
   "b48a4b390016a4f0": "Usa {usage} mientras la memoria ralentiza los agentes. Detenerlo ayuda al resto.",
   "0d23483df1d6fc87": "Usa {usage} mientras esta máquina está sobrecargada. Detenerlo ayuda al resto.",
-  "ef8529a368f05d77": "Hilo bifurcado"
+  "ec097d4d93314622": "Bifurcación de {repository}"
 }
