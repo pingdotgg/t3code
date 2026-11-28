@@ -2,6 +2,11 @@ type Value = string | number | boolean | Value[] | { [key: string]: Value };
 type Vars = Record<string, Value>;
 
 const list = (value: Value | undefined): Value[] => (Array.isArray(value) ? value : []);
+const record = (value: Value | undefined): Vars =>
+  typeof value === "object" && !Array.isArray(value) ? value : {};
+const sessionOf = (vars: Vars) => record(vars["session"]);
+const requestOf = (session: Vars) => record(session["active"]);
+const chatOf = (request: Vars) => record(request["scope"])["chat"];
 const first = (vars: Vars, name: string) => list(vars[name])[0];
 
 export const title = "Your message to an agent, and what comes back";
@@ -38,6 +43,8 @@ export const rules: Record<string, string> = {
   LineClears: '"Working…" (the agent\'s line) always clears.',
   TriggerOnlySends:
     "In a turn a trigger started, only the agent's kin_send reaches the chat; text it writes without sending posts nothing.",
+  SessionOnlyToEntitled:
+    "A turn's request only reuses text its audience may see, never outside text from an earlier wake or a transcript from an aborted turn.",
   NudgeOnce:
     "A turn a trigger started that wrote text and sent nothing is asked once to send it or end with kin_skip, never twice.",
 };
@@ -183,9 +190,42 @@ export const variants = [
     breaks: "LineClears",
     what: "the end of a turn no longer clears the agent's line",
   },
+  {
+    name: "carry-after-join",
+    breaks: "SessionOnlyToEntitled",
+    what: "a room continues its old session after a new reader joins",
+  },
+  {
+    name: "carry-after-demotion",
+    breaks: "SessionOnlyToEntitled",
+    what: "the audience fingerprint leaves out a co-owner's access level",
+  },
+  {
+    name: "carry-across-chats",
+    breaks: "SessionOnlyToEntitled",
+    what: "two rooms of the same lead share the same session key",
+  },
+  {
+    name: "carry-after-outside",
+    breaks: "SessionOnlyToEntitled",
+    what: "an earlier wake's outside-read mark does not prevent carry",
+  },
+  {
+    name: "carry-aborted",
+    breaks: "SessionOnlyToEntitled",
+    what: "an aborted turn is accepted as the source of a carried session",
+  },
 ];
 
 export const state = (vars: Vars) => {
+  const session = sessionOf(vars);
+  if (session["checking"] === true) {
+    const request = requestOf(session);
+    const chat = chatOf(request);
+    if (chat === "none") return "Waiting for the next wake";
+    const readers = list(record(request["scope"])["readers"]).join(", ");
+    return `Request for ${String(chat)} (${readers})${request["outside"] === true ? " with new outside text" : ""}`;
+  }
   const ev = first(vars, "ev");
   const told = Number(first(vars, "replies")) + Number(first(vars, "fails"));
   if (told > 1) return "Answered twice";
@@ -208,6 +248,26 @@ export const state = (vars: Vars) => {
 
 export const step = (action: string, from: Vars, to: Vars) => {
   switch (action) {
+    case "ClaimSession": {
+      const request = requestOf(sessionOf(to));
+      const chat = String(chatOf(request));
+      const transition = request["carried"] === true ? "continues the old session" : "starts fresh";
+      return request["kind"] === "mail"
+        ? `The mail check-in ${transition} in ${chat} and adds its own mail text`
+        : `The agent ${transition} in ${chat}`;
+    }
+    case "ReadOutside":
+      return "The running turn reads outside text";
+    case "CompleteSession":
+      return `The turn in ${String(chatOf(requestOf(sessionOf(from))))} completes with the text it saw and wrote`;
+    case "AbortSession":
+      return "The turn is aborted before it completes";
+    case "JoinSessionChat":
+      return `Ben joins ${String(sessionOf(to)["joinedChat"])}`;
+    case "DemoteSessionReader":
+      return "Meera is made a member and loses owner-level access";
+    case "RestartSessions":
+      return "Kin restarts without the in-memory session snapshots";
     case "PersonSends":
       return first(from, "ev") === "none" ? "You send a message" : "You send another message";
     case "TriggerFires":

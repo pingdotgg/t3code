@@ -6,7 +6,7 @@
    works and posts it once the run has ended, as one group of bubbles in one transaction. *)
 EXTENDS Naturals
 
-CONSTANTS Broken, Msgs,
+CONSTANTS Broken, Msgs, PerChat,
   Quiet,     \* messages that may go unanswered: a plain new reaction, another agent's answer
              \* coming back, a message this agent handed off (KinReplyBridge quietAllowed)
   Triggers   \* events that may arrive from a trigger instead (a check-in, GitHub, a pulse fact):
@@ -57,13 +57,19 @@ VARIABLES
   voice,     \* the wake-up's voice as it started (Wake.startingVoice): "send" when it claimed only
              \* triggers with kinTriggerSendOnly on, so only kin_send reaches anyone; else "text"
   nudges,    \* follow-ups this wake-up sent for unsent text (turnVoice.ts followUpFor "nudge")
-  plain      \* a triggered turn's plain text reached the chat in send voice
+  plain,     \* a triggered turn's plain text reached the chat in send voice
+  session
 
 audience == <<joined, joins, noticed, aborted, moves, heldBack, toOld, demoted>>
 turn == <<held, ended, stopping, sent, voice, nudges>>
 marks == <<stopped, stopPosted, partial, twoRings, early, letGo, trig, plain>>
-vars == <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged, lost,
+replyVars == <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged, lost,
           worked, floor, presence, restarts, shown, asked, twice, diagnostic, audience, turn, marks>>
+
+vars == <<replyVars, session>>
+
+ReplyStep == ~session.checking /\ UNCHANGED session
+SessionStep == session.checking /\ UNCHANGED replyVars
 
 Claimed == {m \in Msgs : ev[m] = "claimed"}
 TrigMsg(m) == m \in Triggers /\ trig
@@ -77,7 +83,7 @@ Unposted == Pending \ Dropped
 \* KinEventQueue RUN_ATTEMPTS: retries 15 s, 1 min and 15 min after a start that showed nothing.
 StartAttempts == 4
 
-Init ==
+ReplyInit ==
   /\ ev = [m \in Msgs |-> "none"] /\ tries = [m \in Msgs |-> 0]
   /\ wake = "idle" /\ covered = [m \in Msgs |-> FALSE]
   /\ replies = [m \in Msgs |-> 0] /\ fails = [m \in Msgs |-> 0]
@@ -110,6 +116,7 @@ Ev(e) == ev' = e /\ tries' = [m \in Msgs |-> IF e[m] \in {"queued", "claimed"} T
 
 (* chat/KinChatService.ts sendClaimed → floor.open; lead/ChatWake.ts enqueues the wake event. *)
 PersonSends(m) ==
+  /\ ReplyStep
   /\ ev[m] = "none" /\ (IF m = 1 THEN TRUE ELSE ev[m - 1] # "none")
   /\ ev' = [ev EXCEPT ![m] = "queued"]
   /\ floor' = "open"
@@ -119,6 +126,7 @@ PersonSends(m) ==
 (* A trigger's event for the lead's own chat (a check-in, a GitHub event, a pulse fact), queued
    with no person's act and no floor (pulse/checkIn.ts, github/GitHubWatch.ts and the others). *)
 TriggerFires(m) ==
+  /\ ReplyStep
   /\ m \in Triggers /\ ev[m] = "none"
   /\ ev' = [ev EXCEPT ![m] = "queued"] /\ trig' = TRUE
   /\ UNCHANGED <<tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged, lost,
@@ -128,6 +136,7 @@ TriggerFires(m) ==
 (* KinEventQueue.claim takes every queued event of the chat; bridge.preparing/begin: the line.
    Its prompt is built for the chat as it now stands (Audience.ts recordAudience). *)
 Claim ==
+  /\ ReplyStep
   /\ wake = "idle" /\ \E m \in Msgs : ev[m] = "queued"
   /\ ev' = [m \in Msgs |-> IF ev[m] = "queued" THEN "claimed" ELSE ev[m]]
   /\ wake' = "running" /\ presence' = "on"
@@ -149,6 +158,7 @@ Claim ==
    `queue.steer` and `steering.open` still take it until the runner sees the interrupted run end.
    The variant lets it in, either way (`steer-after-stop`). *)
 Steer(m) ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ ev[m] = "queued"
   \* WakeupRunner.steer releases what it took once the audience changed or the turn was aborted.
   /\ ~joined
@@ -167,6 +177,7 @@ Steer(m) ==
    the variant posts them). Held text is no visible work (DID_VISIBLE_WORK reads posted rows, tool
    calls and pending actions). The reply may promise a card or a hand-over later work has to do. *)
 LeadWrites ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ \E m \in Claimed : ~covered[m] /\ ~held[m]
   /\ held' = [m \in Msgs |-> held[m] \/ (m \in Claimed /\ ~covered[m])]
   /\ promise' \in IF promise = "none" THEN {"none", "open"} ELSE {promise}
@@ -188,6 +199,7 @@ LeadWrites ==
 Sendable == {m \in Msgs : ~covered[m] /\ (ev[m] = "claimed" \/
                (Broken = "send-after-stop" /\ stopping /\ stopped[m] /\ ev[m] = "done"))}
 LeadSends ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ ~joined /\ ~sent /\ (~worked \/ nudges > 0)
   /\ ~stopping \/ Broken = "send-after-stop"
   /\ \A m \in Claimed : ~letGo[m]
@@ -207,6 +219,7 @@ LeadSends ==
 (* After a tool call, the lead writes its answer again, word for word. flushReplies keeps each
    exact paragraph once per slot (classify.ts uniqueParagraphs); the variant posts it twice. *)
 LeadRepeats ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ \E m \in Claimed : held[m]
   /\ twice' = (twice \/ Broken = "repeat-posted")
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged,
@@ -216,6 +229,7 @@ LeadRepeats ==
 (* kin_chart, kin_visual or a file's doc card: it shows something and says nothing, so the
    bridge's `answered` doesn't count it (SHOWS_ONLY). The variant counts it as the answer. *)
 LeadShows ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ \E m \in Claimed : ~covered[m] /\ ~joined
   /\ shown' = [m \in Msgs |-> shown[m] \/ (m \in Claimed /\ ~covered[m])]
   /\ covered' = IF Broken = "chart-is-answer" THEN [m \in Msgs |-> covered[m] \/ m \in Claimed]
@@ -226,6 +240,7 @@ LeadShows ==
 
 (* The card is posted, or the hand-over sent, that the reply promised. *)
 LeadKeepsPromise ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ promise = "open" /\ ~joined
   /\ promise' = "kept"
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, notes, fails, thought, nudged, lost,
@@ -234,6 +249,7 @@ LeadKeepsPromise ==
 
 (* Thinking, even a summary that reads like the reply: it never posts (only the variant). *)
 LeadThinks ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no"
   /\ IF Broken = "reasoning-posted" /\ \E m \in Claimed : ~covered[m]
        THEN /\ thought' = TRUE
@@ -245,6 +261,7 @@ LeadThinks ==
 (* KinReplyBridge.settle checks a failed run's final answer against its provider error
    (classify.ts isProviderErrorText). The diagnostic leaves no posted reply or answered mark. *)
 TerminalDiagnostic ==
+  /\ ReplyStep
   /\ wake = "running"
   /\ diagnostic' = (diagnostic \/ Broken = "diagnostic-posted")
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought,
@@ -255,6 +272,7 @@ TerminalDiagnostic ==
    limit only, whatever the floor (the variant goes through authorize instead). Here it is
    visible work and nothing more, so only the two relay variants remember it was sent. *)
 LeadNudgesAsker ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ ~nudged /\ ~joined
   /\ nudged' = (Broken \in {"relay-counts", "relay-through-floor"}) /\ worked' = TRUE
   /\ lost' = (lost \/ (Broken = "relay-through-floor" /\ floor = "closed"))
@@ -263,14 +281,18 @@ LeadNudgesAsker ==
   /\ UNCHANGED <<ev, tries, wake, replies, answered, promise, notes, fails, thought, floor, presence,
                  restarts, shown, asked, twice, diagnostic, audience, turn, marks>>
 
-LeadWorks == wake = "running" /\ ended = "no" /\ ~worked /\ worked' = TRUE
+LeadWorks ==
+  /\ ReplyStep
+  /\ wake = "running" /\ ended = "no" /\ ~worked /\ worked' = TRUE
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged,
                  lost, floor, presence, restarts, shown, asked, twice, diagnostic, audience, turn,
                  marks>>
 
 (* A newer human message elsewhere, or six agent turns, closes this floor run. Only a relay
    that went through the floor would read it, so only that variant closes it. *)
-FloorCloses == Broken = "relay-through-floor" /\ floor = "open" /\ floor' = "closed"
+FloorCloses ==
+  /\ ReplyStep
+  /\ Broken = "relay-through-floor" /\ floor = "open" /\ floor' = "closed"
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged,
                  lost, worked, presence, restarts, shown, asked, twice, diagnostic, audience, turn,
                  marks>>
@@ -279,6 +301,7 @@ FloorCloses == Broken = "relay-through-floor" /\ floor = "open" /\ floor' = "clo
    then its run is interrupted and the chat reads "Rhea stopped Ada." That line is the person's
    own act, not an answer, so the model counts it on no message (`stopped` instead). *)
 PersonStops ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ ~stopping /\ Claimed # {}
   /\ Ev([m \in Msgs |-> IF m \in Claimed THEN "done" ELSE ev[m]])
   /\ stopped' = [m \in Msgs |-> stopped[m] \/ m \in Claimed]
@@ -298,6 +321,7 @@ PersonStops ==
    posts (`dropText`). After an accepted send it changes nothing. *)
 LetsGo(m) == ~covered[m] /\ (~held[m] \/ (TrigMsg(m) /\ voice = "send"))
 Skip ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no" /\ ~sent
   /\ \E m \in Claimed : LetsGo(m) /\ ~letGo[m]
   /\ \A m \in Claimed : QuietMsg(m) \/ TrigMsg(m) \/ held[m] \/ covered[m]
@@ -335,6 +359,7 @@ Postable == IF ~joined \/ Broken = "reply-after-join" THEN Unposted ELSE {}
    after a Stop, interrupted, and nothing posts (WakeupRunner: `status`,
    `stopped: status === "interrupted"`). *)
 RunEnds ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "no"
   /\ IF stopping THEN ended' = "interrupted" /\ Posts({}, FALSE)
      ELSE ended' \in {"completed", "failed"} /\ Posts(Postable, FALSE)
@@ -345,6 +370,7 @@ RunEnds ==
 (* The flush again, for held text RunEnds left: after a resumed restart (only the variant forgets
    what it posted), mid-turn (variant `posts-mid-turn`), or after a Stop (`stop-flushes`). *)
 Flush ==
+  /\ ReplyStep
   /\ wake = "running" /\ Postable # {}
   /\ \/ ended \in {"completed", "failed"}
      \/ Broken = "posts-mid-turn" /\ ended = "no"
@@ -372,6 +398,7 @@ Expire(exp) ==
    second join needs a fresh turn's owner-only prompt, so a leave in between. What waits in the
    queue expires (`Expire`); the spared turn keeps what it claimed. *)
 SomeoneJoins ==
+  /\ ReplyStep
   /\ wake = "running" /\ ~joined /\ joins < 2
   /\ joined' = TRUE /\ joins' = joins + 1
   /\ Expire({m \in Msgs : ev[m] = "queued"})
@@ -385,6 +412,7 @@ SomeoneJoins ==
    ask the aborted turn claimed with no replied_at, expires with the line (`Expire`); one it
    already replied to is done, so `finish` requeues nothing for a later turn to answer again. *)
 JoinStops ==
+  /\ ReplyStep
   /\ joins < 2 /\ (wake = "idle" \/ ~joined)
   /\ joins' = joins + 1
   /\ LET exp == {m \in Msgs : ev[m] = "queued" \/ (ev[m] = "claimed" /\ ~answered[m])}
@@ -403,6 +431,7 @@ JoinStops ==
    WakeupRunner stops it after commit. Unlike a join, this step ends no ask itself: what the turn
    claimed, replied or not, stays claimed for `finish`, and what waits stays queued. *)
 MadeMember ==
+  /\ ReplyStep
   /\ wake = "running" /\ ~aborted /\ ~demoted
   /\ joined' = TRUE /\ aborted' = TRUE /\ demoted' = TRUE
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged,
@@ -419,6 +448,7 @@ MadeMember ==
    or tells them again. Either way `complete` says nothing more (movedNoticed). An aborted turn
    says nothing here. *)
 ReplyHeldBack ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended \in {"completed", "failed"}
   /\ joined /\ ~noticed /\ ~aborted /\ Unposted # {}
   /\ noticed' = TRUE
@@ -472,6 +502,7 @@ NudgeDue ==
   /\ Claimed # {} /\ \A m \in Claimed : TrigMsg(m)
   /\ \E m \in Claimed : held[m] /\ ~covered[m] /\ ~letGo[m]
 Nudge ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "completed" /\ Flushed /\ NudgeDue
   /\ ended' = "no" /\ nudges' = nudges + 1
   /\ UNCHANGED <<ev, tries, wake, covered, replies, answered, promise, notes, fails, thought, nudged,
@@ -479,6 +510,7 @@ Nudge ==
                  held, stopping, sent, voice, marks>>
 
 RunCompletes ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "completed" /\ Flushed /\ ~NudgeDue
   /\ IF noticed \/ aborted
        \* A held-back reply, or a turn aborted for its audience (WakeupRunner skips `complete`
@@ -507,6 +539,7 @@ RunCompletes ==
    fails with "won't try again on its own." An aborted wake-up goes back to the queue first, as in
    RunCompletes. *)
 RunFails ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "failed" /\ Flushed
   /\ IF aborted
        THEN /\ Ev(Requeued)
@@ -540,6 +573,7 @@ RunFails ==
    still claimed done (`interrupted`), never retried or told as failed. The variant posts instead
    (Flush). An aborted wake-up skips `complete` and goes back to the queue, as in RunCompletes. *)
 RunStopped ==
+  /\ ReplyStep
   /\ wake = "running" /\ ended = "interrupted"
   /\ Broken = "stop-flushes" => Flushed
   /\ Ev(IF aborted THEN Requeued ELSE Ended)
@@ -559,6 +593,7 @@ RunStopped ==
    the same turn going on, so the model resumes only after it. A send's receipt is stored with it,
    so a resumed wake-up after a send still holds it (`sentThrough`). *)
 Restart ==
+  /\ ReplyStep
   /\ restarts < 1 /\ wake = "running"
   /\ restarts' = restarts + 1
   /\ \/ /\ Ev([m \in Msgs |-> IF m \in Claimed
@@ -578,6 +613,166 @@ Restart ==
   /\ UNCHANGED <<replies, answered, notes, fails, thought, nudged, lost, floor, shown, asked, twice,
                  diagnostic, lasting, marks>>
 
+------------------------------------------------------------------------------------------------
+(* One lead's provider threads. Reply and session states are separate initial branches: the
+   reply rules observe delivery, not provider history, and the session rules observe requests,
+   not bubbles or retries. Projecting away the other state avoids their Cartesian product. *)
+ReplyBranch == [checking |-> FALSE]
+Chats == {"owner chat", "room A", "room B", "co-owner chat", "team room", "confined chat"}
+Rooms == {"room A", "room B"}
+SessionTurnLimit == 3
+
+PerChatPolicy == PerChat \/ Broken \in
+  {"carry-after-join", "carry-after-demotion", "carry-across-chats"}
+
+ThreadFor(chat) == IF Broken = "carry-across-chats" /\ chat \in Rooms THEN "room A" ELSE chat
+
+NoScope == [chat |-> "none", readers |-> {}, view |-> "none", seat |-> "none"]
+NoTurn == [scope |-> NoScope, tools |-> "none", carried |-> FALSE, kind |-> "none",
+           outside |-> FALSE]
+NoTranscript == [status |-> "none", scope |-> NoScope, tools |-> "none",
+                 outsideMarked |-> FALSE, approved |-> FALSE, labels |-> {}]
+
+SessionInit == [checking |-> TRUE, slots |-> [chat \in Chats |-> NoTranscript],
+                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, sends |-> 0]
+
+Scope(chat) ==
+  [chat |-> chat,
+   readers |-> CASE chat = "owner chat" -> IF session.joinedChat = chat THEN {"Rhea", "Ben"}
+                                          ELSE {"Rhea"}
+                 [] chat = "co-owner chat" -> {"Meera"}
+                 [] OTHER -> IF session.joinedChat = chat THEN {"Rhea", "Asha", "Ben"}
+                             ELSE {"Rhea", "Asha"},
+   view |-> CASE chat = "owner chat" /\ session.joinedChat # chat -> "owner"
+              [] chat = "co-owner chat" /\ ~session.demoted -> "owner facts"
+              [] chat \in Rooms -> "room view"
+              [] OTHER -> "shared",
+   seat |-> CASE chat = "owner chat" /\ session.joinedChat # chat -> "owner"
+              [] chat = "confined chat" -> "confined"
+              [] OTHER -> "shared"]
+
+WakeKinds(chat) ==
+  CASE chat = "owner chat" -> {"chat", "mail", "approved draft"}
+    [] chat \in Rooms -> {"chat", "hand-off answer", "mixed chats", "changed briefing"}
+    [] chat = "co-owner chat" -> {"chat", "narrow tools"}
+    [] OTHER -> {"chat"}
+
+Tools(kind) == IF kind \in {"approved draft", "narrow tools"} THEN "narrow" ELSE "regular"
+
+(* The kinds and their scope are factored: all ordinary text in a legal transcript has one
+   envelope; outside text is usable only in the wake that sees it. *)
+Briefing(scope) ==
+  {"instructions and seat note", "agent context", "company, catalogue and collections",
+   "open asks and handovers", "recent chat", "attachments and event data"} \cup
+  (IF scope.seat # "owner" THEN {} ELSE
+   {"standing rules and memory index", "work and changes", "schedules and check-ins",
+    "entry points and declined asks", "feedback", "budget context"})
+NewLabels(kind, outside) ==
+  {"new chat lines"} \cup
+  (IF kind \in {"hand-off answer", "mixed chats", "approved draft"} THEN {kind} ELSE {}) \cup
+  (IF outside THEN {"outside"} ELSE {})
+
+Previous(chat) == session.slots[ThreadFor(chat)]
+PolicyAllows(scope) ==
+  IF PerChatPolicy THEN scope.chat \notin {"team room", "confined chat"}
+  ELSE scope.chat = "owner chat" /\ scope.seat = "owner" /\ scope.readers = {"Rhea"}
+
+SameAudience(scope, prior) ==
+  /\ (scope.readers = prior.scope.readers \/ Broken = "carry-after-join")
+  /\ (scope.view = prior.scope.view \/ Broken = "carry-after-demotion")
+
+MayCarry(scope, kind, prior) ==
+  /\ PolicyAllows(scope)
+  /\ kind \notin {"hand-off answer", "mixed chats", "changed briefing", "approved draft"}
+  /\ ThreadFor(scope.chat) = ThreadFor(prior.scope.chat)
+  /\ SameAudience(scope, prior)
+  /\ scope.seat = prior.scope.seat /\ Tools(kind) = prior.tools
+  /\ (prior.status = "completed" \/ (Broken = "carry-aborted" /\ prior.status = "aborted"))
+  /\ ~prior.approved
+  /\ (~prior.outsideMarked \/ Broken = "carry-after-outside")
+
+StartSession(scope, kind, carried) ==
+  session' = [session EXCEPT !.active =
+    [scope |-> scope, tools |-> Tools(kind), carried |-> carried, kind |-> kind,
+     outside |-> kind = "mail"], !.sends = @ + 1]
+
+Fresh(scope, kind) == StartSession(scope, kind, FALSE)
+Carry(scope, kind) == StartSession(scope, kind, TRUE)
+
+ClaimSession ==
+  /\ SessionStep
+  /\ session.active = NoTurn /\ session.sends < SessionTurnLimit
+  /\ \E chat \in Chats : \E kind \in WakeKinds(chat) :
+       LET scope == Scope(chat)
+       IN IF MayCarry(scope, kind, Previous(chat)) THEN Carry(scope, kind)
+          ELSE Fresh(scope, kind)
+
+CurrentText(request) ==
+  LET own == NewLabels(request.kind, request.outside)
+  IN IF request.carried THEN Previous(request.scope.chat).labels \cup own ELSE Briefing(request.scope) \cup own
+
+ReadOutside ==
+  /\ SessionStep
+  /\ session.active # NoTurn /\ ~session.active.outside
+  /\ session.active.kind = "chat"
+  /\ session' = [session EXCEPT !.active.outside = TRUE]
+
+Close(request, status) ==
+  LET labels == CurrentText(request) \cup
+                (IF status = "completed" THEN {"tool output", "agent words"} ELSE {})
+  IN [session EXCEPT !.slots[ThreadFor(request.scope.chat)] =
+       [status |-> status, scope |-> request.scope, tools |-> request.tools,
+        outsideMarked |-> request.outside \/ (request.carried /\ Previous(request.scope.chat).outsideMarked),
+        approved |-> request.kind = "approved draft", labels |-> labels],
+       !.active = NoTurn]
+
+CompleteSession ==
+  /\ SessionStep
+  /\ session.active # NoTurn
+  /\ session' = Close(session.active, "completed")
+
+AbortSession ==
+  /\ SessionStep
+  /\ session.active # NoTurn
+  /\ session' = Close(session.active, "aborted")
+
+InterruptIn(chat) ==
+  IF session.active.scope.chat = chat THEN Close(session.active, "aborted") ELSE session
+
+JoinSessionChat ==
+  /\ SessionStep
+  /\ session.joinedChat = "none"
+  /\ \E chat \in {"owner chat", "room A"} :
+       /\ (Previous(chat) # NoTranscript \/ session.active.scope.chat = chat)
+       /\ session' = [InterruptIn(chat) EXCEPT !.joinedChat = chat]
+
+DemoteSessionReader ==
+  /\ SessionStep
+  /\ ~session.demoted
+  /\ (Previous("co-owner chat") # NoTranscript \/ session.active.scope.chat = "co-owner chat")
+  /\ session' = [InterruptIn("co-owner chat") EXCEPT !.demoted = TRUE]
+
+RestartSessions ==
+  /\ SessionStep
+  /\ session.active = NoTurn
+  /\ \E chat \in Chats : Previous(chat) # NoTranscript
+  /\ session' = [session EXCEPT !.slots = SessionInit.slots]
+
+SessionOnlyToEntitled ==
+  IF ~session.checking THEN TRUE
+  ELSE LET request == session.active
+       IN IF ~request.carried THEN TRUE
+          ELSE LET prior == Previous(request.scope.chat)
+               IN /\ prior.status # "aborted"
+                  /\ \A label \in prior.labels :
+                       /\ label # "outside"
+                       /\ request.scope.chat = prior.scope.chat
+                       /\ request.scope.readers \subseteq prior.scope.readers
+                       /\ request.scope.view = prior.scope.view
+                       /\ request.scope.seat = prior.scope.seat
+                       /\ request.tools = prior.tools
+
+Init == ReplyInit /\ session \in {ReplyBranch, SessionInit}
 Next ==
   \/ \E m \in Msgs : PersonSends(m) \/ TriggerFires(m) \/ Steer(m)
   \/ Claim \/ LeadWrites \/ LeadSends \/ LeadRepeats \/ LeadShows \/ LeadKeepsPromise \/ LeadThinks
@@ -585,10 +780,12 @@ Next ==
   \/ FloorCloses \/ SomeoneJoins \/ JoinStops \/ MadeMember \/ PersonStops
   \/ Skip \/ RunEnds \/ Flush \/ ReplyHeldBack
   \/ Nudge \/ RunCompletes \/ RunFails \/ RunStopped \/ Restart
+  \/ ClaimSession \/ ReadOutside \/ CompleteSession \/ AbortSession
+  \/ JoinSessionChat \/ DemoteSessionReader \/ RestartSessions
 
-Fair == WF_vars(Claim) /\ WF_vars(RunEnds) /\ WF_vars(Flush) /\ WF_vars(ReplyHeldBack)
-        /\ WF_vars(Nudge)
-        /\ WF_vars(RunCompletes \/ RunFails \/ RunStopped)
+Fair == WF_replyVars(Claim) /\ WF_replyVars(RunEnds) /\ WF_replyVars(Flush) /\ WF_replyVars(ReplyHeldBack)
+        /\ WF_replyVars(Nudge)
+        /\ WF_replyVars(RunCompletes \/ RunFails \/ RunStopped)
 
 Spec == Init /\ [][Next]_vars /\ Fair
 
