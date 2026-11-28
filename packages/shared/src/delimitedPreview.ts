@@ -13,37 +13,41 @@ export function filePreviewDelimiter(file: { name: string; mimeType?: string }):
 export function parseDelimitedPreview(
   text: string,
   delimiter: "," | ";" | "\t",
-  limits: {
-    maxRows: number;
-    maxColumns: number;
-    maxCellLength: number;
+  {
+    maxRows = 100,
+    maxColumns = 30,
+    maxCellLength = 2000,
+    detectCsv = true,
+    stripBom = true,
+    inputComplete = true,
+  }: {
+    maxRows?: number;
+    maxColumns?: number;
+    maxCellLength?: number;
     detectCsv?: boolean;
     stripBom?: boolean;
-  } = {
-    maxRows: 100,
-    maxColumns: 30,
-    maxCellLength: 2000,
-  },
+    inputComplete?: boolean;
+  } = {},
 ) {
-  if (delimiter === "," && limits.detectCsv !== false) {
-    delimiter = csvPreviewDelimiter(text, limits.stripBom !== false);
+  if (delimiter === "," && detectCsv) {
+    delimiter = csvPreviewDelimiter(text, { stripBom, inputComplete });
   }
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
   let truncated = false;
-  let rowStart = limits.stripBom !== false && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const endCell = () => {
-    if (cell.length > limits.maxCellLength) {
-      let end = limits.maxCellLength;
+    if (cell.length > maxCellLength) {
+      let end = maxCellLength;
       const before = cell.charCodeAt(end - 1);
       const after = cell.charCodeAt(end);
       if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
       cell = cell.slice(0, end);
       truncated = true;
     }
-    if (row.length < limits.maxColumns) row.push(cell);
+    if (row.length < maxColumns) row.push(cell);
     else truncated = true;
     cell = "";
   };
@@ -51,7 +55,7 @@ export function parseDelimitedPreview(
     const char = text[index];
     if (char === '"') {
       if (quoted && text[index + 1] === '"') {
-        if (cell.length <= limits.maxCellLength) cell += '"';
+        if (cell.length <= maxCellLength) cell += '"';
         else truncated = true;
         index++;
         continue;
@@ -68,10 +72,10 @@ export function parseDelimitedPreview(
         row = [];
         if (char === "\r" && text[index + 1] === "\n") index++;
         rowStart = index + 1;
-        if (rows.length === limits.maxRows)
+        if (rows.length === maxRows)
           return { rows, truncated: truncated || index < text.length - 1 };
       }
-    } else if (cell.length <= limits.maxCellLength) cell += char;
+    } else if (cell.length <= maxCellLength) cell += char;
     else truncated = true;
   }
   if (rowStart < text.length) {
@@ -81,11 +85,15 @@ export function parseDelimitedPreview(
   return { rows, truncated: truncated || quoted };
 }
 
-export function csvPreviewDelimiter(text: string, stripBom = true) {
+export function csvPreviewDelimiter(
+  text: string,
+  { stripBom = true, inputComplete = true }: { stripBom?: boolean; inputComplete?: boolean } = {},
+) {
   const commas = [0, 0, 0];
   const semicolons = [0, 0, 0];
   let record = 0;
   let second = false;
+  let thirdComplete = inputComplete;
   let quoted = false;
   let fieldStart = true;
   const start = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -97,7 +105,10 @@ export function csvPreviewDelimiter(text: string, stripBom = true) {
       else quoted = false;
     } else if (char === '"' && fieldStart) quoted = true;
     else if (char === "\n" || char === "\r") {
-      if (record === 2) break;
+      if (record === 2) {
+        thirdComplete = true;
+        break;
+      }
       if (char === "\r" && text[index + 1] === "\n") index++;
       record++;
       fieldStart = true;
@@ -112,5 +123,7 @@ export function csvPreviewDelimiter(text: string, stripBom = true) {
   const consistentCommas = commas[0]! > 0 && commas[1] === commas[0];
   if (!consistentCommas) return ";";
   // Use the third record only to break a tie between the first two.
-  return !quoted && semicolons[2] === semicolons[0] && commas[2] !== commas[0] ? ";" : ",";
+  return thirdComplete && !quoted && semicolons[2] === semicolons[0] && commas[2] !== commas[0]
+    ? ";"
+    : ",";
 }

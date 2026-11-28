@@ -24,6 +24,7 @@ function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boole
         maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
         maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
         maxCellLength: FIRST_SCREEN_BYTES,
+        inputComplete: complete,
       }).rows
     : text
         .replace(/\r?\n$|\r$/, "")

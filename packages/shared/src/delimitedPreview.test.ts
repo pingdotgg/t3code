@@ -58,6 +58,13 @@ describe("delimited file previews", () => {
     ]);
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
   });
+  it.each([
+    ["incomplete", "", ["Name", " full;Role"]],
+    ["complete", "\n", ["Name, full", "Role"]],
+  ])("uses only a complete third record in a CSV prefix (%s)", (_label, ending, header) => {
+    const text = `Name, full;Role\nDoe, Jane;Engineer\nPrince;Artist${ending}`;
+    expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
+  });
   describe.each([",", "\t"] as const)("with delimiter %j", (delimiter) => {
     it("preserves a final quoted empty record without requiring a line ending", () => {
       for (const ending of ["", "\n", "\r\n"]) {

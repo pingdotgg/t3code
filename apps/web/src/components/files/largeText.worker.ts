@@ -109,7 +109,6 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       let length = 0;
       let quoted = false;
       let breaks = 0;
-      let lastBreak = 0;
       let previous = 0;
       let atEnd = false;
       while (length <= 1024 * 1024 && breaks < 3) {
@@ -119,21 +118,18 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
           break;
         }
         parts.push(next.value);
-        for (let index = 0; index < next.value.length; index++) {
-          const byte = next.value[index]!;
+        length += next.value.length;
+        for (const byte of next.value) {
           if (byte === 34) quoted = !quoted;
-          else if (!quoted && (byte === 13 || (byte === 10 && previous !== 13))) {
-            breaks++;
-            lastBreak = length + index + 1;
-          }
+          else if (!quoted && (byte === 13 || (byte === 10 && previous !== 13))) breaks++;
           previous = byte;
         }
-        length += next.value.length;
       }
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
-      // The byte budget can leave the third record incomplete.
-      const sample = !atEnd && breaks === 2 ? prefix.subarray(0, lastBreak) : prefix;
-      delimiter = csvPreviewDelimiter(new TextDecoder().decode(sample), false);
+      delimiter = csvPreviewDelimiter(new TextDecoder().decode(prefix), {
+        stripBom: false,
+        inputComplete: atEnd,
+      });
     }
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
