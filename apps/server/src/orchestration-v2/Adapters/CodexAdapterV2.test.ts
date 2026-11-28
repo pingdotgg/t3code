@@ -4507,6 +4507,106 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("shows a repeated MCP startup failure once per thread until the server recovers", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "mcp-startup-repeat-thread";
+      const prompt = "use the tools";
+      const status = (
+        name: string,
+        value: "ready" | "failed",
+        error = `MCP client for \`${name}\` failed to start: MCP startup failed: No such file or directory (os error 2)`,
+      ) =>
+        ({
+          type: "emit_inbound",
+          label: `mcp-${name}-${value}`,
+          frame: {
+            method: "mcpServer/startupStatus/updated",
+            params: {
+              threadId: nativeThreadId,
+              name,
+              status: value,
+              error: value === "failed" ? error : null,
+              failureReason: null,
+            },
+          },
+        }) satisfies CodexReplay.CodexAppServerReplayEntry;
+      const completed = (nativeTurnId: string): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: `${nativeTurnId} completed`,
+        frame: {
+          method: "turn/completed",
+          params: {
+            threadId: nativeThreadId,
+            turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+          },
+        },
+      });
+      const first = codexReplayPreamble({ nativeThreadId, nativeTurnId: "repeat-turn-1", prompt });
+      const second = codexReplayPreamble({ nativeThreadId, nativeTurnId: "repeat-turn-2", prompt });
+      const turnStart = first.findIndex(
+        (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+      );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-mcp-startup-repeat",
+          entries: [
+            ...first.slice(0, turnStart),
+            status("computer-use", "failed"),
+            status("flaky", "failed"),
+            ...first.slice(turnStart),
+            completed("repeat-turn-1"),
+            // A resume after an idle unload starts the thread's servers again.
+            status("computer-use", "failed"),
+            status("flaky", "ready"),
+            status("flaky", "failed"),
+            status("other", "failed", "boom"),
+            ...second.slice(5, 7).map((entry) => withReplayRequestId(entry, 4)),
+            completed("repeat-turn-2"),
+          ],
+        }),
+      );
+      const turn = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("mcp-startup-repeat-attempt-1"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turn);
+      yield* harness.awaitTerminal(1);
+      yield* harness.runtime.startTurn({
+        ...turn,
+        runId: RunId.make("mcp-startup-repeat-run-2"),
+        attemptId: RunAttemptId.make("mcp-startup-repeat-attempt-2"),
+        rootNodeId: NodeId.make("mcp-startup-repeat-root-2"),
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
+      });
+      yield* harness.awaitTerminal(2);
+      const notices = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+          ? [`${event.turnItem.runId}: ${event.turnItem.title}`]
+          : [],
+      );
+      assert.deepEqual(notices, [
+        `${turn.runId}: MCP server computer-use failed to start`,
+        `${turn.runId}: MCP server flaky failed to start`,
+        "mcp-startup-repeat-run-2: MCP server flaky failed to start",
+        "mcp-startup-repeat-run-2: MCP server other failed to start",
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("reports MCP servers starting only until the thread's turn opens", () =>
     Effect.gen(function* () {
       const nativeThreadId = "mcp-startup-phase-thread";
