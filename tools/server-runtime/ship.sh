@@ -244,45 +244,71 @@ repoint_launcher() {
   write_launcher "$HOME/.local/bin/t3" "$1"
 }
 
-# The desktop app gets its own T3 home: every launcher of it (menu entry, autostart) sets
-# T3CODE_HOME, so it never competes with the service for this one.
+# The desktop app gets its own T3 home: every launcher of it (menu entry, autostart, the t3code://
+# handler) runs a wrapper that sets T3CODE_HOME, so it never competes with the service for this one.
+# The wrapper also sets T3CODE_DESKTOP_LAUNCHER_PATH to itself, because the app rewrites its URL
+# handler entry on every start with that path (else its own executable, without the variable).
 DESKTOP_ENTRIES=$WORK/desktop-entries
+DESKTOP_WRAPPER=$HOME/.local/bin/t3code-desktop
+# Exec=[env T3CODE_HOME=… ]"<exe>" %U  ->  Exec=<wrapper> %U (quoted or bare executable).
+to_wrapper_exec() {
+  sed -e "s|^Exec=env T3CODE_HOME=[^ ]* |Exec=|" \
+    -e "/^Exec=\"/{s|^Exec=\"[^\"]*\"|Exec=$DESKTOP_WRAPPER|;b}" \
+    -e "s|^Exec=[^ ]*|Exec=$DESKTOP_WRAPPER|"
+}
 desktop_as_client() {
   [ -n "$DESKTOP_EXE" ] || DESKTOP_EXE=$(cat "$BACKUP/desktop-exe" 2>/dev/null || true)
   [ -n "$DESKTOP_EXE" ] || { log "desktop app executable unknown; launchers left alone"; return 0; }
-  mkdir -p "$DESKTOP_HOME" "$HOME/.local/share/applications" "$BACKUP/autostart"
+  mkdir -p "$DESKTOP_HOME" "$HOME/.local/share/applications" "$BACKUP/autostart" "$(dirname "$DESKTOP_WRAPPER")"
+  printf '#!/bin/sh\n# T3 desktop app as a client of this host'"'"'s T3 service (ship.sh --from-desktop).\nexport T3CODE_HOME=%s\nexport T3CODE_DESKTOP_LAUNCHER_PATH=%s\nexec %s "$@"\n' \
+    "'$DESKTOP_HOME'" "'$DESKTOP_WRAPPER'" "'$DESKTOP_EXE'" >"$DESKTOP_WRAPPER.tmp"
+  chmod 755 "$DESKTOP_WRAPPER.tmp" && mv "$DESKTOP_WRAPPER.tmp" "$DESKTOP_WRAPPER"
   : >"$DESKTOP_ENTRIES"
-  local f out
+  local f out exe
+  exe=$(basename "$DESKTOP_EXE")
   for f in /usr/share/applications/*.desktop "$HOME"/.local/share/applications/*.desktop; do
-    [ -f "$f" ] && grep -q "^Exec=.*$(basename "$DESKTOP_EXE")" "$f" || continue
-    grep -q "T3CODE_HOME=" "$f" && continue
+    [ -f "$f" ] && grep -q "^Exec=.*$exe" "$f" || continue
     out=$HOME/.local/share/applications/$(basename "$f")
-    if [ "$f" = "$out" ]; then cp -p "$f" "$BACKUP/$(basename "$f").local"; fi
-    sed "s|^Exec=|Exec=env T3CODE_HOME=$DESKTOP_HOME |" "$f" >"$out.tmp" && mv "$out.tmp" "$out"
+    if [ "$f" = "$out" ] && [ ! -e "$BACKUP/$(basename "$f").local" ]; then cp -p "$f" "$BACKUP/$(basename "$f").local"; fi
+    to_wrapper_exec <"$f" >"$out.tmp" && mv "$out.tmp" "$out"
     printf '%s\n' "$out" >>"$DESKTOP_ENTRIES"
   done
   for f in "$HOME"/.config/autostart/*.desktop; do
-    [ -f "$f" ] && grep -q "^Exec=.*$(basename "$DESKTOP_EXE")" "$f" || continue
-    grep -q "T3CODE_HOME=" "$f" && continue
-    cp -p "$f" "$BACKUP/autostart/"
-    sed -i "s|^Exec=|Exec=env T3CODE_HOME=$DESKTOP_HOME |" "$f"
+    [ -f "$f" ] && grep -q "^Exec=.*$exe" "$f" || continue
+    [ -e "$BACKUP/autostart/$(basename "$f")" ] || cp -p "$f" "$BACKUP/autostart/"
+    to_wrapper_exec <"$f" >"$f.tmp" && mv "$f.tmp" "$f"
     printf '%s\n' "$f" >>"$DESKTOP_ENTRIES"
   done
   command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-  log "desktop launchers now use T3CODE_HOME=$DESKTOP_HOME: $(tr '\n' ' ' <"$DESKTOP_ENTRIES")"
+  log "desktop launchers now run $DESKTOP_WRAPPER (T3CODE_HOME=$DESKTOP_HOME): $(tr '\n' ' ' <"$DESKTOP_ENTRIES")"
 
   # Pair it with the service and open it there; a link it could not open is kept for a person.
-  local link
-  link=$("$NEW" pair --base-dir "$T3HOME" --label "Desktop app on $(hostname)" --ttl 24h 2>>"$LOG" | sed -n 's/^App link: //p' | head -1 || true)
+  local link label
+  label="Desktop app on $(hostname)"
+  link=$("$NEW" pair --base-dir "$T3HOME" --label "$label" --ttl 24h 2>>"$LOG" | sed -n 's/^App link: //p' | head -1 || true)
   if [ -z "$link" ]; then log "t3 pair printed no app link"; return 0; fi
   ( umask 077; printf '%s\n' "$link" >"$WORK/desktop-pair-link" )
-  launch_gui --setenv=T3CODE_HOME="$DESKTOP_HOME" "$DESKTOP_EXE" || log "could not start the desktop app"
+  launch_gui "$DESKTOP_WRAPPER" || log "could not start the desktop app"
   sleep 20
-  if command -v xdg-open >/dev/null && launch_gui xdg-open "$link"; then
-    log "desktop app started with its own home and handed the pairing link ($WORK/desktop-pair-link)"
-  else
-    log "could not open the pairing link; it is in $WORK/desktop-pair-link"
-  fi
+  # A second start hands the link to the running app (single instance), whatever xdg-open would pick.
+  launch_gui "$DESKTOP_WRAPPER" "$link" || log "could not hand the pairing link to the desktop app"
+  for _ in $(seq 1 12); do
+    if [ "$(pairing_consumed "$label")" = yes ]; then
+      log "desktop app started with its own home and paired with the service"
+      return 0
+    fi
+    sleep 5
+  done
+  log "desktop app started with its own home but NOT paired yet: open the link in $WORK/desktop-pair-link in the app"
+}
+# Whether the newest pairing link with this label was used.
+pairing_consumed() {
+  "$NODE" --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    const r = db.prepare("select consumed_at from auth_pairing_links where label = ? order by created_at desc limit 1").get(process.argv[2]);
+    console.log(r && r.consumed_at ? "yes" : "no");
+  ' "$USERDATA/statev2.sqlite" "$1" 2>>"$LOG" || echo no
 }
 undo_desktop_client() {
   local f
@@ -293,6 +319,7 @@ undo_desktop_client() {
     elif [ -e "$BACKUP/$(basename "$f").local" ]; then cp -p "$BACKUP/$(basename "$f").local" "$f"
     else rm -f "$f"; fi
   done <"$DESKTOP_ENTRIES" 2>/dev/null || true
+  rm -f "$DESKTOP_WRAPPER"
 }
 
 send_thread() {
