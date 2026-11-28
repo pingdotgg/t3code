@@ -2,7 +2,6 @@
 import * as NodeCrypto from "node:crypto";
 import {
   KinWakeupId,
-  TurnTokenUsage,
   type KinAgentId,
   type KinOrgId,
   type ModelSelection,
@@ -35,8 +34,6 @@ export interface CarryFacts {
   readonly foreignRun: boolean;
   readonly gapMs: number | null;
   readonly companyGapMs: number | null;
-  readonly carriedCost?: number;
-  readonly freshCost?: number;
   readonly contextTokens?: number | null;
   readonly compactAtTokens?: number;
   readonly compactedSince?: boolean;
@@ -56,7 +53,8 @@ export interface CarryFacts {
   readonly missed: boolean;
 }
 
-export const CARRY_LIFETIME_MS = 55 * 60_000;
+// Queue 80: the longest gap with at least 97.5% cache reads, minus five minutes, capped at 55.
+export const CARRY_LIFETIME_MS = 49 * 60_000;
 const CARRY_INDEX_LINES = 40;
 
 const expired = (gap: number | null) =>
@@ -71,10 +69,10 @@ export function decideCarry(facts: CarryFacts) {
         ? "thread"
         : !facts.sameChat
           ? "chat"
-          : !facts.previousCompleted
-            ? "ended"
-            : facts.marked
-              ? "marked"
+          : facts.marked
+            ? "marked"
+            : !facts.previousCompleted
+              ? "ended"
               : facts.foreignRun
                 ? "foreign_run"
                 : expired(facts.gapMs) || expired(facts.companyGapMs)
@@ -83,39 +81,35 @@ export function decideCarry(facts: CarryFacts) {
                       facts.compactAtTokens !== undefined &&
                       facts.contextTokens > facts.compactAtTokens
                     ? "size"
-                    : facts.carriedCost !== undefined &&
-                        facts.freshCost !== undefined &&
-                        facts.carriedCost > facts.freshCost
-                      ? "cost"
-                      : !facts.sameBoot
-                        ? "boot"
-                        : !facts.sameModel
-                          ? "model"
-                          : !facts.sameInstructions
-                            ? "instructions"
-                            : !facts.sameToolList
-                              ? "tool_list"
-                              : !facts.sameLead
-                                ? "lead"
-                                : !facts.sameMembers
-                                  ? "members"
-                                  : !facts.sameLists
-                                    ? "lists"
-                                    : !facts.sameBudgets
-                                      ? "budgets"
-                                      : !facts.sameRecipes
-                                        ? "recipes"
-                                        : !facts.sameZone
-                                          ? "zone"
-                                          : facts.paused
-                                            ? "paused"
-                                            : !facts.sameStanding
-                                              ? "standing"
-                                              : facts.indexLinesChanged > CARRY_INDEX_LINES
-                                                ? "index"
-                                                : facts.missed
-                                                  ? "missed"
-                                                  : undefined;
+                    : !facts.sameBoot
+                      ? "boot"
+                      : !facts.sameModel
+                        ? "model"
+                        : !facts.sameInstructions
+                          ? "instructions"
+                          : !facts.sameToolList
+                            ? "tool_list"
+                            : !facts.sameLead
+                              ? "lead"
+                              : !facts.sameMembers
+                                ? "members"
+                                : !facts.sameLists
+                                  ? "lists"
+                                  : !facts.sameBudgets
+                                    ? "budgets"
+                                    : !facts.sameRecipes
+                                      ? "recipes"
+                                      : !facts.sameZone
+                                        ? "zone"
+                                        : facts.paused
+                                          ? "paused"
+                                          : !facts.sameStanding
+                                            ? "standing"
+                                            : facts.indexLinesChanged > CARRY_INDEX_LINES
+                                              ? "index"
+                                              : facts.missed
+                                                ? "missed"
+                                                : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
   return facts.compactedSince
     ? { carry: true as const, refill: true as const }
@@ -159,6 +153,7 @@ const Fingerprint = Schema.Struct({
 const decodeFingerprint = Schema.decodeUnknownOption(Schema.fromJsonString(Fingerprint));
 const decodeIndex = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CarryStamp = Schema.Struct({
+  ageClock: Schema.optional(Schema.Number),
   bootId: Schema.String,
   sessionStart: KinWakeupId,
   toolListSha: Schema.NullOr(Schema.String),
@@ -245,95 +240,6 @@ const recipeFingerprint = Effect.fn("KinSessionCarry.recipeFingerprint")(functio
     : fingerprintJson([catalog.value, defaults, labels, baselines]);
 });
 
-type CacheWeights = { readonly read: number; readonly write: number; readonly output: number };
-
-const decodeWakeUsage = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({
-        providerTurnId: Schema.String,
-        turnTokenUsage: Schema.optional(TurnTokenUsage),
-      }),
-    ),
-  ),
-);
-
-function estimateCost(tokensJson: string | null, weights: CacheWeights) {
-  const usage = Option.getOrUndefined(decodeWakeUsage(tokensJson));
-  if (usage === undefined) return undefined;
-  let input = 0;
-  let read = 0;
-  let cost = 0;
-  const seen = new Set<string>();
-  for (const { providerTurnId, turnTokenUsage: ledger } of usage) {
-    if (seen.has(providerTurnId)) continue;
-    seen.add(providerTurnId);
-    if (ledger?.localCommand === true) continue;
-    if (ledger?.usageStatus !== "complete") return undefined;
-    const cached = ledger.cachedInputTokens ?? 0;
-    const written = ledger.cacheCreationTokens ?? 0;
-    const uncached = ledger.inputTokens - cached - written;
-    if (uncached < 0) return undefined;
-    const other = ledger.otherUsage;
-    input += ledger.inputTokens + (other?.inputTokens ?? 0);
-    read += cached;
-    cost +=
-      uncached +
-      (other?.inputTokens ?? 0) +
-      cached * weights.read +
-      written * weights.write +
-      (ledger.outputTokens + (other?.outputTokens ?? 0)) * weights.output;
-  }
-  return input > 0 && Number.isFinite(cost) ? { cost, warm: read >= input * 0.85 } : undefined;
-}
-
-const laneCosts = Effect.fn("KinSessionCarry.laneCosts")(function* (
-  wakeup: Wakeup,
-  threadId: ThreadId,
-  chat: string,
-  model: string,
-  sessionStart: KinWakeupId,
-  weights: CacheWeights,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const completedHere = sql`org_id = ${wakeup.orgId} AND agent_id = ${wakeup.agentId}
-    AND thread_id = ${threadId} AND wakeup_id <> ${wakeup.wakeupId}
-    AND kind = 'turn' AND status = 'completed'
-    AND json_extract(standing_key, '$.chat') = ${chat}
-    AND json_extract(standing_key, '$.model') = ${model}`;
-  // A fresh start discards the prefix whose cost forced the reset.
-  const [carried] = yield* sql<{ tokensJson: string | null }>`SELECT tokens_json AS "tokensJson"
-    FROM kin_wakeups WHERE ${completedHere} AND json_extract(carry_json, '$.sent') = 'carried'
-      AND json_extract(carry_json, '$.sessionStart') = ${sessionStart}
-    ORDER BY started_at DESC, wakeup_id DESC LIMIT 1`;
-  const carriedCost =
-    carried === undefined ? undefined : estimateCost(carried.tokensJson, weights)?.cost;
-  if (carriedCost === undefined) return {};
-  const fresh: number[] = [];
-  type Sample = {
-    readonly tokensJson: string;
-    readonly startedAt: number;
-    readonly wakeupId: string;
-  };
-  let before: Sample | undefined;
-  while (fresh.length < 3) {
-    const page: ReadonlyArray<Sample> = yield* sql<Sample>`
-      SELECT tokens_json AS "tokensJson", started_at AS "startedAt", wakeup_id AS "wakeupId"
-      FROM kin_wakeups WHERE ${completedHere} AND json_extract(carry_json, '$.sent') = 'fresh'
-        AND tokens_json IS NOT NULL
-        ${before === undefined ? sql`` : sql`AND (started_at, wakeup_id) < (${before.startedAt}, ${before.wakeupId})`}
-      ORDER BY started_at DESC, wakeup_id DESC LIMIT 32`;
-    if (page.length === 0) break;
-    for (const row of page) {
-      const sample = estimateCost(row.tokensJson, weights);
-      if (sample?.warm) fresh.push(sample.cost);
-      if (fresh.length === 3) return { carriedCost, freshCost: fresh.sort((a, b) => a - b)[1]! };
-    }
-    before = page.at(-1);
-  }
-  return { carriedCost };
-});
-
 export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   wakeup: Wakeup,
   input: {
@@ -348,7 +254,6 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly enabled: boolean;
     readonly now: number;
     readonly wallNow: number;
-    readonly cacheWeights?: CacheWeights;
     readonly stopRevision: number;
     readonly compactAtTokens?: number;
   },
@@ -405,6 +310,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     standing: input.prompt.standing,
     stop: input.stopRevision,
   };
+  // Even a released or unstamped wake may already have sent text to the provider.
   const [previous] = yield* sql<{
     wakeupId: KinWakeupId;
     status: string;
@@ -414,18 +320,20 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     fingerprint: string | null;
     promptIndex: string | null;
     providerThreadId: string | null;
+    aborted: number;
     ended: number;
   }>`
     SELECT w.wakeup_id AS "wakeupId", w.status, w.carry_json AS stamp,
       w.standing_key AS fingerprint, w.prompt_index AS "promptIndex", w.started_at AS "startedAt",
       w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
+      w.aborted_at IS NOT NULL AS aborted,
       CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT NULL
         THEN 1 ELSE 0 END AS ended
     FROM kin_wakeups w
     LEFT JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
     LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = w.run_id AND r.thread_id = w.thread_id
     WHERE w.org_id = ${orgId} AND w.agent_id = ${agentId} AND w.thread_id = ${threadId}
-      AND w.wakeup_id <> ${wakeupId} AND w.kind = 'turn' AND w.status <> 'released'
+      AND w.wakeup_id <> ${wakeupId} AND w.kind = 'turn'
     ORDER BY w.started_at DESC, w.wakeup_id DESC LIMIT 1`;
   const prior = Option.getOrUndefined(decodeStamp(previous?.stamp));
   const cursor =
@@ -447,8 +355,9 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       SELECT 1 FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId} AND run_id = ${wakeup.runId}
         AND provider_thread_id = ${previous.providerThreadId} LIMIT 1`;
+  // Provider run history can still identify a member whose carry stamp was never recorded.
   const history =
-    previous === undefined || prior === undefined
+    previous === undefined || (prior === undefined && previous.providerThreadId === null)
       ? []
       : yield* sql<{
           wakeupId: KinWakeupId;
@@ -463,31 +372,34 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
         w.context_tokens AS "contextTokens",
         CASE WHEN w.kind = 'upkeep' AND (w.started_at, w.wakeup_id) > (${previous.startedAt}, ${previous.wakeupId})
           AND json_extract(w.carry_json, '$.compacted') = 1 THEN 1 ELSE 0 END AS "compactedAfterPrevious",
-        EXISTS (SELECT 1 FROM kin_events e WHERE e.org_id = w.org_id AND e.agent_id = w.agent_id
-          AND e.wakeup_id = w.wakeup_id AND json_type(e.json, '$.subject.approved') IS NOT NULL) AS draft
+        CASE WHEN json_extract(w.carry_json, '$.approvedDraft') = 1
+          OR EXISTS (SELECT 1 FROM kin_events e WHERE e.org_id = w.org_id AND e.agent_id = w.agent_id
+            AND e.wakeup_id = w.wakeup_id AND json_type(e.json, '$.subject.approved') IS NOT NULL)
+          THEN 1 ELSE 0 END AS draft
       FROM kin_wakeups w
+      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = w.run_id AND r.thread_id = w.thread_id
       WHERE w.org_id = ${orgId} AND w.agent_id = ${agentId} AND w.thread_id = ${threadId}
         AND w.wakeup_id <> ${wakeupId}
-        AND json_extract(w.carry_json, '$.sessionStart') = ${prior.sessionStart}
+        AND (json_extract(w.carry_json, '$.sessionStart') = ${sessionStart ?? null}
+          OR r.provider_thread_id = ${previous.providerThreadId})
       ORDER BY w.last_request_at DESC NULLS LAST, w.started_at DESC, w.wakeup_id DESC
       LIMIT ${SESSION_HISTORY_LIMIT + 1}`;
-  let marked = false;
-  let markSource: "this_wake" | "earlier_outside" | "approved_draft" | undefined;
-  for (const member of [...history, { wakeupId, draft: 0 }]) {
-    if (member.draft === 1 || (yield* outsideRead({ orgId, wakeupId: member.wakeupId }))) {
-      marked = true;
-      markSource =
-        member.draft === 1
-          ? "approved_draft"
-          : member.wakeupId === wakeupId
-            ? "this_wake"
-            : "earlier_outside";
+  let markSource: "earlier_outside" | "approved_draft" | undefined;
+  for (const member of history) {
+    if (member.draft === 1) {
+      markSource = "approved_draft";
+      break;
+    }
+    if (yield* outsideRead({ orgId, wakeupId: member.wakeupId })) {
+      markSource = "earlier_outside";
       break;
     }
   }
   const [approved] = yield* sql`SELECT 1 FROM kin_events WHERE org_id = ${orgId}
     AND agent_id = ${agentId} AND wakeup_id = ${wakeupId}
     AND json_type(json, '$.subject.approved') IS NOT NULL LIMIT 1`;
+  const approvedDraft = approved !== undefined;
+  if (approvedDraft) markSource = "approved_draft";
   const [foreign] =
     previous?.providerThreadId == null
       ? []
@@ -500,7 +412,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     LIMIT 1`;
   const last = history[0];
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
-  const companyGapMs = last?.lastRequestKin == null ? gapMs : input.now - last.lastRequestKin;
+  const companyGapMs =
+    prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
   const ownerThread = input.ownerThread && threadId.startsWith("kin:");
   const lane = threadId.startsWith(TRIAGE_THREAD_PREFIX)
     ? "triage"
@@ -520,34 +433,23 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const endedDetail =
     previous === undefined
       ? "no_stamp"
-      : previous.status === "interrupted"
-        ? "stopped"
-        : previous.status !== "completed"
-          ? "failed"
-          : previous.ended !== 0
-            ? "thread_ended"
-            : previous.providerThreadId === null
-              ? "no_provider_thread"
-              : prior === undefined
-                ? "no_stamp"
-                : !sessionExists
-                  ? "session_missing"
-                  : undefined;
-  const costs =
-    ownerThread &&
-    chat !== null &&
-    chat === lead?.ownerChat &&
-    sessionStart !== undefined &&
-    input.cacheWeights !== undefined
-      ? yield* laneCosts(
-          wakeup,
-          threadId,
-          chat,
-          fingerprint.model,
-          sessionStart,
-          input.cacheWeights,
-        )
-      : {};
+      : previous.aborted === 1
+        ? "aborted"
+        : previous.status === "released"
+          ? "released"
+          : previous.status === "interrupted"
+            ? "stopped"
+            : previous.status !== "completed"
+              ? "failed"
+              : previous.ended !== 0
+                ? "thread_ended"
+                : previous.providerThreadId === null
+                  ? "no_provider_thread"
+                  : prior === undefined
+                    ? "no_stamp"
+                    : !sessionExists
+                      ? "session_missing"
+                      : undefined;
   const facts = {
     enabled: input.enabled,
     provider: input.driver,
@@ -558,17 +460,17 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       (priorFingerprint === undefined || chat === priorFingerprint.chat),
     previousCompleted:
       previous?.status === "completed" &&
+      previous.aborted === 0 &&
       previous.ended === 0 &&
       previous.providerThreadId !== null &&
       sessionExists,
-    marked: marked || approved !== undefined,
+    marked: markSource !== undefined,
     foreignRun:
       foreign !== undefined ||
       history.length > SESSION_HISTORY_LIMIT ||
       (wakeup.runId != null && adoptedInSession === undefined),
     gapMs,
     companyGapMs,
-    ...costs,
     contextTokens: last?.contextTokens ?? null,
     ...(input.compactAtTokens === undefined ? {} : { compactAtTokens: input.compactAtTokens }),
     compactedSince:
@@ -597,9 +499,10 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   } satisfies CarryFacts;
   return {
     facts,
+    approvedDraft,
     diagnostics: {
       lane,
-      markSource: approved === undefined ? markSource : "approved_draft",
+      markSource,
       endedDetail,
     },
     fingerprint,

@@ -1417,7 +1417,7 @@ export const ServerSettings = Schema.Struct({
   kinTriggerSendOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Kin: a turn's progress updates leave the chat once its reply is posted; nothing is deleted. */
   kinClearUpdatesAfterReply: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   kinSessionCompactAtTokens: KinSessionCompactAtTokens.pipe(
     Schema.withDecodingDefault(Effect.succeed(500_000)),
