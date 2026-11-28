@@ -22,8 +22,21 @@ function bannerItem(resetAt: Date, timestampFormat: TimestampFormat = "24-hour")
 }
 
 describe("usageLimitRecoveryBannerItem", () => {
+  // The 12-hour day period follows the host's ICU locale ("PM" in en-US, "pm" in en-GB), so
+  // the expectation is built with the same locale instead of assuming one.
+  const hostTwelveHour = new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "UTC",
+  }).format(Date.UTC(2026, 9, 20, 17, 30));
+
+  it("builds the 12-hour expectation as a 12-hour time", () => {
+    expect(hostTwelveHour).toMatch(/^5:30\s?\S+/u);
+  });
+
   it.each([
-    ["12-hour", "Resets 5:30 PM"],
+    ["12-hour", `Resets ${hostTwelveHour}`],
     ["24-hour", "Resets 17:30"],
   ] as const)("formats a same-day reset with the %s setting", (timestampFormat, expected) => {
     using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
