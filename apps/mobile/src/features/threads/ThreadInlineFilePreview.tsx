@@ -206,7 +206,7 @@ function InlineAudio(
           props.onOpen();
         }}
       />
-      <View className="h-14 flex-row items-center gap-3 px-3 pb-2">
+      <View className="min-h-14 flex-row items-center gap-3 px-3 pb-2">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -234,7 +234,7 @@ function InlineAudio(
           >
             <View className="h-1 bg-foreground-muted" style={{ width: `${progress * 100}%` }} />
           </View>
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          <Text className="text-xs text-foreground-muted">
             {error || status.error
               ? gt("Unavailable · tap play to retry")
               : busy

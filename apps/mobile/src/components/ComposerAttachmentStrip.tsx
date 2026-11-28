@@ -94,6 +94,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          style={{ maxWidth: props.size - 4 }}
         >
           <SymbolView
             name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
@@ -102,7 +103,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
             type="monochrome"
           />
           {!props.compact ? (
-            <Text className="text-2xs text-white">
+            <Text className="shrink text-2xs text-white">
               {upload.status === "failed" ? gt("Retry") : `${Math.floor(upload.progress * 100)}%`}
             </Text>
           ) : null}

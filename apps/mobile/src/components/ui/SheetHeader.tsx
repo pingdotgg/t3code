@@ -186,11 +186,7 @@ function InlineSheetHeader(props: SheetHeaderProps) {
           {props.title}
         </AppText>
         {props.subtitle ? (
-          <AppText
-            numberOfLines={1}
-            ellipsizeMode="middle"
-            className="text-xs text-foreground-muted"
-          >
+          <AppText numberOfLines={2} className="text-xs text-foreground-muted">
             {props.subtitle}
           </AppText>
         ) : null}

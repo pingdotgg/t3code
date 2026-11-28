@@ -108,7 +108,7 @@ export function ThreadGuestShareBar(props: {
   return (
     <View className="flex-row items-center gap-2 px-4 pb-2">
       <SymbolView name="person.2" size={12} tintColorClassName="accent-foreground-muted" />
-      <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
+      <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
         {expiredAt === share.expiresAt
           ? gt("Guest link expired")
           : share.guestName === null

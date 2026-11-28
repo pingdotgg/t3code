@@ -54,9 +54,7 @@ export function SettingsProviderRow(props: {
           </Text>
         ) : null}
       </View>
-      <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-        {props.description}
-      </Text>
+      <Text className="text-xs text-foreground-muted">{props.description}</Text>
     </View>
   );
   return (

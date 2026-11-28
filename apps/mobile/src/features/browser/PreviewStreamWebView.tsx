@@ -352,8 +352,8 @@ function PreviewStreamDocumentView({
     <View className="flex-1" style={{ backgroundColor: background }}>
       {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
       {!compact && control?.controller !== "you" ? (
-        <View className="flex-row items-center justify-between gap-2 border-b border-secondary-border px-3 py-2">
-          <AppText className="text-xs text-foreground-muted">
+        <View className="flex-row flex-wrap items-center gap-2 border-b border-secondary-border px-3 py-2">
+          <AppText className="min-w-40 flex-1 text-xs text-foreground-muted">
             {previewStreamControlLabel(control, messages)}
           </AppText>
           {control?.canOperate ? (
