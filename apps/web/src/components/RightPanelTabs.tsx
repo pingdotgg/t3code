@@ -125,11 +125,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import {
-  TandemSurfaceIcon,
-  tandemBoardSurfaceActions,
-  tandemSurfaceTitle,
-} from "~/tandem/TandemRightPanelSurfaces";
+import * as Tandem from "~/tandem/TandemRightPanelSurfaces";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -179,7 +175,6 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
-  onAddBoard?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -189,7 +184,6 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
-  boardAvailable?: boolean;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -363,7 +357,6 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
-  onAddBoard?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -373,7 +366,6 @@ function RightPanelEmptyState(props: {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
-  boardAvailable?: boolean | undefined;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -453,7 +445,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
-    ...tandemBoardSurfaceActions(props, messages, "hint"),
+    ...Tandem.useTandemBoardSurfaceActions("hint"),
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -622,6 +614,7 @@ function surfaceTitle(
   terminalLabelsById: ReadonlyMap<string, string>,
   resolve: MessageResolver = m,
 ): string {
+  if (Tandem.isTandemSurface(surface)) return Tandem.tandemSurfaceTitle(surface, resolve);
   switch (surface.kind) {
     case "diff":
       return resolve(msg("Diff"));
@@ -645,9 +638,6 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
-    case "board":
-    case "workers":
-      return tandemSurfaceTitle(surface.kind, resolve);
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -716,6 +706,7 @@ function SurfaceIcon({
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
 }) {
+  if (Tandem.isTandemSurface(surface)) return <Tandem.TandemSurfaceIcon surface={surface} />;
   switch (surface.kind) {
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
@@ -758,9 +749,6 @@ function SurfaceIcon({
       ) : (
         <Smartphone className="size-3 shrink-0" />
       );
-    case "board":
-    case "workers":
-      return <TandemSurfaceIcon kind={surface.kind} />;
   }
 }
 
@@ -1353,7 +1341,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
-    ...tandemBoardSurfaceActions(props, messages, "disabled"),
+    ...Tandem.useTandemBoardSurfaceActions("disabled"),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1846,7 +1834,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
-            onAddBoard={props.onAddBoard}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -1855,7 +1842,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
-            boardAvailable={props.boardAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
