@@ -26,7 +26,10 @@ export interface LiteLLMUsageInstance {
 function liteLLMUsageInstances(settings: ServerSettings): LiteLLMUsageInstance[] {
   return Object.values(settings.providerInstances).flatMap((instance) => {
     const provider = PROVIDER_BY_DRIVER[instance.driver];
-    return instance.launcher === "litellm" && instance.enabled !== false && provider
+    return instance.launcher === "litellm" &&
+      instance.enabled !== false &&
+      instance.usageAccess === "allowed" &&
+      provider
       ? [{ provider, instance }]
       : [];
   });
