@@ -452,7 +452,7 @@ describe("RelayClient", () => {
         (baseDir) =>
           Effect.gen(function* () {
             const oldPath = `${baseDir}/old/cloudflared`;
-            const newPath = `${baseDir}/new/cloudflared`;
+            const newPath = `${baseDir}/bin/cloudflared`;
             yield* writeExecutable(oldPath);
             yield* writeExecutable(newPath);
             const managed = managedPathFor(baseDir, "2026.10.0");
@@ -461,7 +461,7 @@ describe("RelayClient", () => {
             versions[oldPath] = "2026.10.2";
             versions[newPath] = "2026.10.3";
             const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-            const env = { PATH: `${baseDir}/old:${baseDir}/new` };
+            const env = { PATH: `${baseDir}/old:bin` };
             expect(
               yield* manager.resolve.pipe(
                 Effect.provideService(
@@ -469,6 +469,7 @@ describe("RelayClient", () => {
                   ConfigProvider.fromEnv({ env }),
                 ),
                 Effect.provideService(HostProcess.Environment, env),
+                Effect.provideService(HostProcess.WorkingDirectory, baseDir),
               ),
             ).toEqual({
               status: "available",
