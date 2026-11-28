@@ -318,7 +318,7 @@ const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
 
 function parsedLinkSource(markdown: string) {
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // or when a footnote or link reference definition may appear.
+  // when a footnote or link reference definition may appear, or when a label may hold brackets.
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
@@ -362,7 +362,7 @@ function parsedLinkSource(markdown: string) {
       }
     }
   }
-  return { source: cursor === 0 ? source : parts.join("") + source.slice(cursor), skippedRanges };
+  return { source: parts.join("") + source.slice(cursor), skippedRanges };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
