@@ -35,7 +35,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { DEFAULT_JCODE_ASCII_ANIMATION, JcodeAsciiAnimation } from "./jcodeAsciiAnimation.ts";
+import * as ForkSettings from "./forkSettings.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -618,11 +618,7 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  // Floating ASCII companion in the web and desktop client. Off by default.
-  petEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  jcodeAsciiAnimation: JcodeAsciiAnimation.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_JCODE_ASCII_ANIMATION)),
-  ),
+  ...ForkSettings.ForkClientSettingsFields,
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -874,15 +870,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
-    // Fork: see apps/server/src/provider/fork/claudeMcpAuto.ts.
-    autoMcpServers: Schema.optionalKey(Schema.Boolean).pipe(
-      Schema.annotateKey({
-        title: "Load MCP servers on demand",
-        description:
-          "Start sessions with only the MCP servers this project uses. The agent turns on others when it needs them.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
-      }),
-    ),
+    ...ForkSettings.ForkClaudeSettingsFields,
   },
   {
     order: ["binaryPath", "homePath", "autoCompactWindow", "idleCompaction", "launchArgs"],
@@ -2229,7 +2217,6 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
-  petEnabled: Schema.optionalKey(Schema.Boolean),
-  jcodeAsciiAnimation: Schema.optionalKey(JcodeAsciiAnimation),
+  ...ForkSettings.ForkClientSettingsPatchFields,
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

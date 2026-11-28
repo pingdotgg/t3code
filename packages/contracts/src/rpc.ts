@@ -45,19 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { LocalDomainsRpcGroup } from "./localDomainsRpc.ts";
-import { WorkModeRpcGroup } from "./workModeRpc.ts";
-import {
-  BoardArchiveRpc,
-  BoardDeleteRpc,
-  BoardHandoffRpc,
-  BoardListRpc,
-  BoardRestoreRpc,
-  BoardSubscribeRpc,
-  BoardUpsertRpc,
-  MegathreadUsageRpc,
-  ProjectActivityListRpc,
-} from "./projectBoardRpc.ts";
+import { ForkRpcGroup } from "./forkRpc.ts";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
@@ -2779,16 +2767,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-  BoardListRpc,
-  BoardSubscribeRpc,
-  BoardUpsertRpc,
-  BoardHandoffRpc,
-  BoardArchiveRpc,
-  BoardRestoreRpc,
-  BoardDeleteRpc,
-  ProjectActivityListRpc,
-  MegathreadUsageRpc,
 )
-  .merge(LocalDomainsRpcGroup)
-  .merge(WorkModeRpcGroup)
+  .merge(ForkRpcGroup)
   .middleware(RpcScopeAuthorization);
