@@ -33,11 +33,10 @@ import {
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { openActionMenu } from "../../ui/actionMenu.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { MenuOverlay } from "../../ui/MenuChips.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -838,28 +837,41 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   };
 
   const url = detail?.url;
-  const openMenu = () =>
-    openActionMenu("Issue actions", [
-      ...(access?.edit
-        ? [
-            {
-              title: "Edit title",
-              onPress: () => navigation.push("IssueEdit", { ...params, field: "title" }),
-            },
-            {
-              title: "Edit description",
-              onPress: () => navigation.push("IssueEdit", { ...params, field: "body" }),
-            },
-          ]
-        : []),
-      ...(url
-        ? [
-            { title: "Open on the tracker", onPress: () => openUrl(url) },
-            { title: "Copy link", onPress: () => copyText(url) },
-            { title: "Share…", onPress: () => shareUrl(url) },
-          ]
-        : []),
-    ]);
+  const menuItems: MenuItem[] = [
+    ...(access?.edit
+      ? [
+          {
+            id: "edit-title",
+            title: "Edit title",
+            icon: "pencil",
+            onPress: () => navigation.push("IssueEdit", { ...params, field: "title" }),
+          },
+          {
+            id: "edit-description",
+            title: "Edit description",
+            icon: "doc.text",
+            onPress: () => navigation.push("IssueEdit", { ...params, field: "body" }),
+          },
+        ]
+      : []),
+    ...(url
+      ? [
+          {
+            id: "open",
+            title: "Open on the tracker",
+            icon: "arrow.up.right",
+            onPress: () => openUrl(url),
+          },
+          { id: "copy-link", title: "Copy link", icon: "link", onPress: () => copyText(url) },
+          {
+            id: "share",
+            title: "Share…",
+            icon: "square.and.arrow.up",
+            onPress: () => shareUrl(url),
+          },
+        ]
+      : []),
+  ];
 
   const showComposer = detail?.capabilities.comment === true;
   const list = (
@@ -885,14 +897,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
             text: detail?.displayKey ?? params.issueKey,
             subtitle: connected ? params.scope : `${params.scope} · Offline`,
           }}
-          {...(access?.edit || url
-            ? {
-                actions: {
-                  items: [{ id: "menu", title: "Issue actions", systemImage: "ellipsis" }],
-                  onSelect: openMenu,
-                },
-              }
-            : {})}
+          menu={{ title: "Issue actions", items: menuItems }}
         />
         {showComposer ? (
           // Native keyboard avoidance: the composer (last child) rides the keyboard.
