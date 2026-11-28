@@ -255,6 +255,13 @@ describe("literal tildes in native Markdown", () => {
     expect(
       markdownForNativeRendering("~10\n\n$$\na~b~c\n$$", ENRICHED_INLINE_FILE_LINK_REGEX, true),
     ).toBe("&#126;10\n\n$$\na~b~c\n$$");
+    // md4c pairs bracket math before it splits a table row at pipes.
+    const tableMath = String.raw`| Formula | Note |
+|---|---|
+| \(\left|a~b~c\right|\) | n~m |`;
+    expect(markdownForNativeRendering(tableMath, ENRICHED_INLINE_FILE_LINK_REGEX, true)).toBe(
+      tableMath.replace("n~m", "n&#126;m"),
+    );
   });
 
   it("preserves authored Windows paths, cross-emphasis drive paths, and their destinations", async () => {

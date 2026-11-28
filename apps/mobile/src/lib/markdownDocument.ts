@@ -1004,7 +1004,7 @@ export function markdownWithLiteralTildes(markdown: string, latexMath: boolean):
       latexMath &&
       (node.type === "paragraph" ||
         node.type === "heading" ||
-        node.type === "tableCell" ||
+        node.type === "tableRow" ||
         node.type === "link" ||
         node.type === "linkReference") &&
       source.slice(start, end).includes("~")
