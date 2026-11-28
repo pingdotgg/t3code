@@ -37,6 +37,8 @@ interface Interpreter {
   readonly shortFlags?: RegExp;
   readonly valueOptions?: ReadonlySet<string>;
   readonly scriptFileOptions?: ReadonlySet<string>;
+  /** A script file named `-` is read from stdin. */
+  readonly stdinScriptFile?: boolean;
   readonly stdin: "always" | "without-script-file" | "never";
   readonly positionalScript?: number;
   readonly repeatable?: boolean;
@@ -167,6 +169,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     // Bundles like -Atc and -Xtf; a c or f after -d, -h, -U and the like is that option's value.
     shortFlags: /^-(?!-)[aAbeEHlnqsStwWxXz01]*/u,
     scriptFileOptions: new Set(["-f", "--file"]),
+    stdinScriptFile: true,
   },
   mysql: {
     ...SQL_SHELL,
@@ -350,8 +353,8 @@ function commandScripts(
       scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, script.start) });
     }
     readsStdinScript =
-      interpreter.stdin !== "never" && found.scripts.length === 0 && !found.scriptFromFile;
-    if (found.useStdin) readsStdinScript = true;
+      interpreter.stdin !== "never" &&
+      (found.useStdin || (found.scripts.length === 0 && !found.scriptFromFile));
   }
 
   const stdinLanguage = readsStdinScript ? interpreter?.language : undefined;
@@ -413,7 +416,7 @@ function interpreterArgs(
         if (!interpreter.repeatable) return { scripts, scriptFromFile: true };
         const file = value ?? args[index + 1]?.value;
         if (file === undefined) return { scripts, scriptFromFile: true };
-        if (program === "psql" && file === "-") useStdin = true;
+        if (interpreter.stdinScriptFile && file === "-") useStdin = true;
         // SQL shells run `-f` files and `-c` statements alike, in order.
         scriptFromFile = true;
         if (value === undefined) index += 1;

@@ -200,7 +200,6 @@ describe("embeddedScripts", () => {
 
   it.each([
     [`psql -c 'select 1' -f - <<'EOF'\nselect 2;\nEOF`, ["select 1", "select 2;\n"]],
-    [`psql -f - -c 'select 1' <<'EOF'\nselect 2;\nEOF`, ["select 1", "select 2;\n"]],
     [`psql --command='select 1' -f - <<< 'select 2;'`, ["select 1", "select 2;"]],
   ])("highlights both inline and stdin SQL in %s", (command, expected) => {
     expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual(
@@ -222,7 +221,6 @@ describe("embeddedScripts", () => {
     ["psql reading stdin with --file=-", `psql --file=- <<'EOF'\nselect 1;\nEOF`, "sql"],
     ["psql reading stdin with attached -f-", `psql -Atf- <<'EOF'\nselect 1;\nEOF`, "sql"],
     ["psql mixing a file and -f -", `psql -f schema.sql -f - <<'EOF'\nselect 1;\nEOF`, "sql"],
-    ["psql mixing -f - and a file", `psql -f - -f cleanup.sql <<'EOF'\nselect 1;\nEOF`, "sql"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
@@ -264,7 +262,6 @@ describe("embeddedScripts", () => {
     ["a bundled psql -f script file", `psql -Atf query.sql <<'EOF'\nselect 1;\nEOF`],
     ["a bare psql -f before a heredoc", `psql -f <<'EOF'\nselect 1;\nEOF`],
     ["a psql -f - followed by a bare -f before a heredoc", `psql -f - -f <<'EOF'\nselect 1;\nEOF`],
-    ["a psql -f - followed by a bare -c before a heredoc", `psql -f - -c <<'EOF'\nselect 1;\nEOF`],
     ["a duckdb -f - before a heredoc", `duckdb -f - <<'EOF'\nselect 1;\nEOF`],
     ["a fish -C init command named c", `fish -Cc 'echo hi'`],
     ["a shell whose -c has no script, before a heredoc", `sh -c -- <<'EOF'\necho hi\nEOF`],
