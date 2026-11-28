@@ -346,7 +346,14 @@ export function AssistantCitationChip({
             >
               <AssistantCitationCommentEditor
                 key={serializeAssistantCitation(citation)}
-                citation={citation}
+                initialComment={citation.comment}
+                environmentId={citation.environmentId}
+                ownerKey={JSON.stringify([
+                  citation.threadId,
+                  citation.messageId,
+                  citation.start,
+                  citation.end,
+                ])}
                 inputRef={commentInputRef}
                 dictationRef={dictationRef}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}

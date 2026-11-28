@@ -1,4 +1,4 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
   use,
@@ -23,7 +23,9 @@ export type AssistantCitationCommentDictation = {
 };
 
 export function AssistantCitationCommentEditor({
-  citation,
+  initialComment,
+  environmentId: sourceEnvironmentId,
+  ownerKey,
   inputRef,
   onSubmit,
   onSubmitAndSend,
@@ -32,7 +34,12 @@ export function AssistantCitationCommentEditor({
   onVoiceSetupOpenChange,
   dictationRef,
 }: {
-  citation: AssistantCitation;
+  /** The saved comment the editor starts from. */
+  initialComment: string | undefined;
+  /** Where the cited text lives; dictation falls back to it outside a composer. */
+  environmentId: EnvironmentId;
+  /** Identifies the cited text, so dictation follows the right editor. */
+  ownerKey: string;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
@@ -42,7 +49,7 @@ export function AssistantCitationCommentEditor({
   dictationRef?: Ref<AssistantCitationCommentDictation>;
 }) {
   const gt = useGT();
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const [comment, setComment] = useState(initialComment ?? "");
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
   const { environmentId, projectId } = use(ComposerContextActionsContext);
@@ -51,16 +58,9 @@ export function AssistantCitationCommentEditor({
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
-    environmentId: environmentId ?? citation.environmentId,
+    environmentId: environmentId ?? sourceEnvironmentId,
     projectId,
-    ownerKey: JSON.stringify([
-      "citation",
-      environmentId,
-      citation.threadId,
-      citation.messageId,
-      citation.start,
-      citation.end,
-    ]),
+    ownerKey: JSON.stringify(["citation", environmentId, ownerKey]),
     text: comment,
     textareaRef,
     onTextChange: updateComment,
