@@ -1,5 +1,5 @@
 diff --git a/Sources/ReactNitroNavigation/HybridNavigationScreen.swift b/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
-index e120d4a89cb24f3080e9713f8b34252a9e0ab304..ae4d58249fa982836fd9b780e509fd682522f455 100644
+index e120d4a89cb24f3080e9713f8b34252a9e0ab304..5f569f6219c541fb26da671bae550eef9b46cd4a 100644
 --- a/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
 +++ b/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
 @@ -15,6 +15,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
@@ -13,11 +13,58 @@ index e120d4a89cb24f3080e9713f8b34252a9e0ab304..ae4d58249fa982836fd9b780e509fd68
    }
  
    var headerShown = true {
+@@ -73,7 +77,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+     }
+     switch tabBarImage {
+     case .first(let image):
+-      item.image = image.uiImage
++      item.image = Self.tabBarIcon(image.uiImage)
+     case .second(let loader):
+       try loadTabBarIcon(from: loader, into: item)
+     case nil:
+@@ -81,13 +85,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+     }
+   }
+ 
++  /// A bitmap tab icon drawn as a template at the tab bar's 25 pt icon size; the bar otherwise
++  /// shows it at its pixel size.
++  private static func tabBarIcon(_ image: UIImage?) -> UIImage? {
++    guard let image, !image.isSymbolImage else { return image }
++    let side: CGFloat = 25
++    let scale = min(side / image.size.width, side / image.size.height)
++    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
++    return UIGraphicsImageRenderer(size: size).image { _ in
++      image.draw(in: CGRect(origin: .zero, size: size))
++    }.withRenderingMode(.alwaysTemplate)
++  }
++
+   private func loadTabBarIcon(from loader: any HybridImageLoaderSpec, into item: UITabBarItem) throws {
+     let promise = try loader.loadImage()
+     Task { @MainActor [weak self] in
+       do {
+         let image = try await promise.await()
+         guard let self, self.isTabBarIcon(loader) else { return }
+-        item.image = image.uiImage
++        item.image = Self.tabBarIcon(image.uiImage)
+       } catch {
+         UIErrorHandler.report(error)
+       }
 diff --git a/Sources/ReactNitroNavigation/HybridNavigationStack.swift b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
-index c2d34a329e679a2f945e54ac336f2e6be89e7507..0aed0b1056b2f49a874cb4614d22a615ebf72f38 100644
+index c2d34a329e679a2f945e54ac336f2e6be89e7507..0621c93179bacb3495e1bfa4c3a8ccd08af9bc7a 100644
 --- a/Sources/ReactNitroNavigation/HybridNavigationStack.swift
 +++ b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
-@@ -84,11 +84,23 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+@@ -14,7 +14,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+   private let navigationController = UINavigationController()
+   private let delegate = NavigationControllerDelegate()
+   private var screens: [HybridNavigationScreen] = []
+-  private var expectedCount = 0
++  /// How many screens UIKit holds after this stack's last update, so a drop below it on didShow is
++  /// a pop the user made (back button or swipe), not a change JS is still applying.
++  private var appliedCount = 0
+   private var listeners: [UUID: any Callback<Double, Void>] = [:]
+ 
+   override init() throws {
+@@ -84,17 +86,38 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
      return ListenerSubscription(remove: remove)
    }
  
@@ -25,23 +72,37 @@ index c2d34a329e679a2f945e54ac336f2e6be89e7507..0aed0b1056b2f49a874cb4614d22a615
 +
 +  // One React commit can remove and add screens (a replace). Applying each change as its own
 +  // animated setViewControllers overlaps the transitions, and didShow then reports a pop that
-+  // removes the new screen. Coalesce the commit's changes into one update.
++  // removes the new screen. Coalesce the commit's changes into one update, and apply it only
++  // once a running transition (a push, or the user's back swipe) has finished and reported.
    private func updateControllers() {
--    let controllers = screens.map { $0.viewController.viewController }
--    expectedCount = controllers.count
--    let animated = navigationController.view.window != nil
--    navigationController.setViewControllers(controllers, animated: animated)
-+    expectedCount = screens.count
 +    guard !updateScheduled else { return }
 +    updateScheduled = true
-+    DispatchQueue.main.async { [weak self] in
-+      guard let self else { return }
-+      self.updateScheduled = false
-+      let controllers = self.screens.map { $0.viewController.viewController }
-+      self.expectedCount = controllers.count
-+      let animated = self.navigationController.view.window != nil
-+      self.navigationController.setViewControllers(controllers, animated: animated)
++    DispatchQueue.main.async { [weak self] in self?.applyControllers() }
++  }
++
++  private func applyControllers() {
++    if let coordinator = navigationController.transitionCoordinator {
++      coordinator.animate(alongsideTransition: nil) { [weak self] _ in
++        // didShow reports the finished transition first; then JS's latest screens apply.
++        DispatchQueue.main.async { self?.applyControllers() }
++      }
++      return
 +    }
++    updateScheduled = false
+     let controllers = screens.map { $0.viewController.viewController }
+-    expectedCount = controllers.count
++    appliedCount = controllers.count
++    guard navigationController.viewControllers != controllers else { return }
+     let animated = navigationController.view.window != nil
+     navigationController.setViewControllers(controllers, animated: animated)
    }
  
    private func didShow() {
+     let count = navigationController.viewControllers.count
+-    let removedCount = expectedCount - count
+-    expectedCount = count
++    let removedCount = appliedCount - count
++    appliedCount = count
+     guard removedCount > 0 else { return }
+     let currentListeners = Array(listeners.values)
+     let removedCountValue = Double(removedCount)

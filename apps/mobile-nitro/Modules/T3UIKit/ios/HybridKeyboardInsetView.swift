@@ -35,6 +35,14 @@ final class KeyboardInsetHostView: UIView {
       tracker.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
       tracker.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      // Folding the Duo moves its rail in or out; the composer follows the new bar line.
+      registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+        (view: KeyboardInsetHostView, _: UITraitCollection) in view.setNeedsLayout()
+      }
+    }
+    #endif
   }
 
   required init?(coder: NSCoder) {
@@ -47,13 +55,34 @@ final class KeyboardInsetHostView: UIView {
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
     let children = subviews.filter { $0 !== tracker }
     let composer = children.last
-    composer?.transform = CGAffineTransform(translationX: 0, y: -overlap)
+    composer?.transform = CGAffineTransform(translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
     observeHeight(of: composer)
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(
       overlap + (composer?.bounds.height ?? 0), indicator: overlap, searching: children.dropLast())
+  }
+
+  /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
+  /// UIKit floats a bottom bar, like apps/mobile's useDuoBottomBarInset. Zero with the keyboard up
+  /// or without the rail.
+  private func railDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
+    guard let composer, overlap == 0 else { return 0 }
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      switch traitCollection.verticalBarEdge {
+      case .leading, .trailing:
+        let barBottom = edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom
+        // The composer's resting gap to the bottom edge, from its untransformed frame.
+        let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
+        return max(0, gap - barBottom)
+      default:
+        break
+      }
+    }
+    #endif
+    return 0
   }
 
   /// A growing draft resizes the composer without laying this view out, so watch its bounds.
