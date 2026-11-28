@@ -1,4 +1,9 @@
-export { T3UIKit } from "./T3UIKit.nitro";
+export {
+  T3UIKit,
+  type AttachmentPickerOptions,
+  type AttachmentPickResult,
+  type PickedAttachment,
+} from "./T3UIKit.nitro";
 export { KeyboardInsetView } from "./KeyboardInsetView.nitro";
 export {
   NavigationBarItems,

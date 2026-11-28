@@ -86,6 +86,19 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun removeCacheFiles(path: String): Promise<Unit> = Promise.resolved(Unit)
 
+  override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
+    Promise.rejected(UnsupportedOperationException("Cache files are not implemented on Android yet"))
+
+  override fun uploadCacheFile(
+    id: String,
+    url: String,
+    path: String,
+    contentType: String,
+    onProgress: Callback<(fraction: Double) -> Unit>,
+  ): Promise<Double> = Promise.resolved(0.0)
+
+  override fun cancelUpload(id: String) = Unit
+
   override fun getAppState(): String = "active"
 
   override fun setAppStateListener(listener: Callback<(state: String) -> Unit>?) = Unit

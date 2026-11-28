@@ -113,6 +113,38 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
+    return .async {
+      try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
+    }
+  }
+
+  func uploadCacheFile(
+    id: String, url: String, path: String, contentType: String,
+    onProgress: any Callback<(Double), Void>
+  ) throws -> any Promise<Double> {
+    let file = try Self.cacheURL(path)
+    guard let target = URL(string: url) else { throw RuntimeError("Invalid upload URL") }
+    var request = URLRequest(url: target)
+    request.httpMethod = "POST"
+    request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+    // Streams the file from disk, so a large video never passes through JS.
+    let task = Task { () throws -> Double in
+      let (_, response) = try await URLSession.shared.upload(
+        for: request, fromFile: file, delegate: UploadProgress(onProgress))
+      return Double((response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+    Uploads.shared.set(id, task)
+    return .async {
+      defer { Uploads.shared.finish(id, task) }
+      return try await task.value
+    }
+  }
+
+  func cancelUpload(id: String) throws {
+    Uploads.shared.cancel(id)
+  }
+
   func removeCacheFiles(path: String) throws -> any Promise<Void> {
     return .async {
       let url = try Self.cacheURL(path)
@@ -160,6 +192,39 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       kSecAttrService as String: keychainService,
       kSecAttrAccount as String: key,
     ]
+  }
+}
+
+/// Running uploads by caller id, so JS can abort one.
+private final class Uploads: @unchecked Sendable {
+  static let shared = Uploads()
+  private let lock = NSLock()
+  private var tasks: [String: Task<Double, Error>] = [:]
+
+  func set(_ id: String, _ task: Task<Double, Error>) {
+    lock.withLock { tasks[id] = task }
+  }
+
+  func finish(_ id: String, _ task: Task<Double, Error>) {
+    lock.withLock { if tasks[id] == task { tasks[id] = nil } }
+  }
+
+  func cancel(_ id: String) {
+    lock.withLock { tasks.removeValue(forKey: id) }?.cancel()
+  }
+}
+
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  private let onProgress: any Callback<(Double), Void>
+
+  init(_ onProgress: any Callback<(Double), Void>) { self.onProgress = onProgress }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+    totalBytesSent: Int64, totalBytesExpectedToSend: Int64
+  ) {
+    guard totalBytesExpectedToSend > 0 else { return }
+    onProgress.callAndForget(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
   }
 }
 

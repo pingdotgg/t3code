@@ -22,6 +22,42 @@ export interface AlertButton {
   readonly style: string;
 }
 
+/** Limits the attachment pickers apply while they copy picks into the app's cache. */
+export interface AttachmentPickerOptions {
+  /** At most this many picks; the photo picker stops selection there. */
+  readonly selectionLimit: number;
+  /** Lets the photo picker offer videos too. */
+  readonly includeVideos: boolean;
+  /** Images over this, or of another format, are rendered again as JPEG until they fit. */
+  readonly maxImageBytes: number;
+  /** Longer PNG and JPEG edges are scaled down to this. */
+  readonly maxImageEdge: number;
+  /** MIME types an image may keep its own bytes in. */
+  readonly imageMimeTypes: string[];
+}
+
+/** A picked file, copied under the cache directory's `composer-attachments/`. */
+export interface PickedAttachment {
+  /** Relative to the app's cache directory, as T3Platform's cache file APIs take it. */
+  readonly path: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  /** `image` (fitted to the options), `video` or `file`. */
+  readonly kind: string;
+  /** Pixel size of an image or video; 0 otherwise. */
+  readonly width: number;
+  readonly height: number;
+  /** A small JPEG of an image or video's first frame, relative to the cache; empty if none. */
+  readonly thumbnailPath: string;
+}
+
+/** What a picker returns: the copied picks and the names of those it could not read. */
+export interface AttachmentPickResult {
+  readonly attachments: PickedAttachment[];
+  readonly failedNames: string[];
+}
+
 /** UIKit behavior React Nitro alpha.17 does not expose: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
@@ -122,6 +158,18 @@ export declare class T3UIKit extends HybridObject {
 
   /** Removes the toast, if any, without calling its callbacks. */
   hideToast(): void;
+
+  /**
+   * The system photo picker (PHPickerViewController), multi-select up to the limit; picks are
+   * copied into the cache so they outlive the picker. Resolves empty when cancelled.
+   */
+  pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
+   * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
+   * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
+   */
+  pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;

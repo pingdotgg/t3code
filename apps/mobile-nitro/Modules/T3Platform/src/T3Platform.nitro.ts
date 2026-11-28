@@ -43,6 +43,24 @@ export declare class T3Platform extends HybridObject {
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
 
+  /** The bytes of the cache file at `path`. Off the main thread. */
+  readCacheFileBytes(path: string): Promise<ArrayBuffer>;
+
+  /**
+   * POSTs the cache file at `path` as the body to `url` with `contentType`, reporting the sent
+   * fraction; resolves the HTTP status. {@linkcode cancelUpload} with the same `id` aborts it.
+   */
+  uploadCacheFile(
+    id: string,
+    url: string,
+    path: string,
+    contentType: string,
+    onProgress: (fraction: number) => void,
+  ): Promise<number>;
+
+  /** Aborts the upload started with `id`; its promise rejects. Unknown ids are fine. */
+  cancelUpload(id: string): void;
+
   /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
   removeCacheFiles(path: string): Promise<void>;
 

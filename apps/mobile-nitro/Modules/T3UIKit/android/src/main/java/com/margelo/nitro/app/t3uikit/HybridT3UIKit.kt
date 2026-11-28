@@ -65,6 +65,12 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
 
   override fun hideToast() {}
 
+  override fun pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.resolved(AttachmentPickResult(arrayOf(), arrayOf()))
+
+  override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.resolved(AttachmentPickResult(arrayOf(), arrayOf()))
+
   override fun impactHaptic() {}
 
   companion object : HybridT3UIKitSpec.Companion {
