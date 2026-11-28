@@ -1,4 +1,4 @@
-import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
+import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY, type HookInput } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,6 +31,7 @@ import {
   OWNER_SEAT_NO_SUBAGENTS,
   OWNER_SEAT_OFF,
 } from "./claude.ts";
+import { cacheWeights } from "./provider.ts";
 import { captureClaudeOptions } from "./claude.testkit.ts";
 import { BILLS_SEAT_INSTRUCTIONS, kinInstructions, REVIEW_SEAT_INSTRUCTIONS } from "../session.ts";
 import { KinSessionContext } from "../sessionContext.ts";
@@ -218,6 +219,16 @@ it.effect("every seat's options match Kin byte for byte", () =>
           subscribeForViewer: Option.none(),
         }),
       );
+      if (!seat.startsWith("delegated") && seat !== "dream") {
+        const system = options?.systemPrompt;
+        assert.strictEqual(
+          typeof system === "object" && "prompt" in system && Array.isArray(system.prompt)
+            ? system.prompt.at(-1)
+            : undefined,
+          SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+          seat,
+        );
+      }
       const bytes = JSON.stringify(options, (_key, value: unknown) => {
         if (typeof value === "string") return value.replaceAll(stateDir, "<stateDir>");
         if (typeof value === "function") return "[Function]";
@@ -237,6 +248,23 @@ it.effect("every seat's options match Kin byte for byte", () =>
     ),
   ),
 );
+
+it("weights only priced Claude models, in units of plain input", () => {
+  const haiku = { input: 1, read: 0.1, write5m: 1.25, write1h: 2, output: 5 };
+  const high = { ...haiku, read: 0.05 };
+  for (const [driver, model, expected] of [
+    ["claudeAgent", "claude-haiku-5-5", haiku],
+    ["claudeAgent", "claude-opus-5-5", high],
+    ["claudeAgent", "claude-sonnet-5-5", high],
+    ["claudeAgent", "claude-sonnet-4-6", undefined],
+    ["claudeAgent", "claude-haiku-5-5-custom", undefined],
+    ["codex", "claude-haiku-5-5", undefined],
+    ["acpRegistry", "claude-haiku-5-5", undefined],
+    ["unknown", "claude-haiku-5-5", undefined],
+  ] as const) {
+    expect(cacheWeights(driver, model), `${driver}/${model}`).toEqual(expected);
+  }
+});
 
 it.effect("an enabled owner seat without KinSessionContext logs one error and still opens", () => {
   const errors: string[] = [];
@@ -423,7 +451,7 @@ it.effect.each([
         // The instructions alone: no coding-agent preset, no T3 thread guidance.
         systemPrompt: {
           type: "custom",
-          prompt: kinInstructions("confined", "claudeAgent"),
+          prompt: [kinInstructions("confined", "claudeAgent"), SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
           snapshot: false,
         },
         // No settings file: user settings carry hooks, plugins and env a lead must not inherit.
@@ -458,7 +486,10 @@ it.effect.each([
       } satisfies typeof leadRest;
       assert.deepStrictEqual(leadRest, confinedBaseline);
       const { hooks: sharedHooks, ...sharedRest } = sharedOpened ?? lead;
-      assert.deepStrictEqual(sharedRest, confinedBaseline);
+      assert.deepStrictEqual(sharedRest, {
+        ...confinedBaseline,
+        env: { ...confinedBaseline.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" },
+      });
       for (const [seat, expectedPrompt] of [
         [reviewOpened, REVIEW_SEAT_INSTRUCTIONS],
         [billsOpened, BILLS_SEAT_INSTRUCTIONS],
@@ -466,7 +497,11 @@ it.effect.each([
         const { hooks, ...rest } = seat ?? lead;
         assert.deepStrictEqual(rest, {
           ...confinedBaseline,
-          systemPrompt: { type: "custom", prompt: expectedPrompt, snapshot: false },
+          systemPrompt: {
+            type: "custom",
+            prompt: [expectedPrompt, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+            snapshot: false,
+          },
           tools: ["ToolSearch"],
           disallowedTools: [...(lead.disallowedTools ?? []), ...builtinTools],
         });
@@ -535,7 +570,7 @@ it.effect.each([
       // An outsider's pull request's review: its own short system prompt, and no web search.
       assert.deepStrictEqual(reviewOpened?.systemPrompt, {
         type: "custom",
-        prompt: REVIEW_SEAT_INSTRUCTIONS,
+        prompt: [REVIEW_SEAT_INSTRUCTIONS, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
         snapshot: false,
       });
       assert.deepStrictEqual(reviewOpened?.tools, ["ToolSearch"]);
@@ -547,7 +582,7 @@ it.effect.each([
       // Bills from outside: the bills seat's own short instructions, and no built-in.
       assert.deepStrictEqual(billsOpened?.systemPrompt, {
         type: "custom",
-        prompt: BILLS_SEAT_INSTRUCTIONS,
+        prompt: [BILLS_SEAT_INSTRUCTIONS, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
         snapshot: false,
       });
       assert.deepStrictEqual(billsOpened?.tools, ["ToolSearch"]);
@@ -664,11 +699,29 @@ it.effect(
       assert.notProperty(full, "maxTurns");
       const { hooks: fullHooks, env: fullEnv, settings: fullSettings, ...fullRequest } = full;
       const { env: _env, settings: leadSettings, ...leadRequest } = lead;
+      assert.deepStrictEqual(
+        yield* Effect.forEach(
+          [
+            ["kin:tech", "5m"],
+            ["kin-shared:tech", undefined],
+            ["kin-shared:tech", "5m"],
+            ["kin-shared:bills:tech", undefined],
+            ["kin-shared:review:tech", undefined],
+            ["kin-shared:triage:tech", undefined],
+          ] as const,
+          ([thread, override]) =>
+            open(thread, {
+              ...lead,
+              env: { ...lead.env, CLAUDE_CODE_PROMPT_CACHE_TTL: override },
+            }).pipe(Effect.map((options) => options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL)),
+        ),
+        ["5m", "1h", "5m", undefined, undefined, undefined],
+      );
       assert.deepStrictEqual(fullRequest, {
         ...leadRequest,
         systemPrompt: {
           type: "custom",
-          prompt: kinInstructions("owner", "claudeAgent"),
+          prompt: [kinInstructions("owner", "claudeAgent"), SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
           snapshot: false,
         },
         settingSources: [],
@@ -701,14 +754,7 @@ it.effect(
         idleCompaction: false,
         ...dietSettings,
       });
-      const preconfigured = yield* open("kin:tech", {
-        ...lead,
-        env: { ...lead.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" },
-      });
-      assert.deepStrictEqual(preconfigured?.env, {
-        ...fullEnv,
-        CLAUDE_CODE_PROMPT_CACHE_TTL: "5m",
-      });
+
       assert.sameMembers(Object.keys(fullHooks ?? {}), [
         "PreToolUse",
         "SessionStart",
@@ -768,7 +814,7 @@ it.effect(
       assert.deepStrictEqual(full?.settingSources, []);
       assert.deepStrictEqual(full?.systemPrompt, {
         type: "custom",
-        prompt: kinInstructions("owner", "claudeAgent"),
+        prompt: [kinInstructions("owner", "claudeAgent"), SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
         snapshot: false,
       });
       const allows = (tool: string, input: unknown) =>
@@ -990,9 +1036,12 @@ it.effect(
         // resumed sessions only).
         assert.strictEqual(first?.env?.MCP_CONNECTION_NONBLOCKING, "0", threadId);
         const system = first?.systemPrompt;
-        prompts.push(
-          typeof system === "object" && "prompt" in system ? [system.prompt].flat().join("") : "",
-        );
+        const blocks =
+          typeof system === "object" && "prompt" in system && Array.isArray(system.prompt)
+            ? system.prompt
+            : [];
+        assert.deepStrictEqual(blocks.slice(1), [SYSTEM_PROMPT_DYNAMIC_BOUNDARY], threadId);
+        prompts.push(blocks[0] ?? "");
       }
       assert.deepStrictEqual(prompts, [
         kinInstructions("owner", "claudeAgent"),

@@ -1,4 +1,8 @@
-import type { HookCallback, HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
+import {
+  SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  type HookCallback,
+  type HookCallbackMatcher,
+} from "@anthropic-ai/claude-agent-sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +16,7 @@ import {
   sessionEnvironment,
   withConfinementHook,
 } from "../../../claudeConfinement.ts";
+import { SHARED_THREAD_PREFIX } from "../../Audience.ts";
 import { type KinSessionPlan, KinSessions } from "../session.ts";
 import * as SessionContext from "../sessionContext.ts";
 import type { KinProvider } from "./provider.ts";
@@ -163,6 +168,7 @@ const apply = (
   const tools = nativeTools(plan, loading.search === "true");
   const confined = plan.seat === "confined";
   const owner = plan.seat === "owner";
+  const sharedChat = confined && plan.nativeSearch && plan.thread.startsWith(SHARED_THREAD_PREFIX);
   const hooks =
     session.hook === undefined ? undefined : withConfinementHook(options.hooks, session.hook);
   return {
@@ -170,7 +176,13 @@ const apply = (
     settingSources: [],
     ...(plan.instructions === undefined
       ? {}
-      : { systemPrompt: { type: "custom" as const, prompt: plan.instructions, snapshot: false } }),
+      : {
+          systemPrompt: {
+            type: "custom" as const,
+            prompt: [plan.instructions, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+            snapshot: false,
+          },
+        }),
     ...(tools === undefined ? {} : { tools }),
     ...(confined
       ? {
@@ -236,7 +248,7 @@ const apply = (
           }),
       ENABLE_TOOL_SEARCH: loading.search,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      ...(plan.seat === "owner" && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
+      ...((owner || sharedChat) && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
         ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
         : {}),
       // Wait for Kin's tools before the first request; a different tool block misses the cache.
