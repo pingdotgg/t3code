@@ -582,6 +582,12 @@ describe("question answer paths", () => {
               { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
               {
                 output_type: "stream",
+                name: "stdout",
+                text:
+                  "a\u0301".repeat(110_000) + "\u001b[K".repeat(110_000) + "\r\u001b[2KFinished\n",
+              },
+              {
+                output_type: "stream",
                 name: "stderr",
                 text: [
                   "\r\u001b[32m 10%|#         |\u001b[0m",
@@ -665,7 +671,7 @@ describe("question answer paths", () => {
       expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
       const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
       expect(extracted).toContain("Output:\n301\n");
-      expect(extracted).toContain("301\nStatus: Done\n");
+      expect(extracted).toContain("301\nStatus: Done\nFinished\n");
       expect(extracted).not.toContain("Status: 10%");
       expect(extracted).toContain("100%|##########|\ndone\n");
       expect(extracted).not.toContain("10%|#");
