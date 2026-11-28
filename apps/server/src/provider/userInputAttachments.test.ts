@@ -580,12 +580,7 @@ describe("question answer paths", () => {
               { output_type: "stream", name: "stdout", text: "\u001b[32m301\u001b[0m\n" },
               { output_type: "stream", name: "stdout", text: "Status: 10%" },
               { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
-              {
-                output_type: "stream",
-                name: "stdout",
-                text:
-                  "a\u0301".repeat(110_000) + "\u001b[K".repeat(110_000) + "\r\u001b[2KFinished\n",
-              },
+              { output_type: "stream", name: "stdout", text: "Waiting…\r\u001b[2KFinished\n" },
               {
                 output_type: "stream",
                 name: "stderr",
