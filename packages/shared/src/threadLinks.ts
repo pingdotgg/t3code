@@ -498,13 +498,9 @@ export function replaceThreadLinks(
       continue;
     }
     const parsed = links.get(match.index);
-    let href = parsed
-      ? parsed.href
-      : (match.groups?.angleHref ??
-        match.groups?.href ??
-        match.groups?.autolink ??
-        match.groups?.bare);
-    if (parsed) pattern.lastIndex = parsed.end;
+    let href =
+      match.groups?.angleHref ?? match.groups?.href ?? match.groups?.autolink ?? match.groups?.bare;
+    if (parsed) ({ href, end: pattern.lastIndex } = parsed);
     else if (match.groups?.customHref)
       ({ href, end: pattern.lastIndex } = readDestination(markdown, match));
     const link = href === undefined ? null : parseThreadLinkHref(href);
