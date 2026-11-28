@@ -343,7 +343,6 @@ export function SideChatComposer(props: {
     sendInFlight.current = true;
     setSending(true);
     const messageId = newMessageId();
-    // oxlint-disable-next-line react/purity -- dispatch payloads need the creation timestamp
     const createdAt = new Date().toISOString();
     const optimisticMessage: ChatMessage = {
       id: messageId,
