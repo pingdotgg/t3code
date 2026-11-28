@@ -35,6 +35,22 @@
       "types": "./src/mcp/BotSystemMcp.ts",
       "import": "./src/mcp/BotSystemMcp.ts"
     },
+    "./memory/schema": {
+      "types": "./src/memory/schema.ts",
+      "import": "./src/memory/schema.ts"
+    },
+    "./memory/BotMemorySafety": {
+      "types": "./src/memory/BotMemorySafety.ts",
+      "import": "./src/memory/BotMemorySafety.ts"
+    },
+    "./memory/BotMemoryService": {
+      "types": "./src/memory/BotMemoryService.ts",
+      "import": "./src/memory/BotMemoryService.ts"
+    },
+    "./memory/BotMemoryReviewer": {
+      "types": "./src/memory/BotMemoryReviewer.ts",
+      "import": "./src/memory/BotMemoryReviewer.ts"
+    },
     "./registry/schema": {
       "types": "./src/registry/schema.ts",
       "import": "./src/registry/schema.ts"
