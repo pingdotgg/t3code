@@ -1110,12 +1110,24 @@ impl AuthStore {
         Ok(issued)
     }
 
+    /// Runs a blocking auth store operation on Tokio's blocking pool so disk I/O
+    /// (`auth.json` stat/read/lock/write) never stalls the single-threaded reactor.
+    pub async fn blocking<T, F>(self: &Arc<Self>, op: F) -> io::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&AuthStore) -> T + Send + 'static,
+    {
+        let auth = Arc::clone(self);
+        tokio::task::spawn_blocking(move || op(&auth))
+            .await
+            .map_err(|error| io::Error::other(format!("auth blocking task failed: {error}")))
+    }
+
     /// The MCP client behind a bearer token (`authenticateMcpClient`), or `None` for any other
     /// session.
     pub fn authenticate_mcp_client(&self, token: &str) -> Option<McpClientSession> {
         let now = now_ms();
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         let (_, session) = self.resolve(&state, token, now)?;
         if session.subject != SUBJECT_MCP_CLIENT {
             return None;
@@ -1144,8 +1156,7 @@ impl AuthStore {
     /// session is refused here: it is only accepted by `/mcp` (`rejectMcpClientAudience`).
     pub fn authenticate_bearer(&self, token: &str) -> Option<Principal> {
         let now = now_ms();
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         self.resolve(&state, token, now)
             .filter(|(_, s)| native_audience(s))
             .map(|(_, s)| principal_of(&s))
@@ -1158,8 +1169,7 @@ impl AuthStore {
         audience: Option<&str>,
     ) -> Option<(String, u64)> {
         let now = now_ms();
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let mut state = self.refresh_read();
         state.tickets.retain(|_, t| t.expires_at_ms > now);
         let (session, _) = self
             .resolve(&state, bearer_token, now)
@@ -1181,8 +1191,7 @@ impl AuthStore {
     /// refused on another; an unbound ticket from the bare path works on both.
     pub fn authenticate_ticket(&self, ticket: &str, route: &str) -> Option<Principal> {
         let now = now_ms();
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         let ticket = state
             .tickets
             .get(&hash(ticket))
@@ -1200,8 +1209,7 @@ impl AuthStore {
     /// Whether a session is still live. Open sockets close when this turns false.
     pub fn session_active(&self, session_id: &str) -> bool {
         let now = now_ms();
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         state
             .session_by_id(session_id)
             .is_some_and(|(_, s)| s.expires_at_ms > now)
@@ -1211,8 +1219,7 @@ impl AuthStore {
     /// "Orbit Gateway", so this says whether Orbit has registered this server.
     pub fn has_session_labeled(&self, label: &str) -> bool {
         let now = now_ms();
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         state
             .sessions
             .values()
@@ -1222,8 +1229,7 @@ impl AuthStore {
     /// Unspent, unexpired pairing links, oldest first. Purpose-bound codes are not listed
     /// (`EnvironmentAuth.listPairingLinks`).
     pub fn pairing_links(&self) -> Vec<AuthPairingLink> {
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         let mut links: Vec<&StoredPairing> = state
             .pairing
             .values()
@@ -1234,8 +1240,7 @@ impl AuthStore {
     }
 
     pub fn pairing_link(&self, id: &str) -> Option<AuthPairingLink> {
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         state
             .pairing
             .values()
@@ -1245,8 +1250,7 @@ impl AuthStore {
 
     /// Live client sessions, newest first. `current` marks the caller's own.
     pub fn client_sessions(&self, current: Option<&str>) -> Vec<AuthClientSession> {
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         let mut sessions: Vec<&StoredSession> = state.sessions.values().collect();
         sessions.sort_by_key(|s| (std::cmp::Reverse(s.issued_at_ms), s.id.clone()));
         sessions
@@ -1256,8 +1260,7 @@ impl AuthStore {
     }
 
     pub fn client_session(&self, id: &str, current: Option<&str>) -> Option<AuthClientSession> {
-        let mut state = self.lock();
-        self.refresh(&mut state);
+        let state = self.refresh_read();
         state
             .session_by_id(id)
             .map(|(_, s)| session_to_contract(s, &state, current))
@@ -1480,6 +1483,47 @@ impl AuthStore {
         cached.clone().flatten()
     }
 
+    /// Locks `self.state` after checking whether another process changed `auth.json`.
+    /// Performs `stat` and `read` outside the mutex so disk I/O never stalls lock-only
+    /// operations like `connect`/`disconnect`.
+    fn refresh_read(&self) -> std::sync::MutexGuard<'_, State> {
+        let Some(path) = &self.file else {
+            let mut state = self.lock();
+            let changes = state.purge(now_ms());
+            self.announce(changes);
+            return state;
+        };
+        let disk_stamp = stamp(path);
+        let prev_stamp = {
+            let mut state = self.lock();
+            if disk_stamp == state.stamp {
+                let changes = state.purge(now_ms());
+                self.announce(changes);
+                return state;
+            }
+            state.stamp
+        };
+        // Stamp changed on disk: read and parse without holding `self.state`.
+        let loaded = read_auth_file(path);
+        let mut state = self.lock();
+        if state.stamp != prev_stamp {
+            // Another write or reload already updated `state` while we were reading.
+            let changes = state.purge(now_ms());
+            self.announce(changes);
+            return state;
+        }
+        match loaded {
+            Ok((file, stamp_before)) => {
+                let changes = apply_reloaded(&mut state, file, stamp_before);
+                self.announce(changes);
+            }
+            Err(error) => {
+                eprintln!("conn-server: could not read {}: {error}", path.display());
+            }
+        }
+        state
+    }
+
     /// Reloads the file when another process changed it, and announces what moved.
     /// Reads the file again when another process changed it. `false` when it could not: the
     /// state in memory may then be stale.
@@ -1494,44 +1538,14 @@ impl AuthStore {
             self.announce(changes);
             return true;
         }
-        let before_links: Vec<String> = state.pairing.values().map(|l| l.id.clone()).collect();
-        let hidden_before: Vec<String> = state
-            .pairing
-            .values()
-            .filter(|l| l.purpose_bound())
-            .map(|l| l.id.clone())
-            .collect();
-        let before_sessions: Vec<StoredSession> = state.sessions.values().cloned().collect();
-        if let Err(error) = self.reload(state) {
-            eprintln!("conn-server: could not read {}: {error}", path.display());
-            return false;
-        }
-        let mut changes = Vec::new();
-        for id in &before_links {
-            if !state.pairing.values().any(|l| &l.id == id) {
-                changes.push(AccessChange::PairingLinkRemoved(id.clone()));
+        let (file, stamp_before) = match read_auth_file(path) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                eprintln!("conn-server: could not read {}: {error}", path.display());
+                return false;
             }
-        }
-        // Approval and peer-link codes were never announced, so their end is not either.
-        changes.retain(|change| match change {
-            AccessChange::PairingLinkRemoved(id) => !hidden_before.contains(id),
-            _ => true,
-        });
-        for link in state.pairing.values() {
-            if !before_links.contains(&link.id) && !link.purpose_bound() {
-                changes.push(AccessChange::PairingLinkUpserted(link.id.clone()));
-            }
-        }
-        for old in &before_sessions {
-            if !state.sessions.values().any(|s| s.id == old.id) {
-                changes.push(AccessChange::ClientRemoved(old.id.clone()));
-            }
-        }
-        for session in state.sessions.values() {
-            if !before_sessions.contains(session) {
-                changes.push(AccessChange::ClientUpserted(session.id.clone()));
-            }
-        }
+        };
+        let changes = apply_reloaded(state, file, stamp_before);
         self.announce(changes);
         true
     }
@@ -1541,33 +1555,8 @@ impl AuthStore {
         let Some(path) = &self.file else {
             return Ok(());
         };
-        let stamp_before = stamp(path);
-        let file: AuthFile = match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => AuthFile::default(),
-            Err(error) => return Err(error),
-        };
-        state.sessions.clear();
-        state.pairing.clear();
-        state.spent_t3 = file
-            .spent_t3_pairing
-            .into_iter()
-            .map(|s| (s.id, s.expires_at_ms))
-            .collect();
-        state.t3_carried_at = file.t3_carried_at_ms;
-        for session in file.sessions {
-            if let Some(hash) = decode_hex(&session.token_hash) {
-                state.sessions.insert(hash, session);
-            }
-        }
-        for link in file.pairing_links {
-            if let Some(hash) = decode_hex(&link.code_hash) {
-                state.pairing.insert(hash, link);
-            }
-        }
-        state.stamp = stamp_before;
-        state.purge(now_ms());
+        let (file, stamp_before) = read_auth_file(path)?;
+        replace_persistent(state, file, stamp_before);
         Ok(())
     }
 
@@ -1919,6 +1908,84 @@ fn session_to_contract(
         connected: state.connections.get(&session.id).is_some_and(|n| *n > 0),
         current: current == Some(session.id.as_str()),
     }
+}
+
+/// Reads and parses `auth.json` alongside its pre-read stamp (without holding `State`'s lock).
+fn read_auth_file(path: &Path) -> io::Result<(AuthFile, Option<Stamp>)> {
+    let stamp_before = stamp(path);
+    let file: AuthFile = match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => AuthFile::default(),
+        Err(error) => return Err(error),
+    };
+    Ok((file, stamp_before))
+}
+
+fn replace_persistent(state: &mut State, file: AuthFile, stamp_before: Option<Stamp>) {
+    state.sessions.clear();
+    state.pairing.clear();
+    state.spent_t3 = file
+        .spent_t3_pairing
+        .into_iter()
+        .map(|s| (s.id, s.expires_at_ms))
+        .collect();
+    state.t3_carried_at = file.t3_carried_at_ms;
+    for session in file.sessions {
+        if let Some(hash) = decode_hex(&session.token_hash) {
+            state.sessions.insert(hash, session);
+        }
+    }
+    for link in file.pairing_links {
+        if let Some(hash) = decode_hex(&link.code_hash) {
+            state.pairing.insert(hash, link);
+        }
+    }
+    state.stamp = stamp_before;
+    state.purge(now_ms());
+}
+
+fn apply_reloaded(
+    state: &mut State,
+    file: AuthFile,
+    stamp_before: Option<Stamp>,
+) -> Vec<AccessChange> {
+    let before_links: Vec<String> = state.pairing.values().map(|l| l.id.clone()).collect();
+    let hidden_before: Vec<String> = state
+        .pairing
+        .values()
+        .filter(|l| l.purpose_bound())
+        .map(|l| l.id.clone())
+        .collect();
+    let before_sessions: Vec<StoredSession> = state.sessions.values().cloned().collect();
+    replace_persistent(state, file, stamp_before);
+    let mut changes = Vec::new();
+    for id in &before_links {
+        if !state.pairing.values().any(|l| &l.id == id) {
+            changes.push(AccessChange::PairingLinkRemoved(id.clone()));
+        }
+    }
+    // Approval and peer-link codes were never announced, so their end is not either.
+    changes.retain(|change| match change {
+        AccessChange::PairingLinkRemoved(id) => !hidden_before.contains(id),
+        _ => true,
+    });
+    for link in state.pairing.values() {
+        if !before_links.contains(&link.id) && !link.purpose_bound() {
+            changes.push(AccessChange::PairingLinkUpserted(link.id.clone()));
+        }
+    }
+    for old in &before_sessions {
+        if !state.sessions.values().any(|s| s.id == old.id) {
+            changes.push(AccessChange::ClientRemoved(old.id.clone()));
+        }
+    }
+    for session in state.sessions.values() {
+        if !before_sessions.contains(session) {
+            changes.push(AccessChange::ClientUpserted(session.id.clone()));
+        }
+    }
+    changes
 }
 
 /// The file's size and modification time, or `None` when it does not exist.

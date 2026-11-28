@@ -93,6 +93,12 @@ struct Held {
     generation: u64,
 }
 
+struct BufferedItem {
+    item: Item,
+    snapshot_floor: Option<f64>,
+    own_row: Option<(String, Option<f64>)>,
+}
+
 /// A window on its way from the device, for [`Engine::finish_open`] or [`Engine::finish_older`].
 pub type Pending = oneshot::Receiver<Option<Window>>;
 
@@ -108,13 +114,18 @@ pub struct Engine {
     index: HashMap<String, ThreadIndex>,
     held: HashMap<String, Held>,
     /// Stream items for threads whose window is being read, applied once it arrives, each
-    /// snapshot with its lowest timeline place.
-    loading: HashMap<String, Vec<(Item, Option<f64>)>>,
+    /// carrying its snapshot floor and own timeline row identity/ordinal for floor filtering.
+    loading: HashMap<String, Vec<BufferedItem>>,
     open: Vec<String>,
     /// Closed threads still in memory, newest first.
     recent: VecDeque<String>,
     /// Subscribed threads and their catch-up rank.
     subscribed: HashMap<String, u32>,
+    /// Active subscription generation per thread: incremented whenever a thread's stream is
+    /// started or replaced so stale in-flight items from an older stream cannot mutate state
+    /// or clear `resetting`, `stale`, or `catching_up`.
+    sub_generation: HashMap<String, u64>,
+    next_sub_generation: u64,
     /// The threads the last [`Self::update_kept`] keeps apart from being open; `None` before
     /// the first.
     kept: Option<HashSet<String>>,
@@ -213,6 +224,8 @@ impl Engine {
             open: vec![],
             recent: VecDeque::new(),
             subscribed: HashMap::new(),
+            sub_generation: HashMap::new(),
+            next_sub_generation: 1,
             kept: None,
             committed,
             stale: HashSet::new(),
@@ -292,8 +305,32 @@ impl Engine {
         let _ = self.jobs.send(Job::Write(thread.to_owned(), write));
     }
 
-    /// The one event path. Returns whether the thread in memory changed.
+    fn allocate_sub_generation(&mut self, thread: &str) -> u64 {
+        let generation = self.next_sub_generation;
+        self.next_sub_generation = self.next_sub_generation.wrapping_add(1).max(1);
+        self.sub_generation.insert(thread.to_owned(), generation);
+        generation
+    }
+
+    /// Whether `generation` matches the active subscription of `thread` (`None` is always
+    /// accepted for synthetic/untagged items).
+    #[must_use]
+    pub fn is_current_generation(&self, thread: &str, generation: Option<u64>) -> bool {
+        generation.is_none_or(|expected| self.sub_generation.get(thread).copied() == Some(expected))
+    }
+
+    /// The one event path for untagged/synthetic items. Returns whether the thread in memory changed.
     pub fn handle(&mut self, thread: &str, item: Item) -> bool {
+        self.handle_for(thread, None, item)
+    }
+
+    /// The one event path for stream items carrying their subscription `generation`.
+    /// Stale items from a superseded stream are ignored and cannot clear `resetting`, `stale`,
+    /// or `catching_up`. Returns whether the thread in memory changed.
+    pub fn handle_for(&mut self, thread: &str, generation: Option<u64>, item: Item) -> bool {
+        if !self.is_current_generation(thread, generation) {
+            return false;
+        }
         let mut write = ThreadWrite::default();
         let mut forget = false;
         let mut snapshot_floor: Option<f64> = None;
@@ -378,7 +415,11 @@ impl Engine {
             self.note_synchronized(thread, caught_up);
         }
         if let Some(buffer) = self.loading.get_mut(thread) {
-            buffer.push((item, snapshot_floor));
+            buffer.push(BufferedItem {
+                item,
+                snapshot_floor,
+                own_row,
+            });
             return false;
         }
         let Some(held) = self.held.get_mut(thread) else {
@@ -443,8 +484,10 @@ impl Engine {
             return;
         }
         let rank = self.subscribed.get(thread).copied().unwrap_or(0);
+        let generation = self.allocate_sub_generation(thread);
         self.connection.unsubscribe_thread(thread);
-        self.connection.subscribe_thread_from(thread, None, rank);
+        self.connection
+            .subscribe_thread_from(thread, None, rank, generation);
         self.subscribed.insert(thread.to_owned(), rank);
         self.catching_up.insert(thread.to_owned());
     }
@@ -452,19 +495,31 @@ impl Engine {
     /// Subscribes a kept thread again after its stream ended, at its rank and committed cursor.
     /// False when the engine does not keep the thread.
     pub fn resubscribe(&mut self, id: &str) -> bool {
-        let Some(rank) = self.subscribed.get(id) else {
+        let Some(rank) = self.subscribed.get(id).copied() else {
             return false;
         };
-        let rank = *rank;
-        let after = self.cursor(id);
-        self.connection.subscribe_thread_from(id, after, rank);
+        let after = if self.resetting.contains(id) {
+            None
+        } else {
+            self.cursor(id)
+        };
+        let generation = self.allocate_sub_generation(id);
+        self.connection
+            .subscribe_thread_from(id, after, rank, generation);
         self.catching_up.insert(id.to_owned());
         true
     }
 
     /// The stream sent an item this client cannot read: keep the thread's cursor where it is.
     pub fn mark_stale(&mut self, thread: &str) {
-        self.stale.insert(thread.to_owned());
+        self.mark_stale_for(thread, None);
+    }
+
+    /// Like [`Self::mark_stale`], ignoring stale notifications from a superseded stream.
+    pub fn mark_stale_for(&mut self, thread: &str, generation: Option<u64>) {
+        if self.is_current_generation(thread, generation) {
+            self.stale.insert(thread.to_owned());
+        }
     }
 
     /// Opens a thread. `None` when it is in memory already; otherwise its window is on its
@@ -485,12 +540,23 @@ impl Engine {
             ix.opened_at = now_ms();
         }
         // The open thread catches up first.
-        let after = self.cursor(id);
+        let after = if self.resetting.contains(id) {
+            None
+        } else {
+            self.cursor(id)
+        };
         if self.subscribed.get(id) != Some(&0) {
-            if !self.subscribed.contains_key(id) {
+            let generation = if self.subscribed.contains_key(id) {
+                self.sub_generation
+                    .get(id)
+                    .copied()
+                    .unwrap_or_else(|| self.allocate_sub_generation(id))
+            } else {
                 self.catching_up.insert(id.to_owned());
-            }
-            self.connection.subscribe_thread_from(id, after, 0);
+                self.allocate_sub_generation(id)
+            };
+            self.connection
+                .subscribe_thread_from(id, after, 0, generation);
             self.subscribed.insert(id.to_owned(), 0);
         }
         // A thread already current opens current: the line goes out once it is in memory.
@@ -542,13 +608,22 @@ impl Engine {
         };
         held.generation = self.next_generation;
         self.next_generation += 1;
-        for (item, floor) in buffer {
-            if let Item::Snapshot(snapshot) = &item {
-                held.floor = floor;
+        for buffered in buffer {
+            if let Item::Snapshot(snapshot) = &buffered.item {
+                held.floor = buffered.snapshot_floor;
                 held.more_local = false;
                 held.older = snapshot.history_cursor.clone().flatten();
             }
-            held.state.apply(item);
+            // An update of a row below the window stays on the device; drawing it at the end
+            // would put an old row under the newest.
+            if let Some(floor) = held.floor
+                && let Some((row_id, ord)) = &buffered.own_row
+                && ord.is_some_and(|ord| ord < floor)
+                && !held.state.entries.iter().any(|entry| entry.id() == row_id)
+            {
+                continue;
+            }
+            held.state.apply(buffered.item);
         }
         // A kept thread whose stream already caught up in the background gets no second marker:
         // its window from the device is current.
@@ -569,6 +644,12 @@ impl Engine {
         self.open.retain(|open| open != id);
         if !self.is_kept(id) {
             if self.subscribed.remove(id).is_some() {
+                self.sub_generation.remove(id);
+                self.catching_up.remove(id);
+                self.resetting.remove(id);
+                self.stale.remove(id);
+                self.perf.current_on_load.remove(id);
+                self.perf.synchronized.remove(id);
                 self.connection.unsubscribe_thread(id);
             }
             if !self.held.contains_key(id) {
@@ -785,8 +866,10 @@ impl Engine {
                 }
                 None => {
                     let after = self.cursor(&id);
+                    let generation = self.allocate_sub_generation(&id);
                     self.catching_up.insert(id.clone());
-                    self.connection.subscribe_thread_from(&id, after, rank);
+                    self.connection
+                        .subscribe_thread_from(&id, after, rank, generation);
                     self.subscribed.insert(id, rank);
                 }
             }
@@ -803,6 +886,12 @@ impl Engine {
             // opening it again resumes from its cursor.
             if self.held.contains_key(&id) && !self.open.contains(&id) {
                 if self.subscribed.remove(&id).is_some() {
+                    self.sub_generation.remove(&id);
+                    self.catching_up.remove(&id);
+                    self.resetting.remove(&id);
+                    self.stale.remove(&id);
+                    self.perf.current_on_load.remove(&id);
+                    self.perf.synchronized.remove(&id);
                     self.connection.unsubscribe_thread(&id);
                 }
             } else {
@@ -815,12 +904,56 @@ impl Engine {
         }
     }
 
+    /// Drops a thread the server refused as missing/deleted: unsubscribes it in the driver so
+    /// reconnects never retry it, removes its device rows, and clears in-memory state.
+    /// Returns `false` when `generation` belongs to a superseded stream.
+    pub fn forget_missing(&mut self, id: &str, generation: Option<u64>) -> bool {
+        if !self.is_current_generation(id, generation) {
+            return false;
+        }
+        self.subscribed.remove(id);
+        self.sub_generation.remove(id);
+        self.catching_up.remove(id);
+        self.resetting.remove(id);
+        self.stale.remove(id);
+        self.loading.remove(id);
+        self.older_in_flight.remove(id);
+        self.perf.current_on_load.remove(id);
+        self.perf.synchronized.remove(id);
+        if let Some(kept) = &mut self.kept {
+            kept.remove(id);
+        }
+        self.connection.unsubscribe_thread(id);
+        self.index.remove(id);
+        self.committed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+        self.write(
+            id,
+            ThreadWrite {
+                forget: true,
+                ..ThreadWrite::default()
+            },
+        );
+        self.held.remove(id);
+        self.recent.retain(|recent| recent != id);
+        true
+    }
+
     /// Drops a thread from the device. A deleted thread also leaves memory; a settled one may
     /// stay among the recently closed until the memory limit drops it.
     fn forget(&mut self, id: &str, deleted: bool) {
         if self.subscribed.remove(id).is_some() && !self.open.iter().any(|open| open == id) {
             self.connection.unsubscribe_thread(id);
         }
+        self.sub_generation.remove(id);
+        self.catching_up.remove(id);
+        self.resetting.remove(id);
+        self.stale.remove(id);
+        self.older_in_flight.remove(id);
+        self.perf.current_on_load.remove(id);
+        self.perf.synchronized.remove(id);
         self.index.remove(id);
         self.committed
             .lock()
@@ -838,6 +971,59 @@ impl Engine {
             self.recent.retain(|recent| recent != id);
         }
     }
+}
+
+/// Whether a `StreamEnded` error on `orchestration.subscribeThread` means the server no longer
+/// holds the thread (deleted or unknown), so the client should forget it rather than retrying
+/// or surfacing an error.
+#[must_use]
+pub fn is_thread_not_found_error(error: &str) -> bool {
+    fn value_is_not_found(value: &Value) -> bool {
+        match value {
+            Value::Array(items) => items.iter().any(value_is_not_found),
+            Value::Object(map) => {
+                if let Some(tag) = map.get("_tag").and_then(Value::as_str)
+                    && matches!(
+                        tag,
+                        "ProjectionStoreThreadNotFoundError" | "EnvironmentResourceNotFoundError"
+                    )
+                {
+                    return true;
+                }
+                if let Some(code) = map.get("code").and_then(Value::as_str)
+                    && matches!(code, "not_found" | "thread_not_found")
+                {
+                    return true;
+                }
+                if let Some(reason) = map.get("reason").and_then(Value::as_str)
+                    && reason == "thread_not_found"
+                {
+                    return true;
+                }
+                if let Some(message) = map.get("message").and_then(Value::as_str)
+                    && text_is_not_found(message)
+                {
+                    return true;
+                }
+                map.get("error").is_some_and(value_is_not_found)
+                    || map.get("cause").is_some_and(value_is_not_found)
+            }
+            Value::String(text) => text_is_not_found(text),
+            _ => false,
+        }
+    }
+
+    fn text_is_not_found(text: &str) -> bool {
+        let lower = text.to_ascii_lowercase();
+        lower.contains("does not exist")
+            || lower.contains("not found")
+            || lower.contains("thread_not_found")
+    }
+
+    serde_json::from_str::<Value>(error).map_or_else(
+        |_| text_is_not_found(error),
+        |value| value_is_not_found(&value),
+    )
 }
 
 /// What the device can draw before its connection exists.
@@ -1945,5 +2131,252 @@ mod tests {
                 .flatten()
                 .is_none()
         );
+    }
+
+    /// An update to a row below the window that arrives while `open_thread` is reading from the
+    /// device must be filtered against `held.floor` in `finish_open`, just as in `handle`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn finish_open_filters_buffered_updates_below_window_floor() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let items = stream("thread_turn_stream.json");
+        let thread = items[0]["projection"]["thread"]["id"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let mut engine = engine(
+            &path,
+            Settings {
+                threads_in_memory: Some(0),
+            },
+        )
+        .await;
+        engine.handle(
+            &thread,
+            from_json(items[0].clone()).unwrap_or_else(|e| panic!("{e}")),
+        );
+        let template = items
+            .iter()
+            .find(|item| item["event"]["type"] == "turn-item.updated")
+            .cloned()
+            .unwrap_or_default();
+        // Add enough newer rows so the device DB holds more than one window and `held.floor`
+        // is above the older rows still on disk.
+        for n in 0..300 {
+            let mut change = template.clone();
+            change["sequence"] = json!(9_000_000 + n);
+            change["event"]["payload"]["id"] = json!(format!("recent-{n}"));
+            change["event"]["payload"]["ordinal"] = json!(2_000_000 + n);
+            engine.handle(&thread, from_json(change).unwrap_or_else(|e| panic!("{e}")));
+        }
+        settle(&engine, &thread).await;
+
+        let pending = engine
+            .open_thread(&thread)
+            .unwrap_or_else(|| panic!("loading from device"));
+        let window = pending
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("stored window"));
+        let floor = window
+            .timeline
+            .first()
+            .and_then(|row| row.ord)
+            .unwrap_or_else(|| panic!("window floor"));
+        assert!(
+            floor > 2_000_000.0,
+            "window starts above the oldest stored rows"
+        );
+
+        // Buffer an update for a row below `held.floor` (but above `index.floor`) while open is
+        // still in flight.
+        let mut below = template;
+        below["sequence"] = json!(9_001_000);
+        below["event"]["payload"]["id"] = json!("older-buffered-row");
+        below["event"]["payload"]["ordinal"] = json!(floor - 10.0);
+        engine.handle(&thread, from_json(below).unwrap_or_else(|e| panic!("{e}")));
+
+        assert!(engine.finish_open(&thread, Some(window)));
+        let state = engine
+            .thread(&thread)
+            .unwrap_or_else(|| panic!("in memory"));
+        assert!(
+            !state
+                .entries
+                .iter()
+                .any(|entry| entry.id() == "older-buffered-row"),
+            "buffered update below held.floor must not be appended to the open window"
+        );
+    }
+
+    /// Stale in-flight stream items from a superseded subscription generation (after `reset()`)
+    /// cannot clear `resetting`, `stale`, or `catching_up` or mutate device state.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn stale_stream_items_after_reset_cannot_clear_resetting_or_catching_up() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let items = stream("thread_turn_stream.json");
+        let thread = items[0]["projection"]["thread"]["id"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let mut engine = engine(&path, Settings::default()).await;
+        open(&mut engine, &thread).await;
+        let gen1 = engine
+            .sub_generation
+            .get(&thread)
+            .copied()
+            .unwrap_or_else(|| panic!("subscribed generation"));
+
+        engine.handle_for(
+            &thread,
+            Some(gen1),
+            from_json(items[0].clone()).unwrap_or_else(|e| panic!("{e}")),
+        );
+        engine.handle_for(
+            &thread,
+            Some(gen1),
+            from_json(json!({"kind": "synchronized"})).unwrap_or_else(|e| panic!("{e}")),
+        );
+        assert!(!engine.catching_up.contains(&thread));
+
+        // Rollback arrives on gen1 -> triggers `reset()` and allocates gen2.
+        let run = items
+            .iter()
+            .find(|item| item["event"]["type"] == "run.updated")
+            .cloned()
+            .unwrap_or_default();
+        let mut rolled = run;
+        rolled["sequence"] = json!(9_000_000);
+        rolled["event"]["payload"]["status"] = json!("rolled_back");
+        engine.handle_for(
+            &thread,
+            Some(gen1),
+            from_json(rolled).unwrap_or_else(|e| panic!("{e}")),
+        );
+        let gen2 = engine
+            .sub_generation
+            .get(&thread)
+            .copied()
+            .unwrap_or_else(|| panic!("reset generation"));
+        assert_ne!(
+            gen2, gen1,
+            "reset allocates a fresh subscription generation"
+        );
+        assert!(engine.resetting.contains(&thread));
+        assert!(engine.stale.contains(&thread));
+        assert!(engine.catching_up.contains(&thread));
+
+        // Stale Snapshot and Synchronized still in flight from gen1 must be ignored.
+        let mut stale_snapshot = items[0].clone();
+        stale_snapshot["snapshotSequence"] = json!(9_000_001);
+        assert!(
+            !engine.handle_for(
+                &thread,
+                Some(gen1),
+                from_json(stale_snapshot).unwrap_or_else(|e| panic!("{e}")),
+            ),
+            "stale snapshot ignored"
+        );
+        assert!(
+            !engine.handle_for(
+                &thread,
+                Some(gen1),
+                from_json(json!({"kind": "synchronized"})).unwrap_or_else(|e| panic!("{e}")),
+            ),
+            "stale synchronized ignored"
+        );
+        assert!(engine.resetting.contains(&thread), "resetting stays set");
+        assert!(engine.stale.contains(&thread), "stale stays set");
+        assert!(
+            engine.catching_up.contains(&thread),
+            "catching_up stays set"
+        );
+
+        // Fresh Snapshot + Synchronized on gen2 clears all three flags.
+        let mut fresh = items[0].clone();
+        fresh["snapshotSequence"] = json!(9_000_002);
+        engine.handle_for(
+            &thread,
+            Some(gen2),
+            from_json(fresh).unwrap_or_else(|e| panic!("{e}")),
+        );
+        assert!(
+            !engine.resetting.contains(&thread),
+            "fresh snapshot clears resetting"
+        );
+        assert!(
+            !engine.stale.contains(&thread),
+            "fresh snapshot clears stale"
+        );
+        assert!(
+            engine.catching_up.contains(&thread),
+            "still waiting for synchronized"
+        );
+
+        engine.handle_for(
+            &thread,
+            Some(gen2),
+            from_json(json!({"kind": "synchronized"})).unwrap_or_else(|e| panic!("{e}")),
+        );
+        assert!(
+            !engine.catching_up.contains(&thread),
+            "gen2 synchronized clears catching_up"
+        );
+    }
+
+    /// A server `not found` refusal forgets the thread from memory, subscription tracking, and
+    /// SQLite, while ignoring stale refusals from an older generation.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn forget_missing_drops_dead_threads_and_classifies_not_found_errors() {
+        assert!(is_thread_not_found_error(
+            r#"[{"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError","message":"Thread t1 does not exist.","threadId":"t1"}}]"#
+        ));
+        assert!(is_thread_not_found_error(
+            r#"[{"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError","message":"Failed to load orchestration V2 thread t1","threadId":"t1","cause":{"_tag":"ProjectionStoreThreadNotFoundError","threadId":"t1"}}}]"#
+        ));
+        assert!(is_thread_not_found_error("Thread t1 was not found."));
+        assert!(!is_thread_not_found_error("not allowed"));
+        assert!(!is_thread_not_found_error(
+            r#"[{"_tag":"Fail","error":{"_tag":"EnvironmentAuthorizationError","code":"insufficient_scope","message":"Missing scope"}}]"#
+        ));
+
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let items = stream("thread_turn_stream.json");
+        let thread = items[0]["projection"]["thread"]["id"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let mut engine = engine(&path, Settings::default()).await;
+        open(&mut engine, &thread).await;
+        let generation = engine
+            .sub_generation
+            .get(&thread)
+            .copied()
+            .unwrap_or_else(|| panic!("generation"));
+        engine.handle_for(
+            &thread,
+            Some(generation),
+            from_json(items[0].clone()).unwrap_or_else(|e| panic!("{e}")),
+        );
+        settle(&engine, &thread).await;
+        assert!(engine.stored(&thread));
+
+        // Stale generation refusal is ignored.
+        assert!(!engine.forget_missing(&thread, Some(generation + 99)));
+        assert!(engine.stored(&thread));
+
+        // Current generation refusal forgets the thread completely.
+        assert!(engine.forget_missing(&thread, Some(generation)));
+        assert!(!engine.stored(&thread));
+        assert!(!engine.subscribed.contains_key(&thread));
+        assert!(engine.thread(&thread).is_none());
+        settle(&engine, &thread).await;
+        let index = db::read_index(&engine.pool, "env")
+            .await
+            .unwrap_or_default();
+        assert!(!index.contains_key(&thread), "removed from device DB");
     }
 }

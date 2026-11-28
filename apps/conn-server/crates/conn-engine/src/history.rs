@@ -133,12 +133,13 @@ impl RowSink for IndexRows {
         source_thread_id: Value,
         source_item_id: Value,
         item: Value,
+        item_bytes: Option<usize>,
     ) -> Result<bool, String> {
         let mut row = json!({
             "position": self.0.len(), "visibility": visibility,
             "sourceThreadId": source_thread_id, "sourceItemId": source_item_id,
         });
-        let item_bytes = encoded_bytes(&item);
+        let item_bytes = item_bytes.unwrap_or_else(|| encoded_bytes(&item));
         row["rowBytes"] = json!(encoded_bytes(&row) + item_bytes + r#","item":"#.len());
         row["itemBytes"] = json!(item_bytes);
         row["item"] = if is_generated(&item) {
@@ -751,10 +752,48 @@ mod tests {
         let mut index = IndexRows::default();
         for item in items {
             index
-                .push("local", json!("t1"), item["id"].clone(), item)
+                .push("local", json!("t1"), item["id"].clone(), item, None)
                 .unwrap();
         }
         index.0
+    }
+
+    #[test]
+    fn index_rows_uses_provided_item_bytes_without_reserializing() {
+        let item = json!({"id": "u0", "type": "user_message", "text": "hello world"});
+        let encoded_len = encoded_bytes(&item);
+
+        let mut measured = IndexRows::default();
+        measured
+            .push("local", json!("t1"), json!("u0"), item.clone(), None)
+            .unwrap();
+
+        let mut supplied = IndexRows::default();
+        supplied
+            .push(
+                "local",
+                json!("t1"),
+                json!("u0"),
+                item.clone(),
+                Some(encoded_len),
+            )
+            .unwrap();
+        assert_eq!(supplied.0, measured.0);
+
+        let mut custom = IndexRows::default();
+        custom
+            .push("local", json!("t1"), json!("u0"), item, Some(12_345))
+            .unwrap();
+        assert_eq!(
+            custom.0[0]["itemBytes"],
+            json!(12_345),
+            "provided item_bytes is used directly"
+        );
+        assert_eq!(
+            custom.0[0]["rowBytes"].as_u64().unwrap() - 12_345,
+            measured.0[0]["rowBytes"].as_u64().unwrap() - encoded_len as u64,
+            "rowBytes adds only the wrapper overhead"
+        );
     }
 
     fn turn(n: usize) -> [Value; 2] {

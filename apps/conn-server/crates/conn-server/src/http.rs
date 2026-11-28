@@ -163,7 +163,16 @@ async fn descriptor(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn session_state(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let Some(principal) = bearer(&headers).and_then(|t| state.auth.authenticate_bearer(t)) else {
+    let principal = match bearer(&headers).map(str::to_owned) {
+        Some(token) => state
+            .auth
+            .blocking(move |auth| auth.authenticate_bearer(&token))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let Some(principal) = principal else {
         return Json(json!({ "authenticated": false, "auth": state.auth.descriptor() }));
     };
     let mut body = scope_response(&principal.scopes);
@@ -282,7 +291,7 @@ fn exchange_token(
 }
 
 async fn ticket(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    issue_ticket(&state, &headers, None)
+    issue_ticket(&state, &headers, None).await
 }
 
 async fn ticket_for(
@@ -293,19 +302,25 @@ async fn ticket_for(
     if route != "rpc" && route != "media" {
         return StatusCode::NOT_FOUND.into_response();
     }
-    issue_ticket(&state, &headers, Some(&route))
+    issue_ticket(&state, &headers, Some(&route)).await
 }
 
-fn issue_ticket(state: &AppState, headers: &HeaderMap, route: Option<&str>) -> Response {
-    let Some(token) = bearer(headers) else {
+async fn issue_ticket(state: &AppState, headers: &HeaderMap, route: Option<&str>) -> Response {
+    let Some(token) = bearer(headers).map(str::to_owned) else {
         return auth_invalid("missing_credential");
     };
-    match state.auth.issue_ticket(token, route) {
-        Some((ticket, expires_at_ms)) => no_store(
+    let route = route.map(str::to_owned);
+    let issued = state
+        .auth
+        .blocking(move |auth| auth.issue_ticket(&token, route.as_deref()))
+        .await;
+    match issued {
+        Ok(Some((ticket, expires_at_ms))) => no_store(
             Json(json!({ "ticket": ticket, "expiresAt": iso_from_ms(expires_at_ms) }))
                 .into_response(),
         ),
-        None => auth_invalid("invalid_credential"),
+        Ok(None) => auth_invalid("invalid_credential"),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -342,8 +357,11 @@ fn invalid_session_ttl() -> Response {
     )
 }
 
-/// The bearer session behind a request, or the 401 refusing it.
-fn authenticated(state: &AppState, headers: &HeaderMap) -> Result<Principal, Box<Response>> {
+/// The bearer session behind a request, or the 401 refusing it (sync, for blocking tasks).
+fn authenticated_blocking(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Principal, Box<Response>> {
     let Some(token) = bearer(headers) else {
         return Err(Box::new(auth_invalid("missing_credential")));
     };
@@ -353,13 +371,39 @@ fn authenticated(state: &AppState, headers: &HeaderMap) -> Result<Principal, Box
         .ok_or_else(|| Box::new(auth_invalid("invalid_credential")))
 }
 
-/// The bearer session behind a request that needs `scope`, or the response refusing it.
-pub(crate) fn require_scope(
+/// The bearer session behind a request that needs `scope` (sync, for blocking tasks).
+fn require_scope_blocking(
     state: &AppState,
     headers: &HeaderMap,
     scope: &str,
 ) -> Result<Principal, Box<Response>> {
-    let principal = authenticated(state, headers)?;
+    let principal = authenticated_blocking(state, headers)?;
+    if !principal.has_scope(scope) {
+        return Err(Box::new(scope_required(scope)));
+    }
+    Ok(principal)
+}
+
+/// The bearer session behind a request, checked off the Tokio reactor thread.
+async fn authenticated(state: &AppState, headers: &HeaderMap) -> Result<Principal, Box<Response>> {
+    let Some(token) = bearer(headers).map(str::to_owned) else {
+        return Err(Box::new(auth_invalid("missing_credential")));
+    };
+    let principal = state
+        .auth
+        .blocking(move |auth| auth.authenticate_bearer(&token))
+        .await
+        .map_err(|_| Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))?;
+    principal.ok_or_else(|| Box::new(auth_invalid("invalid_credential")))
+}
+
+/// The bearer session behind a request that needs `scope`, checked off the Tokio reactor thread.
+pub(crate) async fn require_scope(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<Principal, Box<Response>> {
+    let principal = authenticated(state, headers).await?;
     if !principal.has_scope(scope) {
         return Err(Box::new(scope_required(scope)));
     }
@@ -409,7 +453,7 @@ fn pairing_token_blocking(
     headers: &HeaderMap,
     request: PairingTokenRequest,
 ) -> Response {
-    let principal = match require_scope(state, headers, "access:write") {
+    let principal = match require_scope_blocking(state, headers, "access:write") {
         Ok(principal) => principal,
         Err(response) => return *response,
     };
@@ -523,23 +567,31 @@ async fn revoke_pairing_link(
     headers: HeaderMap,
     Json(request): Json<IdRequest>,
 ) -> Response {
-    if let Err(response) = require_scope(&state, &headers, "access:write") {
-        return *response;
-    }
-    match state.auth.revoke_pairing_link(&request.id) {
-        Ok(revoked) => Json(json!({ "revoked": revoked })).into_response(),
-        Err(e) => internal("pairing_link_revoke_failed", e),
-    }
+    tokio::task::spawn_blocking(move || {
+        if let Err(response) = require_scope_blocking(&state, &headers, "access:write") {
+            return *response;
+        }
+        match state.auth.revoke_pairing_link(&request.id) {
+            Ok(revoked) => Json(json!({ "revoked": revoked })).into_response(),
+            Err(e) => internal("pairing_link_revoke_failed", e),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// `GET /api/auth/clients`: the Gateway checks a session's owner here before revoking it.
 async fn clients(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    match require_scope(&state, &headers, "access:read") {
-        Ok(principal) => {
-            Json(state.auth.client_sessions(Some(&principal.session_id))).into_response()
+    tokio::task::spawn_blocking(move || {
+        match require_scope_blocking(&state, &headers, "access:read") {
+            Ok(principal) => {
+                Json(state.auth.client_sessions(Some(&principal.session_id))).into_response()
+            }
+            Err(response) => *response,
         }
-        Err(response) => *response,
-    }
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn revoke_client(
@@ -547,24 +599,28 @@ async fn revoke_client(
     headers: HeaderMap,
     Json(request): Json<SessionIdRequest>,
 ) -> Response {
-    let principal = match require_scope(&state, &headers, "access:write") {
-        Ok(principal) => principal,
-        Err(response) => return *response,
-    };
-    match state
-        .auth
-        .revoke_session(Some(&principal.session_id), &request.session_id)
-    {
-        Ok(Ok(revoked)) => Json(json!({ "revoked": revoked })).into_response(),
-        Ok(Err(auth::RevokeCurrentSession)) => Json(json!({
-            "_tag": "EnvironmentOperationForbiddenError",
-            "code": "operation_forbidden",
-            "reason": "current_session_revoke_not_allowed",
-            "traceId": trace_id(),
-        }))
-        .with_status(StatusCode::FORBIDDEN),
-        Err(e) => internal("client_session_revoke_failed", e),
-    }
+    tokio::task::spawn_blocking(move || {
+        let principal = match require_scope_blocking(&state, &headers, "access:write") {
+            Ok(principal) => principal,
+            Err(response) => return *response,
+        };
+        match state
+            .auth
+            .revoke_session(Some(&principal.session_id), &request.session_id)
+        {
+            Ok(Ok(revoked)) => Json(json!({ "revoked": revoked })).into_response(),
+            Ok(Err(auth::RevokeCurrentSession)) => Json(json!({
+                "_tag": "EnvironmentOperationForbiddenError",
+                "code": "operation_forbidden",
+                "reason": "current_session_revoke_not_allowed",
+                "traceId": trace_id(),
+            }))
+            .with_status(StatusCode::FORBIDDEN),
+            Err(e) => internal("client_session_revoke_failed", e),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// `POST /api/auth/logout` (Conn only): ends the caller's own session, which
@@ -621,7 +677,7 @@ fn extend_client_blocking(
     let id = match (mcp, request.session_id) {
         (Some(mcp), None) if mcp.peer_link => mcp.session_id,
         (Some(_), _) => return scope_required("access:write"),
-        (None, session_id) => match require_scope(state, headers, "access:write") {
+        (None, session_id) => match require_scope_blocking(state, headers, "access:write") {
             Ok(principal) => session_id.unwrap_or(principal.session_id),
             Err(response) => return *response,
         },
@@ -652,19 +708,23 @@ fn extend_client_blocking(
 }
 
 async fn revoke_other_clients(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let principal = match require_scope(&state, &headers, "access:write") {
-        Ok(principal) => principal,
-        Err(response) => return *response,
-    };
-    match state.auth.revoke_other_sessions(&principal.session_id) {
-        Ok(count) => Json(json!({ "revokedCount": count })).into_response(),
-        Err(e) => internal("client_session_revoke_failed", e),
-    }
+    tokio::task::spawn_blocking(move || {
+        let principal = match require_scope_blocking(&state, &headers, "access:write") {
+            Ok(principal) => principal,
+            Err(response) => return *response,
+        };
+        match state.auth.revoke_other_sessions(&principal.session_id) {
+            Ok(count) => Json(json!({ "revokedCount": count })).into_response(),
+            Err(e) => internal("client_session_revoke_failed", e),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// Checks what every `/api/orchestration/*` route requires: the protocol header, a bearer
 /// token with `orchestration:read`, and an engine.
-fn orchestration_access(
+async fn orchestration_access(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Arc<dyn Engine>, Box<Response>> {
@@ -680,7 +740,7 @@ fn orchestration_access(
             "invalid_command",
         )));
     }
-    require_scope(state, headers, "orchestration:read")?;
+    require_scope(state, headers, "orchestration:read").await?;
     state
         .engine
         .clone()
@@ -708,7 +768,7 @@ async fn shell_snapshot(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let engine = match orchestration_access(&state, &headers) {
+    let engine = match orchestration_access(&state, &headers).await {
         Ok(engine) => engine,
         Err(response) => return *response,
     };
@@ -736,7 +796,7 @@ async fn thread_snapshot(
     Path(thread_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let engine = match orchestration_access(&state, &headers) {
+    let engine = match orchestration_access(&state, &headers).await {
         Ok(engine) => engine,
         Err(response) => return *response,
     };
@@ -752,7 +812,7 @@ async fn thread_outline(
     Path(thread_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let engine = match orchestration_access(&state, &headers) {
+    let engine = match orchestration_access(&state, &headers).await {
         Ok(engine) => engine,
         Err(response) => return *response,
     };
@@ -771,7 +831,7 @@ async fn thread_window(
     Query(query): Query<WindowQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let engine = match orchestration_access(&state, &headers) {
+    let engine = match orchestration_access(&state, &headers).await {
         Ok(engine) => engine,
         Err(response) => return *response,
     };
@@ -803,7 +863,7 @@ async fn thread_transcript(
     Path(thread_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let engine = match orchestration_access(&state, &headers) {
+    let engine = match orchestration_access(&state, &headers).await {
         Ok(engine) => engine,
         Err(response) => return *response,
     };
@@ -854,7 +914,7 @@ async fn thread_history(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let engine = match orchestration_access(&state, &headers) {
+    let engine = match orchestration_access(&state, &headers).await {
         Ok(engine) => engine,
         Err(response) => return *response,
     };
@@ -905,7 +965,7 @@ async fn projects_mutate(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let principal = match authenticated(&state, &headers) {
+    let principal = match authenticated(&state, &headers).await {
         Ok(principal) => principal,
         Err(response) => return *response,
     };
@@ -988,7 +1048,7 @@ async fn ws(
         }))
         .with_status(StatusCode::UPGRADE_REQUIRED);
     }
-    let Some(principal) = authenticate_upgrade(&state, &query, &headers, "rpc") else {
+    let Some(principal) = authenticate_upgrade(&state, &query, &headers, "rpc").await else {
         let reason =
             if query.contains_key("wsTicket") || headers.contains_key(header::AUTHORIZATION) {
                 "invalid_credential"
@@ -1035,20 +1095,31 @@ pub(crate) fn check_every(period: Duration) -> tokio::time::Interval {
 }
 
 /// Resolves once `session_id` is revoked or expires, here or by another process (the CLI).
-pub(crate) async fn revoked(auth: &AuthStore, session_id: &str) {
+pub(crate) async fn revoked(auth: &Arc<AuthStore>, session_id: &str) {
     let mut changes = auth.subscribe();
     let mut check = check_every(Duration::from_secs(30));
+    let session_active = || {
+        let id = session_id.to_owned();
+        async move {
+            auth.blocking(move |auth| auth.session_active(&id))
+                .await
+                .unwrap_or(true)
+        }
+    };
     loop {
         tokio::select! {
             change = changes.recv() => match change {
                 Ok(AccessChange::ClientRemoved(id)) if id == session_id => return,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
-                    if !auth.session_active(session_id) => return,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    if !session_active().await {
+                        return;
+                    }
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,
                 _ => {}
             },
             _ = check.tick() => {
-                if !auth.session_active(session_id) {
+                if !session_active().await {
                     return;
                 }
             }
@@ -1057,20 +1128,34 @@ pub(crate) async fn revoked(auth: &AuthStore, session_id: &str) {
 }
 
 /// `authenticateWebSocketUpgrade`: a ticket for the route's scope, else a bearer header.
-pub(crate) fn authenticate_upgrade(
+pub(crate) async fn authenticate_upgrade(
     state: &AppState,
     query: &HashMap<String, String>,
     headers: &HeaderMap,
     scope: &str,
 ) -> Option<Principal> {
-    match query
+    let ticket = query
         .get("wsTicket")
         .map(|t| t.trim())
         .filter(|t| !t.is_empty())
-    {
-        Some(ticket) => state.auth.authenticate_ticket(ticket, scope),
-        None => bearer(headers).and_then(|t| state.auth.authenticate_bearer(t)),
+        .map(str::to_owned);
+    let bearer_token = ticket
+        .is_none()
+        .then(|| bearer(headers).map(str::to_owned))
+        .flatten();
+    if ticket.is_none() && bearer_token.is_none() {
+        return None;
     }
+    let scope = scope.to_owned();
+    state
+        .auth
+        .blocking(move |auth| match ticket {
+            Some(ticket) => auth.authenticate_ticket(&ticket, &scope),
+            None => bearer_token.and_then(|t| auth.authenticate_bearer(&t)),
+        })
+        .await
+        .ok()
+        .flatten()
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -2556,5 +2641,142 @@ mod tests {
             error["_tag"], "PullRequestUnavailableError",
             "typed error body"
         );
+    }
+
+    /// Blocking `AuthStore` disk I/O (lock contention on `auth.lock`) must run on the blocking
+    /// pool so `/health` stays responsive on the single-threaded Tokio reactor.
+    #[tokio::test(flavor = "current_thread")]
+    async fn revoke_endpoints_do_not_block_the_single_threaded_reactor() {
+        let dir = std::env::temp_dir().join(format!("conn-http-nonblock-{}", auth::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("auth.json");
+        let auth = AuthStore::open(file.clone()).unwrap();
+        let admin = auth
+            .issue_session(auth::SessionRequest {
+                scopes: auth::STANDARD_SCOPES
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                label: Some("admin".into()),
+                subject: None,
+                ttl_ms: auth::SESSION_TTL_MS,
+            })
+            .unwrap();
+        let other = auth
+            .issue_session(auth::SessionRequest {
+                scopes: vec!["access:read".into()],
+                label: Some("other".into()),
+                subject: None,
+                ttl_ms: auth::SESSION_TTL_MS,
+            })
+            .unwrap();
+        let link = auth
+            .issue_pairing_code(Some("temp".into()), auth::PAIRING_CODE_TTL_MS)
+            .unwrap();
+
+        let state = AppState {
+            table: Arc::new(MethodTable::new()),
+            auth: auth.clone(),
+            descriptor: tokio::sync::watch::channel(json!({})).1,
+            engine: None,
+            deps: Default::default(),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(state)).await });
+
+        // Hold `auth.lock` exclusively from another thread while sending revoke requests.
+        let lock_path = file.with_extension("lock");
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        lock_file.lock().unwrap();
+
+        let revoke_link_head = format!(
+            "POST /api/auth/pairing-links/revoke HTTP/1.1\r\nauthorization: Bearer {}\r\ncontent-type: application/json",
+            admin.token
+        );
+        let revoke_link_body = json!({"id": link.id}).to_string();
+        let revoke_others_head = format!(
+            "POST /api/auth/clients/revoke-others HTTP/1.1\r\nauthorization: Bearer {}",
+            admin.token
+        );
+
+        let link_task =
+            tokio::spawn(async move { call(addr, &revoke_link_head, &revoke_link_body).await });
+        let others_task = tokio::spawn(async move { call(addr, &revoke_others_head, "").await });
+
+        // Give the revoke handlers a moment to enter `spawn_blocking` and block on `auth.lock`.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // If either handler blocked the current_thread reactor, `/health` would deadlock here.
+        let (health_status, _) = tokio::time::timeout(
+            Duration::from_secs(2),
+            call(addr, "GET /health HTTP/1.1", ""),
+        )
+        .await
+        .expect("reactor remained responsive while revoke waited on auth.lock");
+        assert_eq!(health_status, 200);
+        assert!(
+            !link_task.is_finished(),
+            "link revoke still waiting on lock"
+        );
+        assert!(
+            !others_task.is_finished(),
+            "revoke-others still waiting on lock"
+        );
+
+        drop(lock_file);
+        let (link_status, link_resp) = tokio::time::timeout(Duration::from_secs(2), link_task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(link_status, 200, "{link_resp}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&link_resp).unwrap()["revoked"],
+            json!(true)
+        );
+
+        let (others_status, others_resp) =
+            tokio::time::timeout(Duration::from_secs(2), others_task)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(others_status, 200, "{others_resp}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&others_resp).unwrap()["revokedCount"],
+            json!(1)
+        );
+        assert!(auth.authenticate_bearer(&other.token).is_none());
+
+        // External CLI writes are still observed via `refresh_read` on HTTP read endpoints.
+        let cli = AuthStore::open(file).unwrap();
+        let cli_session = cli
+            .issue_session(auth::SessionRequest {
+                scopes: vec!["access:read".into()],
+                label: Some("cli".into()),
+                subject: None,
+                ttl_ms: auth::SESSION_TTL_MS,
+            })
+            .unwrap();
+        let (sess_status, sess_body) = call(
+            addr,
+            &format!(
+                "GET /api/auth/session HTTP/1.1\r\nauthorization: Bearer {}",
+                cli_session.token
+            ),
+            "",
+        )
+        .await;
+        assert_eq!(sess_status, 200, "{sess_body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&sess_body).unwrap()["authenticated"],
+            json!(true)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

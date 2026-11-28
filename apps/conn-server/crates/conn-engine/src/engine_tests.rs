@@ -1803,6 +1803,65 @@ async fn a_changes_resume_sends_each_changed_row_once_and_resets_on_a_rollback()
     assert_eq!(next(&mut foreign).await["kind"], "snapshot");
 }
 
+/// A deleted thread subscribed with `changesAfterSequence == high` (or at/past its deletion
+/// sequence) rejects as not found instead of opening an empty live stream, while a cursor
+/// before the deletion still receives `thread.deleted`.
+#[tokio::test(flavor = "current_thread")]
+async fn changes_after_on_a_deleted_thread_rejects_at_or_past_deletion_and_replays_before() {
+    let db = TempDb::new("changes-deleted");
+    let (engine, _) = open(&db);
+    dispatch(&engine, create("t1", "c1")).await;
+    let before_delete = engine.inner().db(|s| s.high_water()).await;
+    dispatch(
+        &engine,
+        json!({"type": "thread.delete", "commandId": "d1", "threadId": "t1"}),
+    )
+    .await;
+    let deleted_seq = engine.inner().db(|s| s.high_water()).await;
+
+    let subscribe = |input: Value| engine.subscribe_thread(from_json(input).unwrap());
+
+    // Cursor before deletion still receives the `thread.deleted` event.
+    let mut caught_delete = subscribe(json!({
+        "threadId": "t1",
+        "changesAfterSequence": before_delete,
+        "requestCompletionMarker": true
+    }))
+    .await
+    .unwrap();
+    let item = next(&mut caught_delete).await;
+    assert_eq!(item["kind"], "event");
+    assert_eq!(item["event"]["type"], "thread.deleted");
+    assert_eq!(next(&mut caught_delete).await["kind"], "synchronized");
+    drop(caught_delete);
+
+    // Cursor == high on a deleted thread must reject instead of opening an empty live stream.
+    let at_high = subscribe(json!({
+        "threadId": "t1",
+        "changesAfterSequence": deleted_seq,
+        "requestCompletionMarker": true
+    }))
+    .await;
+    assert!(
+        matches!(at_high, Err(EngineError::Rejected(_))),
+        "deleted thread at high must reject"
+    );
+
+    // Even after another thread advances high, a cursor at/past the deletion has no changes
+    // left and must reject rather than opening an empty live stream.
+    dispatch(&engine, create("t2", "c2")).await;
+    let past_delete = subscribe(json!({
+        "threadId": "t1",
+        "changesAfterSequence": deleted_seq,
+        "requestCompletionMarker": true
+    }))
+    .await;
+    assert!(
+        matches!(past_delete, Err(EngineError::Rejected(_))),
+        "deleted thread with no remaining changes after cursor must reject"
+    );
+}
+
 /// A thread stream wakes only for its own thread's commits; a wake lives while a stream holds it.
 #[test]
 fn a_thread_wake_rises_only_for_its_own_thread() {

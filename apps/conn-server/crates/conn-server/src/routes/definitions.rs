@@ -27,8 +27,9 @@ async fn navigation_workspace(
     thread: &str,
 ) -> Result<(Arc<conn_files::Files>, String), Box<Response>> {
     // Laravel resolves framework symbols by running the workspace's PHP.
-    for scope in ["filesystem:read", "terminal:operate"] {
-        require_scope(state, headers, scope)?;
+    let principal = require_scope(state, headers, "filesystem:read").await?;
+    if !principal.has_scope("terminal:operate") {
+        return Err(Box::new(crate::http::scope_required("terminal:operate")));
     }
     let Some(files) = state.deps.files.clone() else {
         return Err(Box::new(StatusCode::SERVICE_UNAVAILABLE.into_response()));

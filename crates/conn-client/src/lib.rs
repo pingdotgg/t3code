@@ -188,11 +188,15 @@ pub enum ClientEvent {
     Thread {
         thread_id: String,
         item: conn_contract::OrchestrationV2ThreadStreamItem,
+        /// Subscription generation for a store-owned stream (`subscribe_thread_from`), or `None`
+        /// for a plain `subscribe_thread` stream.
+        generation: Option<u64>,
     },
     /// A store-owned thread stream sent an item this client cannot decode: the store must
     /// keep its cursor where it is, so the next catch-up sends the change again.
     ThreadStale {
         thread_id: String,
+        generation: Option<u64>,
     },
     /// Server→desktop agent panel request (`panels.requests`: `panel_open`, `database_query`,
     /// `mcp_connect`, `mcp_call`). Auto-resubscribed on WebSocket reconnect.
@@ -208,6 +212,8 @@ pub enum ClientEvent {
         tag: String,
         key: String,
         error: Option<String>,
+        /// Subscription generation for a store-owned thread stream, or `None` for other streams.
+        generation: Option<u64>,
     },
 }
 
@@ -894,11 +900,18 @@ impl Connection {
     /// `None` or the server cannot patch. The cursor moves only through
     /// [`Self::set_thread_cursor`]. Subscribing again re-ranks it: lower `priority` resubscribes
     /// first after a reconnect.
-    pub fn subscribe_thread_from(&self, thread_id: &str, after: Option<i64>, priority: u32) {
+    pub fn subscribe_thread_from(
+        &self,
+        thread_id: &str,
+        after: Option<i64>,
+        priority: u32,
+        generation: u64,
+    ) {
         let _ = self.cmd_tx.send(Command::SubscribeThreadFrom {
             thread_id: thread_id.to_owned(),
             after,
             priority,
+            generation,
         });
     }
 
@@ -1419,6 +1432,7 @@ mod tests {
             if let Ok(Some(ClientEvent::Thread {
                 thread_id,
                 item: conn_contract::OrchestrationV2ThreadStreamItem::Synchronized(_),
+                ..
             })) = tokio::time::timeout(Duration::from_secs(1), events.recv()).await
                 && thread_id == "thread-1"
             {

@@ -411,21 +411,36 @@ fn access_stream(env: Arc<Environment>, current: Option<String>) -> ItemStream {
     let (tx, rx) = mpsc::channel::<Result<Value, Failure>>(8);
     let mut changes = env.auth.subscribe();
     tokio::spawn(async move {
-        let auth = &env.auth;
-        let current = current.as_deref();
-        let snapshot = |revision: u64| {
-            json!({
+        let auth = env.auth.clone();
+        let snapshot = |auth: Arc<crate::auth::AuthStore>,
+                        current: Option<String>,
+                        revision: u64| async move {
+            let Ok((links, sessions)) = auth
+                .blocking(move |auth| {
+                    (
+                        auth.pairing_links(),
+                        auth.client_sessions(current.as_deref()),
+                    )
+                })
+                .await
+            else {
+                return None;
+            };
+            Some(json!({
                 "version": 1,
                 "revision": revision,
                 "type": "snapshot",
                 "payload": {
-                    "pairingLinks": auth.pairing_links(),
-                    "clientSessions": auth.client_sessions(current),
+                    "pairingLinks": links,
+                    "clientSessions": sessions,
                 },
-            })
+            }))
         };
         let mut revision = 1;
-        if tx.send(Ok(snapshot(revision))).await.is_err() {
+        let Some(first) = snapshot(auth.clone(), current.clone(), revision).await else {
+            return;
+        };
+        if tx.send(Ok(first)).await.is_err() {
             return;
         }
         loop {
@@ -435,21 +450,34 @@ fn access_stream(env: Arc<Environment>, current: Option<String>) -> ItemStream {
             };
             revision += 1;
             let event = match change {
-                Ok(AccessChange::PairingLinkUpserted(id)) => match auth.pairing_link(&id) {
-                    Some(link) => event(revision, "pairingLinkUpserted", json!(link)),
-                    None => continue,
-                },
+                Ok(AccessChange::PairingLinkUpserted(id)) => {
+                    match auth.blocking(move |auth| auth.pairing_link(&id)).await {
+                        Ok(Some(link)) => event(revision, "pairingLinkUpserted", json!(link)),
+                        _ => continue,
+                    }
+                }
                 Ok(AccessChange::PairingLinkRemoved(id)) => {
                     event(revision, "pairingLinkRemoved", json!({ "id": id }))
                 }
-                Ok(AccessChange::ClientUpserted(id)) => match auth.client_session(&id, current) {
-                    Some(session) => event(revision, "clientUpserted", json!(session)),
-                    None => continue,
-                },
+                Ok(AccessChange::ClientUpserted(id)) => {
+                    let cur = current.clone();
+                    match auth
+                        .blocking(move |auth| auth.client_session(&id, cur.as_deref()))
+                        .await
+                    {
+                        Ok(Some(session)) => event(revision, "clientUpserted", json!(session)),
+                        _ => continue,
+                    }
+                }
                 Ok(AccessChange::ClientRemoved(id)) => {
                     event(revision, "clientRemoved", json!({ "sessionId": id }))
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => snapshot(revision),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let Some(snap) = snapshot(auth.clone(), current.clone(), revision).await else {
+                        break;
+                    };
+                    snap
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             };
             if tx.send(Ok(event)).await.is_err() {

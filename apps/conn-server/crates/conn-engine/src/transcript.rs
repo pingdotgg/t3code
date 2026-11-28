@@ -29,12 +29,15 @@ pub(crate) trait RowSink {
     /// Whether a row whose stored text has at least `bytes` could still fit.
     fn has_room(&self, bytes: u64) -> bool;
     /// Appends one row; `false` when the sink is full (and the read should stop).
+    /// `item_bytes` is the stored JSON byte length when the caller already has it, so a sink
+    /// measuring encoded size does not need to re-serialize `item`.
     fn push(
         &mut self,
         visibility: &str,
         source_thread_id: Value,
         source_item_id: Value,
         item: Value,
+        item_bytes: Option<usize>,
     ) -> Result<bool, String>;
 }
 
@@ -53,6 +56,7 @@ impl RowSink for ProjectedRows {
         source_thread_id: Value,
         source_item_id: Value,
         item: Value,
+        _item_bytes: Option<usize>,
     ) -> Result<bool, String> {
         self.0.push(json!({
             "position": self.0.len(),
@@ -120,6 +124,7 @@ impl RowSink for Rows {
         source_thread_id: Value,
         source_item_id: Value,
         item: Value,
+        _item_bytes: Option<usize>,
     ) -> Result<bool, String> {
         let row = json!({
             "position": self.position,

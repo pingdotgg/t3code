@@ -28,6 +28,8 @@ struct Seen {
     other_at: Option<Instant>,
     bytes: u64,
     last_text_len: usize,
+    errors: Vec<String>,
+    deleted: Vec<String>,
 }
 
 #[derive(Default)]
@@ -61,9 +63,21 @@ impl CoreListener for Recorder {
             seen.other_at = Some(Instant::now());
         }
     }
-    fn on_error(&self, _message: String) {}
+    fn on_error(&self, message: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .errors
+            .push(message);
+    }
     fn on_providers_changed(&self) {}
-    fn on_thread_deleted(&self, _thread_id: String) {}
+    fn on_thread_deleted(&self, thread_id: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .deleted
+            .push(thread_id);
+    }
 }
 
 fn thread_shell(id: &str, minute: u32) -> Value {
@@ -108,6 +122,7 @@ fn thread(id: &str, item: Value) -> ClientEvent {
     ClientEvent::Thread {
         thread_id: id.to_owned(),
         item: from_json::<OrchestrationV2ThreadStreamItem>(item).expect("thread item"),
+        generation: None,
     }
 }
 
@@ -736,6 +751,7 @@ fn a_refused_thread_stream_is_not_asked_for_again() {
         tag: TAG_SUBSCRIBE_THREAD.to_owned(),
         key: key.to_owned(),
         error: error.map(str::to_owned),
+        generation: None,
     };
     state.handle_event(ended("refused", Some("not allowed")));
     state.handle_event(ended("ended", None));
@@ -743,5 +759,49 @@ fn a_refused_thread_stream_is_not_asked_for_again() {
     assert!(
         state.ended_threads.contains("ended"),
         "waits for its shell row"
+    );
+}
+
+/// A `not found` thread stream refusal forgets the dead thread from the cache without
+/// surfacing a spurious error to the listener.
+#[test]
+fn a_not_found_thread_stream_forgets_the_dead_thread_without_error() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let _rt = rt.enter();
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut state, sink, _ctrl) = bare_pump(&rt, dir.path());
+    let (snap, _, _) = snapshot("dead-thread", 1);
+    state.handle_event(thread("dead-thread", snap));
+    assert!(
+        state
+            .engine
+            .as_ref()
+            .is_some_and(|e| e.stored("dead-thread")),
+        "stored before refusal"
+    );
+    state.handle_event(ClientEvent::StreamEnded {
+        tag: TAG_SUBSCRIBE_THREAD.to_owned(),
+        key: "dead-thread".to_owned(),
+        error: Some(
+            r#"[{"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError","message":"Thread dead-thread does not exist.","threadId":"dead-thread"}}]"#
+                .to_owned(),
+        ),
+        generation: None,
+    });
+    assert!(
+        state
+            .engine
+            .as_ref()
+            .is_some_and(|e| !e.stored("dead-thread")),
+        "dead thread forgotten"
+    );
+    assert!(!state.ended_threads.contains("dead-thread"));
+    assert!(
+        sink.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .errors
+            .is_empty(),
+        "no spurious error surfaced for dead thread"
     );
 }

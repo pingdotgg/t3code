@@ -1766,23 +1766,47 @@ impl ConnApp {
                 self.linked.dirty.insert(environment_id.clone());
                 Some((environment_id, change))
             }
-            ClientEvent::Thread { thread_id, item } => {
-                self.apply_thread_item(Some(&environment_id), &thread_id, item);
+            ClientEvent::Thread {
+                thread_id,
+                item,
+                generation,
+            } => {
+                self.apply_thread_item(Some(&environment_id), &thread_id, generation, item);
                 None
             }
-            ClientEvent::ThreadStale { thread_id } => {
-                self.thread_stale(Some(&environment_id), &thread_id);
+            ClientEvent::ThreadStale {
+                thread_id,
+                generation,
+            } => {
+                self.thread_stale(Some(&environment_id), &thread_id, generation);
                 None
             }
-            ClientEvent::StreamEnded { tag, key, error } => {
-                if tag == "orchestration.subscribeThread" && self.keeps_stream(&key) {
-                    // A refused stream stays down until the next connection: asking again at once
-                    // loops against a server that refuses it.
-                    if let Some(error) = error {
-                        eprintln!("thread stream {key} ended: {error}");
-                    } else {
-                        self.ended_threads.insert(key);
-                        self.resubscribe_ended_threads();
+            ClientEvent::StreamEnded {
+                tag,
+                key,
+                error,
+                generation,
+            } => {
+                if tag == "orchestration.subscribeThread" {
+                    if !self.is_current_thread_generation(Some(&environment_id), &key, generation) {
+                        return None;
+                    }
+                    if error
+                        .as_deref()
+                        .is_some_and(conn_cache::is_thread_not_found_error)
+                    {
+                        self.forget_missing_thread(Some(&environment_id), &key, generation);
+                        return None;
+                    }
+                    if self.keeps_stream(&key) {
+                        // A refused stream stays down until the next connection: asking again at once
+                        // loops against a server that refuses it.
+                        if let Some(error) = error {
+                            eprintln!("thread stream {key} ended: {error}");
+                        } else {
+                            self.ended_threads.insert(key);
+                            self.resubscribe_ended_threads();
+                        }
                     }
                 }
                 None

@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS threads (
 );
 CREATE INDEX IF NOT EXISTS threads_usage_limited ON threads(id)
 WHERE deleted=0 AND json_extract(shell,'$.status')='failed' AND json_extract(shell,'$.lastErrorClass')='usage_limit';
+CREATE INDEX IF NOT EXISTS threads_active_shell ON threads(deleted)
+WHERE deleted = 0 AND shell IS NOT NULL AND json_extract(shell, '$.archivedAt') IS NULL;
 CREATE TABLE IF NOT EXISTS fork_history (
   fork_id TEXT PRIMARY KEY,
   run_ids TEXT NOT NULL
@@ -65,6 +67,22 @@ WHERE kind = 'turnItems';
 -- The runs with a Stop request, for the visibility rule.
 CREATE INDEX IF NOT EXISTS turn_item_interrupts ON entities(thread_id, json_extract(body, '$.runId'))
 WHERE kind = 'turnItems' AND json_extract(body, '$.type') = 'run_interrupt_request';
+-- Active background turn items (`shell::background_items`).
+CREATE INDEX IF NOT EXISTS entities_active_background_items
+ON entities(thread_id, first_seq)
+WHERE kind = 'turnItems'
+  AND json_extract(body, '$.type') IN ('command_execution', 'dynamic_tool', 'subagent')
+  AND json_extract(body, '$.status') IN ('pending', 'running', 'waiting');
+-- Rolled-back runs (`shell::background_items`).
+CREATE INDEX IF NOT EXISTS entities_rolled_back_runs
+ON entities(thread_id, id)
+WHERE kind = 'runs' AND json_valid(body) AND json_extract(body, '$.status') = 'rolled_back';
+-- Failed compaction turn items (`shell::silent_run_sql`).
+CREATE INDEX IF NOT EXISTS entities_failed_compactions
+ON entities(thread_id, json_extract(body, '$.runId'))
+WHERE kind = 'turnItems'
+  AND json_extract(body, '$.type') = 'compaction'
+  AND json_extract(body, '$.status') = 'failed';
 -- Threads that own a task in a linked environment (`has_remote_tasks`), for the shell trim.
 CREATE INDEX IF NOT EXISTS remote_task_owners ON entities(thread_id)
 WHERE kind = 'subagents' AND json_type(body, '$.remoteChild') = 'object';
@@ -893,16 +911,15 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT shell FROM threads WHERE deleted = 0 AND shell IS NOT NULL ORDER BY rowid",
+                "SELECT shell FROM threads INDEXED BY threads_active_shell
+                 WHERE deleted = 0 AND shell IS NOT NULL AND json_extract(shell, '$.archivedAt') IS NULL
+                 ORDER BY rowid",
             )
             .map_err(err)?;
         let threads: Vec<Value> = json_rows(
             stmt.query_map([], |row| row.get::<_, String>(0))
                 .map_err(err)?,
-        )?
-        .into_iter()
-        .filter(|row| row["archivedAt"].is_null())
-        .collect();
+        )?;
         let projects = self.projects_snapshot()?;
         Ok(json!({
             "schemaVersion": 2,
@@ -1281,7 +1298,13 @@ impl Store {
         let mut visible = ProjectedRows::default();
         self.inherited_rows(&projection["thread"], &mut visible)?;
         for item in shown.iter().filter_map(|at| items.get(*at)) {
-            visible.push("local", json!(thread_id), item["id"].clone(), item.clone())?;
+            visible.push(
+                "local",
+                json!(thread_id),
+                item["id"].clone(),
+                item.clone(),
+                None,
+            )?;
         }
         if let Some(Value::Array(messages)) = projection.get_mut("messages") {
             sort_messages_by_turn_items(messages, &items);
@@ -1583,7 +1606,13 @@ impl Store {
             let mut row = Some(first);
             while let Some(current) = row {
                 let item = parse(current.get(0).map_err(err)?)?;
-                if !window.push("local", item["threadId"].clone(), item["id"].clone(), item)? {
+                if !window.push(
+                    "local",
+                    item["threadId"].clone(),
+                    item["id"].clone(),
+                    item,
+                    None,
+                )? {
                     break;
                 }
                 row = rows.next().map_err(err)?;
@@ -1687,7 +1716,7 @@ impl Store {
         }
         let marker = fork_marker(thread, &source, &run);
         let marker_id = marker["id"].clone();
-        out.push("synthetic", json!(source), marker_id, marker)
+        out.push("synthetic", json!(source), marker_id, marker, None)
     }
 
     /// The thread record and `activity_at` of a thread that is not deleted.
@@ -1776,7 +1805,13 @@ impl Store {
             }
             let source_thread = item["threadId"].clone();
             let source_item = item["id"].clone();
-            if !out.push(visibility, source_thread, source_item, item)? {
+            if !out.push(
+                visibility,
+                source_thread,
+                source_item,
+                item,
+                Some(text.len()),
+            )? {
                 return Ok(false);
             }
         }
@@ -1817,7 +1852,7 @@ impl Store {
             }
             let marker = fork_marker(&source, &parent, &parent_run);
             let marker_id = marker["id"].clone();
-            if !out.push("inherited", json!(parent), marker_id, marker)? {
+            if !out.push("inherited", json!(parent), marker_id, marker, None)? {
                 return Ok(false);
             }
         }

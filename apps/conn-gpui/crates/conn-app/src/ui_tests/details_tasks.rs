@@ -82,6 +82,7 @@ async fn reopened_thread_opens_older_task_from_details(cx: &mut TestAppContext) 
     let event = |value| ClientEvent::Thread {
         thread_id: THREAD.to_owned(),
         item: from_json(value).expect("thread snapshot"),
+        generation: None,
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| {

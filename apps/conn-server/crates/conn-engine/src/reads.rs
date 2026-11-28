@@ -828,7 +828,14 @@ impl RowSink for FindCounts {
         true
     }
 
-    fn push(&mut self, _: &str, _: Value, _: Value, item: Value) -> Result<bool, String> {
+    fn push(
+        &mut self,
+        _: &str,
+        _: Value,
+        _: Value,
+        item: Value,
+        _: Option<usize>,
+    ) -> Result<bool, String> {
         let entry = match item["type"].as_str() {
             Some("user_message" | "assistant_message") => &item["messageId"],
             Some("proposed_plan") => &item["id"],

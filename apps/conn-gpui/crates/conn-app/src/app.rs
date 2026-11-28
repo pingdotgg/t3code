@@ -1891,7 +1891,11 @@ impl ConnApp {
                 self.apply_shell_item(item);
                 self.settle_shell(cx);
             }
-            ClientEvent::Thread { thread_id, item } => {
+            ClientEvent::Thread {
+                thread_id,
+                item,
+                generation,
+            } => {
                 let perf_kind = self
                     .perf_open
                     .as_ref()
@@ -1899,7 +1903,7 @@ impl ConnApp {
                     .map(|(_, opened_at)| (thread_stream_item_kind(&item), *opened_at));
                 let apply_start = std::time::Instant::now();
                 let env = self.server_url.clone();
-                self.apply_thread_item(env.as_deref(), &thread_id, item);
+                self.apply_thread_item(env.as_deref(), &thread_id, generation, item);
                 if let Some((kind, opened_at)) = perf_kind
                     && kind != "event"
                 {
@@ -1911,9 +1915,12 @@ impl ConnApp {
                     );
                 }
             }
-            ClientEvent::ThreadStale { thread_id } => {
+            ClientEvent::ThreadStale {
+                thread_id,
+                generation,
+            } => {
                 let env = self.server_url.clone();
-                self.thread_stale(env.as_deref(), &thread_id);
+                self.thread_stale(env.as_deref(), &thread_id, generation);
             }
             ClientEvent::ServerConfig(event) => self.apply_server_config_event(*event, cx),
             ClientEvent::PanelRequest(request) => {
@@ -1934,7 +1941,12 @@ impl ConnApp {
                     self.annotations = annotations;
                 }
             }
-            ClientEvent::StreamEnded { tag, key, error } => {
+            ClientEvent::StreamEnded {
+                tag,
+                key,
+                error,
+                generation,
+            } => {
                 if tag == "subscribeServerConfig" {
                     // A stream that ends cleanly is asked for again. One that fails stays down:
                     // a server without the method would fail again at once.
@@ -1944,14 +1956,27 @@ impl ConnApp {
                         (None, None) => {}
                     }
                 }
-                if tag == "orchestration.subscribeThread" && self.keeps_stream(&key) {
-                    // A refused stream stays down until the next connection: asking again at once
-                    // loops against a server that refuses it.
-                    if let Some(error) = error {
-                        eprintln!("thread stream {key} ended: {error}");
-                    } else {
-                        self.ended_threads.insert(key);
-                        self.resubscribe_ended_threads();
+                if tag == "orchestration.subscribeThread" {
+                    let env = self.server_url.clone();
+                    if !self.is_current_thread_generation(env.as_deref(), &key, generation) {
+                        return;
+                    }
+                    if error
+                        .as_deref()
+                        .is_some_and(conn_cache::is_thread_not_found_error)
+                    {
+                        self.forget_missing_thread(env.as_deref(), &key, generation);
+                        return;
+                    }
+                    if self.keeps_stream(&key) {
+                        // A refused stream stays down until the next connection: asking again at once
+                        // loops against a server that refuses it.
+                        if let Some(error) = error {
+                            eprintln!("thread stream {key} ended: {error}");
+                        } else {
+                            self.ended_threads.insert(key);
+                            self.resubscribe_ended_threads();
+                        }
                     }
                 }
             }

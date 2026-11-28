@@ -56,6 +56,7 @@ pub(crate) enum Command {
         thread_id: String,
         after: Option<i64>,
         priority: u32,
+        generation: u64,
     },
     /// Re-ranks a store-owned thread without asking for its stream again.
     RankThread {
@@ -109,6 +110,9 @@ struct ThreadSubState {
     /// Its subscribe should go out but has not: new, re-requested, or the session restarted.
     /// A stream the server ended stays out until something asks for it again.
     waiting: bool,
+    /// Subscription generation assigned by the store (`subscribe_thread_from`), stamped onto
+    /// every `ClientEvent` emitted by this stream so stale in-flight items are ignored.
+    generation: Option<u64>,
 }
 
 impl ThreadSubState {
@@ -122,6 +126,7 @@ impl ThreadSubState {
             priority: u32::MAX,
             opening: false,
             waiting: true,
+            generation: None,
         }
     }
 }
@@ -129,7 +134,10 @@ impl ThreadSubState {
 enum ActiveStream {
     Shell,
     ServerConfig,
-    Thread(String),
+    Thread {
+        thread_id: String,
+        generation: Option<u64>,
+    },
     PanelRequests,
     Annotations(String),
     Generic {
@@ -323,13 +331,23 @@ impl DriverState {
     }
 
     /// Adds or re-ranks a store-owned subscription. True when it needs a request on the wire.
-    fn subscribe_from(&mut self, thread_id: String, after: Option<i64>, priority: u32) -> bool {
+    fn subscribe_from(
+        &mut self,
+        thread_id: String,
+        after: Option<i64>,
+        priority: u32,
+        generation: u64,
+    ) -> bool {
         let touched = self.next_touch();
         match self.thread_subs.get_mut(&thread_id) {
             Some(sub) if sub.store_owned => {
+                sub.after_sequence = after;
                 sub.priority = priority;
                 sub.touched = touched;
-                sub.waiting |= sub.request_id.is_none();
+                if sub.request_id.is_none() {
+                    sub.generation = Some(generation);
+                    sub.waiting = true;
+                }
                 sub.waiting
             }
             _ => {
@@ -338,6 +356,7 @@ impl DriverState {
                 let mut sub = ThreadSubState::new(after, touched);
                 sub.store_owned = true;
                 sub.priority = priority;
+                sub.generation = Some(generation);
                 self.thread_subs.insert(thread_id, sub);
                 true
             }
@@ -416,8 +435,9 @@ impl DriverState {
                 thread_id,
                 after,
                 priority,
+                generation,
             } => {
-                self.subscribe_from(thread_id, after, priority);
+                self.subscribe_from(thread_id, after, priority, generation);
             }
             Command::SetThreadCursor { thread_id, after } => {
                 self.set_cursor(&thread_id, after);
@@ -1010,8 +1030,9 @@ where
             thread_id,
             after,
             priority,
+            generation,
         } => {
-            if state.subscribe_from(thread_id.clone(), after, priority)
+            if state.subscribe_from(thread_id.clone(), after, priority, generation)
                 && state.may_open(&thread_id)
             {
                 send_thread_subscribe(state, &thread_id, ws_write).await?;
@@ -1231,15 +1252,19 @@ where
     let payload = serde_json::to_value(&input)
         .map_err(|err| format!("failed to encode subscribeThread payload: {err}"))?;
     let request_id = state.alloc_request_id();
-    if let Some(sub) = state.thread_subs.get_mut(thread_id) {
+    let generation = state.thread_subs.get_mut(thread_id).and_then(|sub| {
         sub.request_id = Some(request_id.clone());
         sub.subscribed_at = Some(std::time::Instant::now());
         sub.opening = sub.store_owned;
         sub.waiting = false;
-    }
+        sub.generation
+    });
     state.in_flight_streams.insert(
         request_id.clone(),
-        ActiveStream::Thread(thread_id.to_owned()),
+        ActiveStream::Thread {
+            thread_id: thread_id.to_owned(),
+            generation,
+        },
     );
     let result = send_request(ws_write, request_id, TAG_SUBSCRIBE_THREAD, payload).await;
     crate::perf_log!("client.subscribe_sent thread={thread_id} after_sequence={after_sequence:?}");
@@ -1504,8 +1529,12 @@ where
                 }
             }
         }
-        Some(ActiveStream::Thread(thread_id)) => {
+        Some(ActiveStream::Thread {
+            thread_id,
+            generation,
+        }) => {
             let thread_id = thread_id.clone();
+            let generation = *generation;
             for raw in values {
                 let decode_start = std::time::Instant::now();
                 match decode_thread_stream_item(raw.get()) {
@@ -1532,6 +1561,7 @@ where
                             .send(ClientEvent::Thread {
                                 thread_id: thread_id.clone(),
                                 item,
+                                generation,
                             })
                             .await
                             .is_err()
@@ -1552,6 +1582,7 @@ where
                             && events_tx
                                 .send(ClientEvent::ThreadStale {
                                     thread_id: thread_id.clone(),
+                                    generation,
                                 })
                                 .await
                                 .is_err()
@@ -1691,6 +1722,7 @@ async fn handle_exit(
                         tag: TAG_SUBSCRIBE_SHELL.to_owned(),
                         key: String::new(),
                         error,
+                        generation: None,
                     })
                     .await
                     .is_err()
@@ -1707,6 +1739,7 @@ async fn handle_exit(
                         tag: TAG_SUBSCRIBE_SERVER_CONFIG.to_owned(),
                         key: String::new(),
                         error,
+                        generation: None,
                     })
                     .await
                     .is_err()
@@ -1714,7 +1747,10 @@ async fn handle_exit(
                     return Err(SessionOutcome::Closed);
                 }
             }
-            ActiveStream::Thread(thread_id) => {
+            ActiveStream::Thread {
+                thread_id,
+                generation,
+            } => {
                 if let Some(sub) = state.thread_subs.get_mut(&thread_id)
                     && sub.request_id.as_ref() == Some(&request_id)
                 {
@@ -1728,6 +1764,7 @@ async fn handle_exit(
                         tag: TAG_SUBSCRIBE_THREAD.to_owned(),
                         key: thread_id,
                         error,
+                        generation,
                     })
                     .await
                     .is_err()
@@ -1744,6 +1781,7 @@ async fn handle_exit(
                         tag: TAG_PANELS_REQUESTS.to_owned(),
                         key: String::new(),
                         error,
+                        generation: None,
                     })
                     .await
                     .is_err()
@@ -1762,6 +1800,7 @@ async fn handle_exit(
                         tag: TAG_ANNOTATIONS_SUBSCRIBE.to_owned(),
                         key: project_id,
                         error,
+                        generation: None,
                     })
                     .await
                     .is_err()
@@ -1800,14 +1839,14 @@ mod tests {
     fn a_store_owned_thread_never_resumes_from_a_remembered_cursor() {
         let mut state = state();
         state.thread_last_sequences.insert("t".into(), 7);
-        state.subscribe_from("t".into(), Some(5), 1);
+        state.subscribe_from("t".into(), Some(5), 1, 1);
         state.set_cursor("t", 9);
         state.handle_offline_command(Command::UnsubscribeThread("t".into()));
         assert!(
             !state.thread_last_sequences.contains_key("t"),
             "no cursor kept"
         );
-        state.subscribe_from("t".into(), None, 1);
+        state.subscribe_from("t".into(), None, 1, 2);
         assert_eq!(
             state.thread_subs.get("t").and_then(|s| s.after_sequence),
             None
@@ -1830,13 +1869,13 @@ mod tests {
     fn background_threads_open_two_at_a_time() {
         let mut state = state();
         for (id, rank) in [("a", 1), ("b", 2), ("c", 3)] {
-            state.subscribe_from(id.into(), None, rank);
+            state.subscribe_from(id.into(), None, rank, 1);
         }
         assert!(state.may_open("a"));
         sent(&mut state, "a");
         sent(&mut state, "b");
         assert!(!state.may_open("c"), "both slots taken");
-        state.subscribe_from("open".into(), None, 0);
+        state.subscribe_from("open".into(), None, 0, 1);
         assert!(state.may_open("open"), "the open thread never waits");
         sent(&mut state, "open");
         state.opened("a");
@@ -1856,7 +1895,7 @@ mod tests {
     fn after_a_reconnect_the_open_thread_catches_up_alone() {
         let mut state = state();
         for (id, rank) in [("open", 0), ("a", 1), ("b", 2)] {
-            state.subscribe_from(id.into(), Some(5), rank);
+            state.subscribe_from(id.into(), Some(5), rank, 1);
         }
         let mut went = vec![];
         for id in state.thread_ids_by_recency() {
@@ -1870,11 +1909,12 @@ mod tests {
         assert!(state.may_open("a") && state.may_open("b"));
     }
 
-    /// A stream the server ended is not sent again by the queue; asking again re-queues it.
+    /// A stream the server ended is not sent again by the queue; asking again re-queues it
+    /// and updates its cursor and generation.
     #[test]
     fn an_ended_stream_waits_until_asked_again() {
         let mut state = state();
-        state.subscribe_from("t".into(), Some(3), 1);
+        state.subscribe_from("t".into(), Some(3), 1, 1);
         sent(&mut state, "t");
         if let Some(sub) = state.thread_subs.get_mut("t") {
             sub.request_id = None;
@@ -1889,8 +1929,27 @@ mod tests {
             !state.thread_subs.get("t").is_some_and(|s| s.waiting),
             "a new rank is not a request"
         );
-        assert!(state.subscribe_from("t".into(), Some(3), 1), "asked again");
-        assert!(state.thread_subs.get("t").is_some_and(|s| s.waiting));
+        assert!(
+            state.subscribe_from("t".into(), Some(9), 1, 2),
+            "asked again"
+        );
+        let sub = state.thread_subs.get("t").unwrap_or_else(|| panic!("sub"));
+        assert!(sub.waiting);
+        assert_eq!(
+            sub.after_sequence,
+            Some(9),
+            "updated cursor on existing store-owned entry"
+        );
+        assert_eq!(sub.generation, Some(2), "updated generation");
+
+        // Asking again with `None` clears the stale cursor so a fresh snapshot is requested.
+        assert!(state.subscribe_from("t".into(), None, 0, 3));
+        let sub = state.thread_subs.get("t").unwrap_or_else(|| panic!("sub"));
+        assert_eq!(
+            sub.after_sequence, None,
+            "clearing cursor on existing store-owned entry"
+        );
+        assert_eq!(sub.generation, Some(3));
     }
 
     /// A thread's `synchronized`, arriving as an ordinary stream chunk, frees its slot and the
@@ -1900,14 +1959,18 @@ mod tests {
     async fn a_synchronized_chunk_admits_the_next_waiting_thread() {
         let mut state = state();
         for (id, rank) in [("a", 1), ("b", 2), ("c", 3)] {
-            state.subscribe_from(id.into(), None, rank);
+            state.subscribe_from(id.into(), None, rank, 7);
         }
         sent(&mut state, "a");
         sent(&mut state, "b");
         let request_id = RequestId::Number(1);
-        state
-            .in_flight_streams
-            .insert(request_id.clone(), ActiveStream::Thread("a".into()));
+        state.in_flight_streams.insert(
+            request_id.clone(),
+            ActiveStream::Thread {
+                thread_id: "a".into(),
+                generation: Some(7),
+            },
+        );
         let mut frames = Vec::new();
         let sink = futures::sink::unfold(&mut frames, |frames, frame: Frame| async move {
             frames.push(frame);
@@ -1936,7 +1999,16 @@ mod tests {
         )
         .await;
         assert!(handled.is_ok());
-        assert!(events_rx.try_recv().is_ok(), "the marker reached the app");
+        assert!(
+            matches!(
+                events_rx.try_recv(),
+                Ok(ClientEvent::Thread {
+                    generation: Some(7),
+                    ..
+                })
+            ),
+            "the marker reached the app with its subscription generation"
+        );
         assert!(
             state
                 .thread_subs
@@ -1951,7 +2023,7 @@ mod tests {
     #[test]
     fn a_lower_committed_cursor_wins() {
         let mut state = state();
-        state.subscribe_from("t".into(), Some(1_000), 1);
+        state.subscribe_from("t".into(), Some(1_000), 1, 1);
         state.set_cursor("t", 500);
         assert_eq!(
             state.thread_subs.get("t").and_then(|s| s.after_sequence),
@@ -1963,8 +2035,8 @@ mod tests {
     #[test]
     fn a_new_session_subscribes_by_rank_then_recency() {
         let mut state = state();
-        state.subscribe_from("background".into(), None, 3);
-        state.subscribe_from("open".into(), None, 0);
+        state.subscribe_from("background".into(), None, 3, 1);
+        state.subscribe_from("open".into(), None, 0, 2);
         state.handle_offline_command(Command::SubscribeThread("plain".into()));
         assert_eq!(
             state.thread_ids_by_recency(),

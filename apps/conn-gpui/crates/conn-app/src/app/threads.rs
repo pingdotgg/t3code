@@ -265,10 +265,11 @@ impl ConnApp {
         &mut self,
         env: Option<&str>,
         id: &str,
+        generation: Option<u64>,
         item: ThreadStreamItem,
     ) {
         if let Some(slot) = env.and_then(|env| self.threads.engines.get_mut(env)) {
-            slot.engine.handle(id, item);
+            slot.engine.handle_for(id, generation, item);
             return;
         }
         self.threads
@@ -278,9 +279,41 @@ impl ConnApp {
             .apply(item);
     }
 
-    pub(super) fn thread_stale(&mut self, env: Option<&str>, id: &str) {
+    pub(super) fn thread_stale(&mut self, env: Option<&str>, id: &str, generation: Option<u64>) {
         if let Some(slot) = env.and_then(|env| self.threads.engines.get_mut(env)) {
-            slot.engine.mark_stale(id);
+            slot.engine.mark_stale_for(id, generation);
+        }
+    }
+
+    pub(super) fn is_current_thread_generation(
+        &self,
+        env: Option<&str>,
+        id: &str,
+        generation: Option<u64>,
+    ) -> bool {
+        env.and_then(|env| self.threads.engines.get(env))
+            .is_none_or(|slot| slot.engine.is_current_generation(id, generation))
+    }
+
+    /// Drops a thread the server refused as missing/deleted so neither the cache nor the
+    /// transport driver retries it on future reconnects.
+    pub(super) fn forget_missing_thread(
+        &mut self,
+        env: Option<&str>,
+        id: &str,
+        generation: Option<u64>,
+    ) {
+        self.ended_threads.remove(id);
+        if let Some(slot) = env.and_then(|env| self.threads.engines.get_mut(env)) {
+            slot.engine.forget_missing(id, generation);
+            return;
+        }
+        self.threads.local.remove(id);
+        if let Some(env) = env
+            && let Some(Opened::Plain(connection)) =
+                self.threads.open.remove(&(env.to_owned(), id.to_owned()))
+        {
+            connection.unsubscribe_thread(id);
         }
     }
 
@@ -801,6 +834,7 @@ mod tests {
                     ClientEvent::Thread {
                         thread_id: THREAD.to_owned(),
                         item,
+                        generation: None,
                     },
                     cx,
                 );
@@ -864,6 +898,56 @@ mod tests {
             let app = second.read(cx);
             assert_eq!(ids(&app.shell), saved, "drawn from the device");
             assert!(!app.shell.synchronized, "not current yet");
+        });
+    }
+
+    /// A `not found` thread stream refusal forgets the dead thread from the engine even when
+    /// it is not currently open, without queueing it for retry.
+    #[gpui_kit::test]
+    async fn a_not_found_stream_refusal_forgets_a_dead_thread(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().expect("database folder");
+        let db = dir.path().join("threads.sqlite3");
+        let app = app_on(cx, &db);
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                let item = conn_contract::from_json(snapshot(None, false)).expect("snapshot");
+                app.apply_event_for_test(
+                    ClientEvent::Thread {
+                        thread_id: THREAD.to_owned(),
+                        item,
+                        generation: None,
+                    },
+                    cx,
+                );
+                assert!(
+                    app.threads
+                        .engines
+                        .get(ENV)
+                        .is_some_and(|slot| slot.engine.stored(THREAD)),
+                    "stored before refusal"
+                );
+                app.apply_event_for_test(
+                    ClientEvent::StreamEnded {
+                        tag: "orchestration.subscribeThread".to_owned(),
+                        key: THREAD.to_owned(),
+                        error: Some(
+                            r#"[{"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError","message":"Thread does not exist."}}]"#
+                                .to_owned(),
+                        ),
+                        generation: None,
+                    },
+                    cx,
+                );
+                assert!(
+                    app.threads
+                        .engines
+                        .get(ENV)
+                        .is_some_and(|slot| !slot.engine.stored(THREAD)),
+                    "dead thread forgotten"
+                );
+                assert!(!app.ended_threads.contains(THREAD));
+            })
         });
     }
 }

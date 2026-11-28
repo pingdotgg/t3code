@@ -176,7 +176,15 @@ pub async fn drain_once(
     let now = engine.now_millis();
     let mut pass = Pass::default();
     let rows = engine.thread_push_due(now, BATCH).await?;
-    if !rows.is_empty() && !registered() {
+    let is_registered = if rows.is_empty() {
+        true
+    } else {
+        let check = registered.clone();
+        tokio::task::spawn_blocking(move || check())
+            .await
+            .unwrap_or(false)
+    };
+    if !rows.is_empty() && !is_registered {
         for row in &rows {
             engine
                 .thread_push_delivered(&row.thread_id, &row.title)

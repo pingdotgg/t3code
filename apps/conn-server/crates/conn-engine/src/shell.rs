@@ -85,37 +85,45 @@ pub(crate) fn has_native_background_work(
     )
 }
 
+const ACTIVE_BACKGROUND_ITEMS_SQL: &str =
+    "SELECT body FROM entities INDEXED BY entities_active_background_items
+    WHERE thread_id = ?1 AND kind = 'turnItems'
+      AND json_extract(body, '$.type') IN ('command_execution', 'dynamic_tool', 'subagent')
+      AND json_extract(body, '$.status') IN ('pending', 'running', 'waiting')
+    ORDER BY first_seq";
+
+const ROLLED_BACK_RUN_IDS_SQL: &str = "SELECT id FROM entities INDEXED BY entities_rolled_back_runs
+    WHERE thread_id = ?1 AND kind = 'runs'
+      AND json_valid(body)
+      AND json_extract(body, '$.status') = 'rolled_back'";
+
 fn background_items(
     tx: &Tx<'_>,
     thread_id: &str,
 ) -> StoreResult<(Vec<Value>, std::collections::HashSet<String>)> {
-    let read = |sql: &str| -> StoreResult<Vec<Value>> {
-        let mut statement = tx.conn().prepare(sql).map_err(|e| format!("store: {e}"))?;
-        let rows = statement
-            .query_map(params![thread_id], |row| row.get::<_, String>(0))
-            .map_err(|e| format!("store: {e}"))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let text = row.map_err(|e| format!("store: {e}"))?;
-            if let Ok(value) = serde_json::from_str(&text) {
-                out.push(value);
-            }
+    let mut item_stmt = tx
+        .conn()
+        .prepare(ACTIVE_BACKGROUND_ITEMS_SQL)
+        .map_err(|e| format!("store: {e}"))?;
+    let item_rows = item_stmt
+        .query_map(params![thread_id], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("store: {e}"))?;
+    let mut items = Vec::new();
+    for row in item_rows {
+        let text = row.map_err(|e| format!("store: {e}"))?;
+        if let Ok(value) = serde_json::from_str(&text) {
+            items.push(value);
         }
-        Ok(out)
-    };
-    let items = read(
-        "SELECT body FROM entities WHERE thread_id = ?1 AND kind = 'turnItems'
-         AND json_extract(body, '$.type') IN ('command_execution', 'dynamic_tool', 'subagent')
-         AND json_extract(body, '$.status') IN ('pending', 'running', 'waiting')
-         ORDER BY first_seq",
-    )?;
-    let rolled_back: std::collections::HashSet<String> = read(
-        "SELECT body FROM entities WHERE thread_id = ?1 AND kind = 'runs'
-         AND json_extract(body, '$.status') = 'rolled_back'",
-    )?
-    .iter()
-    .filter_map(|run| run["id"].as_str().map(str::to_owned))
-    .collect();
+    }
+    let mut rolled_stmt = tx
+        .conn()
+        .prepare(ROLLED_BACK_RUN_IDS_SQL)
+        .map_err(|e| format!("store: {e}"))?;
+    let rolled_back: std::collections::HashSet<String> = rolled_stmt
+        .query_map(params![thread_id], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("store: {e}"))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| format!("store: {e}"))?;
     Ok((items, rolled_back))
 }
 
@@ -191,7 +199,8 @@ pub(crate) fn silent_run_sql() -> String {
           AND EXISTS (SELECT 1 FROM entities AS m WHERE m.thread_id = r.thread_id
                       AND m.kind = 'messages' AND m.id = json_extract(r.body, '$.userMessageId')
                       AND {IDLE_COMPACTION_MESSAGE_SQL})
-          AND NOT EXISTS (SELECT 1 FROM entities AS c WHERE c.thread_id = r.thread_id
+          AND NOT EXISTS (SELECT 1 FROM entities AS c INDEXED BY entities_failed_compactions
+                          WHERE c.thread_id = r.thread_id
                           AND c.kind = 'turnItems'
                           AND json_extract(c.body, '$.runId') = json_extract(r.body, '$.id')
                           AND json_extract(c.body, '$.type') = 'compaction'
@@ -446,6 +455,96 @@ mod tests {
             !plan.iter().any(|step| step.contains("TEMP B-TREE")),
             "{plan:?}"
         );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn background_items_and_silent_run_use_partial_indexes() {
+        let path = std::env::temp_dir().join(format!(
+            "conn-bg-silent-index-{}.sqlite",
+            conn_support::uuid_v4()
+        ));
+        let store = crate::store::Store::open(&path).unwrap();
+
+        let bg_plan = store.query_plan(super::ACTIVE_BACKGROUND_ITEMS_SQL, rusqlite::params!["t"]);
+        assert!(
+            bg_plan
+                .iter()
+                .any(|step| step.contains("USING INDEX entities_active_background_items")),
+            "{bg_plan:?}"
+        );
+        assert!(
+            !bg_plan.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{bg_plan:?}"
+        );
+
+        let rolled_plan = store.query_plan(super::ROLLED_BACK_RUN_IDS_SQL, rusqlite::params!["t"]);
+        assert!(
+            rolled_plan
+                .iter()
+                .any(|step| step.contains("USING") && step.contains("entities_rolled_back_runs")),
+            "{rolled_plan:?}"
+        );
+
+        let silent = super::silent_run_sql();
+        let silent_query = format!(
+            "SELECT body FROM entities AS r WHERE thread_id = ?1 AND kind = 'runs' AND NOT {silent} ORDER BY ordinal DESC LIMIT 1"
+        );
+        let silent_plan = store.query_plan(&silent_query, rusqlite::params!["t"]);
+        assert!(
+            silent_plan
+                .iter()
+                .any(|step| step.contains("USING") && step.contains("entities_failed_compactions")),
+            "{silent_plan:?}"
+        );
+
+        let shell_plan = store.query_plan(
+            "SELECT shell FROM threads INDEXED BY threads_active_shell
+             WHERE deleted = 0 AND shell IS NOT NULL AND json_extract(shell, '$.archivedAt') IS NULL
+             ORDER BY rowid",
+            [],
+        );
+        assert!(
+            shell_plan
+                .iter()
+                .any(|step| step.contains("USING") && step.contains("threads_active_shell")),
+            "{shell_plan:?}"
+        );
+        assert!(
+            !shell_plan.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{shell_plan:?}"
+        );
+
+        // Verify shell_snapshot excludes archived threads in SQL (without deserializing them).
+        store
+            .raw()
+            .execute(
+                "INSERT INTO threads (id, project_id, deleted, activity_at, thread, shell)
+                 VALUES (?1, 'p1', 0, '2026-01-01T00:00:00.000Z', '{}', ?2)",
+                rusqlite::params!["active-t", r#"{"id":"active-t","archivedAt":null}"#],
+            )
+            .unwrap();
+        store
+            .raw()
+            .execute(
+                "INSERT INTO threads (id, project_id, deleted, activity_at, thread, shell)
+                 VALUES (?1, 'p1', 0, '2026-01-01T00:00:00.000Z', '{}', ?2)",
+                rusqlite::params![
+                    "archived-t",
+                    r#"{"id":"archived-t","archivedAt":"2026-01-02T00:00:00.000Z"}"#
+                ],
+            )
+            .unwrap();
+        let snapshot = store.shell_snapshot().unwrap();
+        let ids: Vec<&str> = snapshot["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["active-t"], "archived threads filtered in SQL");
+
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

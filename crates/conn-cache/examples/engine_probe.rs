@@ -58,16 +58,23 @@ async fn main() {
     let mut snapshot = false;
     while let Some(event) = events.recv().await {
         match event {
-            ClientEvent::Thread { thread_id, item } if &thread_id == thread => {
+            ClientEvent::Thread {
+                thread_id,
+                item,
+                generation,
+            } if &thread_id == thread => {
                 let done = matches!(item, Item::Synchronized(_));
                 snapshot |= matches!(item, Item::Snapshot(_));
                 items += 1;
-                engine.handle(&thread_id, item);
+                engine.handle_for(&thread_id, generation, item);
                 if done {
                     break;
                 }
             }
-            ClientEvent::ThreadStale { thread_id } => engine.mark_stale(&thread_id),
+            ClientEvent::ThreadStale {
+                thread_id,
+                generation,
+            } => engine.mark_stale_for(&thread_id, generation),
             _ => {}
         }
     }

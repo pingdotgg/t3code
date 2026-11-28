@@ -132,7 +132,14 @@ impl RowSink for Markers {
         true
     }
 
-    fn push(&mut self, visibility: &str, _: Value, _: Value, item: Value) -> Result<bool, String> {
+    fn push(
+        &mut self,
+        visibility: &str,
+        _: Value,
+        _: Value,
+        item: Value,
+        _: Option<usize>,
+    ) -> Result<bool, String> {
         let kind = item["type"].as_str().unwrap_or_default();
         let status = item["status"].as_str().unwrap_or_default();
         if kind == "checkpoint"
@@ -266,6 +273,7 @@ impl RowSink for JumpWindow<'_> {
         source: Value,
         id: Value,
         item: Value,
+        _: Option<usize>,
     ) -> Result<bool, String> {
         let is_target = !self.found && item["id"] == self.target && item["type"] == "user_message";
         let body_bytes = item["bytes"].as_u64().unwrap_or(0);
@@ -310,7 +318,10 @@ mod tests {
             for pos in 0..1200 {
                 let id = format!("prompt-{pos}");
                 let item = json!({"id": id, "type": "user_message", "bytes": if pos == 1100 { 2_000_000 } else { 256 }});
-                if !window.push("local", json!("t"), json!(id), item).unwrap() {
+                if !window
+                    .push("local", json!("t"), json!(id), item, None)
+                    .unwrap()
+                {
                     break;
                 }
             }
@@ -342,7 +353,7 @@ mod tests {
             json!({"type":"user_message","id":"last","createdBy":"user"}),
         ] {
             result
-                .push("local", json!("t"), item["id"].clone(), item)
+                .push("local", json!("t"), item["id"].clone(), item, None)
                 .unwrap();
         }
         let markers = result.markers;

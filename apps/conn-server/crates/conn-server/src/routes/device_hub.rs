@@ -82,7 +82,7 @@ async fn handle(State(state): State<AppState>, request: Request<Body>) -> Respon
         .into_iter()
         .collect();
     let Some(principal) =
-        crate::http::authenticate_upgrade(&state, &query, request.headers(), "media")
+        crate::http::authenticate_upgrade(&state, &query, request.headers(), "media").await
     else {
         let reason = if query.contains_key("wsTicket")
             || request.headers().contains_key(header::AUTHORIZATION)

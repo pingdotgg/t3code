@@ -169,10 +169,12 @@ async fn wait_for_thread_sequence(
             Ok(Some(ClientEvent::Thread {
                 thread_id: id,
                 item: Item::Event(event),
+                ..
             })) if id == thread_id && event.sequence == sequence => return true,
             Ok(Some(ClientEvent::Thread {
                 thread_id: id,
                 item: Item::Event2(event),
+                ..
             })) if id == thread_id && event.sequence == sequence => return true,
             Ok(None) => return false,
             _ => {}

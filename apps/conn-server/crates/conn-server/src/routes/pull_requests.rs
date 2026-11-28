@@ -13,7 +13,7 @@ pub(super) fn router() -> Router<AppState> {
     Router::new().route("/api/pull-requests/diff", post(diff))
 }
 async fn diff(State(state): State<AppState>, headers: HeaderMap, request: Request) -> Response {
-    if let Err(response) = require_scope(&state, &headers, "orchestration:read") {
+    if let Err(response) = require_scope(&state, &headers, "orchestration:read").await {
         return *response;
     }
     use axum::extract::FromRequest;

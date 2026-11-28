@@ -2065,8 +2065,19 @@ impl PumpState {
                     }
                 }
             }
-            ClientEvent::Thread { thread_id, item } => {
+            ClientEvent::Thread {
+                thread_id,
+                item,
+                generation,
+            } => {
                 if self.engine.is_none() {
+                    return;
+                }
+                if self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|engine| !engine.is_current_generation(&thread_id, generation))
+                {
                     return;
                 }
                 let force_emit = matches!(
@@ -2088,7 +2099,7 @@ impl PumpState {
                 let changed = self
                     .engine
                     .as_mut()
-                    .is_some_and(|engine| engine.handle(&thread_id, item));
+                    .is_some_and(|engine| engine.handle_for(&thread_id, generation, item));
                 let apply_ms = conn_client::perf::ms_since(applying);
                 if let Some(state) = self.thread(&thread_id) {
                     if changed && let Some(reader) = &self.reader {
@@ -2112,12 +2123,43 @@ impl PumpState {
                     self.listener.on_thread_deleted(thread_id);
                 }
             }
-            ClientEvent::ThreadStale { thread_id } => {
+            ClientEvent::ThreadStale {
+                thread_id,
+                generation,
+            } => {
                 if let Some(engine) = &mut self.engine {
-                    engine.mark_stale(&thread_id);
+                    engine.mark_stale_for(&thread_id, generation);
                 }
             }
-            ClientEvent::StreamEnded { tag, key, error } => {
+            ClientEvent::StreamEnded {
+                tag,
+                key,
+                error,
+                generation,
+            } => {
+                if tag == TAG_SUBSCRIBE_THREAD {
+                    if self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|engine| !engine.is_current_generation(&key, generation))
+                    {
+                        return;
+                    }
+                    if error
+                        .as_deref()
+                        .is_some_and(conn_cache::is_thread_not_found_error)
+                    {
+                        let was_open = self.open_threads.contains(&key);
+                        self.ended_threads.remove(&key);
+                        if let Some(engine) = &mut self.engine {
+                            engine.forget_missing(&key, generation);
+                        }
+                        if was_open {
+                            self.listener.on_thread_deleted(key);
+                        }
+                        return;
+                    }
+                }
                 if let Some(ref err) = error {
                     warn!("conn-ffi stream ended ({tag}, key={key}): {err}");
                     self.listener.on_error(err.clone());

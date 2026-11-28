@@ -190,16 +190,19 @@ pub(crate) async fn subscribe_thread(
             let high = store.high_water();
             let imported = store.imported_through();
             // Nothing changed since the client's cursor: no change reads, and no page read.
+            // Only for live threads: a deleted thread at `high` must reject as not found rather
+            // than opening an empty live stream.
             if let Some(after) = changes_after.filter(|after| *after == high)
                 && can_replay(after, high, imported)
-                && store.thread_known(&id)?
+                && store.thread_exists(&id)?
             {
                 return Ok(Some((vec![], high, None)));
             }
             // Rows a client holds are patched by changed rows unless the server now hides some
             // (a rollback) or the thread was created again; then the snapshot below replaces them.
             // A long gap gets the newest window instead: changes grow with time away, a window
-            // does not. A deleted thread keeps the changes, which end in `thread.deleted`.
+            // does not. A deleted thread keeps the changes, which end in `thread.deleted`; if no
+            // changes remain after `after`, reject instead of opening an empty live stream.
             // `CHANGES_MAX_ITEMS` is one page, so changes that fit are the whole first page.
             if let Some(after) = changes_after.filter(|after| can_replay(*after, high, imported))
                 && store.thread_known(&id)?
@@ -207,7 +210,8 @@ pub(crate) async fn subscribe_thread(
                 && let Some(page) = if store.thread_exists(&id)? {
                     store.thread_changes_if_fit(&id, after, CHANGES_MAX_ITEMS, CHANGES_MAX_BYTES)?
                 } else {
-                    Some(store.thread_changes_after(&id, after, LIVE_READ_BATCH)?)
+                    let page = store.thread_changes_after(&id, after, LIVE_READ_BATCH)?;
+                    (!page.is_empty()).then_some(page)
                 }
             {
                 return Ok(Some((vec![], after, Some((page, high)))));

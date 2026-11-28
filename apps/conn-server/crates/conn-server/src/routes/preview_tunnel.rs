@@ -101,7 +101,8 @@ async fn tunnel(
     let (Ok(upgrade), Some(port)) = (upgrade, port) else {
         return (StatusCode::BAD_REQUEST, "Bad Request").into_response();
     };
-    let Some(principal) = crate::http::authenticate_upgrade(&state, &query, &headers, "media")
+    let Some(principal) =
+        crate::http::authenticate_upgrade(&state, &query, &headers, "media").await
     else {
         let reason =
             if query.contains_key("wsTicket") || headers.contains_key(header::AUTHORIZATION) {

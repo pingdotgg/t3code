@@ -28,7 +28,7 @@ async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let principal = crate::http::authenticate_upgrade(&state, &query, &headers, "media");
+    let principal = crate::http::authenticate_upgrade(&state, &query, &headers, "media").await;
     let Some(principal) = principal else {
         return (
             StatusCode::UNAUTHORIZED,
