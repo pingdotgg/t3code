@@ -444,26 +444,29 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
 };
 const noSubscription = () => () => {};
 
+function subscribeEverySession(listener: () => void): () => void {
+  let subscriptions: Array<() => void> = [];
+  const resubscribe = () => {
+    for (const unsubscribe of subscriptions) unsubscribe();
+    subscriptions = [...sessions.keys()].map((session) => session.subscribe(listener));
+  };
+  const onRegistryChange = () => {
+    resubscribe();
+    listener();
+  };
+  registryListeners.add(onRegistryChange);
+  resubscribe();
+  return () => {
+    registryListeners.delete(onRegistryChange);
+    for (const unsubscribe of subscriptions) unsubscribe();
+  };
+}
+
 export function useVoiceInputActive(ownerKey: string): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      let subscriptions: Array<() => void> = [];
-      const subscribe = () => {
-        for (const unsubscribe of subscriptions) unsubscribe();
-        subscriptions = [...sessions.keys()].map((session) => session.subscribe(listener));
-        listener();
-      };
-      registryListeners.add(subscribe);
-      subscribe();
-      return () => {
-        registryListeners.delete(subscribe);
-        for (const unsubscribe of subscriptions) unsubscribe();
-      };
-    },
-    () =>
-      [...sessions.keys()].some(
-        (session) => session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state),
-      ),
+  return useSyncExternalStore(subscribeEverySession, () =>
+    [...sessions.keys()].some(
+      (session) => session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state),
+    ),
   );
 }
 

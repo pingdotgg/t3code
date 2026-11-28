@@ -47,15 +47,7 @@ export function updateComposerTypingGuard(
     }
     case "composition":
       if (state.hasDraft === event.hasDraft && state.dictating === event.dictating) return state;
-      return {
-        ...state,
-        hasDraft: event.hasDraft,
-        dictating: event.dictating,
-        held:
-          !event.dictating && (!event.hasDraft || !state.focused) && state.held.size > 0
-            ? new Set<string>()
-            : state.held,
-      };
+      return { ...state, hasDraft: event.hasDraft, dictating: event.dictating };
     case "type":
       return { ...state, lastTypedAt: event.now };
     case "focus":

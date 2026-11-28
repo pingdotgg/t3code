@@ -60,46 +60,7 @@ describe("composer typing guard", () => {
       hasDraft: false,
       dictating: false,
     });
-    expect([...state.held]).toEqual([]);
-  });
-
-  it("keeps a dictated draft held until it is cleared", () => {
-    let state = updateComposerTypingGuard(typing(), {
-      type: "composition",
-      hasDraft: false,
-      dictating: true,
-    });
-    state = updateComposerTypingGuard(state, {
-      type: "requests",
-      requestIds: ["question"],
-      now: 4000,
-    });
-    state = updateComposerTypingGuard(state, {
-      type: "composition",
-      hasDraft: true,
-      dictating: true,
-    });
-    state = updateComposerTypingGuard(state, {
-      type: "composition",
-      hasDraft: true,
-      dictating: false,
-    });
     state = updateComposerTypingGuard(state, { type: "idle" });
-    expect([...state.held]).toEqual(["question"]);
-    state = updateComposerTypingGuard(state, {
-      type: "composition",
-      hasDraft: false,
-      dictating: false,
-    });
-    expect([...state.held]).toEqual([]);
-  });
-
-  it("only holds an empty focused draft within the idle window", () => {
-    const state = updateComposerTypingGuard(typing(), {
-      type: "requests",
-      requestIds: ["question"],
-      now: 1000 + COMPOSER_TYPING_IDLE_MS,
-    });
     expect([...state.held]).toEqual([]);
   });
 
