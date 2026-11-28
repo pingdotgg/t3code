@@ -4,7 +4,9 @@ import * as NodeOS from "node:os";
 import type { FleetActivityEntry, FleetActivitySnapshot } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -76,7 +78,8 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cli =
-    process.env.T3CODE_FLEET_CLI ?? path.join(NodeOS.homedir(), ".fleet", "app", "src", "cli.ts");
+    Option.getOrUndefined(yield* Config.String("T3CODE_FLEET_CLI").pipe(Config.option)) ??
+    path.join(NodeOS.homedir(), ".fleet", "app", "src", "cli.ts");
 
   const poll = Effect.gen(function* () {
     if (!(yield* fs.exists(cli))) return;

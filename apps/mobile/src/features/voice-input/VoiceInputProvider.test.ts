@@ -19,6 +19,7 @@ vi.mock("expo-keep-awake", () => ({
 vi.mock("expo-audio", () => ({
   AudioModule: {},
   RecordingPresets: { HIGH_QUALITY: { ios: {}, android: {} } },
+  getRecordingPermissionsAsync: async () => ({ granted: true }),
   requestRecordingPermissionsAsync: async () => ({ granted: true }),
   setAudioModeAsync: vi.fn(async () => {}),
   setIsAudioActiveAsync: async () => {},
@@ -29,6 +30,12 @@ vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
 });
+// The fork's voice outbox pulls in the connection runtime; these tests run without a voice server.
+vi.mock("./voiceOutboxRuntime", () => ({
+  getVoiceServer: () => null,
+  subscribeVoiceServer: () => () => {},
+  useVoiceServer: () => null,
+}));
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return { voiceRouteAtom: Atom.make(null) };

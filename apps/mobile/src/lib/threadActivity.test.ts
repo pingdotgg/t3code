@@ -1010,6 +1010,8 @@ describe("buildThreadFeed", () => {
       ...assistantMessage("2026-06-20T00:00:07.000Z"),
       id: TurnItemId.make("item-progress"),
       messageId: MessageId.make("message-progress"),
+      // A reply straight before the next one ended a turn (stop hook) unless marked as progress.
+      phase: "commentary" as const,
     };
     const feed = buildThreadFeed(
       [

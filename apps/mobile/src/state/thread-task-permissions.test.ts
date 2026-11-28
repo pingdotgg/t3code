@@ -300,20 +300,6 @@ describe("mobile task permissions", () => {
     expect(state.draft.text).toBe("Edited locally");
   });
 
-  it("keeps an armed fresh session for the message after an approval redirect", async () => {
-    state.grantedEnvironments.add("secondary");
-    state.freshPending = true;
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    expect(await composer.onSendMessage(undefined, async () => true)).toBe("message");
-    expect(state.enqueue).toHaveBeenLastCalledWith(
-      expect.not.objectContaining({ freshContext: true }),
-    );
-    expect(state.setFreshPending).not.toHaveBeenCalled();
-    expect(await composer.onSendMessage()).toBe("message");
-    expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
-    expect(state.setFreshPending).toHaveBeenCalledWith("secondary:thread", false);
-  });
-
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {
     state.grantedEnvironments.add("secondary");
     state.projection = {

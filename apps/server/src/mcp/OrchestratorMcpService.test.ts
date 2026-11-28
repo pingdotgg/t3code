@@ -3063,6 +3063,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             assertProviderInstanceEnabled: () => Effect.void,
             getThreadRecords: (threadId) =>
               Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childShell),
+            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
             dispatch: (command) =>
               command.type === failingType
                 ? Effect.fail(
@@ -4170,6 +4171,14 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
+            execute: () =>
+              Effect.succeed({
+                exitCode: 0 as never,
+                stdout: "true\n",
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              }),
             resolvePrimaryRemoteName: () => Effect.succeed("origin"),
             resolveDefaultBranchName: () => Effect.succeed("main"),
             resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),

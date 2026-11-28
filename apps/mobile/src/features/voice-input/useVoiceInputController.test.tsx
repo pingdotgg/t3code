@@ -9,6 +9,8 @@ const harness = vi.hoisted(() => ({
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]),
 }));
+// The fork's voice outbox pulls in the connection runtime; this test records without a voice server.
+vi.mock("./voiceOutboxRuntime", () => ({ voiceOutbox: { createHandoff: () => null } }));
 vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
     const session = harness.session!;

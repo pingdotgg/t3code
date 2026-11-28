@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -107,8 +108,16 @@ const make = Effect.gen(function* () {
           Effect.map((text) => text.trim()),
           Effect.orElseSucceed(() => ""),
         );
-  const url = (yield* setting(process.env.T3CODE_CLUSTER_REGISTRY_URL, "url")).replace(/\/+$/, "");
-  const token = yield* setting(process.env.T3CODE_CLUSTER_REGISTRY_TOKEN, "token");
+  const url = (yield* setting(
+    Option.getOrUndefined(yield* Config.String("T3CODE_CLUSTER_REGISTRY_URL").pipe(Config.option)),
+    "url",
+  )).replace(/\/+$/, "");
+  const token = yield* setting(
+    Option.getOrUndefined(
+      yield* Config.String("T3CODE_CLUSTER_REGISTRY_TOKEN").pipe(Config.option),
+    ),
+    "token",
+  );
   if (url === "" || token === "") return ClusterRegistry.of({ client: Option.none() });
 
   const send = <S extends Schema.Top>(

@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import { VOICE_ROUTE_PREFIX, VoiceAccessSigningKeyError } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,12 +19,8 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
-import {
-  base64UrlDecodeUtf8,
-  base64UrlEncode,
-  signPayload,
-  timingSafeEqualBase64Url,
-} from "../auth/utils.ts";
+import * as PayloadSigner from "../auth/PayloadSigner.ts";
+import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -54,7 +51,8 @@ export const layerVoiceLink = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const linkPath =
-      process.env.T3CODE_VOICE_LINK ?? path.join(NodeOS.homedir(), ".t3-voice", "t3-link.json");
+      Option.getOrUndefined(yield* Config.String("T3CODE_VOICE_LINK").pipe(Config.option)) ??
+      path.join(NodeOS.homedir(), ".t3-voice", "t3-link.json");
     return {
       read: fileSystem.readFileString(linkPath).pipe(
         Effect.map((text) => Option.getOrNull(decodeVoiceLinkFile(text))),
@@ -98,9 +96,8 @@ export const issueVoiceAccessUrl = Effect.fn("VoiceProxy.issueAccessUrl")(functi
       expiresAt: (yield* Clock.currentTimeMillis) + ACCESS_TTL_MS,
     }),
   );
-  return {
-    relativeUrl: `${VOICE_ROUTE_PREFIX}/${encodedPayload}.${signPayload(encodedPayload, secret)}`,
-  };
+  const signature = yield* (yield* PayloadSigner.fromSecret(secret)).sign(encodedPayload);
+  return { relativeUrl: `${VOICE_ROUTE_PREFIX}/${encodedPayload}.${signature}` };
 });
 
 function decodeClaims(encodedPayload: string): typeof VoiceAccessClaims.Type | null {
@@ -115,7 +112,8 @@ export const isValidToken = Effect.fn("VoiceProxy.isValidToken")(function* (toke
   const [encodedPayload, signature, unexpectedSegment] = token.split(".");
   if (!encodedPayload || !signature || unexpectedSegment) return false;
   const secret = yield* loadSigningSecret.pipe(Effect.orElseSucceed(() => null));
-  if (!secret || !timingSafeEqualBase64Url(signature, signPayload(encodedPayload, secret))) {
+  if (!secret) return false;
+  if (!(yield* (yield* PayloadSigner.fromSecret(secret)).verify(encodedPayload, signature))) {
     return false;
   }
   const claims = decodeClaims(encodedPayload);

@@ -10,6 +10,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as FleetReservations from "../fleet/FleetReservations.ts";
 import * as HostResources from "./HostResources.ts";
 
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
@@ -56,6 +57,13 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
   return HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        // No fleet here: no node name, no RAM leases.
+        Layer.succeed(
+          FleetReservations.FleetReservations,
+          FleetReservations.FleetReservations.of({
+            read: Effect.succeed({ reservedMemoryBytes: {} }),
+          }),
+        ),
         FileSystem.layerNoop({
           readFileString: (path) => {
             const values = files[path];

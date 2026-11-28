@@ -1,3 +1,6 @@
+import * as NodeCrypto from "node:crypto";
+
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, VOICE_ROUTE_PREFIX } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -6,7 +9,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { base64UrlEncode, signPayload } from "../auth/utils.ts";
+import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as VoiceProxy from "./VoiceProxy.ts";
 
@@ -20,6 +23,7 @@ const SECRET = new Uint8Array(32).fill(7);
 
 const services = (link: VoiceProxy.VoiceLinkFile | null = LINK) =>
   Layer.mergeAll(
+    PlatformNodeCrypto.layer,
     Layer.succeed(VoiceProxy.VoiceLink, { read: Effect.succeed(link) }),
     Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("env-pc")),
@@ -33,7 +37,9 @@ const services = (link: VoiceProxy.VoiceLinkFile | null = LINK) =>
 const payload = base64UrlEncode(
   JSON.stringify({ version: 1, kind: "voice", expiresAt: Number.MAX_SAFE_INTEGER }),
 );
-const signedUrl = `http://t3.test${VOICE_ROUTE_PREFIX}/${payload}.${signPayload(payload, SECRET)}`;
+// HMAC-SHA256 over the payload, as unpadded base64url (PayloadSigner).
+const signature = NodeCrypto.createHmac("sha256", SECRET).update(payload).digest("base64url");
+const signedUrl = `http://t3.test${VOICE_ROUTE_PREFIX}/${payload}.${signature}`;
 
 const proxy = () => {
   const forwarded: Array<{ url: string; headers: Record<string, string>; body: string }> = [];

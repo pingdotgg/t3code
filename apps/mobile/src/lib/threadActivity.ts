@@ -1226,10 +1226,18 @@ export function turnEndingAssistantMessageIds(
       if (isWork) previousReply = null;
       continue;
     }
-    if (entry.message.role !== "assistant") continue;
+    if (entry.message.role !== "assistant") {
+      // A steer answers the user, not a stop hook: the reply before it is no turn end.
+      if (entry.message.role === "user") previousReply = null;
+      continue;
+    }
     const { runId } = entry.message;
     if (previousReply !== null && previousReply.runId === runId) ids.add(previousReply.id);
-    previousReply = runId == null ? null : { runId, id: entry.id };
+    // A reply the provider marks as commentary or partial never ended its turn.
+    const item = entry.message.projectedItem?.item;
+    const phase = item?.type === "assistant_message" ? item.phase : undefined;
+    const mayEndTurn = phase !== "commentary" && phase !== "partial_answer";
+    previousReply = runId == null || !mayEndTurn ? null : { runId, id: entry.id };
   }
   return ids;
 }
@@ -1271,6 +1279,7 @@ function deriveThreadFeedRunFolds(
   runlessWorkActive: boolean,
   feedFailedRunIds: ReadonlySet<RunId>,
   resolve: MessageResolver,
+  turnEndingIds: ReadonlySet<string> = turnEndingAssistantMessageIds(feed),
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
   const retainedAnswerIds = finalAnswerIds(feed);
@@ -1352,7 +1361,6 @@ function deriveThreadFeedRunFolds(
   }
 
   const activeRunId = unsettledRunId(latestRun);
-  const turnEndingIds = turnEndingAssistantMessageIds(feed);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
     if (
@@ -1880,6 +1888,8 @@ export function deriveThreadFeedPresentation(
         isWorking && runlessWorkActive,
         failedRunIds,
         resolve,
+        // Tool calls hidden from view are still work between two replies.
+        turnEndingAssistantMessageIds(feed),
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {

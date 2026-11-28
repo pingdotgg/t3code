@@ -775,6 +775,8 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
     const { message } = timelineEntry;
     if (message.role === "user") {
       nullTurnResponseIndex += 1;
+      // A steer answers the user, not a stop hook: the reply before it is no turn end.
+      previousReply = null;
       continue;
     }
     if (message.role !== "assistant") {
@@ -785,7 +787,13 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
       ? `turn:${message.runId}`
       : `unkeyed:${nullTurnResponseIndex}`;
     if (previousReply?.responseKey === responseKey) turnEndingMessageIds.add(previousReply.id);
-    previousReply = message.runId ? { responseKey, id: message.id } : null;
+    // A reply the provider marks as commentary or partial never ended its turn.
+    const phase =
+      timelineEntry.projectedItem?.item.type === "assistant_message"
+        ? timelineEntry.projectedItem.item.phase
+        : undefined;
+    const mayEndTurn = phase !== "commentary" && phase !== "partial_answer";
+    previousReply = message.runId && mayEndTurn ? { responseKey, id: message.id } : null;
     lastAssistantMessageIdByResponseKey.set(responseKey, message.id);
   }
 
