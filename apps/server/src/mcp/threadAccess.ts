@@ -32,7 +32,10 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
+const launchHash = /^[0-9a-f]{64}$/;
+
 const suggestedThreadId = (threadId: ThreadId) => {
+  if (launchHash.test(threadId)) return ThreadId.make(`mcp:launch:${threadId}`);
   if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);
   const rest = threadId.slice(delegatedTaskPrefix.length);
   // encodeURIComponent throws on lone surrogates, which a JSON string can carry.

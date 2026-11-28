@@ -311,10 +311,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
-    case "thread.active-reordered":
     case "thread.metadata-updated":
-    case "thread.pull-request-synced":
-    case "thread.issue-synced":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
@@ -322,6 +319,11 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.guest-share-updated":
     case "thread.group-updated":
       return { ...base, thread: event.payload };
+    // Reordering and PR refreshes keep the orchestrator's activity time, as the server does.
+    case "thread.active-reordered":
+    case "thread.pull-request-synced":
+    case "thread.issue-synced":
+      return { ...base, thread: event.payload, updatedAt: event.payload.updatedAt };
     // Visited tracking and tags are not activity: skip the updatedAt bump.
     case "thread.visited":
     case "thread.tags-updated":
