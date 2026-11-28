@@ -287,6 +287,14 @@
       "types": "./src/state/issues.ts",
       "default": "./src/state/issues.ts"
     },
+    "./runs/presentation": {
+      "types": "./src/runs/presentation.ts",
+      "default": "./src/runs/presentation.ts"
+    },
+    "./runs/state": {
+      "types": "./src/runs/state.ts",
+      "default": "./src/runs/state.ts"
+    },
     "./state/pull-requests": {
       "types": "./src/state/pullRequests.ts",
       "default": "./src/state/pullRequests.ts"

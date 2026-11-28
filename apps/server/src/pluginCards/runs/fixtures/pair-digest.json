@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "type": "pair-digest",
+  "flags": ["needs-person-1", "spend-near-ceiling", "status-stale-12m"],
+  "sections": {
+    "activity": ["dp activity: 2026-11-28T19:49:54.318162321Z"],
+    "arm": [
+      "arm: incarnation 196 cron 27f684dd heartbeat 2026-11-28T20:10:22.956909499Z watch true"
+    ],
+    "context": ["supervisor context: 88318 tokens"],
+    "memory": ["available memory: 37.1 GiB"],
+    "obligations": ["needs person: 1"],
+    "pair": ["PAIR: alpha-refactor state running mode watch-only (no_ack_both)"],
+    "project": null,
+    "recovery": ["recovery timer: true "],
+    "roles": [
+      "driver: session 00000000-0000-4000-8000-000000000002 status idle pane %42 present true owned true",
+      "supervisor: session 00000000-0000-4000-8000-000000000003 status busy pane %43 present true owned true"
+    ],
+    "spend": ["spend: $760.12 / $920.00"],
+    "status": [
+      "status: /home/user/projects/alpha/.claude/work/pair-alpha-refactor/STATUS.md age 12m"
+    ]
+  },
+  "mode": "watch-only",
+  "state": "running",
+  "last": "FLAGS: needs-person-1 spend-near-ceiling status-stale-12m"
+}

@@ -1,0 +1,576 @@
+{
+  "v": 1,
+  "type": "pair-status",
+  "pairs": [
+    {
+      "v": 1,
+      "type": "pair-record",
+      "initiative": "alpha-refactor",
+      "owner": "pair:alpha-refactor",
+      "dir": "/home/user/projects/alpha",
+      "state": "running",
+      "previous_state": "maintenance",
+      "state_reason": "settled",
+      "state_at": "2026-11-28T19:52:37.051037871Z",
+      "admission": "open",
+      "generation": 195,
+      "incarnation": 196,
+      "opened": 1,
+      "grant": {
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "generation": 5,
+        "checked_at": "2026-11-24T22:33:45.785589112Z"
+      },
+      "spend_ceiling_usd": 920,
+      "permission_mode": "bypassPermissions",
+      "cadence": {
+        "heartbeat_cron": "8,38 * * * *",
+        "heartbeat_minutes": 30,
+        "watch_deadline_seconds": 1500,
+        "status_stale_minutes": 60,
+        "dp_idle_minutes": 45,
+        "rollover_tokens": 90000
+      },
+      "paths": {
+        "status": "/home/user/projects/alpha/.claude/work/pair-alpha-refactor/STATUS.md",
+        "done": "/home/user/projects/alpha/.claude/work/pair-alpha-refactor/DONE",
+        "handoff": "/home/user/projects/alpha/.claude/work/alpha-refactor/HANDOFF.md",
+        "checkins": "/home/user/.claude/initiatives/.pairs/alpha-refactor/checkins.md",
+        "digest_flags": "/home/user/projects/alpha/.claude/pair-digest.json"
+      },
+      "roles": {
+        "driver": {
+          "session_id": "00000000-0000-4000-8000-000000000002",
+          "pane_id": "%42",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 4020471,
+          "incarnation": 1,
+          "origin": "launched",
+          "owned": true,
+          "model": "sonnet",
+          "name": "alpha-refactor-1a2b3c-drv",
+          "confirmed_at": "2026-11-24T22:33:46.791021134Z",
+          "intent": null,
+          "previous": null
+        },
+        "supervisor": {
+          "session_id": "00000000-0000-4000-8000-000000000003",
+          "pane_id": "%43",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 2533045,
+          "incarnation": 196,
+          "origin": "launched",
+          "owned": true,
+          "model": "opus",
+          "name": "alpha-refactor-1a2b3c-sup",
+          "confirmed_at": "2026-11-28T19:49:35.508539892Z",
+          "intent": null,
+          "previous": [
+            {
+              "session_id": "00000000-0000-4000-8000-000000000004",
+              "incarnation": 191,
+              "pid": 74958,
+              "ended_at": "2026-11-28T17:56:58.533684946Z"
+            },
+            {
+              "session_id": "00000000-0000-4000-8000-000000000005",
+              "incarnation": 192,
+              "pid": 786817,
+              "ended_at": "2026-11-28T18:24:24.071197957Z"
+            },
+            {
+              "session_id": "00000000-0000-4000-8000-000000000006",
+              "incarnation": 193,
+              "pid": 1150791,
+              "ended_at": "2026-11-28T18:51:48.122191552Z"
+            },
+            {
+              "session_id": "00000000-0000-4000-8000-000000000007",
+              "incarnation": 194,
+              "pid": 1407947,
+              "ended_at": "2026-11-28T19:19:17.796751168Z"
+            },
+            {
+              "session_id": "00000000-0000-4000-8000-000000000008",
+              "incarnation": 195,
+              "pid": 1640147,
+              "ended_at": "2026-11-28T19:49:35.508539892Z"
+            }
+          ]
+        }
+      },
+      "arm": {
+        "incarnation": 196,
+        "session_id": "00000000-0000-4000-8000-000000000003",
+        "cron_id": "27f684dd",
+        "task_id": "brip5qx3j",
+        "acked_at": "2026-11-28T19:50:00.299957382Z",
+        "deadline_at": "2026-11-28T19:59:35.508539892Z",
+        "reminders": 0,
+        "last_reminder_at": "",
+        "last_heartbeat_at": "2026-11-28T20:10:22.956909499Z",
+        "last_watch_exit_at": "2026-11-28T19:49:48.876951572Z"
+      },
+      "cleanup": {
+        "requested_at": "",
+        "reason": "",
+        "confirmed_at": ""
+      },
+      "delivery": {
+        "mode": "watch-only",
+        "generation": 195,
+        "reset_seq": 62,
+        "s2d_at": "",
+        "d2s_at": "",
+        "deadline_at": "2026-11-28T19:52:35.508539892Z",
+        "reason": "no_ack_both"
+      },
+      "maintenance": {
+        "reason": "",
+        "role": "",
+        "fresh": false,
+        "model": "",
+        "requested_by": "",
+        "requested_at": "",
+        "entered_at": "",
+        "stage": "",
+        "deferrals": 0
+      },
+      "relaunch_deferrals": 0,
+      "op": {
+        "token": "",
+        "verb": "",
+        "pid": 0,
+        "started_at": ""
+      },
+      "recovery": {
+        "driver": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": ""
+        },
+        "supervisor": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": "relaunched"
+        },
+        "notified_reason": "",
+        "notified_at": ""
+      },
+      "messages": {
+        "next_seq": 62
+      },
+      "created_at": "2026-11-24T22:33:45.785658635Z",
+      "updated_at": "2026-11-28T20:10:25.509766593Z",
+      "closed_at": ""
+    },
+    {
+      "v": 1,
+      "type": "pair-record",
+      "initiative": "beta-cleanup",
+      "owner": "pair:beta-cleanup",
+      "dir": "/home/user/projects/beta",
+      "state": "running",
+      "previous_state": "maintenance",
+      "state_reason": "settled",
+      "state_at": "2026-11-28T20:07:40.115610468Z",
+      "admission": "open",
+      "generation": 2,
+      "incarnation": 3,
+      "opened": 1,
+      "grant": {
+        "session_id": "00000000-0000-4000-8000-000000000009",
+        "generation": 1,
+        "checked_at": "2026-11-28T19:29:30.574192262Z"
+      },
+      "spend_ceiling_usd": 800,
+      "permission_mode": "bypassPermissions",
+      "cadence": {
+        "heartbeat_cron": "27,57 * * * *",
+        "heartbeat_minutes": 30,
+        "watch_deadline_seconds": 1500,
+        "status_stale_minutes": 60,
+        "dp_idle_minutes": 45,
+        "rollover_tokens": 90000
+      },
+      "paths": {
+        "status": "/home/user/projects/beta/.claude/work/pair-beta-cleanup/STATUS.md",
+        "done": "/home/user/projects/beta/.claude/work/pair-beta-cleanup/DONE",
+        "handoff": "/home/user/projects/beta/.claude/work/beta-cleanup/HANDOFF.md",
+        "checkins": "/home/user/.claude/initiatives/.pairs/beta-cleanup/checkins.md",
+        "digest_flags": "/home/user/projects/beta/.claude/pair-digest.json"
+      },
+      "roles": {
+        "driver": {
+          "session_id": "00000000-0000-4000-8000-000000000010",
+          "pane_id": "%54",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 1783638,
+          "incarnation": 1,
+          "origin": "launched",
+          "owned": true,
+          "model": "sonnet",
+          "name": "beta-cleanup-4d5e6f-drv",
+          "confirmed_at": "2026-11-28T19:29:31.692540435Z",
+          "intent": null,
+          "previous": null
+        },
+        "supervisor": {
+          "session_id": "00000000-0000-4000-8000-000000000011",
+          "pane_id": "%55",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 2900784,
+          "incarnation": 3,
+          "origin": "launched",
+          "owned": true,
+          "model": "opus",
+          "name": "beta-cleanup-4d5e6f-sup",
+          "confirmed_at": "2026-11-28T20:01:40.334084475Z",
+          "intent": null,
+          "previous": [
+            {
+              "session_id": "00000000-0000-4000-8000-000000000012",
+              "incarnation": 2,
+              "pid": 1796288,
+              "ended_at": "2026-11-28T20:01:40.334084475Z"
+            }
+          ]
+        }
+      },
+      "arm": {
+        "incarnation": 3,
+        "session_id": "00000000-0000-4000-8000-000000000011",
+        "cron_id": "e1a2f8fb",
+        "task_id": "bpemnwdzf",
+        "acked_at": "2026-11-28T20:10:07.5460173Z",
+        "deadline_at": "2026-11-28T20:11:40.334084475Z",
+        "reminders": 0,
+        "last_reminder_at": "",
+        "last_heartbeat_at": "",
+        "last_watch_exit_at": "2026-11-28T20:10:00.515707225Z"
+      },
+      "cleanup": {
+        "requested_at": "",
+        "reason": "",
+        "confirmed_at": ""
+      },
+      "delivery": {
+        "mode": "watch-only",
+        "generation": 2,
+        "reset_seq": 3,
+        "s2d_at": "",
+        "d2s_at": "",
+        "deadline_at": "2026-11-28T20:04:40.334084475Z",
+        "reason": "no_ack_both"
+      },
+      "maintenance": {
+        "reason": "",
+        "role": "",
+        "fresh": false,
+        "model": "",
+        "requested_by": "",
+        "requested_at": "",
+        "entered_at": "",
+        "stage": "",
+        "deferrals": 0
+      },
+      "relaunch_deferrals": 0,
+      "op": {
+        "token": "",
+        "verb": "",
+        "pid": 0,
+        "started_at": ""
+      },
+      "recovery": {
+        "driver": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": ""
+        },
+        "supervisor": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": "relaunched"
+        },
+        "notified_reason": "",
+        "notified_at": ""
+      },
+      "messages": {
+        "next_seq": 3
+      },
+      "created_at": "2026-11-28T19:29:30.574321559Z",
+      "updated_at": "2026-11-28T20:10:15.574162476Z",
+      "closed_at": ""
+    },
+    {
+      "v": 1,
+      "type": "pair-record",
+      "initiative": "gamma-docs",
+      "owner": "pair:gamma-docs",
+      "dir": "/home/user/projects/gamma",
+      "state": "closed",
+      "previous_state": "closing",
+      "state_reason": "closed",
+      "state_at": "2026-11-21T16:02:51.087790463Z",
+      "admission": "closed",
+      "generation": 1,
+      "incarnation": 2,
+      "opened": 1,
+      "grant": {
+        "session_id": "00000000-0000-4000-8000-000000000013",
+        "generation": 1,
+        "checked_at": "2026-11-21T15:25:12.894696241Z"
+      },
+      "spend_ceiling_usd": 1100,
+      "permission_mode": "bypassPermissions",
+      "cadence": {
+        "heartbeat_cron": "16,46 * * * *",
+        "heartbeat_minutes": 30,
+        "watch_deadline_seconds": 1500,
+        "status_stale_minutes": 60,
+        "dp_idle_minutes": 45,
+        "rollover_tokens": 90000
+      },
+      "paths": {
+        "status": "/home/user/projects/gamma/.claude/work/pair-gamma-docs/STATUS.md",
+        "done": "/home/user/projects/gamma/.claude/work/pair-gamma-docs/DONE",
+        "handoff": "/home/user/projects/gamma/.claude/work/initiative-gamma-docs/HANDOFF-execution.md",
+        "checkins": "/home/user/.claude/initiatives/.pairs/gamma-docs/checkins.md",
+        "digest_flags": "/home/user/projects/gamma/.claude/pair-digest.json"
+      },
+      "roles": {
+        "driver": {
+          "session_id": "00000000-0000-4000-8000-000000000014",
+          "pane_id": "%25",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 1426062,
+          "incarnation": 1,
+          "origin": "launched",
+          "owned": true,
+          "model": "sonnet",
+          "name": "gamma-docs-7a8b9c-drv",
+          "confirmed_at": "2026-11-21T15:25:13.542122361Z",
+          "intent": null,
+          "previous": null
+        },
+        "supervisor": {
+          "session_id": "00000000-0000-4000-8000-000000000015",
+          "pane_id": "%26",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 1427353,
+          "incarnation": 2,
+          "origin": "launched",
+          "owned": true,
+          "model": "opus",
+          "name": "gamma-docs-7a8b9c-sup",
+          "confirmed_at": "2026-11-21T15:25:14.216782623Z",
+          "intent": null,
+          "previous": null
+        }
+      },
+      "arm": {
+        "incarnation": 2,
+        "session_id": "00000000-0000-4000-8000-000000000015",
+        "cron_id": "bba30bdc",
+        "task_id": "b8nhk5er3",
+        "acked_at": "2026-11-21T15:51:33.859094987Z",
+        "deadline_at": "2026-11-21T15:35:14.226915485Z",
+        "reminders": 0,
+        "last_reminder_at": "",
+        "last_heartbeat_at": "",
+        "last_watch_exit_at": "2026-11-21T15:52:53.812928617Z"
+      },
+      "cleanup": {
+        "requested_at": "2026-11-21T16:02:43.689262343Z",
+        "reason": "abandon",
+        "confirmed_at": "2026-11-21T16:02:51.087790463Z"
+      },
+      "delivery": {
+        "mode": "watch-only",
+        "generation": 1,
+        "reset_seq": 1,
+        "s2d_at": "",
+        "d2s_at": "",
+        "deadline_at": "2026-11-21T15:28:14.226915485Z",
+        "reason": "no_ack_both"
+      },
+      "maintenance": {
+        "reason": "rollover",
+        "role": "supervisor",
+        "fresh": true,
+        "model": "opus",
+        "requested_by": "supervisor:00000000-0000-4000-8000-000000000015",
+        "requested_at": "2026-11-21T15:53:06.649009521Z",
+        "entered_at": "2026-11-21T15:53:06.649009521Z",
+        "stage": "draining",
+        "deferrals": 0
+      },
+      "relaunch_deferrals": 0,
+      "op": {
+        "token": "",
+        "verb": "",
+        "pid": 0,
+        "started_at": ""
+      },
+      "recovery": {
+        "driver": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": ""
+        },
+        "supervisor": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": ""
+        },
+        "notified_reason": "",
+        "notified_at": ""
+      },
+      "messages": {
+        "next_seq": 4
+      },
+      "created_at": "2026-11-21T15:25:12.894791954Z",
+      "updated_at": "2026-11-21T16:02:51.087798949Z",
+      "closed_at": "2026-11-21T16:02:51.087790463Z"
+    },
+    {
+      "v": 1,
+      "type": "pair-record",
+      "initiative": "delta-sweep",
+      "owner": "pair:delta-sweep",
+      "dir": "/home/user/projects/delta",
+      "state": "closed",
+      "previous_state": "closing",
+      "state_reason": "closed",
+      "state_at": "2026-11-21T20:56:54.276468906Z",
+      "admission": "closed",
+      "generation": 1,
+      "incarnation": 2,
+      "opened": 1,
+      "grant": {
+        "session_id": "00000000-0000-4000-8000-000000000016",
+        "generation": 10,
+        "checked_at": "2026-11-21T20:42:08.973522794Z"
+      },
+      "spend_ceiling_usd": 600,
+      "permission_mode": "bypassPermissions",
+      "cadence": {
+        "heartbeat_cron": "7,37 * * * *",
+        "heartbeat_minutes": 30,
+        "watch_deadline_seconds": 1500,
+        "status_stale_minutes": 60,
+        "dp_idle_minutes": 45,
+        "rollover_tokens": 90000
+      },
+      "paths": {
+        "status": "/home/user/projects/delta/.claude/work/initiative-delta-sweep/STATUS.md",
+        "done": "/home/user/projects/delta/.claude/work/initiative-delta-sweep/DONE",
+        "handoff": "/home/user/projects/delta/.claude/work/initiative-delta-sweep/HANDOFF.md",
+        "checkins": "/home/user/.claude/initiatives/.pairs/delta-sweep/checkins.md",
+        "digest_flags": "/home/user/projects/delta/.claude/pair-digest.json"
+      },
+      "roles": {
+        "driver": {
+          "session_id": "00000000-0000-4000-8000-000000000017",
+          "pane_id": "%32",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 2150019,
+          "incarnation": 1,
+          "origin": "launched",
+          "owned": true,
+          "model": "sonnet",
+          "name": "delta-sweep-2c838a-drv",
+          "confirmed_at": "2026-11-21T20:42:09.603690169Z",
+          "intent": null,
+          "previous": null
+        },
+        "supervisor": {
+          "session_id": "00000000-0000-4000-8000-000000000018",
+          "pane_id": "%33",
+          "socket": "/tmp/tmux-1000/default",
+          "pid": 2151669,
+          "incarnation": 2,
+          "origin": "launched",
+          "owned": true,
+          "model": "opus",
+          "name": "delta-sweep-2c838a-sup",
+          "confirmed_at": "2026-11-21T20:42:10.301987257Z",
+          "intent": null,
+          "previous": null
+        }
+      },
+      "arm": {
+        "incarnation": 2,
+        "session_id": "00000000-0000-4000-8000-000000000018",
+        "cron_id": "7d25a14d",
+        "task_id": "b3uukhecr",
+        "acked_at": "2026-11-21T20:51:36.452570017Z",
+        "deadline_at": "2026-11-21T20:52:10.313167308Z",
+        "reminders": 0,
+        "last_reminder_at": "",
+        "last_heartbeat_at": "",
+        "last_watch_exit_at": "2026-11-21T20:56:12.021140387Z"
+      },
+      "cleanup": {
+        "requested_at": "2026-11-21T20:56:10.993466208Z",
+        "reason": "abandon",
+        "confirmed_at": "2026-11-21T20:56:54.276468906Z"
+      },
+      "delivery": {
+        "mode": "watch-only",
+        "generation": 1,
+        "reset_seq": 1,
+        "s2d_at": "",
+        "d2s_at": "",
+        "deadline_at": "2026-11-21T20:45:10.313167308Z",
+        "reason": "no_ack_both"
+      },
+      "maintenance": {
+        "reason": "",
+        "role": "",
+        "fresh": false,
+        "model": "",
+        "requested_by": "",
+        "requested_at": "",
+        "entered_at": "",
+        "stage": "",
+        "deferrals": 0
+      },
+      "relaunch_deferrals": 0,
+      "op": {
+        "token": "",
+        "verb": "",
+        "pid": 0,
+        "started_at": ""
+      },
+      "recovery": {
+        "driver": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": ""
+        },
+        "supervisor": {
+          "attempts": 0,
+          "window_started_at": "",
+          "last_at": "",
+          "last_outcome": ""
+        },
+        "notified_reason": "",
+        "notified_at": ""
+      },
+      "messages": {
+        "next_seq": 2
+      },
+      "created_at": "2026-11-21T20:42:08.973622725Z",
+      "updated_at": "2026-11-21T20:56:54.276491549Z",
+      "closed_at": "2026-11-21T20:56:54.276468906Z"
+    }
+  ]
+}
