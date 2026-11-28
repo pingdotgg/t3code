@@ -1843,7 +1843,10 @@ describe("MessagesTimeline feedback", () => {
     expect(screen.text()).toContain("Earlier partial response");
     expect(screen.buttons("Prepare T3 feedback")).toHaveLength(1);
     expect(
-      screen.button("Prepare T3 feedback").closest("[data-message-id]")?.getAttribute("data-message-id"),
+      screen
+        .button("Prepare T3 feedback")
+        .closest("[data-message-id]")
+        ?.getAttribute("data-message-id"),
     ).toBe("latest");
     await click(screen.button("Prepare T3 feedback"));
     expect(onPrepareFeedback).toHaveBeenCalledOnce();
