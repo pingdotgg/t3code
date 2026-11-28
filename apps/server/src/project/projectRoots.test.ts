@@ -22,7 +22,7 @@ describe("assertInsideProjectRoots", () => {
       const outcome = (requested: string) =>
         assertInsideProjectRoots(requested, "workspaceRoot").pipe(
           Effect.as("allowed" as const),
-          Effect.catch(() => Effect.succeed("refused" as const)),
+          Effect.orElseSucceed(() => "refused" as const),
           Effect.provideService(HostProcess.HomeDirectory, HOME),
         );
       expect(yield* outcome("~/Documents/Projects/app")).toBe("allowed");

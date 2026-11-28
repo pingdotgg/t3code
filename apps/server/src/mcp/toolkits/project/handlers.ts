@@ -54,7 +54,6 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
-import { assertInsideProjectRoots } from "../../projectRoots.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -71,6 +70,14 @@ function projectFailure(error: Project.ProjectServiceError) {
           : "The project is not empty; force=true is required to delete it.";
   return new OrchestratorMcpFailure({ code: "invalid_request", message });
 }
+
+const assertInsideProjectRoots = (requested: string, field: string) =>
+  ManagedProjectFolders.ManagedProjectFolders.pipe(
+    Effect.flatMap((folders) => folders.assertInsideProjectRoots(requested, field)),
+    Effect.mapError(
+      (error) => new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+    ),
+  );
 
 function worktreeCheckHint(
   error:

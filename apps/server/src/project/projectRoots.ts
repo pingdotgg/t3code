@@ -5,10 +5,25 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { ServerConfig } from "../config.ts";
-import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+
+/** Where No project threads keep their folders, whether or not this T3 home allows them. */
+export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
+  path.resolve(baseDir, "scratch");
+
+export class OutsideProjectRootsError extends Schema.TaggedError<OutsideProjectRootsError>()(
+  "OutsideProjectRootsError",
+  {
+    field: Schema.String,
+    roots: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `${this.field} must be a folder inside one of this environment's project roots (${this.roots.join(", ")}). Ask the user to add a project elsewhere from the app.`;
+  }
+}
 
 /**
  * Folders an MCP client may make or clone a project in: the projects folder, the T3 home's own
@@ -20,8 +35,12 @@ const projectRoots = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
   const home = yield* HostProcess.HomeDirectory;
+  const separator = (yield* HostProcess.Platform) === "win32" ? ";" : ":";
   const extra = Option.getOrUndefined(
-    yield* Config.String("T3CODE_PROJECT_ROOTS").pipe(Config.option, Effect.orElseSucceed(Option.none)),
+    yield* Config.String("T3CODE_PROJECT_ROOTS").pipe(
+      Config.option,
+      Effect.orElseSucceed(Option.none),
+    ),
   );
   return [
     path.join(home, "Documents", "Projects"),
@@ -30,7 +49,7 @@ const projectRoots = Effect.gen(function* () {
     config.worktreesDir,
     scratchFolderRoot(config.baseDir, path),
     ...(extra ?? "")
-      .split(path.delimiter)
+      .split(separator)
       .map((entry) => entry.trim())
       .filter((entry) => entry.length > 0)
       .map((entry) => path.resolve(expandHomePath(entry, home))),
@@ -78,8 +97,5 @@ export const assertInsideProjectRoots = Effect.fn("assertInsideProjectRoots")(fu
     return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
   });
   if (inside) return;
-  return yield* new OrchestratorMcpFailure({
-    code: "invalid_request",
-    message: `${field} must be a folder inside one of this environment's project roots (${roots.join(", ")}). Ask the user to add a project elsewhere from the app.`,
-  });
+  return yield* new OutsideProjectRootsError({ field, roots });
 });

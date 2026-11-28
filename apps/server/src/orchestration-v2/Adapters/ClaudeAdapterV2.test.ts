@@ -6276,16 +6276,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const harness = yield* makeWakeHarnessWithOptions({
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
-          launchArgs: "--permission-mode bypassPermissions",
+          launchArgs: "--permission-mode acceptEdits",
         },
       });
       yield* harness.runtime.startTurn(autoTurnInput(harness, 1));
-      assert.equal(harness.getOpenedOptions()?.permissionMode, "bypassPermissions");
+      assert.equal(harness.getOpenedOptions()?.permissionMode, "acceptEdits");
       yield* harness.offerAndWait(
         claudeSdkFrame({
           type: "system",
           subtype: "init",
-          permissionMode: "bypassPermissions",
+          permissionMode: "acceptEdits",
           uuid: "auto-launch-arg-init",
           session_id: WAKE_NATIVE_SESSION,
         }),
