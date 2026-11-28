@@ -167,6 +167,7 @@ const expectedForkLedger: ReadonlyArray<readonly [number, string]> = [
   [8, "RecoveryScanIndexes"],
   [9, "DropDuplicateDelegatedCompletionIndex"],
   [10, "CompletedRunsByAccountIndex"],
+  [11, "ScheduledTaskLoadBalance"],
 ];
 
 /** Replaces the ledger above upstream's shared 51 with what an older fork build recorded. */

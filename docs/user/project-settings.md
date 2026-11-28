@@ -65,6 +65,7 @@ Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desk
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
 - **Run on**: On a server that can start cloud machines, each run can go to a fresh E2B box, Modal box or Namespace Mac instead. Every run clones the project's repository at the base branch and starts a new chat there, on the account for the task's model with the most usage left; the machine and its chat are removed a day after the run. A server that runs no agents itself does not offer **This server**, so its new tasks run on a cloud machine by default.
+- **Load balance**: A task that runs on this server with **New thread each run** can start each run on whichever machine is least busy: this server or one of its [linked environments](./remote-access.md#link-another-environment) that has the same repository and the task's provider. Each run's chat lives on the machine it ran on. A machine that is asleep, unreachable or on an older version is skipped. If no linked machine can take the run, it runs here.
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
 
 ### Webhook automations

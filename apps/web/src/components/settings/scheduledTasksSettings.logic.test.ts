@@ -24,6 +24,7 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduledTaskDestinationRules,
+  scheduledTaskLoadBalance,
   scheduleLabel,
   taskToDraft,
   unbindDraftFromThread,
@@ -450,6 +451,7 @@ describe("scheduledTaskDestinationRules", () => {
       cloudTargetsAllowed: true,
       allowedThreadModes: ["new_thread", "continue", "fresh_session"],
       threadMode: "new_thread",
+      loadBalanceOffered: true,
     });
     expect(
       scheduledTaskDestinationRules({ threadId: "", threadMode: "fresh_session", cloud: false }),
@@ -533,4 +535,31 @@ it("shows schedule times in the Time format setting", () => {
     }).format(runAt);
     expect(scheduleLabel(once, hour12 ? "12-hour" : "24-hour")).toBe(`Once, ${dateTime}`);
   }
+});
+
+describe("scheduled task load balancing", () => {
+  const draft = taskToDraft(legacyTask);
+
+  it("starts off, and reads the stored flag when editing", () => {
+    expect(draft.loadBalance).toBe(false);
+    expect(taskToDraft({ ...legacyTask, loadBalance: true }).loadBalance).toBe(true);
+  });
+
+  it("offers the switch only to a local task that starts a new thread", () => {
+    const rules = (threadId: string, threadMode: "new_thread" | "continue", cloud: boolean) =>
+      scheduledTaskDestinationRules({ threadId, threadMode, cloud }).loadBalanceOffered;
+    expect(rules("", "new_thread", false)).toBe(true);
+    expect(rules("", "new_thread", true)).toBe(false);
+    expect(rules("", "continue", false)).toBe(false);
+    expect(rules("thread-1", "new_thread", false)).toBe(false);
+  });
+
+  it("saves the draft value when offered and false otherwise", () => {
+    const on = { ...draft, loadBalance: true, cloud: false };
+    expect(scheduledTaskLoadBalance(on)).toBe(true);
+    expect(scheduledTaskLoadBalance({ ...on, loadBalance: false })).toBe(false);
+    expect(scheduledTaskLoadBalance({ ...on, cloud: true })).toBe(false);
+    expect(scheduledTaskLoadBalance({ ...on, threadMode: "continue" })).toBe(false);
+    expect(scheduledTaskLoadBalance({ ...on, threadMode: "fresh_session" })).toBe(false);
+  });
 });

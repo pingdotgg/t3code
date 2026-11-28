@@ -86,6 +86,8 @@ import {
   scheduledTaskDefaultModel,
   scheduleFromDraft,
   selectableScheduledTaskTargets,
+  loadBalanceForTarget,
+  loadBalanceOffered,
   threadModeForTarget,
   unbindDraftFromThread,
   type ScheduledTaskDraft as Draft,
@@ -910,6 +912,7 @@ function TaskForm({
       target,
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: threadModeForTarget(draft, target) } : {}),
+      loadBalance: loadBalanceForTarget(draft, target),
       workspaceStrategy:
         !cloud && draft.workspace === "root"
           ? { type: "root" }
@@ -1189,6 +1192,26 @@ function TaskForm({
                 }))
               }
             />
+          ) : null}
+          {loadBalanceOffered(draft, target) ? (
+            <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text textRole="body" className="text-foreground">
+                  <T>Load balance</T>
+                </Text>
+                <Text className="text-sm text-foreground-muted">
+                  <T>Start each run on whichever linked machine is least busy.</T>
+                </Text>
+              </View>
+              <ThemedSwitch
+                accessibilityLabel={gt("Load balance")}
+                value={draft.loadBalance}
+                disabled={saving}
+                onValueChange={(loadBalance) =>
+                  setDraft((current) => ({ ...current, loadBalance }))
+                }
+              />
+            </View>
           ) : null}
         </SettingsSection>
 

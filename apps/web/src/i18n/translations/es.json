@@ -10255,6 +10255,8 @@
   "f225597751185044": "Ejecuta un prompt automáticamente en un intervalo, a una hora fija, una vez en una fecha concreta o cuando se llama a un webhook.",
   "fa1c2d60bf41ddc8": "Vuelve a conectar este entorno antes de guardar.",
   "6ca6ffdcad24f33d": "This server",
+  "3b8856d9c6b3d17b": "Equilibrio de carga",
+  "5ccbb523b332d2e0": "Inicia cada ejecución en la máquina vinculada con menos carga.",
   "28cb9f31f17a303f": "Esta tarea programada ya no existe.",
   "5a3f881a6bc1c4ff": "Crear un worktree nuevo",
   "3b91d2c532294f88": "Usar el checkout del proyecto",

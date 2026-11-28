@@ -20,6 +20,7 @@ import {
   scheduleFromDraft,
   selectableScheduledTaskTargets,
   unbindDraftFromThread,
+  loadBalanceForTarget,
   threadModeForTarget,
 } from "./scheduledTaskDraft";
 
@@ -353,5 +354,32 @@ describe("scheduled task worktree base", () => {
       workspace: "existing_worktree",
       checkoutPath: "",
     });
+  });
+});
+
+describe("scheduled task load balancing", () => {
+  const unbound = editDraft({ ...legacyTask, threadId: null, threadMode: "new_thread" });
+
+  it("starts off, and reads the stored flag when editing", () => {
+    expect(createDraft(null, null).loadBalance).toBe(false);
+    expect(unbound.loadBalance).toBe(false);
+    expect(editDraft({ ...legacyTask, loadBalance: true }).loadBalance).toBe(true);
+  });
+
+  it("counts a flag change as an edit", () => {
+    expect(hasScheduledTaskDraftChanges(unbound, { ...unbound, loadBalance: true })).toBe(true);
+  });
+
+  it("saves the draft value only for a local task that starts a new thread", () => {
+    const on = { ...unbound, loadBalance: true };
+    expect(loadBalanceForTarget(on, "local")).toBe(true);
+    expect(loadBalanceForTarget(unbound, "local")).toBe(false);
+    expect(loadBalanceForTarget(on, "namespace")).toBe(false);
+    for (const threadMode of ["continue", "fresh_session"] as const) {
+      expect(loadBalanceForTarget({ ...on, threadMode }, "local")).toBe(false);
+    }
+    expect(loadBalanceForTarget({ ...on, threadId: ThreadId.make("thread-1") }, "local")).toBe(
+      false,
+    );
   });
 });

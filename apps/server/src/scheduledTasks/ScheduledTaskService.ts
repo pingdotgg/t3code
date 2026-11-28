@@ -72,6 +72,7 @@ import {
   launchFire,
   resumableCloudRun,
 } from "./ScheduledCloudFire.ts";
+import { ScheduledTaskPlacement } from "./ScheduledTaskPlacement.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import {
@@ -246,6 +247,7 @@ interface ScheduledTaskRow {
   readonly thread_id: string | null;
   readonly target: string;
   readonly thread_mode: string;
+  readonly load_balance: number;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
   readonly runtime_mode: string;
@@ -438,6 +440,7 @@ const decodeRow = Effect.fnUntraced(
       threadId: row.thread_id,
       target: row.target,
       threadMode: row.thread_mode,
+      loadBalance: row.load_balance === 1,
       workspaceStrategy,
       modelSelection,
       runtimeMode: row.runtime_mode,
@@ -514,6 +517,7 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const cloudFire = yield* ScheduledCloudFire;
     const launch = launchFire(cloudFire, threadLaunch);
+    const placement = yield* ScheduledTaskPlacement;
     const localAgentRuns = yield* localAgentRunsEnabled;
     const cloudRuns = yield* FiberSet.make();
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
@@ -567,6 +571,7 @@ export const layer = Layer.effect(
         thread_id,
         target,
         thread_mode,
+        load_balance,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -610,6 +615,7 @@ export const layer = Layer.effect(
         thread_id,
         target,
         thread_mode,
+        load_balance,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -691,6 +697,7 @@ export const layer = Layer.effect(
           thread_id,
           target,
           thread_mode,
+          load_balance,
           workspace_strategy_json,
           model_selection_json,
           runtime_mode,
@@ -717,6 +724,7 @@ export const layer = Layer.effect(
           ${task.threadId},
           ${task.target},
           ${scheduledTaskThreadMode(task)},
+          ${task.loadBalance === true ? 1 : 0},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
@@ -750,6 +758,7 @@ export const layer = Layer.effect(
           END,
           thread_mode = excluded.thread_mode,
           target = excluded.target,
+          load_balance = excluded.load_balance,
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
@@ -1175,12 +1184,17 @@ export const layer = Layer.effect(
             : active.threadId === null
               ? yield* Effect.exit(
                   active.target === "local"
-                    ? threadLaunch.launch(launchInput).pipe(
-                        Effect.map((launched) => launched.threadId),
-                        Effect.tap((threadId) =>
-                          threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                        ),
-                      )
+                    ? Effect.gen(function* () {
+                        // A chat started on a linked machine lives there, so nothing here binds it.
+                        const placed =
+                          active.loadBalance === true && threadMode === "new_thread"
+                            ? yield* placement.launchElsewhere({ task: active, prompt, fireKey })
+                            : Option.none();
+                        if (Option.isSome(placed)) return null;
+                        const { threadId } = yield* threadLaunch.launch(launchInput);
+                        if (threadMode !== "new_thread") yield* bindThread(active, threadId);
+                        return threadId;
+                      })
                     : // A cloud fire's chat lives on its machine, so this server has no thread of
                       // it to bind; saving refuses a cloud task in a one-thread mode.
                       launch(active, startedAt, launchInput).pipe(Effect.as(null)),
@@ -1316,7 +1330,8 @@ export const layer = Layer.effect(
       trigger: "scheduled" | "manual" | "resumed",
       resumedAt?: DateTime.DateTime,
     ) {
-      if (task.target === "local")
+      // A balanced fire may wait on linked machines, so it too runs beside the poll loop.
+      if (task.target === "local" && task.loadBalance !== true)
         return yield* runTask(task, trigger, resumedAt === undefined ? {} : { resumedAt });
       if (trigger === "manual" && (yield* Ref.get(activeRuns)).has(task.id)) {
         return yield* taskError("Schedule task is already running.", { taskId: task.id });
@@ -1325,7 +1340,7 @@ export const layer = Layer.effect(
         cloudRuns,
         runTask(task, trigger, resumedAt === undefined ? {} : { resumedAt }).pipe(
           Effect.catch((cause) =>
-            Effect.logWarning("Cloud scheduled task run failed", { taskId: task.id, cause }),
+            Effect.logWarning("Background scheduled task run failed", { taskId: task.id, cause }),
           ),
         ),
       );
@@ -1581,6 +1596,16 @@ export const layer = Layer.effect(
           taskId: id,
         });
       }
+      // A balanced run's chat may start on another machine, so it needs a new chat each run. A
+      // client that predates the choice keeps it until the task moves to a cloud or one chat.
+      const balanceable = target === "local" && threadMode === "new_thread";
+      if (input.loadBalance === true && !balanceable) {
+        return yield* taskError(
+          "Only a task that runs on this server and starts a new chat each run can load balance.",
+          { taskId: id },
+        );
+      }
+      const loadBalance = balanceable && (input.loadBalance ?? existingTask?.loadBalance ?? false);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
       // A bound thread belongs to its project, so moving the task leaves it for a new one.
@@ -1695,6 +1720,7 @@ export const layer = Layer.effect(
         threadId,
         target,
         threadMode,
+        loadBalance,
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,

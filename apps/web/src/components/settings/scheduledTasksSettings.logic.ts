@@ -134,6 +134,7 @@ export interface DraftState {
   /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
   readonly savedThreadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
+  readonly loadBalance: boolean;
   readonly workspaceMode: WorkspaceMode;
   readonly baseRef: string;
   readonly startFromOrigin: boolean;
@@ -335,6 +336,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     target: task.target,
     savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
+    loadBalance: task.loadBalance === true,
     workspaceMode: task.workspaceStrategy.type,
     // A cloud box clones a non-worktree strategy's branch, so that is the base branch to edit.
     baseRef:
@@ -504,5 +506,17 @@ export function scheduledTaskDestinationRules(draft: {
           "fresh_session",
         ]) satisfies ReadonlyArray<ScheduledTaskThreadMode>,
     threadMode: draft.cloud ? ("new_thread" as const) : draft.threadMode,
+    // Only a run on this server that starts a new chat each time can move to another machine.
+    loadBalanceOffered: !draft.cloud && draft.threadId === "" && draft.threadMode === "new_thread",
   };
+}
+
+/** The flag to save: a draft that no longer offers load balancing clears it explicitly. */
+export function scheduledTaskLoadBalance(draft: {
+  readonly threadId: string;
+  readonly threadMode: ScheduledTaskThreadMode;
+  readonly cloud: boolean;
+  readonly loadBalance: boolean;
+}) {
+  return scheduledTaskDestinationRules(draft).loadBalanceOffered && draft.loadBalance;
 }
