@@ -22,6 +22,7 @@ import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
+import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 
 const SEARCH_LABELS = {
   threads: msg("Search threads"),
@@ -56,6 +57,11 @@ export function WorkspaceToolbar(props: {
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
+  const searchHistory = useThreadSearchHistory((query) => {
+    workspace.dispatch({ type: "query", query, tab: "threads" });
+    searchRef.current?.setText(query);
+    searchRef.current?.focus();
+  });
   const searchLabel = m(
     SEARCH_LABELS[selectedTab === "usage" || selectedTab === "workflows" ? "threads" : selectedTab],
   );
@@ -85,7 +91,10 @@ export function WorkspaceToolbar(props: {
     searchRef.current?.focus();
     return true;
   };
-  const cancelSearch = () => workspace.cancelSearch(selectedTab);
+  const cancelSearch = () => {
+    if (selectedTab === "threads") searchHistory.remember(tab.query);
+    workspace.cancelSearch(selectedTab);
+  };
   const searchFocused = () =>
     tab.searchMode === "resting"
       ? enterSearch()
@@ -180,12 +189,15 @@ export function WorkspaceToolbar(props: {
                   onFocus: searchFocused,
                   onBlur: () => workspace.dispatch({ type: "expand", tab: selectedTab }),
                   onSearchButtonPress: () => searchRef.current?.blur(),
-                  onChangeText: ({ nativeEvent }) =>
+                  onChangeText: ({ nativeEvent }) => {
+                    if (selectedTab === "threads" && nativeEvent.text.length === 0)
+                      searchHistory.remember(tab.query);
                     workspace.dispatch({
                       type: "query",
                       query: nativeEvent.text,
                       tab: selectedTab,
-                    }),
+                    });
+                  },
                   onCancelButtonPress: cancelSearch,
                 }
               : undefined,
@@ -201,6 +213,9 @@ export function WorkspaceToolbar(props: {
         <Toolbar placement="right">
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
+          {selectedTab === "threads" && searchHistory.menu
+            ? createNativeHeaderMenu(searchHistory.menu)
+            : null}
           {composeButton}
           {compose === null ||
           isDuoDevice(deviceType) ||

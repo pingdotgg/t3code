@@ -6,6 +6,7 @@ import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
+import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -24,6 +25,10 @@ function SidebarColumnHeader(
   const m = useMessages();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
+  const searchHistory = useThreadSearchHistory((query) => {
+    searchBarRef.current?.setText(query);
+    search.onChangeText(query);
+  });
   useHardwareKeyboardCommand("focusSearch", () => {
     const focus = () => searchBarRef.current?.focus();
     if (!sidebar.visible) {
@@ -40,7 +45,18 @@ function SidebarColumnHeader(
       accessibilityLabel: gt("Filter threads"),
       icon: workspaceListFilterIcon(props.filter.customized),
       title: gt("Thread list options"),
-      items: props.filter.items,
+      items: [
+        ...props.filter.items,
+        ...(searchHistory.menu
+          ? [
+              {
+                id: "search-history",
+                title: searchHistory.menu.title,
+                items: searchHistory.menu.items,
+              },
+            ]
+          : []),
+      ],
     },
     onOpenSettings: props.onOpenSettings,
     resolve: m,
@@ -65,7 +81,9 @@ function SidebarColumnHeader(
           obscureBackground: false,
           placeholder: search.placeholder,
           placement: "stacked",
-          onCancelButtonPress: () => search.onChangeText(""),
+          onCancelButtonPress: () => {
+            search.onChangeText("");
+          },
           onChangeText: (event) => search.onChangeText(event.nativeEvent.text),
         },
         unstable_headerRightItems: () => items,

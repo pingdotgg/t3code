@@ -8,6 +8,7 @@ import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -24,6 +25,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const connectionState = useWorkspaceConnectionState();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
+  const searchHistory = useThreadSearchHistory(onSearchQueryChange);
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {
@@ -79,6 +81,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
       menus={
         connectionState.hasConnections
           ? [
+              ...(searchHistory.menu ? [searchHistory.menu] : []),
               {
                 title: gt("Filter threads"),
                 icon: workspaceListFilterIcon(props.filter.customized),

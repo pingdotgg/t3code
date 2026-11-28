@@ -62,4 +62,25 @@ it("keeps the search query and results after opening a result", async () => {
   });
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+
+  await userEvent.fill(search, "no matching thread");
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  const recent = screen.getByRole("button", { name: "Recent searches" });
+  await recent.click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "no matching thread", exact: true }))
+    .toBeVisible();
+  await page.getByRole("menuitem", { name: "search-", exact: true }).click();
+  await expect.element(search).toHaveValue("search-");
+  await expect.element(search).toHaveFocus();
+  await expect.element(results.getByRole("option")).toHaveLength(2);
+  await screen.getByRole("button", { name: "Clear thread search" }).click();
+  await recent.click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "search-", exact: true }))
+    .toHaveLength(1);
+  await page.getByRole("menuitem", { name: "Clear search history" }).click();
+  await expect.element(recent).not.toBeInTheDocument();
 });
