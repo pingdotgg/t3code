@@ -1,6 +1,13 @@
 {
   "default": "claudeAgent/claude-opus-5-5 effort=xhigh",
   "fast": "claudeAgent/claude-opus-5-5 effort=high",
-  "panel": ["claudeAgent/claude-opus-5-5 effort=xhigh", "codex/gpt-6.1-sol reasoningEffort=xhigh"],
-  "judges": ["claudeAgent/claude-opus-5-5 effort=xhigh", "codex/gpt-6.1-sol reasoningEffort=xhigh"]
+  "panel": [
+    "claudeAgent/claude-fable-5-2 effort=high",
+    "claudeAgent/claude-opus-5-5 effort=high",
+    "antigravity/gemini-4-neon thought_level=xhigh"
+  ],
+  "judges": [
+    "claudeAgent/claude-opus-5-5 effort=high",
+    "antigravity/gemini-4-neon thought_level=xhigh"
+  ]
 }
