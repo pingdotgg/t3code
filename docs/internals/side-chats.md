@@ -61,7 +61,8 @@ lesson is answering while the opening is built, it also receives that turn's lat
 4,000 characters. Summaries and notes still use the lesson's text model described above. Skills are
 appended as `$name` after the user text, in provider text only, on the turn that delivers the opening (the first turn or a later
 fresh native thread), when the run's provider lists them in its cached catalog (the run's cwd snapshot
-if a client warmed it, otherwise the machine list); nothing is scanned at turn start. A
+if a client warmed it, otherwise the machine list, which is empty for Claude: it lists skills only per
+workspace); nothing is scanned at turn start. A
 first message that is a slash command, `/goal` or `/compact` gets none. After any slash command,
 Claude's opening and skills wait for the next turn, while Codex injects the opening during the command
 turn. Grok expands only a leading mention, so it gets none; Claude expands one skill natively per

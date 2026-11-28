@@ -1192,7 +1192,7 @@
   "4410caad205bcac7": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
   "df1915cc1c939ef9": "Ten link nie ma promptu.",
   "6024bfa21d5b2f40": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
-  "490a61627c97940f": "After you stop, {environment} sends the recording to OpenRouter. OpenRouter chooses who runs your model. {app} requests zero data retention; your OpenRouter account may allow safety retention.",
+  "490a61627c97940f": "Po zatrzymaniu {environment} wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. {app} żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa.",
   "81b64c298285297c": "Po zatrzymaniu {environment} wysyła Twoje nagranie i podpowiedzi słownictwa, w tym nazwy projektów, do {provider}.",
   "615ce9f2edf7208f": "Powiąż pull request",
   "4ece383dad280e57": "Powiąż pull requesty",
@@ -1879,112 +1879,112 @@
   "711be1156ddc8f81": "Zmień motyw",
   "d1cfebdc64096517": "Wybór pliku",
   "c504287bfea90f78": "Przeszukuj zawartość projektu",
-  "f9153168b50dcc15": "Command palette",
-  "cdf970e90a304cef": "This connection cannot browse host folders.",
-  "2ff0807c6ca9cb7d": "Local folder",
-  "264d9bfa6806e746": "Browse a folder on disk",
+  "f9153168b50dcc15": "Paleta poleceń",
+  "cdf970e90a304cef": "To połączenie nie może przeglądać folderów hosta.",
+  "2ff0807c6ca9cb7d": "Folder lokalny",
+  "264d9bfa6806e746": "Przeglądaj folder na dysku",
   "91a9b3a0e9de0821": "Nowy projekt",
-  "39f5441d281288ae": "Start a new Git repository from a name",
-  "298a89c7f047146f": "{source} repository",
-  "31ee8679b5c7b22b": "Clone from a remote URL",
-  "7d16bbddb4ffae49": "Clone {source} {hint}",
+  "39f5441d281288ae": "Utwórz nowe repozytorium Git na podstawie nazwy",
+  "298a89c7f047146f": "Repozytorium {source}",
+  "31ee8679b5c7b22b": "Klonuj z adresu URL remote",
+  "7d16bbddb4ffae49": "Klonuj {source} {hint}",
   "942bd0edd477156d": "Otwórz Ustawienia -> Kontrola wersji i zgłoszenia, aby skonfigurować tego dostawcę.",
-  "9b716cd83af188fb": "Sources",
-  "81a3f8580a37f609": "Environment unavailable",
-  "59e45b02b09e183d": "{environment} is not connected.",
-  "f84b215481da2dfe": "The selected environment is not connected.",
+  "9b716cd83af188fb": "Źródła",
+  "81a3f8580a37f609": "Środowisko niedostępne",
+  "59e45b02b09e183d": "{environment} nie jest połączone.",
+  "f84b215481da2dfe": "Wybrane środowisko nie jest połączone.",
   "b5adbf54cbefee38": "Środowiska",
-  "3a163697598a2390": "Connect an environment",
-  "181677cda4d3fd0a": "No connected environment can add a project",
+  "3a163697598a2390": "Połącz środowisko",
+  "181677cda4d3fd0a": "Żadne połączone środowisko nie może dodać projektu",
   "3a0bf3d17f31584e": "Nowy wątek w {project}",
   "c48d8ecb55080682": "New lesson",
-  "4b4b64cc95acb8da": "New thread in...",
-  "3f581e98c86df72a": "New thread without a project",
-  "e510d9a7b684fbfe": "Triage an issue",
-  "cce3d80a2ddf1125": "An agent investigates a T3 Code problem and helps file an issue",
-  "44e13c9deb30e03c": "Find in current thread",
-  "2a5cc71a171eca12": "Find on page in browser",
+  "4b4b64cc95acb8da": "Nowy wątek w...",
+  "3f581e98c86df72a": "Nowy wątek bez projektu",
+  "e510d9a7b684fbfe": "Klasyfikuj zgłoszenie",
+  "cce3d80a2ddf1125": "Agent bada problem z T3 Code i pomaga utworzyć zgłoszenie",
+  "44e13c9deb30e03c": "Znajdź w bieżącym wątku",
+  "2a5cc71a171eca12": "Znajdź na stronie w przeglądarce",
   "f496ce44f0581269": "Skopiuj link do promptu",
-  "8956e2bf9ebef228": "Copy prompt link with repo and model",
-  "9e9201570bcc2be8": "Copy PR link",
-  "a1fcc064a5cece14": "Copy thread",
-  "2eb493c9e7a5fe9a": "Link pull request to thread",
-  "abbbacfec60327d7": "Show linked items",
+  "8956e2bf9ebef228": "Skopiuj link do promptu z repo i modelem",
+  "9e9201570bcc2be8": "Skopiuj link do PR",
+  "a1fcc064a5cece14": "Skopiuj wątek",
+  "2eb493c9e7a5fe9a": "Powiąż pull request z wątkiem",
+  "abbbacfec60327d7": "Pokaż powiązane elementy",
   "4e2566a9c44be382": "Open side-chat map",
   "268876e5b7175921": "Toggle side-chat map",
   "79fdbab488719c28": "Close side chat (Done)",
   "4346a26f7e10dea1": "Finish side chat (Done)",
   "67f5b13c3c7bcd40": "Udostępnij gościowi",
-  "82da5b8b340217ac": "Restart agent session",
-  "963d099509eabcd6": "Agent session will restart",
-  "71ed7c0da0b93c77": "Your next message restarts the agent. This conversation is kept.",
-  "e4b61c891fed297e": "Go to file",
+  "82da5b8b340217ac": "Uruchom ponownie sesję agenta",
+  "963d099509eabcd6": "Sesja agenta zostanie uruchomiona ponownie",
+  "71ed7c0da0b93c77": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
+  "e4b61c891fed297e": "Przejdź do pliku",
   "d2ccdb8cd3297212": "Dodaj projekt",
-  "594bcbef04093f72": "Open WSL folder",
-  "04fd71efaa2c3b92": "Open pull requests",
-  "57e875b79b98ab82": "Open issues",
+  "594bcbef04093f72": "Otwórz folder WSL",
+  "04fd71efaa2c3b92": "Otwórz pull requesty",
+  "57e875b79b98ab82": "Otwórz zgłoszenia",
   "08f9b6b65a9ba47f": "Użyj {app} w innej aplikacji (MCP)",
-  "6050f22f63e2bcb5": "Open workflows",
+  "6050f22f63e2bcb5": "Otwórz przepływy pracy",
   "a0cc19e60dd99851": "Otwórz użycie",
   "46694969044eee98": "Przejdź do następnego obszaru workspace",
   "0a1011328ba42eef": "Przejdź do poprzedniego obszaru workspace",
-  "90896a7348c4e7ce": "Open settings",
+  "90896a7348c4e7ce": "Otwórz ustawienia",
   "e0c39e645c73b147": "Show what's new",
   "30adc422f8b97933": "Take the tour",
   "1d17dc60c59e0524": "Odepnij projekt",
   "5cfaaa20c460c328": "Przypnij projekt",
   "24adf508b4c5d6b5": "Ustawienia projektu",
-  "0c659f9a193255dd": "Failed to add project",
-  "4b3fc098d5a08a66": "Windows-style paths are only supported on Windows.",
-  "2c2637dc1e236fb4": "Relative paths require an active project.",
+  "0c659f9a193255dd": "Nie udało się dodać projektu",
+  "4b3fc098d5a08a66": "Ścieżki w stylu Windows są obsługiwane tylko w Windows.",
+  "2c2637dc1e236fb4": "Ścieżki względne wymagają aktywnego projektu.",
   "87f84b811a6aa0d1": "Nie udało się przywrócić projektu z archiwum",
   "e823121dffeff02d": "Nie udało się otworzyć projektu",
-  "d235610ec49f6c81": "Cannot add project",
-  "110790fd779efb2e": "This connection cannot add projects.",
-  "f807845a21f3ed62": "Repository name incomplete",
-  "7ff1a34a54fd254b": "Repository lookup failed",
-  "165e4907c2f1c99e": "Clone unavailable",
-  "8549371b7a372811": "This connection needs permission to write source control and add projects.",
+  "d235610ec49f6c81": "Nie można dodać projektu",
+  "110790fd779efb2e": "To połączenie nie może dodawać projektów.",
+  "f807845a21f3ed62": "Niekompletna nazwa repozytorium",
+  "7ff1a34a54fd254b": "Wyszukanie repozytorium nie powiodło się",
+  "165e4907c2f1c99e": "Klonowanie niedostępne",
+  "8549371b7a372811": "To połączenie wymaga uprawnienia do zapisu kontroli wersji i dodawania projektów.",
   "248bc04cf6af4c45": "Klonowanie nie powiodło się",
-  "85306df093b4c1e1": "Select where to clone",
-  "c6dcd4c1fe2dd224": "Add existing project",
-  "9d656a9e7b4c146c": "Open a folder or clone a repository",
-  "00a3ea73238e6fe5": "Options",
-  "7af67e84de71c3d6": "Create private repository",
-  "a38e643c4e6e3b57": "Create private repository on {host}",
-  "597278551d5bdc78": "Your {host} account",
+  "85306df093b4c1e1": "Wybierz, gdzie sklonować",
+  "c6dcd4c1fe2dd224": "Dodaj istniejący projekt",
+  "9d656a9e7b4c146c": "Otwórz folder lub sklonuj repozytorium",
+  "00a3ea73238e6fe5": "Opcje",
+  "7af67e84de71c3d6": "Utwórz prywatne repozytorium",
+  "a38e643c4e6e3b57": "Utwórz prywatne repozytorium na {host}",
+  "597278551d5bdc78": "Twoje konto {host}",
   "ff73538617128859": "Nazwa projektu",
-  "0eefaf4f6e43c290": "Create & Clone",
-  "c7584afcc1667aae": "Clone",
-  "c5a30ed9422a5f27": "Create & Add",
-  "dbc4887cf9155158": "Add",
+  "0eefaf4f6e43c290": "Utwórz i sklonuj",
+  "c7584afcc1667aae": "Klonuj",
+  "c5a30ed9422a5f27": "Utwórz i dodaj",
+  "dbc4887cf9155158": "Dodaj",
   "2630e7b58f5f271b": "Kontynuuj",
-  "6d405b7a03ec4926": "Lookup",
-  "e6351fc3045942f8": "Thread search is unavailable on this server.",
-  "33d63dbdb6f29827": "Update the server to enable it.",
-  "c009af96b5177548": "Unable to run command",
+  "6d405b7a03ec4926": "Wyszukaj",
+  "e6351fc3045942f8": "Wyszukiwanie wątków jest niedostępne na tym serwerze.",
+  "33d63dbdb6f29827": "Zaktualizuj serwer, aby je włączyć.",
+  "c009af96b5177548": "Nie można uruchomić polecenia",
   "4d5ecbb9f076fe6e": "Wystąpił nieoczekiwany błąd.",
-  "d48486319ee7841b": "Could not add WSL project",
-  "c2de1f8ef4e99281": "Start the matching WSL backend, then choose the folder again.",
-  "823df676ca5a355b": "Choose a folder in the environment the repository is cloned into.",
-  "d6bdb703a75da170": "Creating",
-  "bbecac783d914b1d": "Create",
-  "3b6d6a1134e3398c": "Create ({shortcut})",
+  "d48486319ee7841b": "Nie udało się dodać projektu WSL",
+  "c2de1f8ef4e99281": "Uruchom pasujący backend WSL, a następnie wybierz folder ponownie.",
+  "823df676ca5a355b": "Wybierz folder w środowisku, do którego sklonowano repozytorium.",
+  "d6bdb703a75da170": "Tworzenie",
+  "bbecac783d914b1d": "Utwórz",
+  "3b6d6a1134e3398c": "Utwórz ({shortcut})",
   "0b3768657d3d4e30": "{action} (Enter)",
-  "58ce0b4b1aebebe5": "Cloning",
-  "7d68e91ca1f1bd5e": "Toggle",
-  "e0fa959d80ac0d81": "Select",
+  "58ce0b4b1aebebe5": "Klonowanie",
+  "7d68e91ca1f1bd5e": "Przełącz",
+  "e0fa959d80ac0d81": "Wybierz",
   "77978c88cb189298": "Otwórz w {app}",
   "d894f6cb29f7a3ea": "Wstecz",
-  "bee3be75a8aeda74": "Enter a Git clone URL and press Enter to continue.",
-  "a92130f53da62803": "Enter a repository path and press Enter to look it up.",
-  "55f8c06adf17ca74": "Choose a destination path and press Enter to clone.",
-  "c4cc9287fd765442": "Press Enter to create this folder and add it as a project.",
+  "bee3be75a8aeda74": "Podaj adres URL klonowania Gita i naciśnij Enter, aby kontynuować.",
+  "a92130f53da62803": "Podaj ścieżkę repozytorium i naciśnij Enter, aby ją wyszukać.",
+  "55f8c06adf17ca74": "Wybierz ścieżkę docelową i naciśnij Enter, aby sklonować.",
+  "c4cc9287fd765442": "Naciśnij Enter, aby utworzyć ten folder i dodać go jako projekt.",
   "889266d70ae46113": "Przeszukiwanie wiadomości wątku…",
-  "82fef397e837ceb0": "Couldn't search thread messages.",
+  "82fef397e837ceb0": "Nie udało się przeszukać wiadomości wątku.",
   "1fe6afb5ec4534b7": "Wymagana konfiguracja",
   "cd33738b793eb8a6": [
-    "New thread in",
+    "Nowy wątek w",
     " ",
     {
       "t": "span",
@@ -1996,8 +1996,8 @@
       }
     }
   ],
-  "dbc0288da29ce1d4": "Searching messages…",
-  "360702bf29668cf7": "Loading folders...",
+  "dbc0288da29ce1d4": "Przeszukiwanie wiadomości…",
+  "360702bf29668cf7": "Wczytywanie folderów...",
   "159c7333f9276090": "Host nowego repozytorium",
   "63a1741dd56c681b": "Tworzy {path}",
   "cef115822cc61afa": "Tworzy {path} na {environment}",
@@ -2318,8 +2318,7 @@
   "0ba14e4e920cfa00": "Albo pobierz aplikację desktopową",
   "0e79b7a6508a6286": "Potem",
   "e422af8564cf96fd": [
-    "Skip the install if you already have",
-    " ",
+    "Pomiń instalację, jeśli masz już ",
     {
       "t": "code",
       "i": 1,
@@ -2329,7 +2328,7 @@
         "v": "v"
       }
     },
-    ". If",
+    ". Jeśli",
     " ",
     {
       "t": "code",
@@ -2340,8 +2339,7 @@
         "v": "v"
       }
     },
-    " ",
-    "is not found after installing, add the folder the installer names to your PATH."
+    " nie zostanie znalezione po instalacji, dodaj folder wskazany przez instalator do PATH."
   ],
   "87b24d00c08f54bb": "Nie udało się otworzyć pliku skrótów klawiszowych",
   "0ee16208cbfcdbf4": "Nieznany błąd podczas otwierania pliku.",
@@ -3356,13 +3354,13 @@
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
   "e9f4b93c4ec30453": "Kod logowania",
   "daa53eeb2775a8a2": [
-    "Get one from Use ",
+    "Uzyskaj go w opcji Użyj ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " in another app (MCP), Settings → Sharing & access, or",
+    " w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
     " ",
     {
       "t": "code",
@@ -3376,8 +3374,7 @@
         " auth pairing create"
       ]
     },
-    " ",
-    "on this machine."
+    " na tym komputerze."
   ],
   "2f5b25bc27ff2a9e": [
     "Get one from Settings → Sharing & access, or",
@@ -4273,7 +4270,7 @@
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
   "49414ffb9aed57ab": "Usuń z kolejki",
   "38f2601f7424e07e": [
-    "Sent by ",
+    "Wysłane przez ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -6311,13 +6308,13 @@
   "88f60e3d23ebcdd8": "Sprawdzanie T3 Connect…",
   "5492129175e04f8d": "Konto T3 Connect wykorzystało już wszystkie tunele.",
   "5a302c2d18f5e917": [
-    "Restart ",
+    "Zrestartuj ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " on ",
+    " w ",
     {
       "i": 2,
       "k": "_gt_value_2",
@@ -6467,7 +6464,7 @@
   "a506c135c2183ac3": "{count, plural, one {{count} folder} few {{count} foldery} many {{count} folderów} other {{count} folderów}}",
   "efc48b9736a534bc": "teraz",
   "ee8d164144fc4b9d": [
-    "Welcome to ",
+    "Witamy w ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -6588,13 +6585,13 @@
   ],
   "9d9b9624c7bd95df": "Inne foldery",
   "18d41fdf2c764299": [
-    "Added to ",
+    "Dodano do ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Open a new terminal to use",
+    ". Otwórz nowy terminal, aby użyć",
     " ",
     {
       "t": "code",
@@ -6608,8 +6605,7 @@
     "."
   ],
   "045036a066c0a3f7": [
-    "Use",
-    " ",
+    "Używaj ",
     {
       "t": "code",
       "i": 1,
@@ -6619,8 +6615,8 @@
         "v": "v"
       }
     },
+    " z dowolnego terminala. Dodaje jedną linię do",
     " ",
-    "from any terminal. Adds one line to ",
     {
       "i": 3,
       "k": "_gt_value_3",
@@ -8614,19 +8610,19 @@
       "k": "_gt_value_1",
       "v": "v"
     },
-    " on ",
+    " na ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " stops, rebuilds its database, and starts again. It will be offline for about ",
+    " zatrzymuje się, przebudowuje swoją bazę danych i startuje ponownie. Będzie offline przez około ",
     {
       "i": 3,
       "k": "_gt_value_3",
       "v": "v"
     },
-    " min. Running agents stop when it restarts."
+    " min. Działające agenty zatrzymują się przy restarcie."
   ],
   "c56b618d212bf018": "Uruchom ponownie i odzyskaj",
   "6b6ac43d7def4a04": "Sprawdzanie środowisk…",
@@ -9268,7 +9264,7 @@
     ". Dopóki jest wyłączone, przez powiązanie nic nowego się nie uruchamia; działające zadania kończą się."
   ],
   "aea6614a5a6684ee": [
-    "Let the Device panel lease simulators and emulators from your own",
+    "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
     " ",
     {
       "t": "a",
@@ -9276,20 +9272,20 @@
       "c": "Simlock"
     },
     " ",
-    "pool, added in",
+    "puli, dodanej w",
     " ",
     {
       "t": "Link",
       "i": 2,
-      "c": "Devices"
+      "c": "Urządzenia"
     },
-    ". An alpha that may change or break. ",
+    ". Wersja alfa, która może się zmienić lub zepsuć. ",
     {
       "i": 3,
       "k": "_gt_value_3",
       "v": "v"
     },
-    " never installs Simlock."
+    " nigdy nie instaluje Simlock."
   ],
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
   "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
@@ -10355,19 +10351,19 @@
   "382541febe15f472": "Przełącz widoczność konta",
   "40426afd511710f8": "Nieobsługiwany dostawca ({kind})",
   "fa551327f599487c": [
-    "Update ",
+    "Zaktualizuj ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " on ",
+    " na ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " to manage its secret providers."
+    " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
   "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",

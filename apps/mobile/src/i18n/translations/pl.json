@@ -1192,7 +1192,7 @@
   "4410caad205bcac7": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
   "df1915cc1c939ef9": "Ten link nie ma promptu.",
   "6024bfa21d5b2f40": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
-  "490a61627c97940f": "After you stop, {environment} sends the recording to OpenRouter. OpenRouter chooses who runs your model. {app} requests zero data retention; your OpenRouter account may allow safety retention.",
+  "490a61627c97940f": "Po zatrzymaniu {environment} wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. {app} żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa.",
   "81b64c298285297c": "Po zatrzymaniu {environment} wysyła Twoje nagranie i podpowiedzi słownikowe, w tym nazwy projektów, do {provider}.",
   "615ce9f2edf7208f": "Podłącz pull requesta",
   "4ece383dad280e57": "Podłącz pull requesty",
