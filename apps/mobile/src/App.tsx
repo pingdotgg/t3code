@@ -1,3 +1,4 @@
+import { installAccountEnvironmentAutoConnect } from "./features/connection/account-environment-auto-connect";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -194,6 +195,7 @@ const appServiceDisposers = [
   installAppearanceRuntime(),
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
+  installAccountEnvironmentAutoConnect(),
   installThreadOutboxDelivery(),
   installLateActivityUnsettle(),
   installComposerAttachmentUploads(),

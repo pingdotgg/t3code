@@ -253,6 +253,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", "Providers"),
         serverPage("SettingsThreads", "text.bubble", "Threads"),
         page("SettingsScheduledTasks", "clock", "Scheduled tasks"),
+        page("SettingsLoadBalancing", "arrow.left.arrow.right", "Load balancing"),
       ],
     },
     {

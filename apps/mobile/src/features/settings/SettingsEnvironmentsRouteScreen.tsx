@@ -1,13 +1,16 @@
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useNavigation } from "@react-navigation/native";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
-import { Platform, RefreshControl } from "react-native";
+import { Platform, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { AndroidAnchoredMenu } from "../../components/ui/AndroidAnchoredMenu";
 import { AndroidHeaderIconButton } from "../../components/ui/AndroidScreenHeader";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
@@ -15,6 +18,7 @@ import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -170,8 +174,30 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        {relaySession ? <AccountAutoConnectSetting /> : null}
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function AccountAutoConnectSetting() {
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const preferences = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null;
+  return (
+    <View className="mt-5">
+      <SettingsSection footer="Machines you remove here stay removed until you connect them again.">
+        <SettingsSwitchRow
+          icon="desktopcomputer"
+          label="Connect all machines of my account automatically"
+          disabled={preferences === null}
+          value={preferences?.autoConnectAccountEnvironments !== false}
+          onValueChange={(autoConnectAccountEnvironments) =>
+            savePreferences({ autoConnectAccountEnvironments })
+          }
+        />
+      </SettingsSection>
+    </View>
   );
 }

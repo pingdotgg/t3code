@@ -1,4 +1,5 @@
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
+import { automaticEnvironmentLabel } from "./new-task-load-balancing";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { threadHeaderAppearance } from "./thread-header-appearance";
@@ -376,6 +377,10 @@ export function NewTaskDraftScreen(props: {
     (hasImportedIncomingShare && !incomingShare) ||
     isIncomingShareUnavailable;
   const appliedInitialProjectKeyRef = useRef<string | null>(null);
+  // Work for this route already happened on its machine (a checkout, a clone, a shared import).
+  const pinEnvironment = Boolean(
+    props.incomingShareId || props.initialProjectRef?.branch || props.initialProjectRef?.cloning,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the picker return once the project arrives, else replaces the route with the picker next frame
   useEffect(() => {
     if (isReturningToProjectPicker && requestedInitialProjectAvailable) {
@@ -432,7 +437,7 @@ export function NewTaskDraftScreen(props: {
             selectedProject?.environmentId !== directProject.environmentId ||
             selectedProject.id !== directProject.id
           ) {
-            setProject(directProject);
+            setProject(directProject, { pinEnvironment });
             return;
           }
           if (!flow.draftKey) return;
@@ -453,7 +458,7 @@ export function NewTaskDraftScreen(props: {
         ) {
           return;
         }
-        setProject(directProject);
+        setProject(directProject, { pinEnvironment });
         return;
       }
 
@@ -478,7 +483,7 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     if (selection.kind === "select") {
-      setProject(selection.project);
+      setProject(selection.project, { pinEnvironment });
       return;
     }
     if (selection.kind === "dismiss") {
@@ -502,6 +507,7 @@ export function NewTaskDraftScreen(props: {
     props.incomingShareId,
     props.draftId,
     navigation,
+    pinEnvironment,
     selectedProject,
     selectedProjectKey,
     setProject,
@@ -526,6 +532,10 @@ export function NewTaskDraftScreen(props: {
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
     )?.environmentLabel ?? "Environment";
+  const environmentControlLabel = automaticEnvironmentLabel({
+    ...flow.automaticEnvironment,
+    environmentLabel: selectedEnvironmentLabel,
+  });
   const availableCurrentBranchName =
     flow.availableBranches.find((branch) => branch.current)?.name ??
     flow.availableBranches.find((branch) => branch.isDefault)?.name ??
@@ -652,6 +662,7 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    flow.settleAutomaticEnvironment();
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
       ...(voice ? { voice } : {}),
@@ -742,7 +753,7 @@ export function NewTaskDraftScreen(props: {
   const environmentControl = (
     <DraftEnvironmentControl
       connectionState={connectionState}
-      label={selectedEnvironmentLabel}
+      label={environmentControlLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
