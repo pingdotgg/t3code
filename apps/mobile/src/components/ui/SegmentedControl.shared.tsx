@@ -72,14 +72,15 @@ export function SegmentedControl<Value extends string | number>(
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected }}
               onPress={() => props.onSelect(option.value)}
-              className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
-              style={{ minHeight: minHeight - 6 }}
+              className="items-center justify-center rounded-full px-2 py-1 active:opacity-70"
+              style={{ width: `${100 / props.options.length}%`, minHeight: minHeight - 6 }}
             >
               <AppText
                 textRole="footnote"
                 className={selected ? "font-t3-bold" : "font-t3-medium"}
                 style={{
                   color: selected ? selectedTextColor : mutedColor,
+                  textAlign: "center",
                 }}
               >
                 {option.label}
