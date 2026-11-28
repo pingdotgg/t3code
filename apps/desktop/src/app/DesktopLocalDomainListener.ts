@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -27,6 +28,16 @@ export class DesktopLocalDomainListener extends Context.Service<
     readonly publicPort: Effect.Effect<number>;
   }
 >()("@t3tools/desktop/app/DesktopLocalDomainListener") {}
+
+/** Yields the port lookup once; run the result per bootstrap, since the listener may become ready later. */
+export const resolveLocalDomainPublicPort = Effect.serviceOption(DesktopLocalDomainListener).pipe(
+  Effect.map((listener) =>
+    Option.match(listener, {
+      onNone: () => Effect.succeed(LOCAL_DOMAIN_PROXY_PORT),
+      onSome: (service) => service.publicPort,
+    }),
+  ),
+);
 
 type WaitForReadyResult =
   | { readonly ok: true; readonly child: NodeChildProcess.ChildProcess }

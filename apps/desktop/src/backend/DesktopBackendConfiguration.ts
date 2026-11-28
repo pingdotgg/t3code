@@ -1,7 +1,5 @@
 import * as NodeOS from "node:os";
 
-import { LOCAL_DOMAIN_PROXY_PORT } from "@t3tools/contracts";
-
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import {
@@ -793,9 +791,7 @@ export const make = Effect.gen(function* () {
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
-  const localDomainListener = yield* Effect.serviceOption(
-    DesktopLocalDomainListener.DesktopLocalDomainListener,
-  );
+  const localDomainPublicPort = yield* DesktopLocalDomainListener.resolveLocalDomainPublicPort;
   const desktopState = yield* DesktopState.DesktopState;
   const mac = yield* Mac.Mac;
   const random = yield* SecureRandom.SecureRandom;
@@ -847,16 +843,12 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
-    const localDomainPublicPort = yield* Option.match(localDomainListener, {
-      onNone: () => Effect.succeed(LOCAL_DOMAIN_PROXY_PORT),
-      onSome: (listener) => listener.publicPort,
-    });
     return {
       bootstrapToken,
       bootstrapSecret,
       observabilitySettings,
       hostScope: yield* hostScope,
-      localDomainPublicPort,
+      localDomainPublicPort: yield* localDomainPublicPort,
     } satisfies SharedBootstrapInput;
   });
 
