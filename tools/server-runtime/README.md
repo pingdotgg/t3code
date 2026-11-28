@@ -2,7 +2,7 @@
 
 Every host except the PC runs T3 as a headless background service (`t3 __service-launcher`, a systemd user unit on Linux, a scheduled task on Windows). These tools build that service from this fork and switch a host to it, so every host runs fork `main` instead of upstream's release (#110). The PC runs the desktop app instead: `tools/windows-desktop`.
 
-Normally nothing here is run by hand: the hosts jobs `t3-fork-build` and `t3-fork-ship` (home repo, `gils-standards/tools/t3-fork`) build each new `main` and switch every host to it once no agent is working.
+Normally nothing here is run by hand: the hosts jobs `t3-fork-build` and `t3-fork-ship` (home repo, `tools/t3-fork`) build each new `main` and switch every host to it once no agent is working.
 
 ## Versions
 

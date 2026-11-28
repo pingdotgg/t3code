@@ -4,7 +4,13 @@
 
 AGENTS.md is upstream's (pingdotgg/t3code) and stays untouched. Where it conflicts with our house rules, these lines win:
 
-- Lead: Gerrit. Main only: the fork runs on our hosts and phones. One hosted part: the Worker `gils-voice` (`tools/voice-server/cloud`, shared Gils Cloudflare account, deployed by hand from `main` with `pnpm run deploy`).
+## Project facts
+
+- Lead: Gerrit (git profile `gerrit`). Main only: the fork runs on our hosts and phones.
+- Production: one hosted part, the Worker `gils-voice` (https://gils-voice.gils.workers.dev, `tools/voice-server/cloud`), shared Gils Cloudflare account, deployed by hand from `main` with `pnpm run deploy`.
+
+## Notes
+
 - PRs into the fork are always wanted (house rules). No PRs to upstream unless asked; `gh` here defaults to upstream, so always pass `-R gils-studio/t3code`.
 - Upstream's CI does not run here (GitHub Actions is off). `vp run check:changed` plus the tests of what you touched is the whole check; run it under the Node of `engines` in package.json (26.13.1 since the v0.1.13 sync): on pop-os `PATH=$HOME/.local/share/fnm/node-versions/v26.13.1/installation/bin:$PATH`, on a fleet node a Node 26 you put first on `PATH` (the fleet's `tools/node24` makes some server tests fail, e.g. `statement.stat`; under Node 22 the check exits 0 without checking anything). Use the workspace's `node_modules/.bin/vp` after `vp i`: the nodes' global vp can be older than the catalog's vite-plus.
 - `~/.t3/userdata` is the live install every Claude session runs in; AGENTS.md's "writing to the live install" applies doubly.
