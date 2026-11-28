@@ -1,10 +1,23 @@
 internal import CryptoKit
 internal import Foundation
+internal import Network
 internal import NitroModules
 internal import Security
 internal import UIKit
 
 final class HybridT3Platform: HybridT3PlatformSpec {
+  func getAppState() throws -> String { DeviceSignals.shared.appState }
+
+  func setAppStateListener(listener: (any Callback<(String), Void>)?) throws {
+    DeviceSignals.shared.appStateListener = listener
+  }
+
+  func getNetworkPath() throws -> NetworkPath { DeviceSignals.shared.networkPath }
+
+  func setNetworkPathListener(listener: (any Callback<(NetworkPath), Void>)?) throws {
+    DeviceSignals.shared.networkPathListener = listener
+  }
+
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"
 
   func randomBytes(length: Double) throws -> ArrayBuffer {
@@ -133,5 +146,89 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       kSecAttrService as String: keychainService,
       kSecAttrAccount as String: key,
     ]
+  }
+}
+
+/// App lifecycle and network path, observed once for the process; HybridT3Platform instances read it.
+private final class DeviceSignals: @unchecked Sendable {
+  static let shared = DeviceSignals()
+
+  private let lock = NSLock()
+  private var state = "active"
+  private var path = NetworkPath(status: "unknown", kind: "none")
+  private var onAppState: (any Callback<(String), Void>)?
+  private var onNetworkPath: (any Callback<(NetworkPath), Void>)?
+  private let monitor = NWPathMonitor()
+
+  private init() {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        self.update(state: Self.describe(UIApplication.shared.applicationState))
+      }
+    }
+    let center = NotificationCenter.default
+    let notifications: [(Notification.Name, String)] = [
+      (UIApplication.didBecomeActiveNotification, "active"),
+      (UIApplication.willResignActiveNotification, "inactive"),
+      (UIApplication.didEnterBackgroundNotification, "background"),
+    ]
+    for (name, value) in notifications {
+      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.update(state: value)
+      }
+    }
+    monitor.pathUpdateHandler = { [weak self] update in
+      self?.update(path: Self.describe(update))
+    }
+    monitor.start(queue: DispatchQueue(label: "t3.platform.network-path"))
+  }
+
+  var appState: String { lock.withLock { state } }
+  var networkPath: NetworkPath { lock.withLock { path } }
+
+  var appStateListener: (any Callback<(String), Void>)? {
+    get { lock.withLock { onAppState } }
+    set { lock.withLock { onAppState = newValue } }
+  }
+
+  var networkPathListener: (any Callback<(NetworkPath), Void>)? {
+    get { lock.withLock { onNetworkPath } }
+    set { lock.withLock { onNetworkPath = newValue } }
+  }
+
+  private func update(state next: String) {
+    let listener: (any Callback<(String), Void>)? = lock.withLock {
+      guard state != next else { return nil }
+      state = next
+      return onAppState
+    }
+    listener?.callAndForget(next)
+  }
+
+  private func update(path next: NetworkPath) {
+    let listener: (any Callback<(NetworkPath), Void>)? = lock.withLock {
+      guard path.status != next.status || path.kind != next.kind else { return nil }
+      path = next
+      return onNetworkPath
+    }
+    listener?.callAndForget(next)
+  }
+
+  private static func describe(_ state: UIApplication.State) -> String {
+    switch state {
+    case .active: return "active"
+    case .background: return "background"
+    default: return "inactive"
+    }
+  }
+
+  private static func describe(_ path: NWPath) -> NetworkPath {
+    guard path.status == .satisfied else { return NetworkPath(status: "offline", kind: "none") }
+    let kind =
+      path.usesInterfaceType(.wifi)
+      ? "wifi"
+      : path.usesInterfaceType(.cellular)
+        ? "cellular" : path.usesInterfaceType(.wiredEthernet) ? "wired" : "other"
+    return NetworkPath(status: "online", kind: kind)
   }
 }

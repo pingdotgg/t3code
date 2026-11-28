@@ -2,6 +2,12 @@ import { Android, iOS, type HybridObject } from "nitro-core";
 
 export * from "#nitro/T3Platform";
 
+/** The device's network path: `status` is online, offline or unknown; `kind` the interface in use. */
+export interface NetworkPath {
+  readonly status: string;
+  readonly kind: string;
+}
+
 /** Platform services Hermes lacks under React Nitro: secure randomness, digests, P-256 and secret storage. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
@@ -39,6 +45,18 @@ export declare class T3Platform extends HybridObject {
 
   /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
   removeCacheFiles(path: string): Promise<void>;
+
+  /** The app's state: `active`, `inactive` or `background`. */
+  getAppState(): string;
+
+  /** Calls `listener` on the main thread with each new app state; `undefined` removes it. */
+  setAppStateListener(listener: ((state: string) => void) | undefined): void;
+
+  /** The current network path (`unknown` until the first update). */
+  getNetworkPath(): NetworkPath;
+
+  /** Calls `listener` with each network path change, including interface moves; `undefined` removes it. */
+  setNetworkPathListener(listener: ((path: NetworkPath) => void) | undefined): void;
 
   /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
   openURL(url: string): Promise<boolean>;

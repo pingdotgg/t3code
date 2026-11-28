@@ -6,12 +6,22 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import type { NetworkPath } from "app-t3platform";
+
+import {
+  currentAppState,
+  currentNetworkPath,
+  onAppStateChange,
+  onNetworkPathChange,
+} from "../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import * as EnvironmentCache from "./cache.ts";
 
@@ -21,15 +31,91 @@ const unsupported = (feature: string) =>
     detail: `${feature} is not available in the React Nitro trial.`,
   });
 
-// No network or app-state listeners in the alpha runtime; the session's own pings detect loss.
+// Like apps/mobile's connection platform: real connectivity, plus wakeups when the app returns to
+// the foreground or the network path changes. They reset the retry backoff and run the resume
+// health check, which finds sockets iOS closed while the app was suspended.
+const LONG_BACKGROUND_MS = 10_000;
+
+const networkStatus = (path: NetworkPath) =>
+  path.status === "online" || path.status === "offline" ? path.status : "unknown";
+
 const layerConnectivity = Connectivity.layer({
-  status: Effect.succeed("unknown"),
-  changes: Stream.never,
+  status: Effect.sync(() => networkStatus(currentNetworkPath())),
+  changes: Stream.callback((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const offer = () => Queue.offerUnsafe(queue, networkStatus(currentNetworkPath()));
+        const stopNetwork = onNetworkPathChange(offer);
+        const stopAppState = onAppStateChange((state) => {
+          if (state === "active") offer();
+        });
+        return () => {
+          stopNetwork();
+          stopAppState();
+        };
+      }),
+      (stop) => Effect.sync(stop),
+    ).pipe(Effect.asVoid),
+  ),
 });
 
+/** Wake on interface moves too; online/offline alone misses Wi-Fi to cellular. */
+const networkPathChanges = Stream.callback<"network-changed">((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      let previous = currentNetworkPath();
+      return onNetworkPathChange((path) => {
+        if (
+          path.status === "online" &&
+          previous.status === "online" &&
+          path.kind !== previous.kind
+        ) {
+          Queue.offerUnsafe(queue, "network-changed");
+        }
+        previous = path;
+      });
+    }),
+    (stop) => Effect.sync(stop),
+  ).pipe(Effect.asVoid),
+);
+
+const applicationActiveChanges = Stream.callback<
+  "application-active-probe" | "application-active-long"
+>((queue) =>
+  Effect.acquireRelease(
+    Effect.gen(function* () {
+      const nowMs = yield* Clock.currentTimeMillis;
+      let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
+      return onAppStateChange((state) => {
+        if (state === "background") {
+          backgroundedAtMs = Date.now();
+          return;
+        }
+        // iOS goes inactive without suspending for Control Center, alerts and the app switcher.
+        if (state !== "active" || backgroundedAtMs === null) return;
+        Queue.offerUnsafe(
+          queue,
+          Date.now() - backgroundedAtMs >= LONG_BACKGROUND_MS
+            ? "application-active-long"
+            : "application-active-probe",
+        );
+        backgroundedAtMs = null;
+      });
+    }),
+    (stop) => Effect.sync(stop),
+  ).pipe(Effect.asVoid),
+);
+
 const layerWakeups = Wakeups.layer({
-  changes: managedRelayAccountChanges(appAtomRegistry).pipe(
-    Stream.map(() => "credentials-changed" as const),
+  changes: Stream.mergeAll(
+    [
+      applicationActiveChanges,
+      networkPathChanges,
+      managedRelayAccountChanges(appAtomRegistry).pipe(
+        Stream.map(() => "credentials-changed" as const),
+      ),
+    ],
+    { concurrency: "unbounded" },
   ),
 });
 

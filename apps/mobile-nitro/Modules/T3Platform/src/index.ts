@@ -1,1 +1,1 @@
-export { T3Platform } from "./T3Platform.nitro";
+export { T3Platform, type NetworkPath } from "./T3Platform.nitro";

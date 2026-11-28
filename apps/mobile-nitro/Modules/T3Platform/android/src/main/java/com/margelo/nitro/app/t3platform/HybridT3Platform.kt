@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3platform
 
 import com.margelo.nitro.core.ArrayBuffer
+import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import java.math.BigInteger
 import java.nio.ByteBuffer
@@ -84,6 +85,14 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> = Promise.resolved(Unit)
 
   override fun removeCacheFiles(path: String): Promise<Unit> = Promise.resolved(Unit)
+
+  override fun getAppState(): String = "active"
+
+  override fun setAppStateListener(listener: Callback<(state: String) -> Unit>?) = Unit
+
+  override fun getNetworkPath(): NetworkPath = NetworkPath("unknown", "none")
+
+  override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) = Unit
 
   override fun openURL(url: String): Promise<Boolean> = Promise.resolved(false)
 
