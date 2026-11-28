@@ -1708,6 +1708,59 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
+export const OrchestrationV2CommandViewKind = Schema.Literals([
+  "glab.mr.view",
+  "glab.ci.get",
+  "glab.ci.status",
+  "recall.turns",
+  "recall.find",
+  "mcp-gateway.call",
+  "dp.pair.digest",
+  "dp.initiative.show",
+]);
+export type OrchestrationV2CommandViewKind = typeof OrchestrationV2CommandViewKind.Type;
+
+export const OrchestrationV2CommandSummaryFact = Schema.Literals([
+  "status",
+  "passages",
+  "sessions",
+  "messages",
+  "channels",
+  "results",
+  "jobs",
+  "failedJobs",
+  "stages",
+  "approvals",
+  "unresolvedThreads",
+  "parts",
+  "mergedParts",
+  "flags",
+  "flag",
+  "wave",
+  "spendUsd",
+  "issueType",
+  "priority",
+  "error",
+]);
+export type OrchestrationV2CommandSummaryFact = typeof OrchestrationV2CommandSummaryFact.Type;
+
+export const OrchestrationV2CommandSummaryChip = Schema.Struct({
+  fact: OrchestrationV2CommandSummaryFact,
+  count: Schema.optional(Schema.Int),
+  total: Schema.optional(Schema.Int),
+  value: Schema.optional(Schema.String.check(Schema.isMaxLength(40))),
+  tone: Schema.optional(Schema.Literals(["info", "success", "warning", "error"])),
+});
+export type OrchestrationV2CommandSummaryChip = typeof OrchestrationV2CommandSummaryChip.Type;
+
+export const OrchestrationV2CommandSummary = Schema.Struct({
+  view: OrchestrationV2CommandViewKind,
+  subject: Schema.optional(Schema.String.check(Schema.isMaxLength(80))),
+  service: Schema.optional(Schema.String.check(Schema.isMaxLength(24))),
+  chips: Schema.Array(OrchestrationV2CommandSummaryChip).check(Schema.isMaxLength(3)),
+});
+export type OrchestrationV2CommandSummary = typeof OrchestrationV2CommandSummary.Type;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -1729,6 +1782,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     text: Schema.String,
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
+    /** Set on the wire for a Claude Code slash command the user ran ("command") or local command output shown as a note ("output"). */
+    commandRecord: Schema.optional(Schema.Literals(["command", "output"])),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -1787,6 +1842,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("command_execution"),
     input: Schema.String,
     output: Schema.optional(Schema.String),
+    /** Computed at the wire boundary and never stored. */
+    summary: Schema.optional(OrchestrationV2CommandSummary),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
     outputOmitted: Schema.optional(Schema.Boolean),
     outputIndicatesFailure: Schema.optional(Schema.Boolean),
@@ -2618,6 +2675,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    /** Set on the wire for a Claude Code slash command the user ran ("command") or local command output shown as a note ("output"). */
+    commandRecord: Schema.optional(Schema.Literals(["command", "output"])),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -2675,6 +2734,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("command_execution"),
     input: Schema.String,
     output: Schema.optional(Schema.String),
+    /** Computed at the wire boundary and never stored. */
+    summary: Schema.optional(OrchestrationV2CommandSummary),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
     outputOmitted: Schema.optional(Schema.Boolean),
     outputIndicatesFailure: Schema.optional(Schema.Boolean),

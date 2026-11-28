@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "type": "pair-digest",
+  "flags": ["status-stale-4327m", "run-done"],
+  "sections": {
+    "activity": ["dp activity: 2026-11-28T18:52:04.785791919Z"],
+    "arm": ["arm: incarnation 1 cron 00000000 heartbeat  watch true"],
+    "context": ["supervisor context: 87904 tokens"],
+    "memory": ["available memory: 41.8 GiB"],
+    "obligations": ["needs person: 0"],
+    "pair": ["PAIR: example-pair state maintenance mode pending"],
+    "project": null,
+    "recovery": ["recovery timer: true "],
+    "roles": [
+      "driver: session 00000000-0000-0000-0000-000000000001 status idle pane %1 present true owned true",
+      "supervisor: session 00000000-0000-0000-0000-000000000002 status busy pane %2 present true owned true"
+    ],
+    "spend": ["spend: $187.29 / $920.00"],
+    "status": [
+      "status: /home/example/project/.claude/work/pair-example-pair/STATUS.md age 4327m",
+      "DONE: 2026-11-25T18:46:35.283794718Z"
+    ]
+  },
+  "mode": "pending",
+  "state": "maintenance",
+  "last": "FLAGS: status-stale-4327m run-done"
+}

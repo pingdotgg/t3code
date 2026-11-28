@@ -4,10 +4,44 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
+import * as DateTime from "effect/DateTime";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
+import {
+  commandDurationSeconds,
+  commandSummaryRowModel,
+  type CommandSummaryRowModel,
+} from "./commandViews/commandSummary.logic";
+
+/** Null for an item without a summary, or with an outcome the summary cannot describe. */
+export function workEntryCommandSummary(workEntry: TimelineWorkEntry): {
+  readonly model: CommandSummaryRowModel;
+  readonly rawCommand: string;
+  readonly startedAtMs: number | null;
+  readonly durationSeconds: number | null;
+} | null {
+  const item = workEntry.structuredPayload;
+  if (item?.type !== "command_execution" || item.summary === undefined) return null;
+  const model = commandSummaryRowModel(
+    item.summary,
+    workEntry.toolLifecycleStatus,
+    workEntryDisplayIndicatesToolFailure(workEntry),
+    item.exitCode,
+  );
+  if (model === null) return null;
+  const startedAtMs = item.startedAt === null ? null : DateTime.toEpochMillis(item.startedAt);
+  const completedAtMs = item.completedAt === null ? null : DateTime.toEpochMillis(item.completedAt);
+  return {
+    model,
+    rawCommand: commandDisplayText(item.input),
+    startedAtMs,
+    durationSeconds: commandDurationSeconds(startedAtMs, completedAtMs),
+  };
+}
 
 export function toolGroupSummaryIconName(
   kind: Extract<TimelineRow, { kind: "work-toggle" }>["summaryKind"],

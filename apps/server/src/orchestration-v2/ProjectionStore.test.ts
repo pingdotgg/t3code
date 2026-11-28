@@ -1649,6 +1649,7 @@ it.effect("SQL shells flag only an active turn blocked solely on RuCode thread w
       id: TurnItemId.make("item:thread-wait:compaction"),
       type: "compaction" as const,
       driver,
+      summary: undefined,
     };
     yield* updateItem(compaction);
     yield* assertBlocked(false);
