@@ -7,7 +7,7 @@ export type RootRoutes = {
   Tabs:
     | {
         readonly screen: keyof TabRoutes;
-        readonly params?: { readonly screen: keyof TabStackRoutes };
+        readonly params?: { readonly screen: keyof TabStackRoutes | keyof SettingsRoutes };
       }
     | undefined;
 };

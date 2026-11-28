@@ -1,0 +1,157 @@
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { Text, View } from "react-nitro-renderer";
+
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+
+const SHELF_LABELS = { working: "Working", snoozed: "Snoozed", settled: "Settled" } as const;
+
+/** apps/mobile's ThreadListV2ShelfHeader: a label, a rule, and a disclosure chevron. */
+export function ShelfHeader(props: {
+  readonly kind: keyof typeof SHELF_LABELS;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const theme = useTheme();
+  const snoozed = props.kind === "snoozed";
+  const label = SHELF_LABELS[props.kind];
+  return (
+    <Pressable
+      onPress={props.onToggle}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        marginTop: 16,
+        marginBottom: 6,
+        paddingLeft: 20,
+        paddingRight: 20,
+      }}
+    >
+      <Text fontSize={13} fontWeight="medium" color={snoozed ? theme.secondary : theme.tertiary}>
+        {props.expanded ? label : `${label} (${props.count})`}
+      </Text>
+      <View
+        layout={{ flex: 1, height: 1 }}
+        style={{ background: snoozed ? themeColorWithAlpha(theme.primary, 0.2) : theme.border }}
+      />
+      <Icon
+        name={props.expanded ? "chevron.up" : "chevron.down"}
+        size={10}
+        color={snoozed ? theme.iconMuted : theme.muted}
+      />
+    </Pressable>
+  );
+}
+
+/** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf. */
+export function ShowMoreRow(props: { readonly hiddenCount: number; readonly onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        marginLeft: 16,
+        marginRight: 16,
+        marginTop: 8,
+        paddingTop: 10,
+        paddingBottom: 10,
+        alignItems: "center",
+      }}
+      style={{ cornerRadius: 8, borderColor: theme.border }}
+    >
+      <Text fontSize={13} fontWeight="medium" color={theme.muted}>
+        {`Show more (${props.hiddenCount} settled hidden)`}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** apps/mobile's EmptyState card, under the filters when the list has nothing to show. */
+export function ListEmptyCard(props: { readonly title: string; readonly detail: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
+      <View
+        layout={{ padding: 20 }}
+        style={{ background: theme.card, borderColor: theme.border, cornerRadius: 22 }}
+      >
+        <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
+          {props.title}
+        </Text>
+        <Text
+          fontSize={14}
+          lineHeight={22}
+          color={theme.muted}
+          numberOfLines={0}
+          layout={{ marginTop: 8 }}
+        >
+          {props.detail}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** apps/mobile's plain EmptyState, centered, for a workspace with no threads to list. */
+export function HomeEmptyState(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly action?: { readonly label: string; readonly onPress: () => void };
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingLeft: 32,
+        paddingRight: 32,
+      }}
+      style={{ background: theme.screen }}
+    >
+      <View layout={{ alignSelf: "stretch", maxWidth: 430, alignItems: "center", padding: 32 }}>
+        <Text
+          fontSize={21}
+          lineHeight={28}
+          fontWeight="bold"
+          color={theme.foreground}
+          textAlign="center"
+          numberOfLines={0}
+        >
+          {props.title}
+        </Text>
+        <Text
+          fontSize={16}
+          lineHeight={23}
+          color={theme.muted}
+          textAlign="center"
+          numberOfLines={0}
+          layout={{ marginTop: 8 }}
+        >
+          {props.detail}
+        </Text>
+        {props.action === undefined ? null : (
+          <Pressable
+            onPress={props.action.onPress}
+            layout={{
+              marginTop: 20,
+              height: 44,
+              paddingLeft: 20,
+              paddingRight: 20,
+              justifyContent: "center",
+            }}
+            style={{ background: theme.primary, cornerRadius: 22 }}
+          >
+            <Text fontSize={16} fontWeight="semibold" color={theme.primaryForeground}>
+              {props.action.label}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+}

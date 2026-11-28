@@ -47,6 +47,10 @@ describe("decodePreferences", () => {
           controls: { state: "open", involvement: "authored", filters: {}, sort: "updated" },
         },
       ],
+      workingShelfEnabled: false,
+      threadListWorkingShelfExpanded: true,
+      threadListSnoozedShelfExpanded: true,
+      threadListSettledShelfExpanded: false,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

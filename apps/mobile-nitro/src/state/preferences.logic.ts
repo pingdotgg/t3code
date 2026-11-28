@@ -36,6 +36,10 @@ const Preferences = Schema.Struct({
   projectGroupingMode: SidebarProjectGroupingMode,
   pullRequestListFilters: PullRequestListPreferences,
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
+  workingShelfEnabled: Schema.Boolean,
+  threadListWorkingShelfExpanded: Schema.Boolean,
+  threadListSnoozedShelfExpanded: Schema.Boolean,
+  threadListSettledShelfExpanded: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -49,6 +53,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   projectGroupingMode: "repository",
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestSavedViews: [],
+  workingShelfEnabled: true,
+  threadListWorkingShelfExpanded: false,
+  threadListSnoozedShelfExpanded: false,
+  threadListSettledShelfExpanded: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -92,6 +100,26 @@ export function decodePreferences(raw: string | undefined): Preferences {
     pullRequestSavedViews: Array.isArray(record.pullRequestSavedViews)
       ? record.pullRequestSavedViews.filter(Schema.is(PullRequestSavedView))
       : DEFAULT_PREFERENCES.pullRequestSavedViews,
+    workingShelfEnabled: fieldOr(
+      Schema.Boolean,
+      record.workingShelfEnabled,
+      DEFAULT_PREFERENCES.workingShelfEnabled,
+    ),
+    threadListWorkingShelfExpanded: fieldOr(
+      Schema.Boolean,
+      record.threadListWorkingShelfExpanded,
+      DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
+    ),
+    threadListSnoozedShelfExpanded: fieldOr(
+      Schema.Boolean,
+      record.threadListSnoozedShelfExpanded,
+      DEFAULT_PREFERENCES.threadListSnoozedShelfExpanded,
+    ),
+    threadListSettledShelfExpanded: fieldOr(
+      Schema.Boolean,
+      record.threadListSettledShelfExpanded,
+      DEFAULT_PREFERENCES.threadListSettledShelfExpanded,
+    ),
   };
 }
 
