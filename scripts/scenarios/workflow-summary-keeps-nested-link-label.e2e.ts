@@ -1,8 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario stages a local workflow definition.
 import { expect } from "e2e";
-import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
@@ -15,8 +14,11 @@ const DEFINITION = `export default T3.workflow("review-links", { version: 1, pay
 `;
 
 test("Workflow timeline keeps nested link labels", WEB, async ({ t3, app, screen }) => {
-  const folder = NodePath.join(T3_HOME, "workflows");
-  const definition = NodePath.join(folder, "review-links.ts");
+  const definition = await runPromise(
+    Effect.gen(function* () {
+      return (yield* Path.Path).join(T3_HOME, "workflows", "review-links.ts");
+    }),
+  );
   const workflowsOn = (on: boolean) =>
     runPromise(
       Effect.gen(function* () {
@@ -26,8 +28,14 @@ test("Workflow timeline keeps nested link labels", WEB, async ({ t3, app, screen
     );
 
   try {
-    await NodeFSP.mkdir(folder, { recursive: true });
-    await NodeFSP.writeFile(definition, DEFINITION);
+    await runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(path.dirname(definition), { recursive: true });
+        yield* fs.writeFileString(definition, DEFINITION);
+      }),
+    );
     await t3.project("demo");
     await workflowsOn(true);
     const started = await runPromise(
@@ -43,6 +51,10 @@ test("Workflow timeline keeps nested link labels", WEB, async ({ t3, app, screen
     await expect(summary).toHaveText("See Review [draft].");
   } finally {
     await workflowsOn(false);
-    await NodeFSP.rm(definition, { force: true });
+    await runPromise(
+      Effect.gen(function* () {
+        yield* (yield* FileSystem.FileSystem).remove(definition, { force: true });
+      }),
+    );
   }
 });
