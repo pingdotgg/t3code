@@ -50,6 +50,9 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
+// MCP clients make projects only inside project roots; these tests use folders of their own.
+process.env.T3CODE_PROJECT_ROOTS = ["/p", "/projects", process.env.TMPDIR ?? "/tmp"].join(":");
+
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly defaultRuntimeMode?: RuntimeMode;

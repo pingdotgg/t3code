@@ -180,6 +180,27 @@ export const deriveServerPaths = Effect.fn(function* (
   };
 });
 
+/** Folders 0700 and files 0600 under `root`. */
+const restrictTreeToOwner = Effect.fn("restrictTreeToOwner")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.chmod(root, 0o700);
+  const entries = yield* fs.readDirectory(root, { recursive: true });
+  yield* Effect.forEach(
+    entries,
+    (entry) =>
+      Effect.gen(function* () {
+        const target = path.join(root, entry);
+        const info = yield* fs.stat(target);
+        if (info.type === "Directory") yield* fs.chmod(target, 0o700);
+        else if (info.type === "File" && (Number(info.mode) & 0o077) !== 0) {
+          yield* fs.chmod(target, 0o600);
+        }
+      }).pipe(Effect.ignore),
+    { concurrency: 8, discard: true },
+  );
+});
+
 export const ensureServerDirectories = Effect.fn(function* (derivedPaths: ServerDerivedPaths) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -213,6 +234,10 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
         Effect.logWarning("Could not restrict state directory permissions.", { cause }),
       ),
     );
+  // Also what older versions left group- or world-readable, wherever the logs folder sits.
+  yield* restrictTreeToOwner(derivedPaths.logsDir).pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not restrict log permissions.", { cause })),
+  );
 
   const swept = sweepStalePendingAttachments({
     attachmentsDir: derivedPaths.attachmentsDir,

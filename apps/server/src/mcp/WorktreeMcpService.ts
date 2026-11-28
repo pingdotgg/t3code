@@ -1,3 +1,4 @@
+import { neutralizeMessageMarker } from "@t3tools/shared/messageMarker";
 import {
   CommandId,
   type GitCommandError,
@@ -376,7 +377,8 @@ const make = Effect.gen(function* () {
                 : {
                     continuation: {
                       messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
+                      // The agent's own words: a marker in them vouches for nobody.
+                      text: neutralizeMessageMarker(input.continuationPrompt),
                     },
                   }),
             })

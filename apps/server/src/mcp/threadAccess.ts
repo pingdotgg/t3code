@@ -14,7 +14,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { markForSenderAuthor } from "@t3tools/shared/messageMarker";
+import { markForSenderAuthor, neutralizeMessageMarker } from "@t3tools/shared/messageMarker";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
@@ -131,6 +131,19 @@ export const asCallerAuthor = (
   caller: Pick<OrchestrationV2ThreadShell, "turnAuthor"> | null | undefined,
   text: string,
 ) => markForSenderAuthor(text, caller?.turnAuthor);
+
+/**
+ * The text and marker flag of a message from outside any thread here. A linked environment's
+ * server names the person whose turn sent it; any other client (another MCP client, the CLI, a
+ * marker typed into the text) vouches for nobody, so a leading marker is defused.
+ */
+export const asOutsideAuthor = (
+  client: { readonly linked?: boolean | undefined; readonly senderAuthor?: string | undefined } | undefined,
+  text: string,
+): { readonly text: string; readonly markerFromSender?: true } =>
+  client?.linked === true && client.senderAuthor !== undefined
+    ? markForSenderAuthor(text, client.senderAuthor)
+    : { text: neutralizeMessageMarker(text) };
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;

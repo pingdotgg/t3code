@@ -74,13 +74,19 @@ export class RotatingFileSink {
     this.throwOnError = options.throwOnError ?? false;
 
     try {
-      NodeFS.mkdirSync(NodePath.dirname(this.filePath), { recursive: true });
+      NodeFS.mkdirSync(NodePath.dirname(this.filePath), { recursive: true, mode: 0o700 });
     } catch (cause) {
       throw new RotatingFileSinkError({
         operation: "initialize",
         filePath: this.filePath,
         cause,
       });
+    }
+    // Logs carry prompts and paths: owner-only, also for a file an older version made.
+    try {
+      NodeFS.chmodSync(this.filePath, 0o600);
+    } catch {
+      // Missing yet, or a filesystem without modes.
     }
     this.pruneOverflowBackups();
     this.currentSize = this.readCurrentSize();
@@ -95,7 +101,7 @@ export class RotatingFileSink {
         this.rotate();
       }
 
-      NodeFS.appendFileSync(this.filePath, buffer);
+      NodeFS.appendFileSync(this.filePath, buffer, { mode: 0o600 });
       this.currentSize += buffer.length;
     } catch (cause) {
       if (isRotatingFileSinkError(cause)) {

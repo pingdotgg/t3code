@@ -451,8 +451,11 @@ it.effect("sql: the shell names who wrote in the thread from message markers", (
       });
     yield* message("typed", "[Message from Gerrit]\n\nhi");
     yield* message("again", "[Message from gerrit]\n\nagain");
-    // The voice service sends through the CLI, which files dictation under "agent".
-    yield* message("dictated", "[Voice message from Nils]\n\nhello", "agent");
+    // The voice service sends through the CLI, which files dictation under "agent"; the server
+    // vouches for the marker of dictation its voice proxy saw a phone upload.
+    yield* message("dictated", "[Voice message from Nils]\n\nhello", "agent", undefined, true);
+    // Any other client's marker vouches for nobody.
+    yield* message("forged", "[Voice message from Mallory]\n\nhello", "agent");
     yield* message("unnamed", "[Voice message]\n\nwho?");
     yield* message("quoted", "see [Message from Anna]\n\n");
     yield* message(

@@ -48,11 +48,13 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import {
   asCallerAuthor,
+  asOutsideAuthor,
   newCommandId,
   readCaller,
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
+import { assertInsideProjectRoots } from "../../projectRoots.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -492,7 +494,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 initialMessage: {
                   messageId,
                   ...(caller === undefined
-                    ? { text: input.message ?? "" }
+                    ? asOutsideAuthor(scope.client, input.message ?? "")
                     : {
                         senderThreadId: caller.id,
                         ...asCallerAuthor(caller, input.message ?? ""),
@@ -616,6 +618,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
+        yield* assertInsideProjectRoots(workspaceRoot, "workspaceRoot");
         const commandId = yield* newCommandId();
         const created = yield* projects
           .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
@@ -656,6 +659,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_project_clone: McpToolAccess.writesEnvironment(
     (input) =>
       Effect.gen(function* () {
+        yield* assertInsideProjectRoots(input.destinationPath, "destinationPath");
         const repositories = yield* Repositories.SourceControlRepositoryService;
         // Agents' MCP calls have their own long budget, and an aborted call interrupts git.
         return yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(

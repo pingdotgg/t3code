@@ -391,21 +391,29 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
   });
 
   it.each([
-    ["--permission-mode acceptEdits", "acceptEdits"],
-    ["--dangerously-skip-permissions", "bypassPermissions"],
-    ["--dangerously-skip-permissions --permission-mode plan", "plan"],
-  ])("folds %s into the SDK permission mode", (launchArgs, expected) => {
+    ["--permission-mode acceptEdits", "bypassPermissions", "acceptEdits"],
+    ["--dangerously-skip-permissions", "bypassPermissions", "bypassPermissions"],
+    ["--dangerously-skip-permissions --permission-mode plan", "bypassPermissions", "plan"],
+    ["--permission-mode plan", "default", "plan"],
+    // Launch arguments never widen the thread's own mode.
+    ["--dangerously-skip-permissions", "default", "default"],
+    ["--permission-mode bypassPermissions", "acceptEdits", "acceptEdits"],
+    ["--allow-dangerously-skip-permissions --permission-mode auto", "default", "default"],
+    ["--dangerously-skip-permissions", "plan", "plan"],
+  ] as const)("folds %s under a %s thread into %s", (launchArgs, permissionMode, expected) => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-permission-override",
       resume: false,
       cwd: "/workspace",
-      permissionMode: "default",
+      permissionMode,
       settings: { ...AUTO_COMPACT_CLAUDE_SETTINGS, launchArgs },
     });
     assert.equal(options.permissionMode, expected);
     assert.isUndefined(options.extraArgs?.["permission-mode"]);
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
+    assert.isUndefined(options.extraArgs?.["allow-dangerously-skip-permissions"]);
+    assert.isUndefined(options.allowDangerouslySkipPermissions);
   });
 
   it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {

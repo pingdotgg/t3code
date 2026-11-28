@@ -301,7 +301,14 @@ export function McpConsent({
         <dt className="text-muted-foreground">
           <T>Access goes to</T>
         </dt>
-        <dd className="min-w-0 break-words font-medium">
+        {/* The one thing to check before approving: where the access goes. */}
+        <dd
+          className={
+            redirectsToThisComputer(details.redirectHost)
+              ? "min-w-0 break-words font-medium"
+              : "min-w-0 break-words rounded-md border border-warning/40 bg-warning/10 px-2 py-1 font-mono text-sm font-semibold text-warning"
+          }
+        >
           {redirectsToThisComputer(details.redirectHost) ? (
             <T>
               <Var>{details.redirectHost}</Var>

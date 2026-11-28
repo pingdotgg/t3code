@@ -49,6 +49,9 @@ import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
+// MCP clients make projects only inside project roots; these tests use folders of their own.
+process.env.T3CODE_PROJECT_ROOTS = ["/p", "/projects", process.env.TMPDIR ?? "/tmp"].join(":");
+
 // A linked environment's session drives this one's real orchestrator through
 // its real T3 tools. What the link starts carries its origin, and the link
 // changes only that.

@@ -112,6 +112,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as FleetActivity from "./fleet/FleetActivity.ts";
 import * as FleetReservations from "./fleet/FleetReservations.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
+import * as VoiceAttestations from "./voice/VoiceAttestations.ts";
 import * as VoiceProxy from "./voice/VoiceProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -872,7 +873,13 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
   // The proxy route reads it per request, so it sits with the services routes share.
-  Layer.provideMerge(VoiceProxy.layerVoiceLink),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      VoiceProxy.layerVoiceLink,
+      VoiceProxy.layerVoiceAccessSessions,
+      VoiceAttestations.layer,
+    ),
+  ),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),

@@ -795,15 +795,27 @@ function firstHeaderValue(value: string | undefined): string | undefined {
   return first && first.length > 0 ? first : undefined;
 }
 
-// Missing Origin allows same-origin reads and non-browser clients; otherwise require
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// Missing Origin allows reads and non-browser clients; otherwise require
 // same-origin Sec-Fetch-Site, this server's host (including X-Forwarded-Host), or a trusted app origin.
 function isBrowserOriginAllowed(
   request: HttpServerRequest.HttpServerRequest,
   trustedOrigins: ReadonlySet<string>,
 ): boolean {
   const origin = request.headers.origin;
-  if (origin === undefined) return true;
-  if (request.headers["sec-fetch-site"] === "same-origin") return true;
+  const fetchSite = request.headers["sec-fetch-site"];
+  if (origin === undefined) {
+    // A browser that names where a state-changing request came from must name this page or
+    // none (typed, bookmarked); clients that send neither header (desktop shell, CLI) pass.
+    return (
+      SAFE_METHODS.has((request.method ?? "GET").toUpperCase()) ||
+      fetchSite === undefined ||
+      fetchSite === "same-origin" ||
+      fetchSite === "none"
+    );
+  }
+  if (fetchSite === "same-origin") return true;
   if (trustedOrigins.has(origin)) return true;
   let originHost: string;
   try {

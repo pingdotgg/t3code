@@ -140,7 +140,13 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import {
+  markAsVoiceOf,
+  neutralizeMessageMarker,
+  parseMessageMarker,
+} from "@t3tools/shared/messageMarker";
+import {
   asCallerAuthor,
+  asOutsideAuthor,
   assertTargetWithinLimits,
   isLiveCallerShell,
   threadNotFound,
@@ -148,6 +154,7 @@ import {
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import { VoiceAttestations } from "../voice/VoiceAttestations.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
@@ -1365,6 +1372,7 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
+  const voiceAttestations = yield* Effect.serviceOption(VoiceAttestations);
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -1528,6 +1536,26 @@ const make = Effect.gen(function* () {
       Effect.mapError(threadManagementFailure),
       Effect.map((shell) => asCallerAuthor(shell, text)),
     );
+
+  /**
+   * Text and marker flag of a message from outside any thread here. Dictation keeps its voice
+   * marker only when the voice proxy saw a signed-in phone upload a job for this thread; the
+   * speaker is then the one that phone named, whatever the text says.
+   */
+  const asOutsideSender = (scope: McpInvocationScope, threadId: ThreadId, text: string) =>
+    Effect.gen(function* () {
+      const marker = parseMessageMarker(text);
+      if (scope.client?.linked !== true && marker?.voice === true && Option.isSome(voiceAttestations)) {
+        const attested = yield* voiceAttestations.value.peek(threadId);
+        if (Option.isSome(attested)) {
+          return {
+            fields: markAsVoiceOf(text, attested.value.speaker),
+            consume: voiceAttestations.value.consume(threadId),
+          };
+        }
+      }
+      return { fields: asOutsideAuthor(scope.client, text), consume: Effect.void };
+    });
 
   /** Cross-thread writes require a live caller run; stale session credentials cannot authorize them. */
   const assertLiveCallerForOtherThread = (
@@ -2525,7 +2553,8 @@ const make = Effect.gen(function* () {
             });
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
-        prompt: input.prompt,
+        // An agent's words: a marker in them vouches for nobody when the task runs.
+        prompt: neutralizeMessageMarker(input.prompt),
         enabled: input.enabled ?? true,
         schedule: input.schedule,
         projectId,
@@ -2631,7 +2660,8 @@ const make = Effect.gen(function* () {
           id: existing.id,
           requireExisting: true,
           title: input.title ?? existing.title,
-          prompt: input.prompt ?? existing.prompt,
+          prompt:
+            input.prompt === undefined ? existing.prompt : neutralizeMessageMarker(input.prompt),
           enabled: input.enabled ?? existing.enabled,
           schedule: input.schedule ?? existing.schedule,
           projectId: existing.projectId,
@@ -3807,6 +3837,10 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const outside =
+        parent === undefined
+          ? yield* asOutsideSender(scope, input.threadId, input.message)
+          : undefined;
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -3817,7 +3851,7 @@ const make = Effect.gen(function* () {
           }),
           threadId: input.threadId,
           ...(parent === undefined
-            ? { text: input.message }
+            ? (outside?.fields ?? asOutsideAuthor(scope.client, input.message))
             : {
                 senderThreadId: parent.thread.id,
                 ...(yield* asSenderAuthor(parent.thread.id, input.message)),
@@ -3844,6 +3878,7 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      if (outside !== undefined) yield* outside.consume;
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

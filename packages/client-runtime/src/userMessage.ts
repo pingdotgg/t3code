@@ -17,6 +17,7 @@ import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import {
   messageMarkerIsTrusted,
+  neutralizeMessageMarker,
   normalizeMessageAuthor,
   parseMessageMarker,
 } from "@t3tools/shared/messageMarker";
@@ -54,14 +55,23 @@ export const stripMessageMarker = (text: string) =>
 export { normalizeMessageAuthor };
 
 /**
- * Names the author for the agent, unless the text already carries a marker or is a slash command,
- * which providers only recognize at the very start.
+ * Names the author for the agent. A slash command stays as typed, since providers only recognize
+ * it at the very start. A leading marker passes only when it names this author (the app's own
+ * dictation marker); any other is defused, so pasted text cannot speak for someone else.
  */
 export function withMessageAuthor(text: string, author: string | null | undefined): string {
+  if (text.trimStart().startsWith("/")) return text;
   const name = normalizeMessageAuthor(author);
-  return name && parseMessageMarker(text) === null && !text.trimStart().startsWith("/")
-    ? `${typedMessagePrefix(name)}${text}`
-    : text;
+  const marker = parseMessageMarker(text);
+  if (
+    marker !== null &&
+    (marker.author === undefined ||
+      (name !== undefined && marker.author.toLowerCase() === name.toLowerCase()))
+  ) {
+    return text;
+  }
+  const body = neutralizeMessageMarker(text);
+  return name ? `${typedMessagePrefix(name)}${body}` : body;
 }
 
 export function resolveUserMessageFileCards(message: {

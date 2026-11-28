@@ -204,6 +204,7 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(caller?.turnAuthor === undefined ? {} : { senderAuthor: caller.turnAuthor }),
       success: success as Schema.Decoder<A>,
     });
   });

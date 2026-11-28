@@ -2577,6 +2577,30 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
+const permissionModeRank: Partial<Record<PermissionMode, number>> = {
+  plan: 0,
+  dontAsk: 0,
+  default: 1,
+  acceptEdits: 2,
+  auto: 3,
+  bypassPermissions: 4,
+};
+
+/**
+ * The permission mode a provider's launch arguments ask for, capped at the thread's own: launch
+ * arguments may narrow what the thread's runtime mode allows, never widen it. Plan mode stays.
+ */
+export function launchArgsWithinModeCeiling(
+  ceiling: PermissionMode,
+  requested: PermissionMode | null | undefined,
+): PermissionMode {
+  if (requested === null || requested === undefined || ceiling === "plan") return ceiling;
+  const requestedRank = permissionModeRank[requested];
+  const ceilingRank = permissionModeRank[ceiling];
+  if (requestedRank === undefined || ceilingRank === undefined) return ceiling;
+  return requestedRank <= ceilingRank ? requested : ceiling;
+}
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2618,6 +2642,8 @@ export function makeClaudeQueryOptions(input: {
     "plugin-dir": launchArgPluginDir,
     "permission-mode": launchArgPermissionMode,
     "dangerously-skip-permissions": launchArgSkipPermissions,
+    // Only the thread's mode may allow skipping permissions (allowDangerouslySkipPermissions).
+    "allow-dangerously-skip-permissions": _launchArgAllowSkipPermissions,
     "append-system-prompt": launchArgAppendSystemPrompt,
     "append-system-prompt-file": _launchArgAppendSystemPromptFile,
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
@@ -2705,11 +2731,13 @@ export function makeClaudeQueryOptions(input: {
     // T3 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
+    permissionMode: launchArgsWithinModeCeiling(
+      input.permissionMode ?? "default",
       (launchArgPermissionMode as PermissionMode | null | undefined) ??
-      (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
-        ? "bypassPermissions"
-        : (input.permissionMode ?? "default")),
+        (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
+          ? "bypassPermissions"
+          : undefined),
+    ),
     includePartialMessages: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
