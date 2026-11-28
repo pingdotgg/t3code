@@ -19,7 +19,9 @@ use tokio::sync::watch;
 
 use crate::commands::{self, CommandError, Effect};
 use crate::runner::LiveThread;
-use crate::store::{Receipt, ReceiptKey, ReceiptOwner, Store, StoreResult, StoredOwner, Tx};
+use crate::store::{
+    ReadPool, Receipt, ReceiptKey, ReceiptOwner, Store, StoreRead, StoreResult, StoredOwner, Tx,
+};
 use crate::{BoxFuture, Engine, EngineError, EngineHost, Subscription, streams};
 
 /// A folder the engine offers as a project at start. Clients add more at runtime.
@@ -302,6 +304,8 @@ impl std::fmt::Debug for SqliteEngine {
 
 pub(crate) struct Inner {
     store: Arc<Mutex<Store>>,
+    /// Pooled read-only WAL connections so slow reads never block live streaming commits.
+    readers: Arc<ReadPool>,
     /// Raised after a commit wrote an attention event; `None` when they are off.
     attention: Option<Arc<tokio::sync::Notify>>,
     /// Raised after a commit wrote a thread push row; `None` when they are off.
@@ -538,6 +542,11 @@ impl SqliteEngine {
         }
         tx.enqueue(None, &effects)?;
         tx.commit(None)?;
+        let readers = Arc::new(ReadPool::open(
+            &config.database,
+            store.imported_through(),
+            config.clock.clone(),
+        )?);
         let notify = store.published.clone();
         let shell_notify = store.shell_published.clone();
         let thread_wakes = store.thread_wakes.clone();
@@ -545,6 +554,7 @@ impl SqliteEngine {
         let engine = Self {
             inner: Arc::new(Inner {
                 store: Arc::new(Mutex::new(store)),
+                readers,
                 attention,
                 thread_push,
                 notify,
@@ -728,19 +738,21 @@ impl SqliteEngine {
     /// what worktree cleanup reads again before a removal, without parsing every shell.
     pub async fn worktree_bindings(&self) -> Result<(Vec<(String, String)>, Vec<Value>), String> {
         self.inner
-            .db(|store| Ok((store.worktree_bindings()?, store.projects_snapshot()?)))
+            .read(|store| Ok((store.worktree_bindings()?, store.projects_snapshot()?)))
             .await
     }
 
     /// The shells of `ids`, as [`CleanupThreads::threads`] holds them.
     pub async fn cleanup_shells(&self, ids: Vec<String>) -> Result<Vec<Value>, String> {
-        self.inner.db(move |store| store.cleanup_shells(&ids)).await
+        self.inner
+            .read(move |store| store.cleanup_shells(&ids))
+            .await
     }
 
     /// The threads worktree cleanup weighs, with the live projects (see [`CleanupThreads`]).
     pub async fn cleanup_threads(&self) -> Result<CleanupThreads, String> {
         self.inner
-            .db(|store| {
+            .read(|store| {
                 let (threads, deleted) = store.cleanup_threads()?;
                 let projects = store.projects_snapshot()?;
                 Ok(CleanupThreads {
@@ -767,13 +779,11 @@ impl SqliteEngine {
             return Ok(detached);
         }
         self.inner
-            .db(move |store| {
+            .read(move |store| {
                 let mut cwds = detached;
                 for thread in threads {
-                    let tx = store.tx()?;
-                    let sessions = tx.entities(&thread, "providerSessions");
-                    tx.rollback();
-                    cwds.extend(sessions?.into_iter().filter_map(|session| {
+                    let sessions = store.entities(&thread, "providerSessions")?;
+                    cwds.extend(sessions.into_iter().filter_map(|session| {
                         (session["status"] != "stopped")
                             .then(|| session["cwd"].as_str().map(str::to_owned))
                             .flatten()
@@ -803,14 +813,14 @@ impl SqliteEngine {
         limit: usize,
     ) -> Result<Vec<crate::AttentionOutboxRow>, String> {
         self.inner
-            .db(move |store| crate::attention::due(store.raw(), now_ms, limit))
+            .read(move |store| crate::attention::due(store.raw(), now_ms, limit))
             .await
     }
 
     /// When the next attention event is due, if one waits.
     pub async fn attention_next_due(&self) -> Result<Option<u64>, String> {
         self.inner
-            .db(|store| crate::attention::next_due(store.raw()))
+            .read(|store| crate::attention::next_due(store.raw()))
             .await
     }
 
@@ -853,14 +863,14 @@ impl SqliteEngine {
         limit: usize,
     ) -> Result<Vec<crate::ThreadPushRow>, String> {
         self.inner
-            .db(move |store| crate::thread_push::due(store.raw(), now_ms, limit))
+            .read(move |store| crate::thread_push::due(store.raw(), now_ms, limit))
             .await
     }
 
     /// When the next thread push is due, if one waits.
     pub async fn thread_push_next_due(&self) -> Result<Option<u64>, String> {
         self.inner
-            .db(|store| crate::thread_push::next_due(store.raw()))
+            .read(|store| crate::thread_push::next_due(store.raw()))
             .await
     }
 
@@ -896,14 +906,14 @@ impl SqliteEngine {
         thread_id: Option<String>,
     ) -> Result<Vec<Value>, String> {
         self.inner
-            .db(move |store| store.settlement_candidates(thread_id.as_deref()))
+            .read(move |store| store.settlement_candidates(thread_id.as_deref()))
             .await
     }
 
     /// A live thread's stored record, without its history.
     pub async fn thread_record(&self, thread_id: String) -> Result<Option<Value>, String> {
         self.inner
-            .db(move |store| store.thread_record(&thread_id))
+            .read(move |store| store.thread_record(&thread_id))
             .await
     }
 
@@ -913,14 +923,14 @@ impl SqliteEngine {
         thread_id: String,
     ) -> Result<Option<Value>, String> {
         self.inner
-            .db(move |store| store.idle_compaction_records(&thread_id))
+            .read(move |store| store.idle_compaction_records(&thread_id))
             .await
     }
 
     /// A live thread's shell row, as the shell stream last sent it.
     pub async fn thread_shell(&self, thread_id: String) -> Result<Option<Value>, String> {
         self.inner
-            .db(move |store| store.stored_shell(&thread_id))
+            .read(move |store| store.stored_shell(&thread_id))
             .await
     }
 
@@ -937,12 +947,11 @@ impl SqliteEngine {
     }
 
     /// One page of the whole event log after `after`, oldest first, as
-    /// `OrchestrationV2StoredEvent` rows. The log is never pruned: every event since the store
-    /// was made is there. For tools that check the log against T3's own assertions (the
-    /// `t3_fixture_replay` example); clients read the streams.
+    /// `OrchestrationV2StoredEvent` rows. For tools that check the log against T3's own
+    /// assertions (the `t3_fixture_replay` example); clients read the streams.
     pub async fn stored_events(&self, after: u64, limit: usize) -> Result<Vec<Value>, String> {
         self.inner
-            .db(move |store| store.stored_events_after(after, limit))
+            .read(move |store| store.stored_events_after(after, limit))
             .await
     }
 
@@ -983,7 +992,8 @@ impl Inner {
         self.thread_gates.lock(thread_id).await
     }
 
-    /// Runs `f` on the blocking pool, so SQLite never stalls the event loop.
+    /// Runs `f` on the blocking pool against the single writer connection, so SQLite never
+    /// stalls the event loop.
     pub(crate) async fn db<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Store) -> T + Send + 'static,
@@ -995,6 +1005,18 @@ impl Inner {
         })
         .await
         .expect("store task panicked")
+    }
+
+    /// Runs `f` on a pooled read-only WAL connection so slow reads never block live commits.
+    pub(crate) async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&StoreRead<'_>) -> StoreResult<T> + Send + 'static,
+    ) -> StoreResult<T> {
+        let pool = self.readers.clone();
+        let permit = pool.acquire_permit().await;
+        tokio::task::spawn_blocking(move || pool.run_with_permit(permit, f))
+            .await
+            .expect("store read task panicked")
     }
 
     /// One atomic write. Its commit wakes the streams.
@@ -2366,29 +2388,24 @@ impl Engine for SqliteEngine {
         let id = thread_id.to_owned();
         Box::pin(async move {
             self.inner
-                .db(move |store| -> StoreResult<Option<crate::ThreadWorktree>> {
-                    let tx = store.tx()?;
-                    let read = (|| {
-                        let Some(thread) = tx.thread(&id)? else {
-                            return Ok(None);
-                        };
-                        let Some(worktree_path) = thread["worktreePath"].as_str() else {
-                            return Ok(None);
-                        };
-                        let project_root = match thread["projectId"].as_str() {
-                            Some(project) => tx
-                                .project(project)?
-                                .and_then(|p| p["workspaceRoot"].as_str().map(str::to_owned)),
-                            None => None,
-                        };
-                        Ok(Some(crate::ThreadWorktree {
-                            worktree_path: worktree_path.to_owned(),
-                            branch: thread["branch"].as_str().map(str::to_owned),
-                            project_root,
-                        }))
-                    })();
-                    tx.rollback();
-                    read
+                .read(move |store| -> StoreResult<Option<crate::ThreadWorktree>> {
+                    let Some(thread) = store.thread_record(&id)? else {
+                        return Ok(None);
+                    };
+                    let Some(worktree_path) = thread["worktreePath"].as_str() else {
+                        return Ok(None);
+                    };
+                    let project_root = match thread["projectId"].as_str() {
+                        Some(project) => store
+                            .project(project)?
+                            .and_then(|p| p["workspaceRoot"].as_str().map(str::to_owned)),
+                        None => None,
+                    };
+                    Ok(Some(crate::ThreadWorktree {
+                        worktree_path: worktree_path.to_owned(),
+                        branch: thread["branch"].as_str().map(str::to_owned),
+                        project_root,
+                    }))
                 })
                 .await
         })
@@ -2429,7 +2446,7 @@ impl Engine for SqliteEngine {
         let command_id = command_id.to_owned();
         Box::pin(async move {
             self.inner
-                .db(move |store| store.receipt(&command_id).map(|r| r.is_some()))
+                .read(move |store| store.receipt(&command_id).map(|r| r.is_some()))
                 .await
         })
     }
@@ -2441,7 +2458,7 @@ impl Engine for SqliteEngine {
         let command_id = command_id.to_owned();
         Box::pin(async move {
             self.inner
-                .db(move |store| store.created_run_status(&command_id))
+                .read(move |store| store.created_run_status(&command_id))
                 .await
         })
     }
@@ -2523,12 +2540,7 @@ impl Engine for SqliteEngine {
         let thread_id = thread_id.to_owned();
         Box::pin(async move {
             self.inner
-                .db(move |store| -> Result<Vec<Value>, String> {
-                    let tx = store.tx()?;
-                    let rows = tx.entities(&thread_id, "subagents");
-                    tx.rollback();
-                    rows
-                })
+                .read(move |store| store.entities(&thread_id, "subagents"))
                 .await
         })
     }
@@ -2539,12 +2551,7 @@ impl Engine for SqliteEngine {
     ) -> BoxFuture<'_, Result<Vec<(String, String)>, String>> {
         Box::pin(async move {
             self.inner
-                .db(move |store| -> Result<Vec<(String, String)>, String> {
-                    let tx = store.tx()?;
-                    let open = tx.open_remote_tasks(limit);
-                    tx.rollback();
-                    open
-                })
+                .read(move |store| store.open_remote_tasks(limit))
                 .await
         })
     }
@@ -2595,12 +2602,7 @@ impl Engine for SqliteEngine {
         let thread_id = thread_id.to_owned();
         Box::pin(async move {
             self.inner
-                .db(move |store| -> Result<bool, String> {
-                    let tx = store.tx()?;
-                    let deleted = tx.thread_ever_deleted(&thread_id);
-                    tx.rollback();
-                    deleted
-                })
+                .read(move |store| store.thread_ever_deleted(&thread_id))
                 .await
         })
     }
@@ -2722,7 +2724,7 @@ impl Engine for SqliteEngine {
             let id = thread_id.0.clone();
             match self
                 .inner
-                .db(move |store| store.thread_projection(&id))
+                .read(move |store| store.thread_projection(&id))
                 .await
             {
                 Ok(Some(projection)) => Ok(projection),
@@ -2808,7 +2810,7 @@ impl Engine for SqliteEngine {
     fn shell_snapshot(&self) -> BoxFuture<'_, Result<Value, EngineError<GetShellSnapshotError>>> {
         Box::pin(async move {
             self.inner
-                .db(|store| store.shell_snapshot())
+                .read(|store| store.shell_snapshot())
                 .await
                 .map_err(EngineError::Internal)
         })
@@ -2820,7 +2822,7 @@ impl Engine for SqliteEngine {
     ) -> BoxFuture<'_, Result<Option<Value>, EngineError<GetShellSnapshotError>>> {
         Box::pin(async move {
             self.inner
-                .db(move |store| -> Result<Option<Value>, String> {
+                .read(move |store| -> Result<Option<Value>, String> {
                     if let Some(after) = options.resume_from
                         && store.shell_resumable(after)?
                     {
@@ -2843,7 +2845,7 @@ impl Engine for SqliteEngine {
     ) -> BoxFuture<'_, Result<Vec<Value>, EngineError<GetShellSnapshotError>>> {
         Box::pin(async move {
             self.inner
-                .db(|store| store.projects_snapshot())
+                .read(|store| store.projects_snapshot())
                 .await
                 .map_err(EngineError::Internal)
         })
@@ -2857,7 +2859,7 @@ impl Engine for SqliteEngine {
     ) -> BoxFuture<'_, Result<crate::ThreadTranscript, EngineError<GetThreadProjectionError>>> {
         Box::pin(async move {
             self.inner
-                .db(move |store| {
+                .read(move |store| {
                     store.thread_transcript(thread_id.as_str(), &environment_id, limit)
                 })
                 .await
@@ -2874,7 +2876,7 @@ impl Engine for SqliteEngine {
     > {
         Box::pin(async move {
             self.inner
-                .db(move |store| store.thread_outline(thread_id.as_str()))
+                .read(move |store| store.thread_outline(thread_id.as_str()))
                 .await
                 .map_err(EngineError::Internal)
         })
@@ -2887,7 +2889,7 @@ impl Engine for SqliteEngine {
     ) -> BoxFuture<'_, Result<Option<Value>, EngineError<GetThreadProjectionError>>> {
         Box::pin(async move {
             self.inner
-                .db(move |store| store.thread_window(thread_id.as_str(), &entry_id))
+                .read(move |store| store.thread_window(thread_id.as_str(), &entry_id))
                 .await
                 .map_err(EngineError::Internal)
         })
@@ -2905,7 +2907,7 @@ impl Engine for SqliteEngine {
                 return Ok(crate::ThreadHistory::InvalidCursor);
             };
             self.inner
-                .db(move |store| {
+                .read(move |store| {
                     let high = store.high_water();
                     Ok(store
                         .history_page(
@@ -2928,7 +2930,7 @@ impl Engine for SqliteEngine {
     ) -> BoxFuture<'_, Result<Option<Value>, EngineError<GetThreadProjectionError>>> {
         Box::pin(async move {
             self.inner
-                .db(move |store| {
+                .read(move |store| {
                     let high = store.high_water();
                     Ok(store.thread_projection(thread_id.as_str())?.map(
                         |projection| json!({"snapshotSequence": high, "projection": projection}),
@@ -3059,6 +3061,79 @@ mod tests {
             rejected(projection_error("t1", "gone")),
             EngineError::Rejected(_)
         ));
+    }
+
+    /// A slow read held on the WAL reader pool must not block live streaming commits on the
+    /// writer connection.
+    #[tokio::test(flavor = "current_thread")]
+    async fn slow_wal_read_does_not_block_live_commits() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-engine-{}-slow-read-no-block-write",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let engine =
+            SqliteEngine::open(EngineConfig::new(dir.join("engine.sqlite"))).expect("open engine");
+        let inner = engine.inner().clone();
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let slow_read = tokio::spawn({
+            let inner = inner.clone();
+            async move {
+                inner
+                    .read(move |reader| {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv();
+                        reader.shell_snapshot()
+                    })
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("reader entered slow read")
+            .expect("entered signal");
+
+        // While the reader is parked inside `ReadPool`, a live commit on the writer succeeds at once.
+        let committed = tokio::time::timeout(
+            Duration::from_secs(2),
+            inner.write(|tx| {
+                tx.append(crate::store::Draft::new(
+                    "t-live",
+                    "thread.created",
+                    json!({"id": "t-live", "projectId": "p1", "title": "Live"}),
+                ))
+            }),
+        )
+        .await
+        .expect("live commit must not wait for slow reader")
+        .expect("commit succeeded");
+        assert!(committed > 0, "live write committed sequence {committed}");
+
+        let _ = release_tx.send(());
+        let snapshot = slow_read
+            .await
+            .expect("read task")
+            .expect("snapshot read succeeded");
+        assert!(
+            snapshot["threads"]
+                .as_array()
+                .is_some_and(|rows| !rows.iter().any(|r| r["id"] == "t-live")),
+            "pinned WAL read snapshot predates the concurrent commit"
+        );
+        // A subsequent read sees the newly committed thread.
+        let after = engine.shell_snapshot().await.expect("after snapshot");
+        assert!(
+            after["threads"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["id"] == "t-live")),
+            "subsequent WAL read sees committed thread"
+        );
+
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

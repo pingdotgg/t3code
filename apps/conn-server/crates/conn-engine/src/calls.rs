@@ -91,16 +91,13 @@ fn tagged(tag: &str, message: String) -> EngineError<Value> {
     EngineError::Rejected(json!({"_tag": tag, "message": message}))
 }
 
-/// A read on the database thread. A store failure becomes the method's typed error `tag`.
+/// A read on the WAL reader pool. A store failure becomes the method's typed error `tag`.
 async fn read(
     inner: &Arc<Inner>,
     tag: &'static str,
-    f: impl FnOnce(&crate::store::Store) -> Result<Value, String> + Send + 'static,
+    f: impl FnOnce(&crate::store::StoreRead<'_>) -> Result<Value, String> + Send + 'static,
 ) -> CallResult {
-    inner
-        .db(move |store| f(store))
-        .await
-        .map_err(|e| tagged(tag, e))
+    inner.read(f).await.map_err(|e| tagged(tag, e))
 }
 
 const SHELL_ERROR: &str = "OrchestrationV2GetShellSnapshotError";
@@ -148,7 +145,7 @@ pub(crate) async fn call(inner: Arc<Inner>, method: String, input: Value) -> Cal
             let item_id = input["itemId"].as_str().unwrap_or_default().to_owned();
             let tid = thread_id.clone();
             inner
-                .db(move |s| s.turn_item(&tid, &item_id))
+                .read(move |s| s.turn_item(&tid, &item_id))
                 .await
                 .map(|item| json!({"item": item}))
                 .map_err(|_| {
@@ -169,7 +166,7 @@ pub(crate) async fn call(inner: Arc<Inner>, method: String, input: Value) -> Cal
         "orchestration.getNativeChildWork" => inner.native_child_work(&input).await,
         "orchestration.searchThread" => {
             inner
-                .db(move |s| s.search_thread(&input))
+                .read(move |s| s.search_thread(&input))
                 .await
                 .map_err(|e| {
                     EngineError::Rejected(
@@ -227,7 +224,7 @@ pub(crate) async fn open_stream(
     match method.as_str() {
         // One complete result: the search is fast enough not to need partial ones.
         "orchestration.searchThreadStream" => {
-            let result = inner.db(move |s| s.search_thread(&input)).await;
+            let result = inner.read(move |s| s.search_thread(&input)).await;
             let item =
                 result.map_err(|e| json!({"_tag": "OrchestrationV2SearchThreadError", "cause": e}));
             let _ = tx.try_send(item);

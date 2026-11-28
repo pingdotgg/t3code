@@ -10,7 +10,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::store::{Store, StoreResult};
+use crate::store::{StoreRead, StoreResult};
 use crate::time::millis_from_iso;
 use crate::transcript::RowSink;
 
@@ -352,7 +352,7 @@ fn live_subagent(row: &Value) -> bool {
             .is_some_and(|tasks| !tasks.is_empty())
 }
 
-impl Store {
+impl StoreRead<'_> {
     /// The shell snapshot with the client's opt-ins (`omitIdleSubagents`, `omitOlderSettled`):
     /// idle subagent rows and older settled rows stay out, as `ShellStream.ts` trims them.
     pub(crate) fn shell_snapshot_trimmed(
@@ -998,7 +998,7 @@ mod tests {
             fts.is_some()
         ));
         let _ = std::fs::create_dir_all(&dir);
-        let store = Store::open(&dir.join("engine.sqlite")).unwrap();
+        let store = crate::store::Store::open(&dir.join("engine.sqlite")).unwrap();
         let plan = store.query_plan(
             sql,
             params![

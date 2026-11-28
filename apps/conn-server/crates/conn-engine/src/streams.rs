@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::engine::{Inner, contract_error, rejected};
-use crate::store::Store;
+use crate::store::StoreRead;
 use crate::{EngineError, Subscription};
 
 /// `THREAD_RESUME_MAX_REPLAY_EVENTS` in `ThreadStream.ts`: a longer gap gets a snapshot.
@@ -84,7 +84,7 @@ pub(crate) async fn subscribe_shell(
     // Subscribe before reading, so a commit between the read and the first wait still wakes us.
     let mut wake = inner.shell_notify.subscribe();
     let (first, mut cursor) = inner
-        .db(move |store| -> Result<(Vec<Value>, u64), String> {
+        .read(move |store| -> Result<(Vec<Value>, u64), String> {
             let high = store.high_water();
             let resumed = match after {
                 Some(after) if store.shell_resumable(after)? => store.shell_changes_since(after)?,
@@ -121,7 +121,7 @@ pub(crate) async fn subscribe_shell(
             }
             let after = cursor;
             let items = match inner
-                .db(move |store| -> Result<Vec<Value>, String> {
+                .read(move |store| -> Result<Vec<Value>, String> {
                     // A reader that fell behind retention starts over from a snapshot.
                     Ok(match store.shell_changes_since(after)? {
                         Some(items) => items,
@@ -186,7 +186,7 @@ pub(crate) async fn subscribe_thread(
     let wake = inner.thread_wakes.subscribe(&thread_id);
     let id = thread_id.clone();
     let first = inner
-        .db(move |store| -> Result<Option<Opening>, String> {
+        .read(move |store| -> Result<Option<Opening>, String> {
             let high = store.high_water();
             let imported = store.imported_through();
             // Nothing changed since the client's cursor: no change reads, and no page read.
@@ -281,7 +281,7 @@ pub(crate) async fn subscribe_thread(
                 }
                 let (id, after) = (thread_id.clone(), cursor);
                 next = match inner
-                    .db(move |store| {
+                    .read(move |store| {
                         let page = store.thread_changes_after(&id, after, LIVE_READ_BATCH)?;
                         Ok::<_, String>((page, store.high_water()))
                     })
@@ -306,7 +306,7 @@ pub(crate) async fn subscribe_thread(
             loop {
                 let (id, after) = (thread_id.clone(), cursor);
                 let events = match inner
-                    .db(move |store| store.thread_events_after(&id, after, LIVE_READ_BATCH))
+                    .read(move |store| store.thread_events_after(&id, after, LIVE_READ_BATCH))
                     .await
                 {
                     Ok(events) => events,
@@ -337,7 +337,7 @@ pub(crate) async fn subscribe_command_events(
     inner: Arc<Inner>,
 ) -> Result<mpsc::Receiver<(String, Value)>, String> {
     let mut wake = inner.notify.subscribe();
-    let mut cursor = inner.db(|store| store.high_water()).await;
+    let mut cursor = inner.read(|store| Ok(store.high_water())).await?;
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
         loop {
@@ -348,7 +348,7 @@ pub(crate) async fn subscribe_command_events(
             loop {
                 let after = cursor;
                 let Ok((events, through)) = inner
-                    .db(move |store| store.command_events_after(after, LIVE_READ_BATCH))
+                    .read(move |store| store.command_events_after(after, LIVE_READ_BATCH))
                     .await
                 else {
                     return;
@@ -373,7 +373,7 @@ pub(crate) async fn subscribe_command_events(
 /// `ws.ts` `subscribeThread` does: more than 128 events or 1 MiB of stored payload JSON; a
 /// `thread.created` of a thread that exists now (deleted and created again under its ID); or
 /// more than 1 MiB of items once streamed updates are coalesced.
-fn replay(store: &Store, id: &str, after: u64) -> Result<Option<Vec<Value>>, String> {
+fn replay(store: &StoreRead<'_>, id: &str, after: u64) -> Result<Option<Vec<Value>>, String> {
     let stats = store.thread_replay_stats(id, after, MAX_REPLAY_EVENTS + 1)?;
     if stats.events > MAX_REPLAY_EVENTS as u64 || stats.payload_bytes > MAX_REPLAY_BYTES {
         return Ok(None);

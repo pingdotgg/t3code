@@ -55,16 +55,15 @@ pub(crate) fn local_message_page(
     cursor: &history::Cursor,
 ) -> rusqlite::Result<Option<history::Page>> {
     let ordinal: Option<i64> = conn
-        .query_row(
+        .prepare_cached(
             "SELECT ordinal FROM entities WHERE thread_id=? AND kind='turnItems' AND id=?",
-            params![thread, cursor.source_item],
-            |r| r.get(0),
-        )
+        )?
+        .query_row(params![thread, cursor.source_item], |r| r.get(0))
         .optional()?;
     let Some(ordinal) = ordinal else {
         return Ok(None);
     };
-    let mut stmt = conn.prepare(MESSAGE_PAGE)?;
+    let mut stmt = conn.prepare_cached(MESSAGE_PAGE)?;
     let mut candidates = stmt.query(params![
         thread,
         ordinal,
@@ -95,10 +94,14 @@ pub(crate) fn local_message_page(
     let mut next_cursor = None;
     if has_more_history && let Some(first) = rows.front_mut() {
         // Retain the absolute position for the normal cursor fallback if this item is deleted.
-        let rank: u64 = conn.query_row(
-            "SELECT count(*) FROM entities WHERE thread_id=? AND kind='turnItems' AND (ordinal,id) < (?,?)",
-            params![thread,oldest_ordinal,first["sourceItemId"].as_str()], |r| r.get(0),
-        )?;
+        let rank: u64 = conn
+            .prepare_cached(
+                "SELECT count(*) FROM entities WHERE thread_id=? AND kind='turnItems' AND (ordinal,id) < (?,?)",
+            )?
+            .query_row(
+                params![thread, oldest_ordinal, first["sourceItemId"].as_str()],
+                |r| r.get(0),
+            )?;
         first["position"] = json!(rank);
         next_cursor = Some(history::encode_cursor(sequence, first));
     }

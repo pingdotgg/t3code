@@ -232,7 +232,7 @@ pub(crate) async fn spawn(
         move || {
             let inner = inner.clone();
             let (thread_id, item_id) = (thread_id.clone(), item_id.clone());
-            async move { inner.db(move |s| s.turn_item(&thread_id, &item_id)).await }
+            async move { inner.read(move |s| s.turn_item(&thread_id, &item_id)).await }
         }
     };
     let item = read().await.map_err(EngineError::Internal)?;

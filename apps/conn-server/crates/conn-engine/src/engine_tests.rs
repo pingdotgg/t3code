@@ -3659,6 +3659,9 @@ async fn abort_inside_commit<T: Send + 'static>(
     call.abort();
     assert!(call.await.is_err_and(|e| e.is_cancelled()));
     release_tx.send(()).unwrap();
+    // Wait for the released commit transaction on the writer connection to finish before
+    // subsequent WAL reader queries run.
+    engine.inner().db(|_| ()).await;
 }
 
 /// A closed socket aborts a launch while its first message commits (in the launch's own

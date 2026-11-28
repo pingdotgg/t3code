@@ -55,7 +55,7 @@ getrandom = "0.3"
 # Process groups, signals and terminal calls through safe wrappers; no `unsafe` in our code.
 # Each crate adds the features it needs.
 rustix = { version = "1", default-features = false, features = ["std"] }
-# Bundled SQLite with JSON1 (built in since 3.38). No statement cache, no extra features.
+# Bundled SQLite with JSON1 (built in since 3.38); `prepare_cached` is built into rusqlite 0.37.
 rusqlite = { version = "0.37", default-features = false, features = ["bundled"] }
 # conn-engine search: case and accent folding and NFC queries, as T3 folds.
 unicode-normalization = "0.1.26"

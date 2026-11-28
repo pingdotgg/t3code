@@ -27,17 +27,25 @@ const WRITE_WINDOW: std::time::Duration = std::time::Duration::from_millis(200);
 /// How often a changed thread list is saved at most. It is megabytes, and only a cache.
 const SHELL_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The one setting: which threads stay on the device follows the thread list, not a setting.
+/// Default cap on live background kept-set subscriptions (non-open threads). Open threads
+/// are always subscribed; older idle threads keep their device rows and catch up via
+/// `changesAfterSequence` when opened.
+const DEFAULT_MAX_BACKGROUND_SUBSCRIPTIONS: usize = 20;
+
+/// Client-side retention and live-subscription limits.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     /// Threads kept in memory after they close; `None` keeps every kept thread.
     pub threads_in_memory: Option<usize>,
+    /// Maximum non-open kept threads subscribed live in the background; `None` disables the cap.
+    pub max_background_subscriptions: Option<usize>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             threads_in_memory: Some(3),
+            max_background_subscriptions: Some(DEFAULT_MAX_BACKGROUND_SUBSCRIPTIONS),
         }
     }
 }
@@ -78,6 +86,8 @@ enum Job {
         before: Option<f64>,
         reply: oneshot::Sender<Option<Window>>,
     },
+    /// Resolves after all writes, reads, and shell saves queued before it complete.
+    Flush(oneshot::Sender<()>),
 }
 
 struct Held {
@@ -126,9 +136,15 @@ pub struct Engine {
     /// or clear `resetting`, `stale`, or `catching_up`.
     sub_generation: HashMap<String, u64>,
     next_sub_generation: u64,
-    /// The threads the last [`Self::update_kept`] keeps apart from being open; `None` before
-    /// the first.
+    /// The threads the last [`Self::update_kept`] keeps on the device apart from being open;
+    /// `None` before the first.
     kept: Option<HashSet<String>>,
+    /// The capped subset of [`Self::kept`] that stays live-subscribed in the background; `None`
+    /// before the first [`Self::update_kept`].
+    live_kept: Option<HashSet<String>>,
+    /// Thread IDs the server explicitly refused as missing/deleted; skipped by [`Self::update_kept`]
+    /// so shell bursts never re-subscribe them until explicitly opened again.
+    missing: HashSet<String>,
     /// Each thread's sequence as the database task last committed it: where a thread that left
     /// its stream resumes.
     committed: Committed,
@@ -227,6 +243,8 @@ impl Engine {
             sub_generation: HashMap::new(),
             next_sub_generation: 1,
             kept: None,
+            live_kept: None,
+            missing: HashSet::new(),
             committed,
             stale: HashSet::new(),
             resetting: HashSet::new(),
@@ -525,6 +543,7 @@ impl Engine {
     /// Opens a thread. `None` when it is in memory already; otherwise its window is on its
     /// way from the device: pass it to [`Self::finish_open`].
     pub fn open_thread(&mut self, id: &str) -> Option<Pending> {
+        self.missing.remove(id);
         if !self.open.iter().any(|open| open == id) {
             self.open.push(id.to_owned());
         }
@@ -638,21 +657,13 @@ impl Engine {
     }
 
     /// Closes a thread. It stays in memory among the last few closed, then leaves. A thread
-    /// the kept set does not hold (settled, say) leaves its stream now; its rows stay while it
-    /// is in memory, so opening it again resumes from its cursor, and go when it leaves.
+    /// outside the live background set leaves its stream now; a thread outside the kept set
+    /// also drops its device rows once it leaves memory.
     pub fn close_thread(&mut self, id: &str) {
         self.open.retain(|open| open != id);
-        if !self.is_kept(id) {
-            if self.subscribed.remove(id).is_some() {
-                self.sub_generation.remove(id);
-                self.catching_up.remove(id);
-                self.resetting.remove(id);
-                self.stale.remove(id);
-                self.perf.current_on_load.remove(id);
-                self.perf.synchronized.remove(id);
-                self.connection.unsubscribe_thread(id);
-            }
-            if !self.held.contains_key(id) {
+        if !self.is_live_kept(id) {
+            self.unsubscribe_only(id);
+            if !self.is_kept(id) && !self.held.contains_key(id) {
                 self.forget(id, false);
             }
         } else if let Some(rank) = self.subscribed.get_mut(id) {
@@ -666,6 +677,18 @@ impl Engine {
         }
         self.loading.remove(id);
         self.evict();
+    }
+
+    fn unsubscribe_only(&mut self, id: &str) {
+        if self.subscribed.remove(id).is_some() {
+            self.sub_generation.remove(id);
+            self.catching_up.remove(id);
+            self.resetting.remove(id);
+            self.stale.remove(id);
+            self.perf.current_on_load.remove(id);
+            self.perf.synchronized.remove(id);
+            self.connection.unsubscribe_thread(id);
+        }
     }
 
     fn evict(&mut self) {
@@ -693,10 +716,16 @@ impl Engine {
             .copied()
     }
 
-    /// Whether the kept set holds `id`; every thread is kept until the first
+    /// Whether the kept set holds `id` on disk; every thread is kept until the first
     /// [`Self::update_kept`].
     fn is_kept(&self, id: &str) -> bool {
         self.kept.as_ref().is_none_or(|kept| kept.contains(id))
+    }
+
+    /// Whether `id` stays live-subscribed in the background; every thread is live-kept until
+    /// the first [`Self::update_kept`].
+    fn is_live_kept(&self, id: &str) -> bool {
+        self.live_kept.as_ref().is_none_or(|live| live.contains(id))
     }
 
     /// Asks for older rows of an open thread: from the device while it holds them, else one
@@ -796,18 +825,20 @@ impl Engine {
     /// Resolves once everything queued before this call is written, for a quit that must not
     /// lose the last save.
     pub fn flush(&self) -> impl std::future::Future<Output = ()> + Send + 'static + use<> {
-        let pending = self.read("", None);
+        let (reply, rx) = oneshot::channel();
+        let _ = self.jobs.send(Job::Flush(reply));
         async move {
-            let _ = pending.await;
+            let _ = rx.await;
         }
     }
 
-    /// Keeps the device in step with the shell: the open threads and every unsettled thread
-    /// stay subscribed and stored, the open thread first, then those that need the user,
-    /// working threads, then the newest. A thread that leaves the set is deleted from the
-    /// device; a settled thread loads again when it is opened. Call it with a synchronized
-    /// shell only: a thread missing from a shell is judged by its stored record, never by its
-    /// absence.
+    /// Keeps the device in step with the shell: every unsettled thread keeps its device rows,
+    /// open threads stay subscribed at rank 0, and up to [`Settings::max_background_subscriptions`]
+    /// non-open kept threads stay live-subscribed (attention first, then working, then most
+    /// recently updated). Older idle threads beyond the cap leave their live streams while
+    /// keeping their device rows so opening one catches up via `changesAfterSequence`.
+    /// Call it with a synchronized shell only: a thread missing from a shell is judged by its
+    /// stored record, never by its absence.
     pub fn update_kept(&mut self, shell: &ShellState) {
         self.update_kept_where(shell, |_| true);
     }
@@ -817,6 +848,9 @@ impl Engine {
     pub fn update_kept_where(&mut self, shell: &ShellState, own: impl Fn(&str) -> bool) {
         let mut want: HashMap<String, (u8, i64)> = HashMap::new();
         for thread in shell.top_level_active_threads().filter(|t| own(&t.id)) {
+            if self.missing.contains(&thread.id) {
+                continue;
+            }
             let tier = match shell.activity(&thread.id) {
                 ThreadActivity::NeedsAttention => 1,
                 ThreadActivity::Working => 2,
@@ -826,6 +860,9 @@ impl Engine {
             want.insert(thread.id.clone(), (tier, updated));
         }
         for (id, ix) in &self.index {
+            if self.missing.contains(id) {
+                continue;
+            }
             let shown = shell.find_thread(id).filter(|_| own(id));
             if shown.is_some_and(|t| t.deleted_at.is_some()) {
                 continue;
@@ -840,23 +877,40 @@ impl Engine {
                     .or_insert((3, ix.active_at.max(ix.opened_at)));
             }
         }
-        self.kept = Some(want.keys().cloned().collect());
-        for id in &self.open {
-            want.insert(id.clone(), (0, i64::MAX));
-        }
-        let mut ranked: Vec<(u8, std::cmp::Reverse<i64>, String)> = want
+        let kept_disk: HashSet<String> = want.keys().cloned().collect();
+        self.kept = Some(kept_disk.clone());
+
+        let open_live: Vec<String> = self
+            .open
+            .iter()
+            .filter(|id| !self.missing.contains(*id))
+            .cloned()
+            .collect();
+        let open_set: HashSet<&str> = open_live.iter().map(String::as_str).collect();
+
+        let mut background: Vec<(u8, std::cmp::Reverse<i64>, String)> = want
             .into_iter()
+            .filter(|(id, _)| !open_set.contains(id.as_str()))
             .map(|(id, (tier, at))| (tier, std::cmp::Reverse(at), id))
             .collect();
-        ranked.sort();
-        let keep: HashSet<String> = ranked.iter().map(|(_, _, id)| id.clone()).collect();
-        for (rank, (_, _, id)) in ranked.into_iter().enumerate() {
+        background.sort();
+        if let Some(cap) = self.settings.max_background_subscriptions {
+            background.truncate(cap);
+        }
+        let live_bg: HashSet<String> = background.iter().map(|(_, _, id)| id.clone()).collect();
+        self.live_kept = Some(live_bg);
+
+        let mut ranked: Vec<(String, u32)> = Vec::with_capacity(open_live.len() + background.len());
+        for id in &open_live {
+            ranked.push((id.clone(), 0));
+        }
+        for (idx, (_, _, id)) in background.into_iter().enumerate() {
             // Rank 0 never waits for an opening slot: only a thread on screen gets it.
-            let rank = if self.open.contains(&id) {
-                0
-            } else {
-                u32::try_from(rank + 1).unwrap_or(u32::MAX)
-            };
+            let rank = u32::try_from(idx + 1).unwrap_or(u32::MAX);
+            ranked.push((id, rank));
+        }
+        let live_subscribe: HashSet<String> = ranked.iter().map(|(id, _)| id.clone()).collect();
+        for (id, rank) in ranked {
             match self.subscribed.get(&id) {
                 Some(now) if *now == rank => {}
                 // Only the order changes: a stream the server ended or refused stays down.
@@ -874,30 +928,37 @@ impl Engine {
                 }
             }
         }
-        let leaving: Vec<String> = self
+        // Unsubscribe background threads that fell outside the live cap, while keeping their
+        // device rows intact if they are still in `kept_disk` or held in memory.
+        let unsubscribing: Vec<String> = self
             .subscribed
             .keys()
-            .chain(self.index.keys())
-            .filter(|id| !keep.contains(*id))
+            .filter(|id| !live_subscribe.contains(*id))
             .cloned()
             .collect();
-        for id in leaving {
-            // A closed thread still in memory keeps its rows until it leaves memory, so
-            // opening it again resumes from its cursor.
-            if self.held.contains_key(&id) && !self.open.contains(&id) {
-                if self.subscribed.remove(&id).is_some() {
-                    self.sub_generation.remove(&id);
-                    self.catching_up.remove(&id);
-                    self.resetting.remove(&id);
-                    self.stale.remove(&id);
-                    self.perf.current_on_load.remove(&id);
-                    self.perf.synchronized.remove(&id);
-                    self.connection.unsubscribe_thread(&id);
-                }
+        for id in unsubscribing {
+            if kept_disk.contains(&id)
+                || (self.held.contains_key(&id) && !open_set.contains(id.as_str()))
+            {
+                self.unsubscribe_only(&id);
             } else {
                 self.forget(&id, false);
             }
         }
+        // Forget threads that left the kept set (and are neither open nor held in memory).
+        let leaving_disk: Vec<String> = self
+            .index
+            .keys()
+            .filter(|id| !kept_disk.contains(*id) && !open_set.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in leaving_disk {
+            if !self.held.contains_key(&id) {
+                self.forget(&id, false);
+            }
+        }
+        self.missing
+            .retain(|id| self.open.contains(id) || shell.find_thread(id).is_some());
         if conn_client::perf::enabled() {
             self.perf.kept_ranked = true;
             self.check_kept_current();
@@ -905,12 +966,15 @@ impl Engine {
     }
 
     /// Drops a thread the server refused as missing/deleted: unsubscribes it in the driver so
-    /// reconnects never retry it, removes its device rows, and clears in-memory state.
+    /// reconnects never retry it, records it as missing so `update_kept` will not re-subscribe
+    /// it on subsequent shell bursts, removes its device rows, and clears in-memory state.
     /// Returns `false` when `generation` belongs to a superseded stream.
     pub fn forget_missing(&mut self, id: &str, generation: Option<u64>) -> bool {
         if !self.is_current_generation(id, generation) {
             return false;
         }
+        self.missing.insert(id.to_owned());
+        self.open.retain(|open| open != id);
         self.subscribed.remove(id);
         self.sub_generation.remove(id);
         self.catching_up.remove(id);
@@ -922,6 +986,9 @@ impl Engine {
         self.perf.synchronized.remove(id);
         if let Some(kept) = &mut self.kept {
             kept.remove(id);
+        }
+        if let Some(live_kept) = &mut self.live_kept {
+            live_kept.remove(id);
         }
         self.connection.unsubscribe_thread(id);
         self.index.remove(id);
@@ -1103,9 +1170,9 @@ fn held_from(id: &str, window: Window) -> Held {
     }
 }
 
-/// The database task: commits everything queued in one transaction, moves the resume cursors,
-/// then answers the reads queued with it, so a read sees every write queued before it. Writes
-/// alone are gathered for [`WRITE_WINDOW`] first; a cursor still moves only after its commit.
+/// The database task: commits pending thread writes in one transaction, moves the resume
+/// cursors, serves reads before multi-MB shell saves so thread opens are never head-of-line
+/// blocked, runs incremental vacuum after deletions/evictions, and signals flush waiters.
 async fn run(
     pool: SqlitePool,
     env: String,
@@ -1115,30 +1182,45 @@ async fn run(
 ) {
     let mut batch: HashMap<String, ThreadWrite> = HashMap::new();
     let mut reads: Reads = vec![];
+    let mut flushes: Flushes = vec![];
     // Threads whose rows a failed write lost: their cursor stays until a fresh window, so a
     // later write cannot move it past the lost change.
     let mut frozen: HashSet<String> = HashSet::new();
     let mut shell: Option<Box<ShellState>> = None;
+    let mut vacuum_due = false;
+    let mut closed = false;
     loop {
-        if batch.is_empty() && reads.is_empty() && shell.is_none() {
+        if batch.is_empty()
+            && reads.is_empty()
+            && flushes.is_empty()
+            && shell.is_none()
+            && !vacuum_due
+        {
+            if closed {
+                return;
+            }
             match jobs.recv().await {
-                Some(job) => take(job, &mut batch, &mut reads, &mut shell),
+                Some(job) => take(job, &mut batch, &mut reads, &mut shell, &mut flushes),
                 None => return,
             }
         }
         // A read, a flush or the thread list goes at once; writes alone wait a moment for more,
         // so a streaming turn commits a few times a second rather than on every token.
-        let mut closed = false;
         let due = tokio::time::Instant::now() + WRITE_WINDOW;
         loop {
             while let Ok(job) = jobs.try_recv() {
-                take(job, &mut batch, &mut reads, &mut shell);
+                take(job, &mut batch, &mut reads, &mut shell, &mut flushes);
             }
-            if !reads.is_empty() || shell.is_some() || batch.is_empty() {
+            if closed
+                || !reads.is_empty()
+                || !flushes.is_empty()
+                || shell.is_some()
+                || batch.is_empty()
+            {
                 break;
             }
             match tokio::time::timeout_at(due, jobs.recv()).await {
-                Ok(Some(job)) => take(job, &mut batch, &mut reads, &mut shell),
+                Ok(Some(job)) => take(job, &mut batch, &mut reads, &mut shell, &mut flushes),
                 Ok(None) => {
                     closed = true;
                     break;
@@ -1146,23 +1228,12 @@ async fn run(
                 Err(_) => break,
             }
         }
-        if let Some(list) = shell.take() {
-            let saved =
-                conn_state::environments::LinkedShellSnapshot::capture_inventory(&env, &list);
-            drop(list);
-            match saved.to_json() {
-                Ok(bytes) => {
-                    if let Err(e) = db::write_shell(&pool, &env, &bytes).await {
-                        eprintln!("conn-cache: shell save failed: {e}");
-                    }
-                }
-                Err(e) => eprintln!("conn-cache: shell save failed: {e}"),
-            }
-        }
         if !batch.is_empty() {
             let mut writes = std::mem::take(&mut batch);
+            let mut had_deletions = false;
             for (thread, write) in &mut writes {
                 if write.reset || write.forget {
+                    had_deletions = true;
                     frozen.remove(thread);
                 } else if frozen.contains(thread) {
                     write.seq = None;
@@ -1176,6 +1247,9 @@ async fn run(
                 .collect();
             match db::commit(&pool, &env, writes).await {
                 Ok(committed) => {
+                    if had_deletions {
+                        vacuum_due = true;
+                    }
                     let mut at = committed_at
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1194,6 +1268,7 @@ async fn run(
                 }
             }
         }
+        // Serve reads before shell saves so multi-MB shell JSON never blocks thread opens.
         for (thread, before, reply) in reads.drain(..) {
             let window = db::read_window(&pool, &env, &thread, before, true)
                 .await
@@ -1201,19 +1276,44 @@ async fn run(
                 .flatten();
             let _ = reply.send(window);
         }
-        if closed {
-            return;
+        while let Ok(job) = jobs.try_recv() {
+            take(job, &mut batch, &mut reads, &mut shell, &mut flushes);
+        }
+        if !reads.is_empty() {
+            continue;
+        }
+        if let Some(list) = shell.take() {
+            let saved =
+                conn_state::environments::LinkedShellSnapshot::capture_inventory(&env, &list);
+            drop(list);
+            match saved.to_json() {
+                Ok(bytes) => {
+                    if let Err(e) = db::write_shell(&pool, &env, &bytes).await {
+                        eprintln!("conn-cache: shell save failed: {e}");
+                    }
+                }
+                Err(e) => eprintln!("conn-cache: shell save failed: {e}"),
+            }
+        }
+        if vacuum_due {
+            vacuum_due = false;
+            let _ = db::incremental_vacuum(&pool, db::INCREMENTAL_VACUUM_PAGES).await;
+        }
+        for reply in flushes.drain(..) {
+            let _ = reply.send(());
         }
     }
 }
 
 type Reads = Vec<(String, Option<f64>, oneshot::Sender<Option<Window>>)>;
+type Flushes = Vec<oneshot::Sender<()>>;
 
 fn take(
     job: Job,
     batch: &mut HashMap<String, ThreadWrite>,
     reads: &mut Reads,
     shell: &mut Option<Box<ShellState>>,
+    flushes: &mut Flushes,
 ) {
     match job {
         Job::Write(thread, write) => match batch.get_mut(&thread) {
@@ -1228,6 +1328,7 @@ fn take(
             reply,
         } => reads.push((thread, before, reply)),
         Job::Shell(list) => *shell = Some(list),
+        Job::Flush(reply) => flushes.push(reply),
     }
 }
 
@@ -1299,8 +1400,8 @@ mod tests {
     }
 
     /// Waits until the database task has committed everything queued so far.
-    async fn settle(engine: &Engine, thread: &str) {
-        let _ = engine.read(thread, None).await;
+    async fn settle(engine: &Engine, _thread: &str) {
+        engine.flush().await;
     }
 
     async fn open(engine: &mut Engine, thread: &str) {
@@ -1749,6 +1850,7 @@ mod tests {
             &path,
             Settings {
                 threads_in_memory: Some(0),
+                ..Settings::default()
             },
         )
         .await;
@@ -2034,6 +2136,7 @@ mod tests {
             connection(&rt),
             Settings {
                 threads_in_memory: Some(0),
+                ..Settings::default()
             },
         )
         .await
@@ -2073,6 +2176,7 @@ mod tests {
             &path,
             Settings {
                 threads_in_memory: Some(0),
+                ..Settings::default()
             },
         )
         .await;
@@ -2148,6 +2252,7 @@ mod tests {
             &path,
             Settings {
                 threads_in_memory: Some(0),
+                ..Settings::default()
             },
         )
         .await;
@@ -2378,5 +2483,268 @@ mod tests {
             .await
             .unwrap_or_default();
         assert!(!index.contains_key(&thread), "removed from device DB");
+    }
+
+    fn shell_with_threads(threads: &[(&str, &str, &str)]) -> ShellState {
+        let template = stream("shell_thread_updates.json")[0]["thread"].clone();
+        let mut shell = ShellState::default();
+        let rows: Vec<Value> = threads
+            .iter()
+            .map(|(id, status, updated_at)| {
+                let mut row = template.clone();
+                row["id"] = json!(id);
+                row["title"] = json!(id);
+                row["lineage"]["rootThreadId"] = json!(id);
+                row["createdAt"] = json!(updated_at);
+                row["updatedAt"] = json!(updated_at);
+                row["status"] = json!(if *status == "attention" {
+                    "waiting"
+                } else {
+                    *status
+                });
+                if *status == "attention" {
+                    row["pendingRuntimeRequest"] = json!({
+                        "id": format!("req-{id}"),
+                        "kind": "permission",
+                        "createdAt": updated_at,
+                    });
+                }
+                row
+            })
+            .collect();
+        let item = from_json(json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "schemaVersion": 2,
+                "snapshotSequence": 100,
+                "projects": [],
+                "threads": rows,
+                "archivedThreads": [],
+            }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        shell.apply(item);
+        shell.synchronized = true;
+        shell
+    }
+
+    /// Background kept-set subscriptions are capped while open threads stay subscribed and
+    /// overflow idle threads retain their device rows so opening them catches up from cursor.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn background_kept_subscriptions_are_capped_and_overflow_rows_stay_cached() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let mut engine = engine(
+            &path,
+            Settings {
+                threads_in_memory: Some(0),
+                max_background_subscriptions: Some(2),
+            },
+        )
+        .await;
+        // Seed an older idle thread on disk with a cursor so we can prove it isn't forgotten.
+        engine.index.entry("idle-old".into()).or_default().cursor = Some(42);
+        engine
+            .committed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert("idle-old".into(), 42);
+
+        open(&mut engine, "open-thread").await;
+        let shell = shell_with_threads(&[
+            ("idle-old", "idle", "2026-11-20T00:00:00.000Z"),
+            ("idle-new", "idle", "2026-11-28T00:00:00.000Z"),
+            ("working-1", "running", "2026-11-25T00:00:00.000Z"),
+            ("attention-1", "attention", "2026-11-21T00:00:00.000Z"),
+        ]);
+        engine.update_kept(&shell);
+
+        assert_eq!(
+            engine.subscribed.get("open-thread"),
+            Some(&0),
+            "open always subscribed"
+        );
+        assert!(
+            engine.subscribed.contains_key("attention-1"),
+            "tier 1 subscribed"
+        );
+        assert!(
+            engine.subscribed.contains_key("working-1"),
+            "tier 2 subscribed"
+        );
+        assert!(
+            !engine.subscribed.contains_key("idle-new"),
+            "over background cap"
+        );
+        assert!(
+            !engine.subscribed.contains_key("idle-old"),
+            "over background cap"
+        );
+        assert_eq!(
+            engine.subscribed.len(),
+            3,
+            "1 open + 2 capped background subscriptions"
+        );
+        // Overflow kept threads stay in `kept` and retain their stored cursor on disk.
+        assert!(engine.is_kept("idle-old"));
+        assert_eq!(engine.cursor("idle-old"), Some(42));
+
+        // Opening an overflow idle thread subscribes it at rank 0; closing it unsubscribes
+        // immediately without forgetting its cached rows.
+        open(&mut engine, "idle-old").await;
+        assert_eq!(engine.subscribed.get("idle-old"), Some(&0));
+        engine.close_thread("idle-old");
+        assert!(!engine.subscribed.contains_key("idle-old"));
+        assert_eq!(
+            engine.cursor("idle-old"),
+            Some(42),
+            "rows kept for next open"
+        );
+    }
+
+    /// An open dead thread forgotten via `forget_missing` is skipped by subsequent `update_kept`
+    /// bursts even if the shell has not yet dropped it, and does not re-subscribe.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn forget_missing_open_dead_thread_is_not_resubscribed_on_shell_bursts() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let mut engine = engine(&path, Settings::default()).await;
+        open(&mut engine, "dead-open").await;
+        let generation = engine
+            .sub_generation
+            .get("dead-open")
+            .copied()
+            .unwrap_or_else(|| panic!("generation"));
+        assert!(engine.forget_missing("dead-open", Some(generation)));
+        assert!(!engine.subscribed.contains_key("dead-open"));
+
+        // Even while a stale shell still lists the thread, shell bursts must not re-subscribe it.
+        let stale_shell = shell_with_threads(&[
+            ("dead-open", "idle", "2026-11-28T00:00:00.000Z"),
+            ("alive", "idle", "2026-11-27T00:00:00.000Z"),
+        ]);
+        engine.update_kept(&stale_shell);
+        assert!(
+            !engine.subscribed.contains_key("dead-open"),
+            "dead thread must not be re-subscribed on shell burst"
+        );
+        assert!(engine.subscribed.contains_key("alive"));
+
+        // Once the shell drops the thread, `missing` forgets it cleanly.
+        let clean_shell = shell_with_threads(&[("alive", "idle", "2026-11-27T00:00:00.000Z")]);
+        engine.update_kept(&clean_shell);
+        assert!(!engine.missing.contains("dead-open"));
+    }
+
+    /// `Job::Read` is served before a queued `Job::Shell` so multi-MB shell saves never
+    /// head-of-line block thread opens.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn reads_are_served_before_shell_saves() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let items = stream("thread_turn_stream.json");
+        let thread = items[0]["projection"]["thread"]["id"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let mut engine = engine(&path, Settings::default()).await;
+        let mut snapshot = items[0].clone();
+        snapshot["projection"]["thread"]["title"] = json!("before-shell");
+        engine.handle(
+            &thread,
+            from_json(snapshot).unwrap_or_else(|e| panic!("{e}")),
+        );
+        settle(&engine, &thread).await;
+
+        // A trigger mutates the thread's title the moment `db::write_shell` runs. If `Job::Shell`
+        // ran ahead of `Job::Read`, the read would observe `"after-shell"` instead of `"before-shell"`.
+        sqlx::query(
+            "CREATE TRIGGER mark_shell_write BEFORE INSERT ON shells
+             BEGIN
+               UPDATE threads SET record = json_set(record, '$.title', 'after-shell');
+             END",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let mut shell = ShellState::default();
+        shell.sequence = Some(777);
+        // Enqueue `Job::Shell` first, then `Job::Read`, before yielding to the worker task.
+        engine.save_shell(shell);
+        let read_pending = engine.read(&thread, None);
+        let window = read_pending
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("read returned stored window"));
+        assert_eq!(
+            window.record["title"], "before-shell",
+            "read must be served before the queued shell save runs"
+        );
+        // `flush()` still waits for the shell save to finish.
+        engine.flush().await;
+        let after_window = engine
+            .read(&thread, None)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("window after shell save"));
+        assert_eq!(
+            after_window.record["title"], "after-shell",
+            "shell save ran after the prioritized read"
+        );
+        let saved = db::read_shell(&engine.pool, "env")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .and_then(|bytes| saved_shell(&bytes, "env"));
+        assert_eq!(saved.map(|s| s.sequence), Some(Some(777)));
+    }
+
+    /// Client SQLite uses `auto_vacuum = INCREMENTAL`, bounds WAL size with `journal_size_limit`,
+    /// and runs `incremental_vacuum` after deletions/evictions to reclaim free pages.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn client_sqlite_configures_incremental_vacuum_and_reclaims_deleted_pages() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("local.sqlite3");
+        let engine = engine(&path, Settings::default()).await;
+        let auto_vacuum: i64 = sqlx::query_scalar("PRAGMA auto_vacuum")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(auto_vacuum, 2, "INCREMENTAL auto_vacuum");
+        let journal_limit: i64 = sqlx::query_scalar("PRAGMA journal_size_limit")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(journal_limit, 4_194_304, "4 MiB journal_size_limit");
+
+        // Write a sizable thread and then forget it: incremental_vacuum runs after the deletion.
+        let mut batch = HashMap::new();
+        batch.insert("big".to_owned(), long_thread(10, 4, 2048));
+        db::commit(&engine.pool, "env", batch)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let pages_before: i64 = sqlx::query_scalar("PRAGMA page_count")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        engine.write(
+            "big",
+            ThreadWrite {
+                forget: true,
+                ..ThreadWrite::default()
+            },
+        );
+        engine.flush().await;
+        let pages_after: i64 = sqlx::query_scalar("PRAGMA page_count")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            pages_after < pages_before,
+            "incremental_vacuum shrank page_count from {pages_before} to {pages_after}"
+        );
     }
 }

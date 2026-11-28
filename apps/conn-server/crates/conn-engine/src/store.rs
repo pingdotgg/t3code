@@ -1,12 +1,14 @@
 //! The SQLite store: the event log, the projections the streams read, command receipts.
 //!
-//! One connection, one writer. Every write runs inside a [`Tx`]: a command or a batch of
-//! provider events appends events, each event updates the projection in the same
-//! transaction, and the commit recomputes the shell rows it touched. Nothing here keeps a
-//! thread's history in memory; snapshots and replays read it back from SQLite.
+//! One WAL writer connection plus a small pool of read-only WAL reader connections. Every write
+//! runs inside a [`Tx`]: a command or a batch of provider events appends events, each event
+//! updates the projection in the same transaction, and the commit recomputes the shell rows it
+//! touched. Slow reads (`bounded_thread`, `searchThreads`, `shell_snapshot`, `thread_transcript`,
+//! `thread_outline`) run on [`ReadPool`] so they never block live streaming commits. Nothing here
+//! keeps a thread's history in memory; snapshots and replays read it back from SQLite.
 //!
-//! Settings chosen for memory: WAL, `synchronous=NORMAL` (no fsync per commit), a 1 MiB page
-//! cache, no mmap, and no statement cache (the `cache` feature is off).
+//! Settings: WAL, `synchronous=NORMAL` (no fsync per commit), 4 MiB writer / 2 MiB reader page
+//! cache, no mmap, and per-connection prepared statement caching (`prepare_cached`).
 
 use std::path::Path;
 
@@ -29,6 +31,7 @@ CREATE TABLE IF NOT EXISTS events (
   event     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_by_thread ON events(thread_id, seq);
+CREATE INDEX IF NOT EXISTS events_streaming_by_seq ON events(seq) WHERE streaming = 1;
 CREATE INDEX IF NOT EXISTS created_runs_by_command ON events(command_id, seq) WHERE type = 'run.created';
 CREATE TABLE IF NOT EXISTS threads (
   id          TEXT PRIMARY KEY,
@@ -205,38 +208,54 @@ pub(crate) const COLLECTIONS: [&str; 15] = [
 
 /// Every event type [`collection_of`] maps to a row, as SQL, for the rowless-event reads. The
 /// `rowless_events_by_thread` index is built from it at open; a test holds it to `collection_of`.
-const ROW_EVENT_TYPES: &str =
-    "'run.created','run.updated','run-attempt.created','run-attempt.updated','node.updated',
+macro_rules! row_event_types {
+    () => {
+        "'run.created','run.updated','run-attempt.created','run-attempt.updated','node.updated',
   'subagent.updated','provider-session.attached','provider-session.updated',
   'provider-thread.updated','provider-turn.updated','runtime-request.updated',
   'message.updated','plan.updated','turn-item.updated','checkpoint-scope.created',
   'checkpoint.captured','context-handoff.updated','context-transfer.created',
-  'context-transfer.updated'";
+  'context-transfer.updated'"
+    };
+}
+
+const ROW_EVENT_TYPES: &str = row_event_types!();
 
 /// The sequences of a thread's rows changed after `?2` and of its rowless events after it,
 /// each input bounded to its first `?3` by sequence.
-fn changed_seqs() -> String {
-    format!(
-        "SELECT seq FROM (SELECT seq FROM entities INDEXED BY entities_by_seq
-           WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3)
-         UNION SELECT seq FROM (SELECT seq FROM events WHERE thread_id = ?1 AND seq > ?2
-           AND type NOT IN ({ROW_EVENT_TYPES}) ORDER BY seq LIMIT ?3)"
-    )
-}
+#[cfg(test)]
+const CHANGED_SEQS_SQL: &str = concat!(
+    "SELECT seq FROM (SELECT seq FROM entities INDEXED BY entities_by_seq
+       WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3)
+     UNION SELECT seq FROM (SELECT seq FROM events WHERE thread_id = ?1 AND seq > ?2
+       AND type NOT IN (",
+    row_event_types!(),
+    ") ORDER BY seq LIMIT ?3)"
+);
+
+const THREAD_CHANGES_SQL: &str = concat!(
+    "SELECT seq, event FROM events WHERE seq IN (
+     SELECT seq FROM (SELECT seq FROM entities INDEXED BY entities_by_seq
+       WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3)
+     UNION SELECT seq FROM (SELECT seq FROM events WHERE thread_id = ?1 AND seq > ?2
+       AND type NOT IN (",
+    row_event_types!(),
+    ") ORDER BY seq LIMIT ?3)) ORDER BY seq LIMIT ?3"
+);
 
 /// Whether a thread's rows changed after `?2` hold a rolled-back run, or its events a second
 /// `thread.created`. The runs are picked from `entities_by_seq` alone, which holds `kind`, so
 /// only their bodies are read. The rowless-event filter lets `thread.created` use its index.
-fn need_reset_sql() -> String {
-    format!(
-        "SELECT EXISTS (SELECT 1 FROM entities WHERE thread_id = ?1 AND kind = 'runs'
-           AND id IN (SELECT id FROM entities INDEXED BY entities_by_seq
-             WHERE thread_id = ?1 AND seq > ?2 AND kind = 'runs')
-           AND json_extract(body, '$.status') = 'rolled_back')
-         OR EXISTS (SELECT 1 FROM events WHERE thread_id = ?1 AND seq > ?2
-           AND type = 'thread.created' AND type NOT IN ({ROW_EVENT_TYPES}))"
-    )
-}
+const NEED_RESET_SQL: &str = concat!(
+    "SELECT EXISTS (SELECT 1 FROM entities WHERE thread_id = ?1 AND kind = 'runs'
+       AND id IN (SELECT id FROM entities INDEXED BY entities_by_seq
+         WHERE thread_id = ?1 AND seq > ?2 AND kind = 'runs')
+       AND json_extract(body, '$.status') = 'rolled_back')
+     OR EXISTS (SELECT 1 FROM events WHERE thread_id = ?1 AND seq > ?2
+       AND type = 'thread.created' AND type NOT IN (",
+    row_event_types!(),
+    "))"
+);
 
 /// The projection collection an event type replaces an entity in. One line per event kind.
 fn collection_of(event_type: &str) -> Option<&'static str> {
@@ -283,12 +302,38 @@ pub(crate) type CommandEvent = (u64, String, Value);
 
 /// Shell changes kept for resuming streams. An older cursor gets a fresh snapshot instead.
 pub(crate) const SHELL_CHANGES_KEEP: i64 = 1024;
+/// Streaming (`streaming = 1`) events within this many sequences of high water are kept for
+/// live and resuming streams; older superseded streaming rows no longer referenced by
+/// `entities.seq` are pruned during periodic maintenance.
+pub(crate) const STREAMING_EVENTS_KEEP: u64 = 1024;
+/// Bound per-maintenance deletion so a large backlog of old streaming rows drains smoothly.
+const STREAMING_PRUNE_BATCH: i64 = 1024;
 /// `SHELL_RESUME_MAX_GAP`: past this many events a snapshot is cheaper than the replay.
 const SHELL_RESUME_MAX_GAP: u64 = 1_000;
 /// `SHELL_REPLAY_PAYLOAD_BUDGET_BYTES`: raw event bytes a shell resume may replay.
 const SHELL_REPLAY_BUDGET_BYTES: i64 = 8 * 1024 * 1024;
 /// Retention runs when the sequence crosses a multiple of this, not on every commit.
 const PRUNE_EVERY: u64 = 256;
+/// Number of read-only WAL reader connections in [`ReadPool`].
+const READER_POOL_SIZE: usize = 4;
+/// Busy timeout for read-only WAL connections.
+const READER_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Per-connection prepared statement cache capacity (`rusqlite` `cache` feature).
+const STMT_CACHE_CAPACITY: usize = 64;
+
+const PRUNE_STREAMING_EVENTS_SQL: &str = "DELETE FROM events
+ WHERE seq IN (
+   SELECT e.seq FROM events e INDEXED BY events_streaming_by_seq
+   WHERE e.streaming = 1
+     AND e.seq <= ?1
+     AND NOT EXISTS (
+       SELECT 1 FROM entities INDEXED BY entities_by_seq
+       WHERE entities.thread_id = e.thread_id
+         AND entities.seq = e.seq
+     )
+   ORDER BY e.seq
+   LIMIT ?2
+ )";
 
 fn err(e: rusqlite::Error) -> String {
     format!("store: {e}")
@@ -487,16 +532,135 @@ impl Owner {
 /// The last sequence the database holds.
 fn stored_high(conn: &Connection) -> StoreResult<u64> {
     let high: i64 = conn
-        .query_row(
+        .prepare_cached(
             "SELECT MAX(COALESCE((SELECT MAX(seq) FROM events), 0),
                         COALESCE((SELECT MAX(seq) FROM shell_changes), 0),
                         COALESCE((SELECT MAX(sequence) FROM receipts), 0),
                         COALESCE((SELECT value FROM meta WHERE key = 'imported_through'), 0))",
-            [],
-            |row| row.get(0),
         )
+        .map_err(err)?
+        .query_row([], |row| row.get(0))
         .map_err(err)?;
     Ok(high.max(0) as u64)
+}
+
+/// A read-only view of one consistent WAL snapshot (or the writer connection in tests).
+pub(crate) struct StoreRead<'a> {
+    conn: &'a Connection,
+    high: u64,
+    imported_through: u64,
+    clock: &'a dyn crate::clock::Clock,
+}
+
+impl StoreRead<'_> {
+    pub(crate) fn raw(&self) -> &Connection {
+        self.conn
+    }
+
+    pub(crate) fn high_water(&self) -> u64 {
+        self.high
+    }
+
+    pub(crate) fn imported_through(&self) -> u64 {
+        self.imported_through
+    }
+
+    pub(crate) fn now_millis(&self) -> u64 {
+        self.clock.now_millis()
+    }
+}
+
+/// A small pool of `SQLITE_OPEN_READ_ONLY` WAL reader connections so slow reads never block
+/// live streaming commits on the single writer connection. Starts with one reader and lazily
+/// opens additional connections up to [`READER_POOL_SIZE`] under concurrent read load.
+pub(crate) struct ReadPool {
+    path: std::path::PathBuf,
+    conns: std::sync::Mutex<Vec<Connection>>,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    imported_through: u64,
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
+}
+
+impl ReadPool {
+    fn open_reader(path: &Path) -> StoreResult<Connection> {
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags).map_err(err)?;
+        conn.busy_timeout(READER_BUSY_TIMEOUT).map_err(err)?;
+        conn.execute_batch(
+            "PRAGMA query_only=ON;
+             PRAGMA cache_size=-2048;
+             PRAGMA mmap_size=0;",
+        )
+        .map_err(err)?;
+        conn.set_prepared_statement_cache_capacity(STMT_CACHE_CAPACITY);
+        Ok(conn)
+    }
+
+    pub(crate) fn open(
+        path: &Path,
+        imported_through: u64,
+        clock: std::sync::Arc<dyn crate::clock::Clock>,
+    ) -> StoreResult<Self> {
+        let first = Self::open_reader(path)?;
+        let mut conns = Vec::with_capacity(READER_POOL_SIZE);
+        conns.push(first);
+        Ok(Self {
+            path: path.to_path_buf(),
+            permits: std::sync::Arc::new(tokio::sync::Semaphore::new(READER_POOL_SIZE)),
+            conns: std::sync::Mutex::new(conns),
+            imported_through,
+            clock,
+        })
+    }
+
+    pub(crate) async fn acquire_permit(&self) -> tokio::sync::OwnedSemaphorePermit {
+        self.permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("read pool semaphore closed")
+    }
+
+    /// Runs `f` inside a deferred read transaction on a pooled WAL reader connection, pinning a
+    /// consistent WAL snapshot and reading its matching `stored_high` before invoking `f`.
+    pub(crate) fn run_with_permit<T>(
+        &self,
+        _permit: tokio::sync::OwnedSemaphorePermit,
+        f: impl FnOnce(&StoreRead<'_>) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        struct ReturnConn<'a> {
+            pool: &'a ReadPool,
+            conn: Option<Connection>,
+        }
+        impl Drop for ReturnConn<'_> {
+            fn drop(&mut self) {
+                if let Some(conn) = self.conn.take() {
+                    crate::lock(&self.pool.conns).push(conn);
+                }
+            }
+        }
+        let conn = match crate::lock(&self.conns).pop() {
+            Some(conn) => conn,
+            None => Self::open_reader(&self.path)?,
+        };
+        let mut guard = ReturnConn {
+            pool: self,
+            conn: Some(conn),
+        };
+        let conn = guard.conn.as_mut().expect("connection present");
+        let tx = conn.transaction().map_err(err)?;
+        let high = stored_high(&tx)?;
+        let reader = StoreRead {
+            conn: &tx,
+            high,
+            imported_through: self.imported_through,
+            clock: self.clock.as_ref(),
+        };
+        let result = f(&reader);
+        drop(tx);
+        result
+    }
 }
 
 /// Whether a single-statement write may go ahead ([`Store::lease`]).
@@ -538,11 +702,9 @@ pub(crate) fn owns(conn: &Connection, owner: Option<&Owner>) -> StoreResult<bool
         return Ok(false);
     };
     let current: Option<i64> = conn
-        .query_row(
-            "SELECT value FROM meta WHERE key = 'engine_epoch'",
-            [],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT value FROM meta WHERE key = 'engine_epoch'")
+        .map_err(err)?
+        .query_row([], |row| row.get(0))
         .optional()
         .map_err(err)?;
     Ok(current == Some(epoch))
@@ -572,11 +734,12 @@ impl Store {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
-             PRAGMA cache_size=-1024;
+             PRAGMA cache_size=-4096;
              PRAGMA mmap_size=0;
              PRAGMA journal_size_limit=4194304;",
         )
         .map_err(err)?;
+        conn.set_prepared_statement_cache_capacity(STMT_CACHE_CAPACITY);
         conn.execute_batch(SCHEMA).map_err(err)?;
         // A thread's events that write no row (`thread_changes_after`).
         conn.execute_batch(&format!(
@@ -812,6 +975,221 @@ impl Store {
         })
     }
 
+    /// Read-only view backed by this writer connection at [`Self::high_water`].
+    pub(crate) fn reader(&self) -> StoreRead<'_> {
+        StoreRead {
+            conn: &self.conn,
+            high: self.high_water(),
+            imported_through: self.imported_through,
+            clock: self.clock.as_ref(),
+        }
+    }
+
+    /// The sequence a handled command answered with, accepted or refused.
+    pub(crate) fn receipt(&self, command_id: &str) -> StoreResult<Option<u64>> {
+        self.reader().receipt(command_id)
+    }
+
+    /// What a handled command's receipt recorded (`CommandReceiptStore.ts`).
+    pub(crate) fn outcome(&self, command_id: &str) -> StoreResult<Option<Receipt>> {
+        self.reader().outcome(command_id)
+    }
+
+    /// Records a refused command, as T3's `commitRejectedCommand`, so a retry gets the same
+    /// answer. A receipt already there stays.
+    pub(crate) fn record_refusal(&self, key: &ReceiptKey<'_>, refusal: &str) -> StoreResult<()> {
+        refuse(&self.conn, key, refusal)
+    }
+
+    pub(crate) fn accepted_first_message(
+        &self,
+        command_id: &str,
+        thread_id: &str,
+    ) -> StoreResult<bool> {
+        self.reader().accepted_first_message(command_id, thread_id)
+    }
+
+    pub(crate) fn claimed_checkout(
+        &self,
+        command_id: &str,
+        thread_id: &str,
+    ) -> StoreResult<Option<Value>> {
+        self.reader().claimed_checkout(command_id, thread_id)
+    }
+
+    pub(crate) fn created_run_status(&self, command_id: &str) -> StoreResult<Option<String>> {
+        self.reader().created_run_status(command_id)
+    }
+
+    pub(crate) fn limit_recovery_page(&self, after: &str) -> StoreResult<Vec<Value>> {
+        self.reader().limit_recovery_page(after)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shell_snapshot(&self) -> StoreResult<Value> {
+        self.reader().shell_snapshot()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stored_shell(&self, thread_id: &str) -> StoreResult<Option<Value>> {
+        self.reader().stored_shell(thread_id)
+    }
+
+    pub(crate) fn thread_projection(&self, thread_id: &str) -> StoreResult<Option<Value>> {
+        self.reader().thread_projection(thread_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_events_after(
+        &self,
+        thread_id: &str,
+        after: u64,
+        limit: usize,
+    ) -> StoreResult<Vec<(u64, Value)>> {
+        self.reader().thread_events_after(thread_id, after, limit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stored_events_after(&self, after: u64, limit: usize) -> StoreResult<Vec<Value>> {
+        self.reader().stored_events_after(after, limit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn query_json(
+        &self,
+        sql: &str,
+        args: impl rusqlite::Params,
+    ) -> StoreResult<Vec<Value>> {
+        self.reader().query_json(sql, args)
+    }
+
+    pub(crate) fn query_rows_text(&self, sql: &str) -> StoreResult<Vec<String>> {
+        self.reader().query_rows_text(sql)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn search_threads(&self, input: &Value) -> StoreResult<Value> {
+        self.reader().search_threads(input)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn search_thread(&self, input: &Value) -> StoreResult<Value> {
+        self.reader().search_thread(input)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn command_events_after(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> StoreResult<(Vec<CommandEvent>, u64)> {
+        self.reader().command_events_after(after, limit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn command_events(&self, command_id: &str) -> StoreResult<Vec<Value>> {
+        self.reader().command_events(command_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_replay_stats(
+        &self,
+        thread_id: &str,
+        after: u64,
+        limit: usize,
+    ) -> StoreResult<ReplayStats> {
+        self.reader().thread_replay_stats(thread_id, after, limit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_changes_after(
+        &self,
+        thread_id: &str,
+        after: u64,
+        limit: usize,
+    ) -> StoreResult<Vec<(u64, Value)>> {
+        self.reader().thread_changes_after(thread_id, after, limit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_changes_if_fit(
+        &self,
+        thread_id: &str,
+        after: u64,
+        max_items: usize,
+        max_bytes: u64,
+    ) -> StoreResult<Option<Vec<(u64, Value)>>> {
+        self.reader()
+            .thread_changes_if_fit(thread_id, after, max_items, max_bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shell_changes_since(&self, after: u64) -> StoreResult<Option<Vec<Value>>> {
+        self.reader().shell_changes_since(after)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_changes_need_reset(
+        &self,
+        thread_id: &str,
+        after: u64,
+    ) -> StoreResult<bool> {
+        self.reader().thread_changes_need_reset(thread_id, after)
+    }
+
+    /// Moves the write-ahead log into the file and empties it.
+    pub(crate) fn checkpoint(&self) -> StoreResult<()> {
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(err)
+    }
+
+    /// Runs that were live when the store was last written: `(thread_id, run)`.
+    pub(crate) fn unfinished_runs(&self) -> StoreResult<Vec<(String, Value)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT thread_id, body FROM entities WHERE kind = 'runs'
+                 AND json_extract(body, '$.status') IN ('preparing','queued','starting','running','waiting')",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(err)?;
+        keyed_rows(rows)
+    }
+
+    /// Threads with a provider-native subagent still open: no process is left to end it.
+    pub(crate) fn threads_with_live_native_subagents(&self) -> StoreResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT thread_id FROM entities WHERE kind = 'subagents'
+                 AND json_extract(body, '$.origin') = 'provider_native'
+                 AND json_extract(body, '$.status') IN ('pending','running','waiting')",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn event_count(&self, thread_id: &str) -> u64 {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE thread_id = ?1",
+                [thread_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0) as u64
+    }
+}
+
+impl StoreRead<'_> {
     /// The sequence a handled command answered with, accepted or refused.
     pub(crate) fn receipt(&self, command_id: &str) -> StoreResult<Option<u64>> {
         Ok(self.outcome(command_id)?.map(|receipt| receipt.sequence))
@@ -819,13 +1197,60 @@ impl Store {
 
     /// What a handled command's receipt recorded (`CommandReceiptStore.ts`).
     pub(crate) fn outcome(&self, command_id: &str) -> StoreResult<Option<Receipt>> {
-        receipt_of(&self.conn, command_id)
+        receipt_of(self.conn, command_id)
     }
 
-    /// Records a refused command, as T3's `commitRejectedCommand`, so a retry gets the same
-    /// answer. A receipt already there stays.
-    pub(crate) fn record_refusal(&self, key: &ReceiptKey<'_>, refusal: &str) -> StoreResult<()> {
-        refuse(&self.conn, key, refusal)
+    pub(crate) fn entities(&self, thread_id: &str, kind: &str) -> StoreResult<Vec<Value>> {
+        entities(self.conn, thread_id, kind)
+    }
+
+    pub(crate) fn project(&self, project_id: &str) -> StoreResult<Option<Value>> {
+        let row: Option<String> = self
+            .conn
+            .prepare_cached("SELECT body FROM projects WHERE id = ?1")
+            .map_err(err)?
+            .query_row([project_id], |row| row.get(0))
+            .optional()
+            .map_err(err)?;
+        Ok(row
+            .map(parse)
+            .transpose()?
+            .filter(|p| p["deletedAt"].is_null()))
+    }
+
+    pub(crate) fn thread_ever_deleted(&self, thread_id: &str) -> StoreResult<bool> {
+        self.conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ?1 AND type = 'thread.deleted')",
+            )
+            .map_err(err)?
+            .query_row([thread_id], |row| row.get::<_, bool>(0))
+            .map_err(err)
+    }
+
+    pub(crate) fn open_remote_tasks(&self, limit: usize) -> StoreResult<Vec<(String, String)>> {
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT e.thread_id, e.id FROM entities e JOIN threads t ON t.id = e.thread_id
+                 WHERE e.kind = 'subagents' AND t.deleted = 0
+                   AND json_extract(e.body, '$.origin') = 'app_owned'
+                   AND json_type(e.body, '$.remoteChild') = 'object'
+                   AND (
+                     json_type(e.body, '$.result') IS NOT 'text'
+                     OR (json_extract(e.body, '$.status') IN ('cancelled', 'interrupted')
+                         AND json_type(e.body, '$.remoteChild.stoppedThere') IS NOT 'true')
+                     OR json_type(e.body, '$.remoteChild.stoppedThere') = 'false'
+                   )
+                 ORDER BY e.first_seq LIMIT ?1",
+            )
+            .map_err(err)?;
+        let rows = statement
+            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(err)?;
+        rows.map(|row| row.map_err(err)).collect()
     }
 
     /// Whether `command_id` was an accepted `message.dispatch` for `thread_id` that made a run:
@@ -837,15 +1262,15 @@ impl Store {
         thread_id: &str,
     ) -> StoreResult<bool> {
         self.conn
-            .query_row(
+            .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM receipts WHERE command_id = ?1
                      AND command_type = 'message.dispatch' AND owner_kind = 'thread'
                      AND owner_id = ?2 AND error IS NULL)
                  AND EXISTS(SELECT 1 FROM events WHERE command_id = ?1 AND thread_id = ?2
                      AND type = 'run.created')",
-                params![command_id, thread_id],
-                |row| row.get(0),
             )
+            .map_err(err)?
+            .query_row(params![command_id, thread_id], |row| row.get(0))
             .map_err(err)
     }
 
@@ -892,15 +1317,15 @@ impl Store {
     }
 
     pub(crate) fn thread_exists(&self, thread_id: &str) -> StoreResult<bool> {
-        thread(&self.conn, thread_id).map(|t| t.is_some())
+        thread(self.conn, thread_id).map(|t| t.is_some())
     }
 
     /// Whether the thread was ever created here, deleted or not.
     pub(crate) fn thread_known(&self, thread_id: &str) -> StoreResult<bool> {
         self.conn
-            .query_row("SELECT 1 FROM threads WHERE id = ?1", [thread_id], |_| {
-                Ok(())
-            })
+            .prepare_cached("SELECT 1 FROM threads WHERE id = ?1")
+            .map_err(err)?
+            .query_row([thread_id], |_| Ok(()))
             .optional()
             .map(|row| row.is_some())
             .map_err(err)
@@ -910,7 +1335,7 @@ impl Store {
     pub(crate) fn shell_snapshot(&self) -> StoreResult<Value> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT shell FROM threads INDEXED BY threads_active_shell
                  WHERE deleted = 0 AND shell IS NOT NULL AND json_extract(shell, '$.archivedAt') IS NULL
                  ORDER BY rowid",
@@ -933,11 +1358,11 @@ impl Store {
     /// The stored shell row of a live thread.
     pub(crate) fn stored_shell(&self, thread_id: &str) -> StoreResult<Option<Value>> {
         self.conn
-            .query_row(
+            .prepare_cached(
                 "SELECT shell FROM threads WHERE id = ?1 AND deleted = 0 AND shell IS NOT NULL",
-                [thread_id],
-                |row| row.get::<_, String>(0),
             )
+            .map_err(err)?
+            .query_row([thread_id], |row| row.get::<_, String>(0))
             .optional()
             .map_err(err)?
             .map(parse)
@@ -946,14 +1371,14 @@ impl Store {
 
     /// A live thread's stored record, without its history.
     pub(crate) fn thread_record(&self, thread_id: &str) -> StoreResult<Option<Value>> {
-        thread(&self.conn, thread_id)
+        thread(self.conn, thread_id)
     }
 
     /// The records idle compaction decides on (`IdleCompactionService.ts:56`), shaped as a
     /// projection: the thread, its latest run that ran, that run's user message, the active
     /// provider thread with its latest token usage, and pending requests and transfers.
     pub(crate) fn idle_compaction_records(&self, thread_id: &str) -> StoreResult<Option<Value>> {
-        let Some(thread) = thread(&self.conn, thread_id)? else {
+        let Some(thread) = thread(self.conn, thread_id)? else {
             return Ok(None);
         };
         let provider_thread = thread["activeProviderThreadId"]
@@ -1002,7 +1427,7 @@ impl Store {
 
     /// See [`crate::settlement`].
     pub(crate) fn settlement_candidates(&self, thread_id: Option<&str>) -> StoreResult<Vec<Value>> {
-        crate::settlement::candidates(&self.conn, thread_id)
+        crate::settlement::candidates(self.conn, thread_id)
     }
 
     /// What worktree cleanup weighs (T3 `storageCleanup.ts`): the shells of live and archived
@@ -1096,7 +1521,7 @@ impl Store {
     pub(crate) fn projects_snapshot(&self) -> StoreResult<Vec<Value>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT body FROM projects ORDER BY rowid")
+            .prepare_cached("SELECT body FROM projects ORDER BY rowid")
             .map_err(err)?;
         let projects = json_rows(
             stmt.query_map([], |row| row.get::<_, String>(0))
@@ -1113,7 +1538,7 @@ impl Store {
     pub(crate) fn remote_task_owners(&self) -> StoreResult<std::collections::HashSet<String>> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT DISTINCT thread_id FROM entities
                  WHERE kind = 'subagents' AND json_type(body, '$.remoteChild') = 'object'
                    AND json_extract(body, '$.origin') = 'app_owned'
@@ -1130,11 +1555,11 @@ impl Store {
     pub(crate) fn shell_changes_since(&self, after: u64) -> StoreResult<Option<Vec<Value>>> {
         let pruned: i64 = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT COALESCE((SELECT value FROM meta WHERE key = 'shell_pruned_through'), 0)",
-                [],
-                |row| row.get(0),
             )
+            .map_err(err)?
+            .query_row([], |row| row.get(0))
             .map_err(err)?;
         // Every change above the pruned mark is kept.
         if (after as i64) < pruned {
@@ -1159,23 +1584,23 @@ impl Store {
         }
         let bytes: i64 = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT COALESCE(SUM(length(CAST(event AS BLOB))), 0) FROM events
                  WHERE seq > ?1 AND seq <= ?2",
-                params![after as i64, high as i64],
-                |row| row.get(0),
             )
+            .map_err(err)?
+            .query_row(params![after as i64, high as i64], |row| row.get(0))
             .map_err(err)?;
         if bytes > SHELL_REPLAY_BUDGET_BYTES {
             return Ok(false);
         }
         let pruned: i64 = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT COALESCE((SELECT value FROM meta WHERE key = 'shell_pruned_through'), 0)",
-                [],
-                |row| row.get(0),
             )
+            .map_err(err)?
+            .query_row([], |row| row.get(0))
             .map_err(err)?;
         Ok(i64::try_from(after).is_ok_and(|after| after >= pruned))
     }
@@ -1183,7 +1608,7 @@ impl Store {
     pub(crate) fn shell_changes_after(&self, after: u64) -> StoreResult<Vec<Value>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT item FROM shell_changes WHERE seq > ?1 ORDER BY seq")
+            .prepare_cached("SELECT item FROM shell_changes WHERE seq > ?1 ORDER BY seq")
             .map_err(err)?;
         let rows = json_rows(
             stmt.query_map([after as i64], |row| row.get::<_, String>(0))
@@ -1220,12 +1645,12 @@ impl Store {
             }
             let row = self
                 .conn
-                .query_row(
+                .prepare_cached(
                     "SELECT body FROM entities
                      WHERE thread_id = ?1 AND kind = 'providerThreads' AND id = ?2",
-                    params![child, id],
-                    |row| row.get::<_, String>(0),
                 )
+                .map_err(err)?
+                .query_row(params![child, id], |row| row.get::<_, String>(0))
                 .optional()
                 .map_err(err)?;
             if let Some(row) = row {
@@ -1254,17 +1679,15 @@ impl Store {
     ) -> StoreResult<Option<(Value, bool)>> {
         let row = self
             .conn
-            .query_row(
-                "SELECT thread, activity_at, deleted FROM threads WHERE id = ?1",
-                [thread_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, bool>(2)?,
-                    ))
-                },
-            )
+            .prepare_cached("SELECT thread, activity_at, deleted FROM threads WHERE id = ?1")
+            .map_err(err)?
+            .query_row([thread_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })
             .optional()
             .map_err(err)?;
         let Some((thread, activity_at, false)) = row else {
@@ -1276,7 +1699,7 @@ impl Store {
             let rows = if kind == "turnItems" {
                 vec![]
             } else {
-                entities(&self.conn, thread_id, kind)?
+                entities(self.conn, thread_id, kind)?
             };
             projection.insert(kind.into(), Value::Array(rows));
         }
@@ -1337,7 +1760,7 @@ impl Store {
             ) {
                 projection.insert(
                     kind.into(),
-                    Value::Array(entities(&self.conn, thread_id, kind)?),
+                    Value::Array(entities(self.conn, thread_id, kind)?),
                 );
             }
         }
@@ -1359,7 +1782,7 @@ impl Store {
     fn materialize_rows(&self, rows: Vec<Value>) -> StoreResult<Vec<Value>> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT body FROM entities WHERE thread_id = ?1 AND kind = 'turnItems' AND id = ?2",
             )
             .map_err(err)?;
@@ -1466,11 +1889,11 @@ impl Store {
         sort_messages_by_turn_items(&mut messages, &turn_items);
         let latest_local_turn_ordinal = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT MAX(ordinal) FROM entities WHERE thread_id = ?1 AND kind = 'turnItems'",
-                [thread_id],
-                |row| row.get::<_, Option<i64>>(0),
             )
+            .map_err(err)?
+            .query_row([thread_id], |row| row.get::<_, Option<i64>>(0))
             .map_err(err)?
             .and_then(|n| u64::try_from(n).ok());
         Ok(Some(history::Bounded {
@@ -1483,14 +1906,14 @@ impl Store {
 
     fn history_revision(&self, thread: &Value) -> StoreResult<u64> {
         let id = thread["id"].as_str().unwrap_or_default();
-        let mut revision = latest_sequence(&self.conn, ReceiptOwner::Thread(id))?;
+        let mut revision = latest_sequence(self.conn, ReceiptOwner::Thread(id))?;
         let mut ancestor = inherited_run_fork(thread);
         let mut seen = std::collections::HashSet::from([id.to_owned()]);
         while let Some((id, _)) = ancestor {
             if !seen.insert(id.clone()) {
                 break;
             }
-            revision = revision.max(latest_sequence(&self.conn, ReceiptOwner::Thread(&id))?);
+            revision = revision.max(latest_sequence(self.conn, ReceiptOwner::Thread(&id))?);
             ancestor = self
                 .stored_thread(&id)?
                 .as_ref()
@@ -1516,7 +1939,7 @@ impl Store {
             };
             if self.unfiltered_local(thread_id, &thread)?
                 && let Some(page) =
-                    crate::outline::local_message_page(&self.conn, thread_id, sequence, cursor)
+                    crate::outline::local_message_page(self.conn, thread_id, sequence, cursor)
                         .map_err(err)?
             {
                 return self.finish_page(thread_id, sequence, page).map(Some);
@@ -1551,7 +1974,7 @@ impl Store {
         let Some((thread, _)) = self.live_thread(thread_id)? else {
             return Ok(None);
         };
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT DISTINCT body ->> '$.runId' FROM entities WHERE thread_id=? AND kind='checkpoints'
              AND body ->> '$.status'='ready' AND body ->> '$.runId' IS NOT NULL
              AND coalesce(body ->> '$.filesTotal.count', json_array_length(body,'$.files')) > 0"
@@ -1573,13 +1996,17 @@ impl Store {
         if inherited_run_fork(thread).is_some() {
             return Ok(false);
         }
-        self.conn.query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM entities WHERE thread_id=?1 AND kind='runs'
-                AND body ->> '$.status' IN ('rolled_back','queued','cancelled'))
-             AND NOT EXISTS (SELECT 1 FROM entities WHERE thread_id=?1 AND kind='attempts'
-                AND body ->> '$.status'='superseded')
-             AND NOT EXISTS (SELECT 1 FROM entities WHERE thread_id=?1 AND kind='turnItems' AND ordinal IS NULL)",
-            [thread_id], |r| r.get::<_, bool>(0)).map_err(err)
+        self.conn
+            .prepare_cached(
+                "SELECT NOT EXISTS (SELECT 1 FROM entities WHERE thread_id=?1 AND kind='runs'
+                    AND body ->> '$.status' IN ('rolled_back','queued','cancelled'))
+                 AND NOT EXISTS (SELECT 1 FROM entities WHERE thread_id=?1 AND kind='attempts'
+                    AND body ->> '$.status'='superseded')
+                 AND NOT EXISTS (SELECT 1 FROM entities WHERE thread_id=?1 AND kind='turnItems' AND ordinal IS NULL)",
+            )
+            .map_err(err)?
+            .query_row([thread_id], |r| r.get::<_, bool>(0))
+            .map_err(err)
     }
 
     pub(crate) fn thread_window(
@@ -1596,7 +2023,7 @@ impl Store {
         if self.unfiltered_local(thread_id, &thread)? {
             let mut stmt = self
                 .conn
-                .prepare(crate::outline::LOCAL_WINDOW)
+                .prepare_cached(crate::outline::LOCAL_WINDOW)
                 .map_err(err)?;
             let mut rows = stmt.query(params![thread_id, target]).map_err(err)?;
             let Some(first) = rows.next().map_err(err)? else {
@@ -1694,8 +2121,8 @@ impl Store {
             return Ok(false);
         }
         let thread_id = thread["id"].as_str().unwrap_or_default();
-        let runs = entities(&self.conn, thread_id, "runs")?;
-        let attempts = entities(&self.conn, thread_id, "attempts")?;
+        let runs = entities(self.conn, thread_id, "runs")?;
+        let attempts = entities(self.conn, thread_id, "attempts")?;
         let rule = self.visibility(thread_id, &runs, &attempts)?;
         self.transcript_rows(thread_id, "local", out, |item| rule.shows(item))
     }
@@ -1723,17 +2150,15 @@ impl Store {
     pub(crate) fn live_thread(&self, thread_id: &str) -> StoreResult<Option<(Value, String)>> {
         let row = self
             .conn
-            .query_row(
-                "SELECT thread, activity_at, deleted FROM threads WHERE id = ?1",
-                [thread_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, bool>(2)?,
-                    ))
-                },
-            )
+            .prepare_cached("SELECT thread, activity_at, deleted FROM threads WHERE id = ?1")
+            .map_err(err)?
+            .query_row([thread_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })
             .optional()
             .map_err(err)?;
         match row {
@@ -1745,11 +2170,9 @@ impl Store {
     /// The thread record, deleted or not: a fork inherits from a deleted source.
     fn stored_thread(&self, thread_id: &str) -> StoreResult<Option<Value>> {
         self.conn
-            .query_row(
-                "SELECT thread FROM threads WHERE id = ?1",
-                [thread_id],
-                |row| row.get::<_, String>(0),
-            )
+            .prepare_cached("SELECT thread FROM threads WHERE id = ?1")
+            .map_err(err)?
+            .query_row([thread_id], |row| row.get::<_, String>(0))
             .optional()
             .map_err(err)?
             .map(parse)
@@ -1765,7 +2188,10 @@ impl Store {
     ) -> StoreResult<crate::visibility::Visibility> {
         let mut rule = crate::visibility::Visibility::new(runs, attempts);
         if rule.needs_interrupts() {
-            let mut stmt = self.conn.prepare(TRANSCRIPT_INTERRUPTS_SQL).map_err(err)?;
+            let mut stmt = self
+                .conn
+                .prepare_cached(TRANSCRIPT_INTERRUPTS_SQL)
+                .map_err(err)?;
             let runs = stmt
                 .query_map([thread_id], |row| row.get::<_, String>(0))
                 .map_err(err)?
@@ -1785,7 +2211,7 @@ impl Store {
         out: &mut S,
         keep: impl Fn(&Value) -> bool,
     ) -> StoreResult<bool> {
-        let mut stmt = self.conn.prepare(S::ITEMS_SQL).map_err(err)?;
+        let mut stmt = self.conn.prepare_cached(S::ITEMS_SQL).map_err(err)?;
         let mut rows = stmt.query([thread_id]).map_err(err)?;
         while let Some(row) = rows.next().map_err(err)? {
             let text = row
@@ -1833,7 +2259,7 @@ impl Store {
         let Some(source) = self.stored_thread(source_id)? else {
             return Ok(true);
         };
-        let runs = entities(&self.conn, source_id, "runs")?;
+        let runs = entities(self.conn, source_id, "runs")?;
         let Some(cutoff) = runs
             .iter()
             .find(|run| run["id"] == run_id)
@@ -1858,7 +2284,7 @@ impl Store {
         }
         // `createInheritedTurnItemVisibility`: a later rollback does not hide inherited
         // history; a rolled-back run with a cancelled attempt counts as cancelled.
-        let attempts = entities(&self.conn, source_id, "attempts")?;
+        let attempts = entities(self.conn, source_id, "attempts")?;
         let cancelled: std::collections::HashSet<&str> = attempts
             .iter()
             .filter(|attempt| attempt["status"] == "cancelled")
@@ -1924,21 +2350,21 @@ impl Store {
         limit: usize,
     ) -> StoreResult<ReplayStats> {
         self.conn
-            .query_row(
+            .prepare_cached(
                 "SELECT COUNT(*),
                         COALESCE(SUM(LENGTH(CAST(json_extract(event, '$.payload') AS BLOB))), 0),
                         COALESCE(MAX(type = 'thread.created'), 0)
                  FROM (SELECT event, type FROM events WHERE thread_id = ?1 AND seq > ?2
                        ORDER BY seq LIMIT ?3)",
-                params![thread_id, after as i64, limit as i64],
-                |row| {
-                    Ok(ReplayStats {
-                        events: row.get::<_, i64>(0)? as u64,
-                        payload_bytes: row.get::<_, i64>(1)? as u64,
-                        has_create: row.get(2)?,
-                    })
-                },
             )
+            .map_err(err)?
+            .query_row(params![thread_id, after as i64, limit as i64], |row| {
+                Ok(ReplayStats {
+                    events: row.get::<_, i64>(0)? as u64,
+                    payload_bytes: row.get::<_, i64>(1)? as u64,
+                    has_create: row.get(2)?,
+                })
+            })
             .map_err(err)
     }
 
@@ -1951,7 +2377,7 @@ impl Store {
     ) -> StoreResult<Vec<(u64, Value)>> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT seq, event FROM events WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
             )
             .map_err(err)?;
@@ -1977,11 +2403,7 @@ impl Store {
         after: u64,
         limit: usize,
     ) -> StoreResult<Vec<(u64, Value)>> {
-        let sql = format!(
-            "SELECT seq, event FROM events WHERE seq IN ({}) ORDER BY seq LIMIT ?3",
-            changed_seqs()
-        );
-        let mut stmt = self.conn.prepare(&sql).map_err(err)?;
+        let mut stmt = self.conn.prepare_cached(THREAD_CHANGES_SQL).map_err(err)?;
         let rows = stmt
             .query_map(params![thread_id, after as i64, limit as i64], |row| {
                 Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
@@ -2006,11 +2428,7 @@ impl Store {
         max_items: usize,
         max_bytes: u64,
     ) -> StoreResult<Option<Vec<(u64, Value)>>> {
-        let sql = format!(
-            "SELECT seq, event FROM events WHERE seq IN ({}) ORDER BY seq LIMIT ?3",
-            changed_seqs()
-        );
-        let mut stmt = self.conn.prepare(&sql).map_err(err)?;
+        let mut stmt = self.conn.prepare_cached(THREAD_CHANGES_SQL).map_err(err)?;
         let mut rows = stmt
             .query(params![thread_id, after as i64, (max_items + 1) as i64])
             .map_err(err)?;
@@ -2039,9 +2457,9 @@ impl Store {
         after: u64,
     ) -> StoreResult<bool> {
         self.conn
-            .query_row(&need_reset_sql(), params![thread_id, after as i64], |row| {
-                row.get(0)
-            })
+            .prepare_cached(NEED_RESET_SQL)
+            .map_err(err)?
+            .query_row(params![thread_id, after as i64], |row| row.get(0))
             .map_err(err)
     }
 
@@ -2056,7 +2474,7 @@ impl Store {
         let high = self.high_water();
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT seq, thread_id, event FROM events WHERE seq > ?1 AND seq <= ?3
                  AND (type = 'run.updated' OR (type = 'turn-item.updated'
                    AND json_extract(event, '$.payload.type') = 'command_execution'))
@@ -2089,7 +2507,7 @@ impl Store {
     pub(crate) fn stored_events_after(&self, after: u64, limit: usize) -> StoreResult<Vec<Value>> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT seq, command_id, event FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
             )
             .map_err(err)?;
@@ -2116,7 +2534,7 @@ impl Store {
         sql: &str,
         args: impl rusqlite::Params,
     ) -> StoreResult<Vec<Value>> {
-        let mut stmt = self.conn.prepare(sql).map_err(err)?;
+        let mut stmt = self.conn.prepare_cached(sql).map_err(err)?;
         let rows = json_rows(
             stmt.query_map(args, |row| row.get::<_, String>(0))
                 .map_err(err)?,
@@ -2126,7 +2544,7 @@ impl Store {
 
     /// One text column per row.
     pub(crate) fn query_rows_text(&self, sql: &str) -> StoreResult<Vec<String>> {
-        let mut stmt = self.conn.prepare(sql).map_err(err)?;
+        let mut stmt = self.conn.prepare_cached(sql).map_err(err)?;
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))
             .map_err(err)?
@@ -2135,70 +2553,19 @@ impl Store {
         Ok(rows)
     }
 
-    /// Moves the write-ahead log into the file and empties it.
-    pub(crate) fn checkpoint(&self) -> StoreResult<()> {
-        self.conn
-            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-            .map_err(err)
-    }
-
     /// A text column and a JSON column per row.
     pub(crate) fn query_rows(
         &self,
         sql: &str,
         args: impl rusqlite::Params,
     ) -> StoreResult<Vec<(String, Value)>> {
-        let mut stmt = self.conn.prepare(sql).map_err(err)?;
+        let mut stmt = self.conn.prepare_cached(sql).map_err(err)?;
         let rows = stmt
             .query_map(args, |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(err)?;
         keyed_rows(rows)
-    }
-
-    /// Runs that were live when the store was last written: `(thread_id, run)`.
-    pub(crate) fn unfinished_runs(&self) -> StoreResult<Vec<(String, Value)>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT thread_id, body FROM entities WHERE kind = 'runs'
-                 AND json_extract(body, '$.status') IN ('preparing','queued','starting','running','waiting')",
-            )
-            .map_err(err)?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(err)?;
-        keyed_rows(rows)
-    }
-
-    /// Threads with a provider-native subagent still open: no process is left to end it.
-    pub(crate) fn threads_with_live_native_subagents(&self) -> StoreResult<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT DISTINCT thread_id FROM entities WHERE kind = 'subagents'
-                 AND json_extract(body, '$.origin') = 'provider_native'
-                 AND json_extract(body, '$.status') IN ('pending','running','waiting')",
-            )
-            .map_err(err)?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(err)?;
-        rows.collect::<Result<_, _>>().map_err(err)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn event_count(&self, thread_id: &str) -> u64 {
-        self.conn
-            .query_row(
-                "SELECT COUNT(*) FROM events WHERE thread_id = ?1",
-                [thread_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(0) as u64
     }
 }
 
@@ -2483,11 +2850,13 @@ impl Tx<'_> {
             let id = payload["id"].as_str().unwrap_or_default().to_owned();
             let existing: Option<(i64, Option<i64>)> = self
                 .tx
-                .query_row(
+                .prepare_cached(
                     "SELECT first_seq, ordinal FROM entities WHERE thread_id = ?1 AND kind = ?2 AND id = ?3",
-                    params![thread_id, kind, id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
+                .map_err(err)?
+                .query_row(params![thread_id, kind, id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
                 .optional()
                 .map_err(err)?;
             inserted = existing.is_none();
@@ -2522,12 +2891,20 @@ impl Tx<'_> {
             }
             let first_seq = existing.map(|(first, _)| first).unwrap_or(seq as i64);
             self.tx
-                .execute(
+                .prepare_cached(
                     "INSERT OR REPLACE INTO entities (thread_id, kind, id, first_seq, seq, ordinal, body)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![thread_id, kind, id, first_seq, seq as i64, ordinal,
-                        projected.as_ref().unwrap_or(&payload).to_string()],
                 )
+                .map_err(err)?
+                .execute(params![
+                    thread_id,
+                    kind,
+                    id,
+                    first_seq,
+                    seq as i64,
+                    ordinal,
+                    projected.as_ref().unwrap_or(&payload).to_string()
+                ])
                 .map_err(err)?;
         } else if event_type.starts_with("thread.") {
             // A visit carries only the read mark; T3's projection applies it to the thread
@@ -2600,10 +2977,18 @@ impl Tx<'_> {
         }
         let streaming = event["payload"]["streaming"] == json!(true);
         self.tx
-            .execute(
+            .prepare_cached(
                 "INSERT INTO events (seq, thread_id, command_id, type, streaming, event) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![seq as i64, thread_id, command_id, event_type, streaming, event.to_string()],
             )
+            .map_err(err)?
+            .execute(params![
+                seq as i64,
+                thread_id,
+                command_id,
+                event_type,
+                streaming,
+                event.to_string()
+            ])
             .map_err(err)?;
         if !self.appended.contains(&thread_id) {
             self.appended.push(thread_id.clone());
@@ -2643,20 +3028,22 @@ impl Tx<'_> {
             // Native child threads do not start an app run. Their first provider row
             // activates their conversation just as it does on an ordinary app thread.
             self.tx
-                .execute(
+                .prepare_cached(
                     "UPDATE threads SET activity_at = ?2,
                     thread = json_set(thread, '$.updatedAt', ?2, '$.activeProviderThreadId', ?3)
                  WHERE id = ?1",
-                    params![thread_id, self.now, row["id"].as_str()],
                 )
+                .map_err(err)?
+                .execute(params![thread_id, self.now, row["id"].as_str()])
                 .map_err(err)?;
         } else if !payload_sets_updated_at {
             self.tx
-                .execute(
+                .prepare_cached(
                     "UPDATE threads SET activity_at = ?2, thread = json_set(thread, '$.updatedAt', ?2)
                      WHERE id = ?1",
-                    params![thread_id, self.now],
                 )
+                .map_err(err)?
+                .execute(params![thread_id, self.now])
                 .map_err(err)?;
         }
         if affects_shell {
@@ -2788,34 +3175,6 @@ impl Tx<'_> {
             .map_err(err)
     }
 
-    /// Remote delegated tasks a follower still owes something (`getOpenRemoteDelegatedTasks`):
-    /// no result yet, a cancel or Stop not yet carried there, or a stop owed after the result.
-    /// Returns `(parentThreadId, taskId)` pairs, at most `limit`.
-    pub(crate) fn open_remote_tasks(&self, limit: usize) -> StoreResult<Vec<(String, String)>> {
-        let mut statement = self
-            .tx
-            .prepare(
-                "SELECT e.thread_id, e.id FROM entities e JOIN threads t ON t.id = e.thread_id
-                 WHERE e.kind = 'subagents' AND t.deleted = 0
-                   AND json_extract(e.body, '$.origin') = 'app_owned'
-                   AND json_type(e.body, '$.remoteChild') = 'object'
-                   AND (
-                     json_type(e.body, '$.result') IS NOT 'text'
-                     OR (json_extract(e.body, '$.status') IN ('cancelled', 'interrupted')
-                         AND json_type(e.body, '$.remoteChild.stoppedThere') IS NOT 'true')
-                     OR json_type(e.body, '$.remoteChild.stoppedThere') = 'false'
-                   )
-                 ORDER BY e.first_seq LIMIT ?1",
-            )
-            .map_err(err)?;
-        let rows = statement
-            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(err)?;
-        rows.map(|row| row.map_err(err)).collect()
-    }
-
     /// Whether `thread_id` was ever used, deleted or not: a row in `threads` or any event.
     pub(crate) fn thread_id_used(&self, thread_id: &str) -> StoreResult<bool> {
         self.tx
@@ -2879,11 +3238,11 @@ impl Tx<'_> {
         id: &str,
     ) -> StoreResult<Option<Value>> {
         self.tx
-            .query_row(
+            .prepare_cached(
                 "SELECT body FROM entities WHERE thread_id = ?1 AND kind = ?2 AND id = ?3",
-                params![thread_id, kind, id],
-                |row| row.get::<_, String>(0),
             )
+            .map_err(err)?
+            .query_row(params![thread_id, kind, id], |row| row.get::<_, String>(0))
             .optional()
             .map_err(err)?
             .map(parse)
@@ -2904,7 +3263,7 @@ impl Tx<'_> {
     ) -> StoreResult<Vec<Value>> {
         let mut stmt = self
             .tx
-            .prepare(
+            .prepare_cached(
                 "SELECT body FROM entities WHERE thread_id = ?1 AND kind = ?2
                  AND json_extract(body, ?3) = ?4 ORDER BY first_seq",
             )
@@ -2922,13 +3281,13 @@ impl Tx<'_> {
     /// The newest run in an active status, read without loading the thread's other runs.
     pub(crate) fn active_run(&self, thread_id: &str) -> StoreResult<Option<Value>> {
         self.tx
-            .query_row(
+            .prepare_cached(
                 "SELECT body FROM entities WHERE thread_id = ?1 AND kind = 'runs'
                  AND json_extract(body, '$.status') IN ('preparing', 'starting', 'running', 'waiting')
                  ORDER BY ordinal DESC LIMIT 1",
-                [thread_id],
-                |row| row.get::<_, String>(0),
             )
+            .map_err(err)?
+            .query_row([thread_id], |row| row.get::<_, String>(0))
             .optional()
             .map_err(err)?
             .map(parse)
@@ -3290,7 +3649,7 @@ impl Tx<'_> {
             }
         }
         if high / PRUNE_EVERY != (self.start.saturating_sub(1)) / PRUNE_EVERY {
-            prune(&self.tx)?;
+            prune(&self.tx, high)?;
         }
         // Last, after every write: the write lock is held, so no newer engine can take the
         // store between this check and the commit.
@@ -3751,22 +4110,32 @@ pub(crate) fn refold_message_search(
     }
 }
 
-/// Bounds the tables that only serve resumes and retries. Events and projections stay: they
-/// are the history clients read.
-fn prune(conn: &Connection) -> StoreResult<()> {
-    conn.execute(
+/// Bounds the tables that only serve resumes and retries, and prunes superseded `streaming = 1`
+/// rows older than [`STREAMING_EVENTS_KEEP`] that are no longer referenced by `entities.seq`.
+fn prune(conn: &Connection, high: u64) -> StoreResult<()> {
+    conn.prepare_cached(
         "INSERT INTO meta (key, value)
          SELECT 'shell_pruned_through', seq FROM shell_changes ORDER BY seq DESC LIMIT 1 OFFSET ?1
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [SHELL_CHANGES_KEEP],
     )
+    .map_err(err)?
+    .execute([SHELL_CHANGES_KEEP])
     .map_err(err)?;
-    conn.execute(
+    conn.prepare_cached(
         "DELETE FROM shell_changes WHERE seq <= COALESCE(
            (SELECT value FROM meta WHERE key = 'shell_pruned_through'), 0)",
-        [],
     )
+    .map_err(err)?
+    .execute([])
     .map_err(err)?;
+    if let Some(cutoff) = high.checked_sub(STREAMING_EVENTS_KEEP)
+        && cutoff > 0
+    {
+        conn.prepare_cached(PRUNE_STREAMING_EVENTS_SQL)
+            .map_err(err)?
+            .execute(params![cutoff as i64, STREAMING_PRUNE_BATCH])
+            .map_err(err)?;
+    }
     Ok(())
 }
 
@@ -3820,22 +4189,24 @@ pub(crate) enum StoredOwner {
 
 /// A command's receipt, read on any connection or write.
 fn receipt_of(conn: &Connection, command_id: &str) -> StoreResult<Option<Receipt>> {
-    conn.query_row(RECEIPT_SQL, [command_id], |row| {
-        let kind: Option<String> = row.get(1)?;
-        let id: Option<String> = row.get(2)?;
-        Ok(Receipt {
-            sequence: row.get::<_, i64>(0)? as u64,
-            owner: match (kind.as_deref(), id) {
-                (Some("thread"), Some(id)) => Some(StoredOwner::Thread(id)),
-                (Some("project"), id) => Some(StoredOwner::Project(id)),
-                _ => None,
-            },
-            refusal: row.get(3)?,
-            command_type: row.get(4)?,
+    conn.prepare_cached(RECEIPT_SQL)
+        .map_err(err)?
+        .query_row([command_id], |row| {
+            let kind: Option<String> = row.get(1)?;
+            let id: Option<String> = row.get(2)?;
+            Ok(Receipt {
+                sequence: row.get::<_, i64>(0)? as u64,
+                owner: match (kind.as_deref(), id) {
+                    (Some("thread"), Some(id)) => Some(StoredOwner::Thread(id)),
+                    (Some("project"), id) => Some(StoredOwner::Project(id)),
+                    _ => None,
+                },
+                refusal: row.get(3)?,
+                command_type: row.get(4)?,
+            })
         })
-    })
-    .optional()
-    .map_err(err)
+        .optional()
+        .map_err(err)
 }
 
 /// Records a refusal under the command's id, unless the id already has a receipt.
@@ -3862,13 +4233,11 @@ fn latest_sequence(conn: &Connection, owner: ReceiptOwner<'_>) -> StoreResult<u6
     let ReceiptOwner::Thread(thread_id) = owner else {
         return Ok(0);
     };
-    conn.query_row(
-        "SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1",
-        [thread_id],
-        |row| row.get::<_, i64>(0),
-    )
-    .map(|seq| seq.max(0) as u64)
-    .map_err(err)
+    conn.prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1")
+        .map_err(err)?
+        .query_row([thread_id], |row| row.get::<_, i64>(0))
+        .map(|seq| seq.max(0) as u64)
+        .map_err(err)
 }
 
 /// One event before it gets its sequence, id and time.
@@ -3953,15 +4322,13 @@ impl Draft {
 }
 
 fn thread(conn: &Connection, thread_id: &str) -> StoreResult<Option<Value>> {
-    conn.query_row(
-        "SELECT thread FROM threads WHERE id = ?1 AND deleted = 0",
-        [thread_id],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(err)?
-    .map(parse)
-    .transpose()
+    conn.prepare_cached("SELECT thread FROM threads WHERE id = ?1 AND deleted = 0")
+        .map_err(err)?
+        .query_row([thread_id], |row| row.get::<_, String>(0))
+        .optional()
+        .map_err(err)?
+        .map(parse)
+        .transpose()
 }
 
 /// `sortMessagesByTurnItemOrder` in T3's `ProjectionStore`: a projection lists messages in
@@ -4005,7 +4372,9 @@ fn sort_messages_by_turn_items(messages: &mut [Value], items: &[Value]) {
 
 fn entities(conn: &Connection, thread_id: &str, kind: &str) -> StoreResult<Vec<Value>> {
     let mut stmt = conn
-        .prepare("SELECT body FROM entities WHERE thread_id = ?1 AND kind = ?2 ORDER BY first_seq")
+        .prepare_cached(
+            "SELECT body FROM entities WHERE thread_id = ?1 AND kind = ?2 ORDER BY first_seq",
+        )
         .map_err(err)?;
     let rows = json_rows(
         stmt.query_map(params![thread_id, kind], |row| row.get::<_, String>(0))
@@ -4077,14 +4446,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("engine.sqlite")).unwrap();
-        let sql = changed_seqs();
         let plan = store
-            .query_plan(&sql, rusqlite::params!["t", 0, 10])
+            .query_plan(CHANGED_SEQS_SQL, rusqlite::params!["t", 0, 10])
             .join("\n");
         assert!(plan.contains("rowless_events_by_thread"), "{plan}");
         assert!(plan.contains("entities_by_seq"), "{plan}");
         let plan = store
-            .query_plan(&need_reset_sql(), rusqlite::params!["t", 0])
+            .query_plan(NEED_RESET_SQL, rusqlite::params!["t", 0])
             .join("\n");
         assert!(
             plan.contains("COVERING INDEX entities_by_seq"),
@@ -4912,6 +5280,215 @@ mod tests {
             )
             .unwrap();
         assert_eq!(folded, "e".repeat(SIZES[0] * MIB / 2));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Periodic maintenance prunes superseded `streaming = 1` events older than the replay
+    /// window (`STREAMING_EVENTS_KEEP`), while preserving:
+    /// - live `streaming = 1` events still referenced by `entities.seq`,
+    /// - recent `streaming = 1` events within the replay window, and
+    /// - all non-streaming (`streaming = 0`) events.
+    #[test]
+    fn prune_removes_superseded_old_streaming_events_and_keeps_live_and_recent_rows() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-engine-{}-prune-streaming",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("engine.sqlite")).unwrap();
+
+        // Check query plan uses the partial streaming index and entities_by_seq.
+        let plan = store
+            .query_plan(
+                PRUNE_STREAMING_EVENTS_SQL,
+                params![100_i64, STREAMING_PRUNE_BATCH],
+            )
+            .join("\n");
+        assert!(plan.contains("events_streaming_by_seq"), "{plan}");
+        assert!(plan.contains("entities_by_seq"), "{plan}");
+
+        // Write a finalized message (2 superseded streaming rows + 1 final row) and a still-live
+        // streaming message whose seq remains referenced by `entities.seq`.
+        let (superseded_1, superseded_2, final_m1, live_m2) = {
+            let mut tx = store.tx().unwrap();
+            tx.append(Draft::new(
+                "t1",
+                "thread.created",
+                json!({"id": "t1", "projectId": "p1", "title": "T"}),
+            ))
+            .unwrap();
+            let s1 = tx
+                .append(Draft::new(
+                    "t1",
+                    "message.updated",
+                    json!({"id": "m1", "role": "assistant", "text": "a", "streaming": true}),
+                ))
+                .unwrap();
+            let s2 = tx
+                .append(Draft::new(
+                    "t1",
+                    "message.updated",
+                    json!({"id": "m1", "role": "assistant", "text": "ab", "streaming": true}),
+                ))
+                .unwrap();
+            let f1 = tx
+                .append(Draft::new(
+                    "t1",
+                    "message.updated",
+                    json!({"id": "m1", "role": "assistant", "text": "abc", "streaming": false}),
+                ))
+                .unwrap();
+            let l2 = tx
+                .append(Draft::new(
+                    "t1",
+                    "message.updated",
+                    json!({"id": "m2", "role": "assistant", "text": "still", "streaming": true}),
+                ))
+                .unwrap();
+            tx.commit(None).unwrap();
+            (s1, s2, f1, l2)
+        };
+
+        // Advance sequence past STREAMING_EVENTS_KEEP and write a recent superseded streaming row
+        // inside the replay window, crossing a PRUNE_EVERY boundary to trigger maintenance.
+        let target_high = STREAMING_EVENTS_KEEP + PRUNE_EVERY;
+        let mut recent_superseded = 0;
+        let mut recent_final = 0;
+        while store.high_water() < target_high {
+            let at_recent = store.high_water() == target_high - 3;
+            let mut tx = store.tx().unwrap();
+            if at_recent {
+                recent_superseded = tx
+                    .append(Draft::new(
+                        "t1",
+                        "message.updated",
+                        json!({"id": "m3", "role": "assistant", "text": "r", "streaming": true}),
+                    ))
+                    .unwrap();
+                recent_final = tx
+                    .append(Draft::new(
+                        "t1",
+                        "message.updated",
+                        json!({"id": "m3", "role": "assistant", "text": "rf", "streaming": false}),
+                    ))
+                    .unwrap();
+            } else {
+                tx.append(Draft::new("t1", "thread.activity-updated", json!({})))
+                    .unwrap();
+            }
+            tx.commit(None).unwrap();
+        }
+
+        let has_seq = |seq: u64| -> bool {
+            store
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM events WHERE seq = ?1)",
+                    [seq as i64],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert!(
+            !has_seq(superseded_1),
+            "old superseded streaming row pruned"
+        );
+        assert!(
+            !has_seq(superseded_2),
+            "old superseded streaming row pruned"
+        );
+        assert!(has_seq(final_m1), "old non-streaming final row preserved");
+        assert!(
+            has_seq(live_m2),
+            "old streaming row still referenced by entities.seq preserved"
+        );
+        assert!(
+            has_seq(recent_superseded),
+            "recent superseded streaming row inside replay window preserved"
+        );
+        assert!(has_seq(recent_final), "recent final row preserved");
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Writer uses 4 MiB cache_size (`-4096`), WAL reader pool connections use 2 MiB (`-2048`)
+    /// with `query_only = 1`, and readers can read concurrently while the writer holds an active
+    /// uncommitted transaction.
+    #[tokio::test(flavor = "current_thread")]
+    async fn wal_reader_pool_settings_and_concurrent_reads_during_write_tx() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-engine-{}-wal-reader-pool",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("engine.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        let writer_cache: i64 = store
+            .conn
+            .query_row("PRAGMA cache_size", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(writer_cache, -4096, "writer cache_size is 4 MiB");
+
+        let mut tx = store.tx().unwrap();
+        tx.append(Draft::new(
+            "t1",
+            "thread.created",
+            json!({"id": "t1", "projectId": "p1", "title": "Hello"}),
+        ))
+        .unwrap();
+        tx.commit(None).unwrap();
+
+        let pool = ReadPool::open(&path, store.imported_through(), store.clock.clone()).unwrap();
+        let permit = pool.acquire_permit().await;
+        let (reader_cache, query_only) = pool
+            .run_with_permit(permit, |reader| {
+                let cache: i64 = reader
+                    .raw()
+                    .query_row("PRAGMA cache_size", [], |row| row.get(0))
+                    .map_err(err)?;
+                let qo: i64 = reader
+                    .raw()
+                    .query_row("PRAGMA query_only", [], |row| row.get(0))
+                    .map_err(err)?;
+                Ok((cache, qo))
+            })
+            .unwrap();
+        assert_eq!(reader_cache, -2048, "reader cache_size is 2 MiB");
+        assert_eq!(query_only, 1, "reader is query_only");
+
+        // Hold an open write transaction on the writer connection while reading from the pool.
+        let mut write_tx = store.tx().unwrap();
+        write_tx
+            .append(Draft::new(
+                "t2",
+                "thread.created",
+                json!({"id": "t2", "projectId": "p1", "title": "Uncommitted"}),
+            ))
+            .unwrap();
+        let permit = pool.acquire_permit().await;
+        let seen = pool
+            .run_with_permit(permit, |reader| {
+                Ok((reader.thread_exists("t1")?, reader.thread_exists("t2")?))
+            })
+            .unwrap();
+        assert_eq!(
+            seen,
+            (true, false),
+            "WAL reader reads committed snapshot without blocking on open writer tx"
+        );
+        write_tx.commit(None).unwrap();
+
+        let permit = pool.acquire_permit().await;
+        let seen_after = pool
+            .run_with_permit(permit, |reader| reader.thread_exists("t2"))
+            .unwrap();
+        assert!(seen_after, "WAL reader sees committed write immediately");
+
+        drop(pool);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

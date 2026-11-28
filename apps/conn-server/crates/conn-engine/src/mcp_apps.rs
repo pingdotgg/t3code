@@ -227,7 +227,7 @@ impl Inner {
         let tid = thread.clone();
         let iid = item_id.clone();
         let item = self
-            .db(move |s| s.turn_item(&tid, &iid))
+            .read(move |s| s.turn_item(&tid, &iid))
             .await
             .map_err(|_: String| fail(&thread, "request-failed"))?
             .ok_or_else(|| fail(&thread, "not-an-app"))?;

@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use serde_json::Value;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
 use sqlx::{Executor as _, Row as _, SqlitePool};
 
 use crate::rows::{self, Row};
@@ -148,6 +150,11 @@ pub(crate) const IN_MEMORY: &str = ":memory:";
 static POOLS: std::sync::Mutex<Vec<(std::path::PathBuf, SqlitePool)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Bound WAL growth on the device database (4 MiB).
+const JOURNAL_SIZE_LIMIT_BYTES: &str = "4194304";
+/// Free pages reclaimed per incremental vacuum pass after deletions/evictions.
+pub(crate) const INCREMENTAL_VACUUM_PAGES: i64 = 64;
+
 pub(crate) async fn open(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if path == Path::new(IN_MEMORY) {
         // One connection, so every query sees the same in-memory database.
@@ -156,7 +163,12 @@ pub(crate) async fn open(path: &Path) -> Result<SqlitePool, sqlx::Error> {
             .min_connections(1)
             .idle_timeout(None)
             .max_lifetime(None)
-            .connect_with(SqliteConnectOptions::new().in_memory(true))
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .in_memory(true)
+                    .auto_vacuum(SqliteAutoVacuum::Incremental)
+                    .pragma("journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES),
+            )
             .await?;
         pool.execute(SCHEMA).await?;
         return Ok(pool);
@@ -215,31 +227,51 @@ async fn open_file(path: &Path) -> Result<SqlitePool, sqlx::Error> {
                 .journal_mode(SqliteJournalMode::Wal)
                 // A lost last batch is replayed by the next catch-up.
                 .synchronous(SqliteSynchronous::Normal)
+                .auto_vacuum(SqliteAutoVacuum::Incremental)
+                .pragma("journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)
                 .busy_timeout(std::time::Duration::from_secs(5)),
         )
         .await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&pool)
         .await?;
-    if version == SCHEMA_VERSION {
-        return Ok(pool);
-    }
-    // Version 2 only added indexes: `SCHEMA` creates them, and the rows stay.
-    if version != 1 {
-        pool.execute(
-            "DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS threads;
-         DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS thread_views;
-         DROP TABLE IF EXISTS thread_task_links; DROP TABLE IF EXISTS thread_outlines;",
-        )
+    if version != SCHEMA_VERSION {
+        // Version 2 only added indexes: `SCHEMA` creates them, and the rows stay.
+        if version != 1 {
+            pool.execute(
+                "DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS threads;
+             DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS thread_views;
+             DROP TABLE IF EXISTS thread_task_links; DROP TABLE IF EXISTS thread_outlines;",
+            )
+            .await?;
+        }
+        pool.execute(SCHEMA).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA user_version = {SCHEMA_VERSION}"
+        )))
+        .execute(&pool)
         .await?;
     }
-    pool.execute(SCHEMA).await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "PRAGMA user_version = {SCHEMA_VERSION}"
-    )))
-    .execute(&pool)
-    .await?;
+    // Switching an existing database from `auto_vacuum = NONE` to `INCREMENTAL` only takes
+    // effect after a one-time `VACUUM`; brand-new files are already in mode 2 (`INCREMENTAL`).
+    let auto_vacuum: i64 = sqlx::query_scalar("PRAGMA auto_vacuum")
+        .fetch_one(&pool)
+        .await?;
+    if auto_vacuum != 2 {
+        pool.execute("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
+            .await?;
+    }
     Ok(pool)
+}
+
+/// Reclaims up to `pages` free pages when `auto_vacuum = INCREMENTAL`.
+pub(crate) async fn incremental_vacuum(pool: &SqlitePool, pages: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA incremental_vacuum({pages})"
+    )))
+    .execute(pool)
+    .await
+    .map(|_| ())
 }
 
 /// Opens an existing database of this schema to read, without creating or migrating it. True
@@ -594,10 +626,14 @@ pub(crate) async fn save_image(
     let mut tx = pool.begin().await?;
     sqlx::query("INSERT OR REPLACE INTO attachment_images(environment,thread,version,bytes) VALUES(?,?,?,?)")
         .bind(env).bind(thread).bind(version).bind(bytes).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM attachment_images WHERE position IN (SELECT position FROM (
+    let evicted = sqlx::query("DELETE FROM attachment_images WHERE position IN (SELECT position FROM (
         SELECT position, SUM(length(bytes)) OVER (ORDER BY position DESC) AS total FROM attachment_images
-        ) WHERE total > 134217728)").execute(&mut *tx).await?;
-    tx.commit().await
+        ) WHERE total > 134217728)").execute(&mut *tx).await?.rows_affected();
+    tx.commit().await?;
+    if evicted > 0 {
+        let _ = incremental_vacuum(pool, INCREMENTAL_VACUUM_PAGES).await;
+    }
+    Ok(())
 }
 
 pub(crate) async fn forget_image(
@@ -606,11 +642,16 @@ pub(crate) async fn forget_image(
     thread: &str,
     version: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM attachment_images WHERE environment=? AND thread=? AND version=?")
-        .bind(env)
-        .bind(thread)
-        .bind(version)
-        .execute(pool)
-        .await?;
+    let removed =
+        sqlx::query("DELETE FROM attachment_images WHERE environment=? AND thread=? AND version=?")
+            .bind(env)
+            .bind(thread)
+            .bind(version)
+            .execute(pool)
+            .await?
+            .rows_affected();
+    if removed > 0 {
+        let _ = incremental_vacuum(pool, INCREMENTAL_VACUUM_PAGES).await;
+    }
     Ok(())
 }

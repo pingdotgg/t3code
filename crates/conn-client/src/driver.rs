@@ -330,14 +330,17 @@ impl DriverState {
         }
     }
 
-    /// Adds or re-ranks a store-owned subscription. True when it needs a request on the wire.
+    /// Adds, re-ranks, or replaces a store-owned subscription. Returns `(needs_send, replaced)`
+    /// where `needs_send` is true when a subscribe request should go out on the wire and
+    /// `replaced` holds the old in-flight `RequestId` to interrupt when a new generation
+    /// supersedes a live stream.
     fn subscribe_from(
         &mut self,
         thread_id: String,
         after: Option<i64>,
         priority: u32,
         generation: u64,
-    ) -> bool {
+    ) -> (bool, Option<RequestId>) {
         let touched = self.next_touch();
         match self.thread_subs.get_mut(&thread_id) {
             Some(sub) if sub.store_owned => {
@@ -347,18 +350,38 @@ impl DriverState {
                 if sub.request_id.is_none() {
                     sub.generation = Some(generation);
                     sub.waiting = true;
+                    return (true, None);
                 }
-                sub.waiting
+                if sub.generation != Some(generation) {
+                    let replaced = sub.request_id.take();
+                    if let Some(ref request_id) = replaced {
+                        self.in_flight_streams.remove(request_id);
+                    }
+                    if std::mem::take(&mut sub.opening) {
+                        self.admit_due = true;
+                    }
+                    sub.generation = Some(generation);
+                    sub.waiting = true;
+                    return (true, replaced);
+                }
+                (sub.waiting, None)
             }
             _ => {
                 // The store's cursor is the only one: never a sequence remembered from before.
                 self.thread_last_sequences.remove(&thread_id);
+                let replaced = self
+                    .thread_subs
+                    .remove(&thread_id)
+                    .and_then(|old| old.request_id);
+                if let Some(ref request_id) = replaced {
+                    self.in_flight_streams.remove(request_id);
+                }
                 let mut sub = ThreadSubState::new(after, touched);
                 sub.store_owned = true;
                 sub.priority = priority;
                 sub.generation = Some(generation);
                 self.thread_subs.insert(thread_id, sub);
-                true
+                (true, replaced)
             }
         }
     }
@@ -437,7 +460,7 @@ impl DriverState {
                 priority,
                 generation,
             } => {
-                self.subscribe_from(thread_id, after, priority, generation);
+                let _ = self.subscribe_from(thread_id, after, priority, generation);
             }
             Command::SetThreadCursor { thread_id, after } => {
                 self.set_cursor(&thread_id, after);
@@ -1032,10 +1055,16 @@ where
             priority,
             generation,
         } => {
-            if state.subscribe_from(thread_id.clone(), after, priority, generation)
-                && state.may_open(&thread_id)
-            {
+            let (needs_send, replaced) =
+                state.subscribe_from(thread_id.clone(), after, priority, generation);
+            if let Some(request_id) = replaced {
+                send_client_frame(ws_write, &FromClient::Interrupt { request_id }).await?;
+            }
+            if needs_send && state.may_open(&thread_id) {
                 send_thread_subscribe(state, &thread_id, ws_write).await?;
+            }
+            if std::mem::take(&mut state.admit_due) {
+                admit_threads(state, ws_write).await?;
             }
         }
         Command::SetThreadCursor { thread_id, after } => {
@@ -1930,7 +1959,7 @@ mod tests {
             "a new rank is not a request"
         );
         assert!(
-            state.subscribe_from("t".into(), Some(9), 1, 2),
+            state.subscribe_from("t".into(), Some(9), 1, 2).0,
             "asked again"
         );
         let sub = state.thread_subs.get("t").unwrap_or_else(|| panic!("sub"));
@@ -1943,13 +1972,110 @@ mod tests {
         assert_eq!(sub.generation, Some(2), "updated generation");
 
         // Asking again with `None` clears the stale cursor so a fresh snapshot is requested.
-        assert!(state.subscribe_from("t".into(), None, 0, 3));
+        assert!(state.subscribe_from("t".into(), None, 0, 3).0);
         let sub = state.thread_subs.get("t").unwrap_or_else(|| panic!("sub"));
         assert_eq!(
             sub.after_sequence, None,
             "clearing cursor on existing store-owned entry"
         );
         assert_eq!(sub.generation, Some(3));
+    }
+
+    /// Replacing a live store-owned stream with a new generation updates `sub.generation`,
+    /// removes the superseded stream from `in_flight_streams`, interrupts the old request,
+    /// and opens a new stream stamped with the new generation so live events are never dropped.
+    #[tokio::test]
+    async fn subscribe_from_with_new_generation_replaces_live_stream() {
+        let mut state = state();
+        let mut frames = Vec::new();
+        let sink = futures::sink::unfold(&mut frames, |frames, frame: Frame| async move {
+            frames.push(frame);
+            Ok::<_, WebSocketError>(frames)
+        });
+        let mut sink = std::pin::pin!(sink);
+
+        // Start a live stream on generation 1.
+        handle_online_command(
+            &mut state,
+            Command::SubscribeThreadFrom {
+                thread_id: "t".into(),
+                after: Some(10),
+                priority: 1,
+                generation: 1,
+            },
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let old_req = state
+            .thread_subs
+            .get("t")
+            .and_then(|s| s.request_id.clone())
+            .unwrap_or_else(|| panic!("first request id"));
+        assert!(state.in_flight_streams.contains_key(&old_req));
+
+        // Same generation re-rank keeps the live stream untouched (no Interrupt sent).
+        handle_online_command(
+            &mut state,
+            Command::SubscribeThreadFrom {
+                thread_id: "t".into(),
+                after: Some(10),
+                priority: 0,
+                generation: 1,
+            },
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            state
+                .thread_subs
+                .get("t")
+                .and_then(|s| s.request_id.clone()),
+            Some(old_req.clone()),
+            "same generation keeps live stream"
+        );
+
+        // New generation supersedes the live stream: interrupts old_req, starts new_req with gen 2.
+        handle_online_command(
+            &mut state,
+            Command::SubscribeThreadFrom {
+                thread_id: "t".into(),
+                after: None,
+                priority: 0,
+                generation: 2,
+            },
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let sub = state.thread_subs.get("t").unwrap_or_else(|| panic!("sub"));
+        assert_eq!(sub.generation, Some(2));
+        assert_eq!(sub.after_sequence, None);
+        let new_req = sub
+            .request_id
+            .clone()
+            .unwrap_or_else(|| panic!("new request id"));
+        assert_ne!(new_req, old_req, "allocated a fresh request id");
+        assert!(
+            !state.in_flight_streams.contains_key(&old_req),
+            "old stream removed from in_flight_streams"
+        );
+        assert!(matches!(
+            state.in_flight_streams.get(&new_req),
+            Some(ActiveStream::Thread {
+                thread_id,
+                generation: Some(2),
+            }) if thread_id == "t"
+        ));
+        let sent_texts: Vec<String> = frames
+            .iter()
+            .map(|f| String::from_utf8_lossy(f.payload()).into_owned())
+            .collect();
+        assert!(
+            sent_texts.iter().any(|text| text.contains("Interrupt")),
+            "old stream was interrupted on the wire: {sent_texts:?}"
+        );
     }
 
     /// A thread's `synchronized`, arriving as an ordinary stream chunk, frees its slot and the
