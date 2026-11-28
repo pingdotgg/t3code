@@ -181,11 +181,10 @@ export function parseGitRemoteRepository(
     }
   }
 
-  // A userless, unbracketed prefix followed by :// is URL-shaped.
-  // A userless one-letter prefix may also be a Windows drive.
-  if (/^(?:[a-z]:|[^@:/\\\s[\]]+:\/\/)/i.test(normalized)) return null;
+  // A userless one-letter prefix is a Windows drive. Git treats :// as a protocol delimiter.
+  if (/^[a-z]:/i.test(normalized)) return null;
   const scpStyleHostAndPath =
-    /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/*((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
+    /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
       normalized,
     );
   const scpHost = scpStyleHostAndPath?.[1];
