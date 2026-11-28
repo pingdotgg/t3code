@@ -91,6 +91,7 @@ const serviceWith = (input: {
         }),
       ),
     ),
+    Layer.provide(SqlitePersistence.layerMemory),
   );
 
 const settledRun = (service: ScheduledTaskService.ScheduledTaskService["Service"], id: string) =>
@@ -134,10 +135,7 @@ it.effect(
             yield* Ref.get(launchedHere),
             elsewhere ? ["pinned"] : ["balanced", "pinned"],
           );
-        }).pipe(
-          Effect.provide(serviceWith({ launchedHere, placed, elsewhere })),
-          Effect.provide(SqlitePersistence.layerMemory),
-        );
+        }).pipe(Effect.provide(serviceWith({ launchedHere, placed, elsewhere })));
       }
     }),
 );
@@ -176,10 +174,7 @@ it.effect("keeps load balancing only on a task that starts a new chat here each 
         id: again.id,
       });
       assert.equal(oneChat.task.loadBalance, false);
-    }).pipe(
-      Effect.provide(serviceWith({ launchedHere, placed, elsewhere: true })),
-      Effect.provide(SqlitePersistence.layerMemory),
-    );
+    }).pipe(Effect.provide(serviceWith({ launchedHere, placed, elsewhere: true })));
   }),
 );
 
@@ -201,9 +196,6 @@ it.effect("fails a balanced fire that may have started elsewhere instead of star
         "Could not confirm the run started on box 2; it may be running there.",
       );
       assert.deepEqual(yield* Ref.get(launchedHere), []);
-    }).pipe(
-      Effect.provide(serviceWith({ launchedHere, placed, elsewhere: "uncertain" })),
-      Effect.provide(SqlitePersistence.layerMemory),
-    );
+    }).pipe(Effect.provide(serviceWith({ launchedHere, placed, elsewhere: "uncertain" })));
   }),
 );
