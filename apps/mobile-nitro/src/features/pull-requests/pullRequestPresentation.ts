@@ -37,37 +37,6 @@ export function pullRequestStatus(pr: Pick<PullRequestListEntry, "state" | "isDr
   return { label: "Open", icon: "arrow.triangle.pull", tone: "success" } as const;
 }
 
-export function pullRequestListBadges(
-  entry: Pick<
-    PullRequestListEntry,
-    | "state"
-    | "isDraft"
-    | "mergeability"
-    | "checksState"
-    | "reviewDecision"
-    | "viewerReviewRequested"
-  >,
-) {
-  const badges: Array<{ readonly label: string; readonly icon: string; readonly tone: Tone }> = [];
-  if (entry.checksState === "failing")
-    badges.push({ label: "Failing", icon: "xmark.circle.fill", tone: "danger" });
-  else if (entry.checksState === "pending")
-    badges.push({ label: "Running", icon: "clock", tone: "warning" });
-  else if (entry.checksState === "passing")
-    badges.push({ label: "Passing", icon: "checkmark.circle", tone: "success" });
-  if (entry.reviewDecision === "changes-requested")
-    badges.push({ label: "Changes", icon: "person.fill.xmark", tone: "danger" });
-  else if (entry.reviewDecision === "approved")
-    badges.push({ label: "Approved", icon: "person.fill.checkmark", tone: "success" });
-  else if (entry.viewerReviewRequested)
-    badges.push({ label: "Your review", icon: "person.badge.clock", tone: "warning" });
-  else if (entry.reviewDecision === "review-required")
-    badges.push({ label: "Review", icon: "person.badge.clock", tone: "muted" });
-  if (entry.state === "open" && !entry.isDraft && entry.mergeability === "conflicting")
-    badges.push({ label: "Conflicts", icon: "exclamationmark.triangle", tone: "danger" });
-  return badges;
-}
-
 export function checkStatus(check: PullRequestCheck) {
   switch (check.status) {
     case "success":
@@ -361,3 +330,30 @@ export function reviewVerdictLabel(reviewState: string | null) {
       return null;
   }
 }
+
+/** A list row's checks glyph, like apps/mobile's `pullRequestChecksStatus`. */
+export function pullRequestListChecks(state: PullRequestListEntry["checksState"]) {
+  if (state === "passing") return { icon: "checkmark.circle", tone: "success" } as const;
+  if (state === "failing") return { icon: "xmark.circle.fill", tone: "danger" } as const;
+  if (state === "pending") return { icon: "clock", tone: "warning" } as const;
+  return null;
+}
+
+/** A list row's review glyph, like apps/mobile's `pullRequestListReviewStatus`. */
+export function pullRequestListReview(
+  entry: Pick<PullRequestListEntry, "reviewDecision" | "viewerReviewRequested">,
+) {
+  if (entry.reviewDecision === "changes-requested")
+    return { icon: "person.fill.xmark", tone: "danger" } as const;
+  if (entry.reviewDecision === "approved")
+    return { icon: "person.fill.checkmark", tone: "success" } as const;
+  if (entry.viewerReviewRequested) return { icon: "person.badge.clock", tone: "warning" } as const;
+  if (entry.reviewDecision === "review-required")
+    return { icon: "person.badge.clock", tone: "muted" } as const;
+  return null;
+}
+
+/** apps/mobile's `pullRequestConflict`: open, ready pull requests that conflict with their base. */
+export const pullRequestHasConflict = (
+  entry: Pick<PullRequestListEntry, "state" | "isDraft" | "mergeability">,
+) => entry.state === "open" && !entry.isDraft && entry.mergeability === "conflicting";

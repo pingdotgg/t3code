@@ -28,14 +28,11 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { MenuChips } from "../../ui/MenuChips.tsx";
 import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
-import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import {
   type EnvironmentPullRequestListEntry,
@@ -45,13 +42,14 @@ import {
   pullRequestListInput,
   pullRequestListKey,
 } from "./pullRequestList.ts";
-import { pullRequestListBadges, pullRequestStatus, toneColor } from "./pullRequestPresentation.ts";
+import { PullRequestListRow, PullRequestListRowSkeleton } from "./PullRequestListRow.tsx";
 
 type Rows = {
   chips: { readonly groups: ReadonlyArray<FilterGroup> };
   pullRequest: { readonly entry: EnvironmentPullRequestListEntry; readonly nowMs: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
+  skeleton: { readonly index: number };
   more: { readonly loading: boolean };
 };
 
@@ -68,13 +66,12 @@ const INVOLVEMENT: ReadonlyArray<{ value: PullRequestInvolvement; label: string 
 ];
 
 function PullRequestRow(props: Rows["pullRequest"]) {
-  const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { entry } = props;
-  const status = pullRequestStatus(entry);
-  const badges = pullRequestListBadges(entry);
   return (
-    <Pressable
+    <PullRequestListRow
+      entry={entry}
+      nowMs={props.nowMs}
       onPress={() =>
         navigation.push("PullRequest", {
           environmentId: entry.environmentId,
@@ -85,55 +82,7 @@ function PullRequestRow(props: Rows["pullRequest"]) {
           title: `#${entry.number}`,
         })
       }
-      layout={{ paddingLeft: 16, paddingRight: 16 }}
-      style={{ background: theme.screen }}
-    >
-      <View layout={{ flexDirection: "row", gap: 12, paddingTop: 10, paddingBottom: 10 }}>
-        <View layout={{ paddingTop: 2 }}>
-          <Icon name={status.icon} size={20} color={toneColor(theme, status.tone)} />
-        </View>
-        <View layout={{ flex: 1, gap: 4 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            {entry.author?.avatarUrl ? (
-              <RemoteImage url={entry.author.avatarUrl} size={16} />
-            ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
-              {`${entry.repository} #${entry.number}`}
-            </Text>
-            <Text fontSize={11} color={theme.tertiary}>
-              {relativeTime(entry.updatedAt, props.nowMs)}
-            </Text>
-          </View>
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
-            {entry.title}
-          </Text>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View layout={{ flex: 1 }}>
-              <LabelPills labels={entry.labels} limit={2} />
-            </View>
-            {badges.map((badge) => (
-              <Icon
-                key={badge.label}
-                name={badge.icon}
-                size={13}
-                color={toneColor(theme, badge.tone)}
-              />
-            ))}
-            {entry.additions || entry.deletions ? (
-              <View layout={{ flexDirection: "row", gap: 3 }}>
-                <Text fontSize={12} fontWeight="medium" color={toneColor(theme, "success")}>
-                  {`+${(entry.additions ?? 0).toLocaleString()}`}
-                </Text>
-                <Text fontSize={12} fontWeight="medium" color={toneColor(theme, "danger")}>
-                  {`−${(entry.deletions ?? 0).toLocaleString()}`}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        </View>
-      </View>
-      <View layout={{ height: 1, marginLeft: 30 }} style={{ background: theme.separator }} />
-    </Pressable>
+    />
   );
 }
 
@@ -158,6 +107,12 @@ function Notice(props: Rows["notice"]) {
   );
 }
 
+const SKELETON_ROWS = Array.from({ length: 8 }, (_, index) => ({
+  type: "skeleton" as const,
+  key: `skeleton:${index}`,
+  data: { index },
+}));
+
 const LoadMoreContext = createContext<() => void>(() => {});
 
 function MoreRow(props: Rows["more"]) {
@@ -172,6 +127,7 @@ const renderers: ListRenderers<Rows> = {
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
+  skeleton: ({ item }) => <PullRequestListRowSkeleton index={item.data.index} />,
   more: ({ item }) => <MoreRow loading={item.data.loading} />,
 };
 
@@ -218,7 +174,7 @@ function listModel(
               : "Reconnect an environment to load its pull requests.",
           }
       : waiting
-        ? { icon: "ellipsis", title: "Loading pull requests", detail: "" }
+        ? null
         : failures.length === serving.length
           ? { icon: "exclamationmark.triangle", title: "Couldn't load pull requests", detail: "" }
           : {
@@ -329,7 +285,9 @@ export function PullRequestsScreen() {
         data: { message },
       })),
       ...(entries.length === 0
-        ? [{ type: "message" as const, key: "message", data: model.emptyMessage }]
+        ? model.emptyMessage === null
+          ? SKELETON_ROWS
+          : [{ type: "message" as const, key: "message", data: model.emptyMessage }]
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
