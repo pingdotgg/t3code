@@ -2757,6 +2757,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         // Idle children by session id: a later turn's stream can route to one or show it at work again.
         const idleSubagentsBySessionId = new Map<string, ActiveAcpSubagent>();
+        // Calls an idle child ends under a later run, which takes the child's thread only at work.
+        const heldIdleChildTools = new Map<ActiveAcpSubagent, Array<AcpToolCallState>>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
           flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
             ? undefined
@@ -5104,9 +5106,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             subagent.transcriptFollowerStarted = false;
             subagent.transcriptTrailingDrainStarted = false;
             subagent.terminalStatusProjected = false;
-            subagent.task = { ...subagent.task, status: "running", completedAt: null };
+            subagent.task = {
+              ...subagent.task,
+              runId: context.input.runId,
+              parentNodeId: context.input.rootNodeId,
+              status: "running",
+              completedAt: null,
+            };
+            subagent.providerTurnId = context.providerTurnId;
+            subagent.turnItemOrdinal = yield* resolveItemOrdinal(context, nativeTaskId);
             context.subagents.set(nativeTaskId, subagent);
             context.subagentsBySessionId.set(childSessionId, subagent);
+            // The run takes the child's thread on this event, so it precedes every child row.
+            yield* emitProviderEvent({ type: "subagent.updated", driver, subagent: subagent.task });
             yield* emitSubagent(context, {
               nativeTaskId,
               prompt: subagent.task.prompt,
@@ -5118,17 +5130,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           // The transcript already carries the child's calls; projecting both would show each twice.
-          if (flavor.readSubagentTranscript === undefined) {
+          if (flavor.readSubagentTranscript !== undefined) return true;
+          const held = heldIdleChildTools.get(subagent) ?? [];
+          if (subagent.task.status === "idle" && subagent.task.runId !== context.input.runId) {
+            if (held.length < 256) heldIdleChildTools.set(subagent, [...held, toolCall]);
+            return true;
+          }
+          heldIdleChildTools.delete(subagent);
+          for (const tool of [...held, toolCall]) {
             yield* projectSubagentTool(
               subagent,
               childSessionId,
-              flavor.normalizeToolCall?.(toolCall) ?? toolCall,
+              flavor.normalizeToolCall?.(tool) ?? tool,
               undefined,
               context,
             );
-          } else if (subagent.task.status === "idle") {
-            // No follower reads for an idle child, so the call it just ended would stay open.
-            yield* drainSubagentTranscript(subagent, true);
           }
           return true;
         });
@@ -9233,6 +9249,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                 }
                 idleSubagentsBySessionId.clear();
+                heldIdleChildTools.clear();
                 yield* Ref.set(suppressPostSettleMonitorPrompt, false);
                 yield* Ref.set(lastTurnRoute, null);
               }),
@@ -9829,6 +9846,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
               }
               idleSubagentsBySessionId.clear();
+              heldIdleChildTools.clear();
               yield* Ref.set(lastTurnRoute, null);
             }),
           );

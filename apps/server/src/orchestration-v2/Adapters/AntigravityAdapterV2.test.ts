@@ -53,6 +53,7 @@ import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravity
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
+import * as RunExecutionService from "../RunExecutionService.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   type AntigravityAdapterV2Options,
@@ -1873,9 +1874,32 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       runtimePolicy,
     });
 
+  /** The events a run would persist: its own, and those of child threads it has taken. */
+  const persistedByRun = (
+    ordinal: number,
+    seen: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  ) => {
+    const identity = {
+      threadId,
+      runId: RunId.make(`run-antigravity-wake-${ordinal}`),
+      attemptId: RunAttemptId.make(`attempt-antigravity-wake-${ordinal}`),
+      providerThreadId: providerThread.id,
+    };
+    let state = RunExecutionService.makeProviderEventRoutingState({
+      identity,
+      providerTurnId: null,
+    });
+    return seen.filter((event) => {
+      const [accepted, next] = RunExecutionService.routeProviderEvent(event, identity, state);
+      state = next;
+      return accepted;
+    });
+  };
+
   return {
     session,
     providerThread,
+    persistedByRun,
     command,
     usage,
     offers,
@@ -2881,7 +2905,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const woken = yield* until((event) =>
         JSON.stringify(event).includes("@integrator is on it."),
       );
-      const workerItems = woken.flatMap((event) =>
+      // Run 2 starts owning neither run 1 nor the idle worker's thread.
+      const persisted = opened.persistedByRun(2, woken);
+      const workerItems = persisted.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.nativeItemRef?.nativeId?.includes(`${worker}:`) === true
           ? [event.turnItem]
@@ -2896,12 +2922,22 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         "the woken worker's calls belong to its own thread, the wait it ended included",
       );
       assert.notEqual(workerThread, coordinator);
+      const revived = persisted.flatMap((event) =>
+        event.type === "subagent.updated" ? [event.subagent] : [],
+      );
       assert.deepEqual(
-        woken.flatMap((event) =>
-          event.type === "subagent.updated" ? [event.subagent.status] : [],
+        [...new Set(revived.map((subagent) => `${subagent.runId} ${subagent.status}`))],
+        ["run-antigravity-wake-2 running"],
+        "the run that woke the worker owns it, and only a call it starts shows it at work",
+      );
+      assert.isTrue(
+        persisted.some(
+          (event) =>
+            event.type === "node.updated" &&
+            event.node.threadId === workerThread &&
+            event.node.status === "running",
         ),
-        ["running"],
-        "only the call the worker starts shows it at work again",
+        "the worker's own thread is at work too",
       );
       yield* opened.releaseSteer;
       const wakeTurn = yield* throughTerminal;
@@ -3002,24 +3038,27 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const woken = yield* until(
         (event) =>
           event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId?.endsWith(`${worker}:step:3:tool:0`) === true &&
-          event.turnItem.status === "running",
+          event.turnItem.nativeItemRef?.nativeId?.endsWith(`${worker}:step:3:tool:0`) === true,
       );
-      assert.deepEqual(workerTools(woken), [
+      // Run 2 starts owning neither run 1 nor the idle worker's thread.
+      const persisted = opened.persistedByRun(2, woken);
+      assert.deepEqual(workerTools(persisted), [
         [`${worker}:step:1:tool:0`, "completed"],
-        [`${worker}:step:3:tool:0`, "interrupted"],
         [`${worker}:step:3:tool:0`, "running"],
       ]);
       assert.isFalse(
         JSON.stringify(woken).includes(`${worker}:call_`),
         "the streamed copies of the worker's calls are shown nowhere",
       );
-      // The launch turn's trailing transcript read may still report the worker idle first.
-      assert.equal(
-        woken
-          .flatMap((event) => (event.type === "subagent.updated" ? [event.subagent.status] : []))
-          .at(-1),
-        "running",
+      assert.deepEqual(
+        [
+          ...new Set(
+            persisted.flatMap((event) =>
+              event.type === "subagent.updated" ? [event.subagent.status] : [],
+            ),
+          ),
+        ],
+        ["running"],
       );
       yield* opened.releaseSteer;
       yield* throughTerminal;
