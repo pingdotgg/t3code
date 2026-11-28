@@ -29,6 +29,8 @@ export function Model3dFilePreview(props: { readonly uri: string; readonly name:
         ...(baseUrl ? { baseUrl } : {}),
       }}
       originWhitelist={["*"]}
+      allowFileAccess
+      allowUniversalAccessFromFileURLs
       javaScriptEnabled
       style={{ flex: 1, backgroundColor: "#111318" }}
     />
