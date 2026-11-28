@@ -24,6 +24,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+import { CommandViewPanel } from "./commandViews/CommandViewPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
@@ -270,9 +271,20 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                 environmentId={props.environmentId}
                 threadId={props.projectedItem.sourceThreadId}
                 itemId={props.projectedItem.sourceItemId}
+                command={item.input}
+                exitCode={item.exitCode}
                 source={props.source?.commandOutput}
               />
-            ) : undefined
+            ) : (
+              <CommandViewPanel
+                command={item.input}
+                output={outputState.output ?? ""}
+                truncated={false}
+                running={turnItemDetailRevision(item) === "live"}
+                exitCode={item.exitCode}
+                raw={<ToolOutput {...outputState} onImageExpand={props.onImageExpand} />}
+              />
+            )
           }
         />
       ) : null}

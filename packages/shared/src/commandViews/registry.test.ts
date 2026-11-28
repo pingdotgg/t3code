@@ -171,6 +171,28 @@ describe("failed commands", () => {
   it("does not decode the view of a failed command", () => {
     expect(settled(MR_COMMAND, mrOutput, 1)?.chips).toEqual([]);
   });
+
+  it.each([
+    ["dp pair digest example-pair", "dp.pair.digest", "example-pair"],
+    [`${DIGEST_COMMAND} --jq .msg`, "dp.pair.digest", "example-pair"],
+    ["recall turns q --format jsonl", "recall.turns", "q"],
+    ["mcp-gateway call get-pipeline-jobs --all", "mcp-gateway.call", "get-pipeline-jobs"],
+    [
+      "mcp-gateway call get-pipeline-jobs -a result_query=msg",
+      "mcp-gateway.call",
+      "get-pipeline-jobs",
+    ],
+  ])("keeps only the title for errors from %s", (command, view, subject) => {
+    expect(settled(command, digestErrorOutput, 6)).toEqual({ view, subject, chips: [] });
+  });
+
+  it("reads a JSON error from an unshaped gateway call with its default format", () => {
+    expect(settled("mcp-gateway call get-pipeline-jobs", '{"error":"Unavailable"}', 1)).toEqual({
+      view: "mcp-gateway.call",
+      subject: "get-pipeline-jobs",
+      chips: [{ fact: "error", value: "Unavailable", tone: "error" }],
+    });
+  });
 });
 
 describe("summary budget", () => {

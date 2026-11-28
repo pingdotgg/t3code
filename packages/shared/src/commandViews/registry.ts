@@ -71,13 +71,16 @@ function parseJson(output: string | undefined): unknown {
   }
 }
 
+function expectsJsonOutput({ definition, invocation }: ResolvedCommand): boolean {
+  return !invocation.shaped && (definition.acceptsOutput?.(invocation) ?? invocation.asksForJson);
+}
+
 function decodeView(
-  resolved: ResolvedCommand,
+  definition: CommandViewDefinition,
   output: string | undefined,
 ): CommandView | undefined {
-  if (!resolved.invocation.asksForJson || resolved.invocation.shaped) return undefined;
   const json = parseJson(output);
-  return json === undefined ? undefined : resolved.definition.decode(json);
+  return json === undefined ? undefined : definition.decode(json);
 }
 
 const decodeErrorOutput = Schema.decodeUnknownOption(
@@ -149,30 +152,32 @@ function buildSummary(
 
 /**
  * The typed summary a command row shows, or undefined when the command is not a single known
- * subcommand. Chips come only from the complete JSON output of a successful command that asked for
- * JSON and did not reshape it; a failed command gets at most one error chip.
+ * subcommand. Chips require complete, unshaped JSON output. A failed command gets at most one
+ * error chip.
  */
 export function summarizeCommandExecution(
   input: CommandSummaryInput,
 ): OrchestrationV2CommandSummary | undefined {
   const resolved = resolveCommand(input.command);
   if (resolved === undefined) return undefined;
-  const { match } = resolved;
-  if (input.running) return buildSummary(match, match.subject, []);
+  const { definition, match } = resolved;
+  if (input.running || !expectsJsonOutput(resolved)) return buildSummary(match, match.subject, []);
   if (input.exitCode !== undefined && input.exitCode !== 0) {
     const message = errorMessage(input.output);
     const chips: OrchestrationV2CommandSummaryChip[] =
       message === undefined ? [] : [{ fact: "error", value: message, tone: "error" }];
     return buildSummary(match, match.subject, chips);
   }
-  const view = decodeView(resolved, input.output);
+  const view = decodeView(definition, input.output);
   if (view === undefined) return buildSummary(match, match.subject, []);
-  const subject = match.subject ?? resolved.definition.subject?.(view);
-  return buildSummary(match, subject, resolved.definition.chips(view));
+  const subject = match.subject ?? definition.subject?.(view);
+  return buildSummary(match, subject, definition.chips(view));
 }
 
 /** The decoded view for a settled, successful command's complete output, when it has one. */
 export function parseCommandView(command: string, output: string): CommandView | undefined {
   const resolved = resolveCommand(command);
-  return resolved === undefined ? undefined : decodeView(resolved, output);
+  return resolved === undefined || !expectsJsonOutput(resolved)
+    ? undefined
+    : decodeView(resolved.definition, output);
 }

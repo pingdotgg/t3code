@@ -95,11 +95,89 @@ export interface DpInitiativeView {
   readonly currentWave: number | undefined;
 }
 
+interface RecallPassage {
+  readonly session: string;
+  readonly ts: string;
+  readonly repo: string | undefined;
+  readonly branch: string | undefined;
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+interface RecallSession {
+  readonly id: string;
+  readonly hits: number;
+  readonly last: string;
+  readonly shown: ReadonlyArray<{ readonly snippet: string }>;
+}
+
+export type RecallView =
+  | {
+      readonly view: "recall.turns";
+      readonly hits: number;
+      readonly matchedTurns: number;
+      readonly sessionsSearched: number;
+      readonly passages: ReadonlyArray<RecallPassage>;
+    }
+  | {
+      readonly view: "recall.find";
+      readonly sessionsSearched: number;
+      readonly sessions: ReadonlyArray<RecallSession>;
+    };
+
+export interface JiraIssueView {
+  readonly view: "mcp-gateway.call";
+  readonly kind: "jiraIssue";
+  readonly key: string;
+  readonly summary: string;
+  readonly status: string;
+  readonly issueType: string | undefined;
+  readonly priority: string | undefined;
+  readonly assignee: string | undefined;
+  readonly updated: string | undefined;
+  readonly url: string | undefined;
+}
+
+interface SlackSearchMessage {
+  readonly channel: string | undefined;
+  readonly user: string | undefined;
+  readonly ts: string;
+  readonly text: string;
+  readonly replyCount: number | undefined;
+}
+
+export interface SlackSearchView {
+  readonly view: "mcp-gateway.call";
+  readonly kind: "slackSearch";
+  readonly messages: ReadonlyArray<SlackSearchMessage>;
+  readonly channelCount: number;
+}
+
+export type GatewayScalar = string | number | boolean | null;
+
+export interface GatewayToolView {
+  readonly view: "mcp-gateway.call";
+  readonly kind: "generic";
+  readonly scalars: ReadonlyArray<{ readonly key: string; readonly value: GatewayScalar }>;
+  readonly table:
+    | {
+        readonly key: string;
+        readonly columns: ReadonlyArray<string>;
+        readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>>;
+        readonly total: number;
+      }
+    | undefined;
+}
+
 export type CommandView =
   | GlabMergeRequestView
   | GlabPipelineView
   | DpPairDigestView
-  | DpInitiativeView;
+  | DpInitiativeView
+  | RecallView
+  | JiraIssueView
+  | SlackSearchView
+  | GatewayToolView;
 
 /**
  * One subcommand's presentation. Methods rather than function properties keep a definition for one
@@ -109,6 +187,8 @@ export type CommandView =
 export interface CommandViewDefinition<V extends CommandView = CommandView> {
   readonly program: string;
   match(invocation: CommandInvocation): CommandMatch | null;
+  /** Overrides the shared JSON flag check for a CLI with its own format options. */
+  acceptsOutput?(invocation: CommandInvocation): boolean;
   decode(json: unknown): V | undefined;
   chips(view: V): ReadonlyArray<OrchestrationV2CommandSummaryChip>;
   /** Fills the subject from the output when the command line named none. */

@@ -3,6 +3,8 @@ import type {
   MessageId,
   NodeId,
   OrchestrationV2Checkpoint,
+  OrchestrationV2CommandSummary,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2StoredEvent,
@@ -11,6 +13,8 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { commandItemOutput } from "@t3tools/shared/commandOutput";
+import { summarizeCommandExecution } from "@t3tools/shared/commandViews";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
@@ -22,6 +26,8 @@ import {
   toolOutputImages,
   toolOutputIndicatesFailure,
 } from "@t3tools/shared/toolOutput";
+
+import { claudeCommandRecord } from "../provider/Drivers/ClaudeCommandTranscript.ts";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -155,8 +161,53 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
   return item.type === "checkpoint" ? capCheckpointFiles(item) : item;
 }
 
+type CommandExecutionItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+type UserMessageItem = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
+
+const commandSummaries = new WeakMap<CommandExecutionItem, OrchestrationV2CommandSummary | null>();
+const SLASH_COMMAND = /^\/[a-zA-Z0-9:_-]+(?: .*)?$/u;
+
+function commandSummary(item: CommandExecutionItem): OrchestrationV2CommandSummary | undefined {
+  const cached = commandSummaries.get(item);
+  if (cached !== undefined) return cached ?? undefined;
+
+  const summary = summarizeCommandExecution({
+    command: item.input,
+    // Unmatched and running commands can skip decoding legacy output envelopes.
+    get output() {
+      return commandItemOutput(item);
+    },
+    exitCode: item.exitCode,
+    running: item.status === "running",
+  });
+  commandSummaries.set(item, summary ?? null);
+  return summary;
+}
+
+export function presentClaudeCommandRecordText(value: UserMessageItem): UserMessageItem;
+export function presentClaudeCommandRecordText(
+  value: OrchestrationV2ConversationMessage,
+): OrchestrationV2ConversationMessage;
+export function presentClaudeCommandRecordText(
+  value: UserMessageItem | OrchestrationV2ConversationMessage,
+): UserMessageItem | OrchestrationV2ConversationMessage {
+  if (value.creationSource !== "server") return value;
+  const isItem = "type" in value;
+  if (isItem ? value.commandRecord !== undefined : value.role !== "user") return value;
+
+  const record = value.text.trimStart().startsWith("<") ? claudeCommandRecord(value.text) : null;
+  const text = record?.text ?? value.text;
+  if (isItem) {
+    if (record?.kind === "output") return { ...value, text, commandRecord: "output" };
+    if (SLASH_COMMAND.test(text)) return { ...value, text, commandRecord: "command" };
+  }
+  return text === value.text ? value : { ...value, text };
+}
+
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
+    case "user_message":
+      return presentClaudeCommandRecordText(item);
     case "checkpoint":
       return capCheckpointFiles(item);
     case "handoff": {
@@ -164,7 +215,11 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
       return projected;
     }
     case "command_execution": {
-      const { output, ...projected } = item;
+      const { output, summary: existingSummary, ...projected } = item;
+      const summary =
+        output === undefined && existingSummary !== undefined
+          ? existingSummary
+          : commandSummary(item);
       // A successful search can print "ENOENT" or "exit code 2", so output text
       // decides only when the provider reported no exit code.
       const failed =
@@ -175,6 +230,7 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
           : item.exitCode !== 0;
       return {
         ...projected,
+        ...(summary === undefined ? {} : { summary }),
         ...(failed ? { outputIndicatesFailure: true } : {}),
         ...(output?.trim() ? { outputOmitted: true } : {}),
       };
@@ -322,6 +378,7 @@ export function projectThreadProjectionForWire(
     ...projection,
     checkpoints: projection.checkpoints.map(capCheckpointFiles),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
+    messages: projection.messages.map(presentClaudeCommandRecordText),
     turnItems: projection.turnItems.map(project),
     visibleTurnItems: projection.visibleTurnItems.map((row) => ({
       ...row,
@@ -333,6 +390,10 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "message.updated") {
+    const payload = presentClaudeCommandRecordText(event.payload);
+    return payload === event.payload ? event : { ...event, payload };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"
