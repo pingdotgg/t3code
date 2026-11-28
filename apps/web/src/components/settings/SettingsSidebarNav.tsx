@@ -107,6 +107,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/providers": BotIcon,
   "/settings/inference": CpuIcon,
   "/settings/training": SlidersHorizontalIcon,
+  "/settings/control-plane": ShieldCheckIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,

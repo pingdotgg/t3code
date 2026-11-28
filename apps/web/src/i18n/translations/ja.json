@@ -1542,7 +1542,7 @@
   "64e17b9414ed5dd4": "{duration} 後に期限切れ",
   "85632ff85a7d923d": "このファイルはこのコンピューターでは利用できません。",
   "3d2036743bbda4c9": "ファイルをドラッグできません",
-  "a004e76e1a50f5ea": "Version mismatch. Try syncing the client and server to the same mn3code version.",
+  "9c1bfe9e1b572307": "Version mismatch. Try syncing the client and server to the same mncode version.",
   "4eb599c7f36c99ba": "そのテーマファイルは有効な JSON ではありません。",
   "29a5ff50ce55c4f9": "VS Code テーマ",
   "10348092dfed8b11": "その VS Code テーマには \"editor.background\" の色がないため、パレットを作成できません。",
@@ -1936,6 +1936,7 @@
   "d02a0d93bc3f4630": "Use a local model",
   "855967e9714bd84c": "Open Training settings",
   "511ac0d19ec8cf86": "Start local fine-tuning job",
+  "fbc9c74f42cfb76c": "Open Agent Control Plane",
   "90896a7348c4e7ce": "設定を開く",
   "1d17dc60c59e0524": "プロジェクトのピン留めを解除",
   "5cfaaa20c460c328": "プロジェクトをピン留め",
@@ -6367,7 +6368,7 @@
   "a0fd24f965eb070b": "スレッドの履歴をインポートできませんでした。",
   "a506c135c2183ac3": "{count, plural, other {{count} 個のフォルダー}}",
   "efc48b9736a534bc": "たった今",
-  "796ed296b58efdf6": "Welcome to mn3code",
+  "32cd6be1f9f657f3": "Welcome to mncode",
   "3cc77f9daa7eeafd": [
     {
       "t": "span",
@@ -6494,6 +6495,10 @@
   "153553848233ee15": "進む",
   "240853568cd99a49": "停止",
   "c345982ed3610277": "検索または URL を入力",
+  "86849cf8a77210c8": "Hand browser back to agent",
+  "5017686a08520d85": "Take the wheel",
+  "2f9f3cdb93346e2e": "Hand back to agent (forces fresh snapshot)",
+  "f799c7cbf38595dd": "Take the wheel (pause agent browser actions)",
   "509733274928da85": "注釈をキャンセル",
   "0b5bf74d94f7f690": "プレビューに注釈を付ける",
   "c8243141ce88918f": "注釈をキャンセル (Esc)",
@@ -6588,6 +6593,11 @@
   "a7cc5ea7388fc0bd": "プロキシとファイアウォールを確認する",
   "c8e5d8e9e51be6fb": "再読み込み",
   "b54cf7575b169cc2": "削除されたプロファイル",
+  "5b3f6b8d8f14ec01": "Handed browser back to agent",
+  "a8798059f830de22": "You have the wheel",
+  "5ef34a720e3f8aca": "Agent will capture a fresh snapshot before its next action.",
+  "49bbafabe3b91889": "Agent browser mutations are paused until you hand control back.",
+  "1fd92612ea7582af": "Could not update browser control",
   "47c47bbab985e718": "このアドレスを開けませんでした",
   "f0287e8bebecf7c2": "http または https の URL を入力してください。",
   "f5617f202bc0367f": "ブラウザータブを変更できません",
@@ -8402,6 +8412,206 @@
   "2a0148ea9068a814": "HTTPS ポート",
   "7f4f2ba57d3d1c76": "1〜65535 のポートを入力してください。",
   "82af9c66caf2f40c": "HTTPS エンドポイント",
+  "231ce3a9e9270608": "Agent Control Plane",
+  "239de1e5faeccb6b": "No environment connected.",
+  "d70bf629c68982a0": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
+  "28a8eab3c68d6ec0": "Stretch continued",
+  "e8ff34c3a082e2df": "Could not continue stretch",
+  "4d72595f3855c0e8": "Approval executed",
+  "91f989d51b955ba7": "Refused at execution by live policy",
+  "0a180c76835e48e0": "Approval recorded",
+  "4e5d3f699a5e9c12": "Approval denied",
+  "b4c6a1ba00529089": "Could not submit approval decision",
+  "0f2f5c2616e8b2cc": "Enter a root thread ID",
+  "466fe75e6c4609d5": "Could not load thread tree usage",
+  "9991b0e8c56d6a85": "Title and body are required",
+  "cf87c86653a761da": "Memory note saved",
+  "08c507d1999563c7": "Could not save memory note",
+  "ac1b9594a2798b04": "Memory retracted",
+  "1b9c5bb9c1475233": "Could not retract memory",
+  "c7271e3b222d5b51": "Memory restored",
+  "2b94d93690623892": "Could not restore memory",
+  "881c29d7d6aed612": "Pending MCP Approvals",
+  "08132cf9c7422e43": "Optional review note",
+  "4f27464dc14ce4af": "MCP Audit Trail",
+  "56f9bd78a1374c18": "Filter by tool name (e.g. t3_worktree_delete)",
+  "f4e91d311ad6fcb8": "Filter audit by tool name",
+  "bc95fa2d46db8643": "Filter by thread ID",
+  "b37f3315ca4e7d27": "Filter audit by thread ID",
+  "7e812807dc896b43": "Thread Tree Usage Observatory",
+  "d831e7f2b0e28d4f": "Root thread ID",
+  "f39994d8a36b8d2d": "Agent Profiles",
+  "2db465edc39423af": "Provider Governance Capabilities",
+  "91c45eaf94df41c5": "Add Owner Memory Note",
+  "2ef3c5900792e6b3": "Short title (e.g. Deploy target rules)",
+  "cf86d181c3065851": "Memory note title",
+  "442c5c8050a34d8e": "Write durable project context. Secrets and tokens are rejected automatically.",
+  "1325c822dac1f156": "Memory note body",
+  "1ad34bb6345edce6": "Provenance Memory Store",
+  "c97362c4d1853a78": "Search memory notes",
+  "5b08c81d5f16f493": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " attention items"
+  ],
+  "ecab1748c97e858d": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " pending approvals"
+  ],
+  "3efa0a5e1aa77389": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " agent profiles"
+  ],
+  "1cd1d62c91b97131": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " memory notes"
+  ],
+  "3a758dc339527dde": "Some control plane data could not be loaded",
+  "79fb80d33b0c8afa": [
+    "Check your access scopes on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " or refresh to retry."
+  ],
+  "d72847bc2bf3cc9e": [
+    "Attention (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "e52d3f6bbd09c6d2": [
+    "Approvals & Audit (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "07b08704b23434b7": [
+    "Observatory & Profiles (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "f44ba10d7782a1f5": [
+    "Memory (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "1b6aa78f72b9dab7": "Attention inbox is clear",
+  "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
+  "61b48c84f3d88e9b": [
+    "Thread: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b2078675d7eb4749": "Continue stretch",
+  "21b1182895e9b1a9": "No pending approvals",
+  "449857f3a668ae5e": "High-impact MCP tool calls gated by policy will pause here for review before execution.",
+  "a5638d9054686f43": [
+    "Expires ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3b5c5ae41777fc89": "Why requested",
+  "1c5e7932dcf14fbe": "Risk / Counter-argument",
+  "4ed4f1c8e34802f3": "Redacted arguments preview",
+  "4a5ffe16106c8e40": "Approve & Execute",
+  "09e409a914e00842": "Filter",
+  "93166628da740141": "No matching audit entries",
+  "db59c113f0d37b1c": "Governed MCP tool invocations are recorded here before execution.",
+  "8f6230667e3ad810": "Inspect tree",
+  "7cd4b099507f217d": "Uncached input",
+  "7ea263c6ab5847e8": "Cached input",
+  "2508291fa7a57e1f": "Output / Reasoning",
+  "735b90450b209541": "Estimated USD",
+  "bb8af27a712d499c": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " threads (",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " subagents)"
+  ],
+  "e69e34d4f44d4136": "組み込み",
+  "89d3277dcab4ce27": [
+    "Sandbox: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "f2b9ed86d20d572c": [
+    "Network: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "5a5cc5606639783d": [
+    "Subagent bounds: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "6bb82148b1197bac": "Fact",
+  "c5d1771a84191f08": "Decision",
+  "68196abfc18026cb": "Preference",
+  "cb74ae783fe753d1": "Lesson",
+  "ba64cc0157eba8a0": "Share across agent profiles",
+  "36c6e69999cac2ae": "Save owner note",
+  "d05f56d2129e990b": "Search",
+  "cbd22b01b0edb0ea": "Show retracted",
+  "14dc9a3b2127a4fd": "No memory entries found",
+  "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
+  "f42b4be78f7bc99c": "Retracted",
+  "4fc630d6b2bf647f": "Restore",
+  "bf64be111f929813": "Retract",
   "0e0007dd7a694472": "値",
   "c9bacc3dea4ba2ba": "選択肢の値",
   "9f054868dad69700": "選択肢のラベル",
@@ -8883,7 +9093,6 @@
   "d8b4ac8d8177199f": "{label} runs a T3 Code server without inference servers.",
   "49d57330680a7b24": "Restart this app to install its own server there. It updates SSH machines each time it connects.",
   "3afff91e049d176a": "Install this app's server on that machine to use model servers there.",
-  "239de1e5faeccb6b": "No environment connected.",
   "7e93bee79a62edcf": "Connect an environment to register the model servers it can reach.",
   "79e4d73c1bc8cf45": "Checking",
   "79ca35232b791625": "No model servers yet.",
@@ -10127,6 +10336,11 @@
   "4a1e6124e121d54f": "トレース ID をコピー",
   "8693499e957364d1": "トンネルを追加で入手",
   "903d91cbbe864b52": "保存されたリモート環境はありません",
+  "91876b8b9618d1b0": "スケジュールなし",
+  "53de4bfd253ccd17": "1 分以内",
+  "888035725b30714f": "{minutes} 分後",
+  "79388cd4070508fa": "{hours} 時間後",
+  "6355e6686be9e238": "{days} 日後",
   "c6ecee717dfa118b": "日",
   "47ef4ce689384c76": "月",
   "05b6ad57ddc9cf50": "火",
@@ -10141,11 +10355,6 @@
   "8792ce1caba45445": "{environments} のスケジュールタスクを読み込んでいます",
   "6c8d4ee4bbbf40bc": "スケジュールタスクを読み込めませんでした: {environments}",
   "aa37be1124aaa509": "{environments} にタスクはありません",
-  "91876b8b9618d1b0": "スケジュールなし",
-  "53de4bfd253ccd17": "1 分以内",
-  "888035725b30714f": "{minutes} 分後",
-  "79388cd4070508fa": "{hours} 時間後",
-  "6355e6686be9e238": "{days} 日後",
   "dc0757ac71736c2b": "未実行",
   "7652438fbefdbc56": "実行中",
   "5d9d7de68e2488a2": "成功",
@@ -12709,7 +12918,6 @@
     " 経由のクラウド"
   ],
   "625f25278bc683ba": "選択した環境 (利用不可)",
-  "e69e34d4f44d4136": "組み込み",
   "ae0b91ed52736998": "ベースブランチが追跡しているリモートブランチの最新コミットを使用します (名前が異なる場合も含む)。それ以外の場合は origin 上の同名ブランチを使用します。そのリモートブランチがない場合はローカルブランチを使用します。",
   "81f82840d9589bc9": "「新しいワークツリーをリモートから開始」をデフォルトにリセット",
   "f68e05c50f67ab91": "デフォルトで新しいワークツリーをリモートから開始",
@@ -12823,6 +13031,7 @@
   "4beeab8d1814b251": "差分とプルリクエスト",
   "3b958faa12d54484": "キーボードショートカット",
   "525a1961725bfe48": "Inference",
+  "4ec0ba28f69dbcb0": "Control plane",
   "2ab325baee3ec9a3": "スケジュールタスク",
   "0a59e086514a62a9": "ソース管理と Issue",
   "1de0df2b8a4fb96e": "共有とアクセス",
@@ -12976,6 +13185,7 @@
   "0f4c31b00cf755e6": "mlx lora dora fine-tuning training local model adapter fuse gguf apple silicon gpu loss chart eval",
   "2cd0c3f80d3213d9": "Training datasets",
   "997731ec4fb768f9": "sft dpo curated threads dataset builder secret redaction audit jsonl training storage directory",
+  "9f6ae6fe7aaa728b": "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
   "ad371af21e5b4b01": "使用量のプロバイダー",
   "9d9d31a4f3d5ff69": "使用量 ソース CLIProxyAPI CLI プロキシ ハブ クォータ サブスクリプション 上限 管理キー 追加 削除 usage sources",
   "d65fa0946585b245": "テキスト生成",
@@ -13071,7 +13281,7 @@
   "9c73aa0c2e2b4e7d": "ショートカットを選択",
   "300a948f90c4d75c": "戻る",
   "2a50e229df85d553": "進む",
-  "904752f4d16d8b05": "mn3code home",
+  "3dc6569cd51eef09": "mncode home",
   "8e9626aa27cb188a": "Issue",
   "9d2fc1003e82feb1": "使用量",
   "20283eb1dd6119f9": "{count, plural, other {{count} 個の添付ファイル}}",

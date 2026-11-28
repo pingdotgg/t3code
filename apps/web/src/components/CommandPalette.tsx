@@ -79,6 +79,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -1903,6 +1904,28 @@ function OpenCommandPaletteDialog(props: {
     icon: <SlidersHorizontalIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings/training" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:open-control-plane",
+    searchTerms: [
+      "control plane",
+      "attention",
+      "mcp",
+      "approvals",
+      "audit",
+      "profiles",
+      "observatory",
+      "memory",
+      "sandbox",
+      "stretch",
+    ],
+    title: gt("Open Agent Control Plane"),
+    icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/control-plane" });
     },
   });
 

@@ -1542,7 +1542,7 @@
   "64e17b9414ed5dd4": "{duration} 후 만료",
   "85632ff85a7d923d": "이 컴퓨터에서는 파일을 사용할 수 없습니다.",
   "3d2036743bbda4c9": "파일을 끌 수 없습니다",
-  "a004e76e1a50f5ea": "Version mismatch. Try syncing the client and server to the same mn3code version.",
+  "9c1bfe9e1b572307": "Version mismatch. Try syncing the client and server to the same mncode version.",
   "4eb599c7f36c99ba": "해당 테마 파일은 유효한 JSON이 아닙니다.",
   "29a5ff50ce55c4f9": "VS Code 테마",
   "10348092dfed8b11": "해당 VS Code 테마에는 \"editor.background\" 색이 없어 팔레트를 만들 수 없습니다.",
@@ -1936,6 +1936,7 @@
   "d02a0d93bc3f4630": "Use a local model",
   "855967e9714bd84c": "Open Training settings",
   "511ac0d19ec8cf86": "Start local fine-tuning job",
+  "fbc9c74f42cfb76c": "Open Agent Control Plane",
   "90896a7348c4e7ce": "설정 열기",
   "1d17dc60c59e0524": "프로젝트 고정 해제",
   "5cfaaa20c460c328": "프로젝트 고정",
@@ -6365,7 +6366,7 @@
   "a0fd24f965eb070b": "스레드 기록을 가져올 수 없습니다.",
   "a506c135c2183ac3": "{count, plural, other {폴더 {count}개}}",
   "efc48b9736a534bc": "지금",
-  "796ed296b58efdf6": "Welcome to mn3code",
+  "32cd6be1f9f657f3": "Welcome to mncode",
   "3cc77f9daa7eeafd": [
     {
       "t": "span",
@@ -6492,6 +6493,10 @@
   "153553848233ee15": "앞으로",
   "240853568cd99a49": "중지",
   "c345982ed3610277": "검색어 또는 URL 입력",
+  "86849cf8a77210c8": "Hand browser back to agent",
+  "5017686a08520d85": "Take the wheel",
+  "2f9f3cdb93346e2e": "Hand back to agent (forces fresh snapshot)",
+  "f799c7cbf38595dd": "Take the wheel (pause agent browser actions)",
   "509733274928da85": "주석 취소",
   "0b5bf74d94f7f690": "미리 보기에 주석 달기",
   "c8243141ce88918f": "주석 취소(Esc)",
@@ -6587,6 +6592,11 @@
   "a7cc5ea7388fc0bd": "프록시 및 방화벽 확인",
   "c8e5d8e9e51be6fb": "새로 고침",
   "b54cf7575b169cc2": "제거된 프로필",
+  "5b3f6b8d8f14ec01": "Handed browser back to agent",
+  "a8798059f830de22": "You have the wheel",
+  "5ef34a720e3f8aca": "Agent will capture a fresh snapshot before its next action.",
+  "49bbafabe3b91889": "Agent browser mutations are paused until you hand control back.",
+  "1fd92612ea7582af": "Could not update browser control",
   "47c47bbab985e718": "이 주소를 열 수 없습니다",
   "f0287e8bebecf7c2": "http 또는 https URL을 입력하세요.",
   "f5617f202bc0367f": "브라우저 탭을 변경할 수 없습니다",
@@ -8404,6 +8414,206 @@
   "2a0148ea9068a814": "HTTPS 포트",
   "7f4f2ba57d3d1c76": "1에서 65535 사이의 포트를 입력하세요.",
   "82af9c66caf2f40c": "HTTPS 엔드포인트",
+  "231ce3a9e9270608": "Agent Control Plane",
+  "239de1e5faeccb6b": "No environment connected.",
+  "d70bf629c68982a0": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
+  "28a8eab3c68d6ec0": "Stretch continued",
+  "e8ff34c3a082e2df": "Could not continue stretch",
+  "4d72595f3855c0e8": "Approval executed",
+  "91f989d51b955ba7": "Refused at execution by live policy",
+  "0a180c76835e48e0": "Approval recorded",
+  "4e5d3f699a5e9c12": "Approval denied",
+  "b4c6a1ba00529089": "Could not submit approval decision",
+  "0f2f5c2616e8b2cc": "Enter a root thread ID",
+  "466fe75e6c4609d5": "Could not load thread tree usage",
+  "9991b0e8c56d6a85": "Title and body are required",
+  "cf87c86653a761da": "Memory note saved",
+  "08c507d1999563c7": "Could not save memory note",
+  "ac1b9594a2798b04": "Memory retracted",
+  "1b9c5bb9c1475233": "Could not retract memory",
+  "c7271e3b222d5b51": "Memory restored",
+  "2b94d93690623892": "Could not restore memory",
+  "881c29d7d6aed612": "Pending MCP Approvals",
+  "08132cf9c7422e43": "Optional review note",
+  "4f27464dc14ce4af": "MCP Audit Trail",
+  "56f9bd78a1374c18": "Filter by tool name (e.g. t3_worktree_delete)",
+  "f4e91d311ad6fcb8": "Filter audit by tool name",
+  "bc95fa2d46db8643": "Filter by thread ID",
+  "b37f3315ca4e7d27": "Filter audit by thread ID",
+  "7e812807dc896b43": "Thread Tree Usage Observatory",
+  "d831e7f2b0e28d4f": "Root thread ID",
+  "f39994d8a36b8d2d": "Agent Profiles",
+  "2db465edc39423af": "Provider Governance Capabilities",
+  "91c45eaf94df41c5": "Add Owner Memory Note",
+  "2ef3c5900792e6b3": "Short title (e.g. Deploy target rules)",
+  "cf86d181c3065851": "Memory note title",
+  "442c5c8050a34d8e": "Write durable project context. Secrets and tokens are rejected automatically.",
+  "1325c822dac1f156": "Memory note body",
+  "1ad34bb6345edce6": "Provenance Memory Store",
+  "c97362c4d1853a78": "Search memory notes",
+  "5b08c81d5f16f493": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " attention items"
+  ],
+  "ecab1748c97e858d": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " pending approvals"
+  ],
+  "3efa0a5e1aa77389": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " agent profiles"
+  ],
+  "1cd1d62c91b97131": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " memory notes"
+  ],
+  "3a758dc339527dde": "Some control plane data could not be loaded",
+  "79fb80d33b0c8afa": [
+    "Check your access scopes on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " or refresh to retry."
+  ],
+  "d72847bc2bf3cc9e": [
+    "Attention (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "e52d3f6bbd09c6d2": [
+    "Approvals & Audit (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "07b08704b23434b7": [
+    "Observatory & Profiles (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "f44ba10d7782a1f5": [
+    "Memory (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "1b6aa78f72b9dab7": "Attention inbox is clear",
+  "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
+  "61b48c84f3d88e9b": [
+    "Thread: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b2078675d7eb4749": "Continue stretch",
+  "21b1182895e9b1a9": "No pending approvals",
+  "449857f3a668ae5e": "High-impact MCP tool calls gated by policy will pause here for review before execution.",
+  "a5638d9054686f43": [
+    "Expires ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3b5c5ae41777fc89": "Why requested",
+  "1c5e7932dcf14fbe": "Risk / Counter-argument",
+  "4ed4f1c8e34802f3": "Redacted arguments preview",
+  "4a5ffe16106c8e40": "Approve & Execute",
+  "09e409a914e00842": "Filter",
+  "93166628da740141": "No matching audit entries",
+  "db59c113f0d37b1c": "Governed MCP tool invocations are recorded here before execution.",
+  "8f6230667e3ad810": "Inspect tree",
+  "7cd4b099507f217d": "Uncached input",
+  "7ea263c6ab5847e8": "Cached input",
+  "2508291fa7a57e1f": "Output / Reasoning",
+  "735b90450b209541": "Estimated USD",
+  "bb8af27a712d499c": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " threads (",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " subagents)"
+  ],
+  "e69e34d4f44d4136": "기본 제공",
+  "89d3277dcab4ce27": [
+    "Sandbox: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "f2b9ed86d20d572c": [
+    "Network: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "5a5cc5606639783d": [
+    "Subagent bounds: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "6bb82148b1197bac": "Fact",
+  "c5d1771a84191f08": "Decision",
+  "68196abfc18026cb": "Preference",
+  "cb74ae783fe753d1": "Lesson",
+  "ba64cc0157eba8a0": "Share across agent profiles",
+  "36c6e69999cac2ae": "Save owner note",
+  "d05f56d2129e990b": "Search",
+  "cbd22b01b0edb0ea": "Show retracted",
+  "14dc9a3b2127a4fd": "No memory entries found",
+  "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
+  "f42b4be78f7bc99c": "Retracted",
+  "4fc630d6b2bf647f": "Restore",
+  "bf64be111f929813": "Retract",
   "0e0007dd7a694472": "값",
   "c9bacc3dea4ba2ba": "선택지 값",
   "9f054868dad69700": "선택지 레이블",
@@ -8886,7 +9096,6 @@
   "d8b4ac8d8177199f": "{label} runs a T3 Code server without inference servers.",
   "49d57330680a7b24": "Restart this app to install its own server there. It updates SSH machines each time it connects.",
   "3afff91e049d176a": "Install this app's server on that machine to use model servers there.",
-  "239de1e5faeccb6b": "No environment connected.",
   "7e93bee79a62edcf": "Connect an environment to register the model servers it can reach.",
   "79e4d73c1bc8cf45": "Checking",
   "79ca35232b791625": "No model servers yet.",
@@ -10129,6 +10338,11 @@
   "4a1e6124e121d54f": "추적 ID 복사",
   "8693499e957364d1": "터널 더 받기",
   "903d91cbbe864b52": "저장된 원격 환경 없음",
+  "91876b8b9618d1b0": "예약되지 않음",
+  "53de4bfd253ccd17": "1분 이내",
+  "888035725b30714f": "{minutes}분 후",
+  "79388cd4070508fa": "{hours}시간 후",
+  "6355e6686be9e238": "{days}일 후",
   "c6ecee717dfa118b": "일",
   "47ef4ce689384c76": "월",
   "05b6ad57ddc9cf50": "화",
@@ -10143,11 +10357,6 @@
   "8792ce1caba45445": "{environments}에서 예약된 작업 불러오는 중",
   "6c8d4ee4bbbf40bc": "예약된 작업을 불러올 수 없음: {environments}",
   "aa37be1124aaa509": "{environments}에 작업 없음",
-  "91876b8b9618d1b0": "예약되지 않음",
-  "53de4bfd253ccd17": "1분 이내",
-  "888035725b30714f": "{minutes}분 후",
-  "79388cd4070508fa": "{hours}시간 후",
-  "6355e6686be9e238": "{days}일 후",
   "dc0757ac71736c2b": "실행한 적 없음",
   "7652438fbefdbc56": "실행 중",
   "5d9d7de68e2488a2": "성공",
@@ -12705,7 +12914,6 @@
     "을(를) 통한 클라우드"
   ],
   "625f25278bc683ba": "선택한 환경(사용할 수 없음)",
-  "e69e34d4f44d4136": "기본 제공",
   "ae0b91ed52736998": "기준 브랜치가 추적하는 원격 브랜치의 최신 커밋을 사용하며, 이름이 달라도 마찬가지입니다. 그렇지 않으면 origin의 같은 이름 브랜치를 사용합니다. 해당 원격 브랜치가 없으면 로컬 브랜치를 사용합니다.",
   "81f82840d9589bc9": "새 워크트리를 원격에서 시작 기본값으로 재설정",
   "f68e05c50f67ab91": "기본적으로 새 워크트리를 원격에서 시작",
@@ -12819,6 +13027,7 @@
   "4beeab8d1814b251": "변경 사항 및 풀 리퀘스트",
   "3b958faa12d54484": "단축키",
   "525a1961725bfe48": "Inference",
+  "4ec0ba28f69dbcb0": "Control plane",
   "2ab325baee3ec9a3": "예약된 작업",
   "0a59e086514a62a9": "소스 제어 및 이슈",
   "1de0df2b8a4fb96e": "공유 및 액세스",
@@ -12972,6 +13181,7 @@
   "0f4c31b00cf755e6": "mlx lora dora fine-tuning training local model adapter fuse gguf apple silicon gpu loss chart eval",
   "2cd0c3f80d3213d9": "Training datasets",
   "997731ec4fb768f9": "sft dpo curated threads dataset builder secret redaction audit jsonl training storage directory",
+  "9f6ae6fe7aaa728b": "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
   "ad371af21e5b4b01": "사용량 제공자",
   "9d9d31a4f3d5ff69": "사용량 소스 CLIProxyAPI CLI 프록시 허브 할당량 구독 한도 관리 키 추가 제거",
   "d65fa0946585b245": "텍스트 생성기",
@@ -13067,7 +13277,7 @@
   "9c73aa0c2e2b4e7d": "단축키 선택",
   "300a948f90c4d75c": "뒤로",
   "2a50e229df85d553": "앞으로",
-  "904752f4d16d8b05": "mn3code home",
+  "3dc6569cd51eef09": "mncode home",
   "8e9626aa27cb188a": "이슈",
   "9d2fc1003e82feb1": "사용량",
   "20283eb1dd6119f9": "{count, plural, other {첨부 파일 {count}개}}",

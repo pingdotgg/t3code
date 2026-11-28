@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Camera,
   ExternalLink,
+  Hand,
   MousePointerClick,
   PictureInPicture2,
 } from "lucide-react";
@@ -47,6 +48,9 @@ interface Props {
   pickActive?: boolean | undefined;
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
+  humanControl?: boolean | undefined;
+  humanControlBusy?: boolean | undefined;
+  onToggleHumanControl?: (() => void) | undefined;
   trailingActions?: ReactNode;
   leadingActions?: ReactNode;
 }
@@ -77,6 +81,9 @@ export function PreviewChromeRow({
   pickActive,
   pickDisabled,
   pickDisabledReason,
+  humanControl,
+  humanControlBusy,
+  onToggleHumanControl,
   trailingActions,
   leadingActions,
 }: Props) {
@@ -226,6 +233,28 @@ export function PreviewChromeRow({
           ) : null}
         </InputGroup>
 
+        {onToggleHumanControl ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant={humanControl ? "secondary" : "ghost"}
+                size="icon-xs"
+                onClick={onToggleHumanControl}
+                disabled={humanControlBusy}
+                aria-label={humanControl ? gt("Hand browser back to agent") : gt("Take the wheel")}
+                aria-pressed={humanControl ? "true" : "false"}
+                type="button"
+              />
+            }
+            label={
+              humanControl
+                ? gt("Hand back to agent (forces fresh snapshot)")
+                : gt("Take the wheel (pause agent browser actions)")
+            }
+          >
+            <Hand className={cn(humanControl && "text-warning-foreground")} />
+          </SharedTooltipTrigger>
+        ) : null}
         {onPickElement ? (
           <SharedTooltipTrigger
             render={

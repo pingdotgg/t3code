@@ -1542,7 +1542,7 @@
   "64e17b9414ed5dd4": "Expira em {duration}",
   "85632ff85a7d923d": "O arquivo não está disponível neste computador.",
   "3d2036743bbda4c9": "Não foi possível arrastar o arquivo",
-  "a004e76e1a50f5ea": "Version mismatch. Try syncing the client and server to the same mn3code version.",
+  "9c1bfe9e1b572307": "Version mismatch. Try syncing the client and server to the same mncode version.",
   "4eb599c7f36c99ba": "Esse arquivo de tema não é um JSON válido.",
   "29a5ff50ce55c4f9": "Tema do VS Code",
   "10348092dfed8b11": "Esse tema do VS Code não tem a cor \"editor.background\", então não há base para criar uma paleta.",
@@ -1937,6 +1937,7 @@
   "d02a0d93bc3f4630": "Use a local model",
   "855967e9714bd84c": "Open Training settings",
   "511ac0d19ec8cf86": "Start local fine-tuning job",
+  "fbc9c74f42cfb76c": "Abrir Agent Control Plane",
   "90896a7348c4e7ce": "Abrir configurações",
   "1d17dc60c59e0524": "Desafixar projeto",
   "5cfaaa20c460c328": "Fixar projeto",
@@ -6386,7 +6387,7 @@
   "a0fd24f965eb070b": "Não foi possível importar o histórico de threads.",
   "a506c135c2183ac3": "{count, plural, one {{count} pasta} other {{count} pastas}}",
   "efc48b9736a534bc": "agora",
-  "796ed296b58efdf6": "Welcome to mn3code",
+  "32cd6be1f9f657f3": "Welcome to mncode",
   "3cc77f9daa7eeafd": [
     "Configurando",
     " ",
@@ -6521,6 +6522,10 @@
   "153553848233ee15": "Avançar",
   "240853568cd99a49": "Parar",
   "c345982ed3610277": "Pesquise ou digite uma URL",
+  "86849cf8a77210c8": "Devolver navegador ao agente",
+  "5017686a08520d85": "Assumir controle",
+  "2f9f3cdb93346e2e": "Devolver controle ao agente (força novo snapshot)",
+  "f799c7cbf38595dd": "Assumir controle (pausar ações do agente no navegador)",
   "509733274928da85": "Cancelar anotação",
   "0b5bf74d94f7f690": "Anotar a pré-visualização",
   "c8243141ce88918f": "Cancelar anotação (Esc)",
@@ -6616,6 +6621,11 @@
   "a7cc5ea7388fc0bd": "Verificar o proxy e o firewall",
   "c8e5d8e9e51be6fb": "Recarregar",
   "b54cf7575b169cc2": "Perfil removido",
+  "5b3f6b8d8f14ec01": "Navegador devolvido ao agente",
+  "a8798059f830de22": "Você assumiu o controle",
+  "5ef34a720e3f8aca": "O agente capturará um novo snapshot antes da próxima ação.",
+  "49bbafabe3b91889": "As mutações do agente no navegador ficam pausadas até você devolver o controle.",
+  "1fd92612ea7582af": "Não foi possível atualizar o controle do navegador",
   "47c47bbab985e718": "Não foi possível abrir este endereço",
   "f0287e8bebecf7c2": "Digite uma URL http ou https.",
   "f5617f202bc0367f": "Não foi possível mudar a aba do navegador",
@@ -8442,6 +8452,206 @@
   "2a0148ea9068a814": "Porta HTTPS",
   "7f4f2ba57d3d1c76": "Informe uma porta de 1 a 65535.",
   "82af9c66caf2f40c": "Endpoint HTTPS",
+  "231ce3a9e9270608": "Agent Control Plane",
+  "239de1e5faeccb6b": "Nenhum ambiente conectado.",
+  "d70bf629c68982a0": "Conecte um ambiente para inspecionar atenção dos agentes, aprovações MCP, perfis, observatório de uso e memória com proveniência.",
+  "28a8eab3c68d6ec0": "Stretch continuado",
+  "e8ff34c3a082e2df": "Não foi possível continuar o stretch",
+  "4d72595f3855c0e8": "Aprovação executada",
+  "91f989d51b955ba7": "Recusada na execução pela política ativa",
+  "0a180c76835e48e0": "Aprovação registrada",
+  "4e5d3f699a5e9c12": "Aprovação negada",
+  "b4c6a1ba00529089": "Não foi possível enviar a decisão de aprovação",
+  "0f2f5c2616e8b2cc": "Informe o ID da thread raiz",
+  "466fe75e6c4609d5": "Não foi possível carregar o uso da árvore de threads",
+  "9991b0e8c56d6a85": "Título e conteúdo são obrigatórios",
+  "cf87c86653a761da": "Nota de memória salva",
+  "08c507d1999563c7": "Não foi possível salvar a nota de memória",
+  "ac1b9594a2798b04": "Memória retraída",
+  "1b9c5bb9c1475233": "Não foi possível retrair a memória",
+  "c7271e3b222d5b51": "Memória restaurada",
+  "2b94d93690623892": "Não foi possível restaurar a memória",
+  "881c29d7d6aed612": "Aprovações MCP Pendentes",
+  "08132cf9c7422e43": "Nota de revisão opcional",
+  "4f27464dc14ce4af": "Trilha de Auditoria MCP",
+  "56f9bd78a1374c18": "Filtrar por nome da ferramenta (ex.: t3_worktree_delete)",
+  "f4e91d311ad6fcb8": "Filtrar auditoria por nome da ferramenta",
+  "bc95fa2d46db8643": "Filtrar por ID da thread",
+  "b37f3315ca4e7d27": "Filtrar auditoria por ID da thread",
+  "7e812807dc896b43": "Observatório de Uso da Árvore de Threads",
+  "d831e7f2b0e28d4f": "ID da thread raiz",
+  "f39994d8a36b8d2d": "Perfis de Agentes",
+  "2db465edc39423af": "Capacidades de Governança por Provedor",
+  "91c45eaf94df41c5": "Adicionar Nota de Memória do Dono",
+  "2ef3c5900792e6b3": "Título curto (ex.: Regras de destino de deploy)",
+  "cf86d181c3065851": "Título da nota de memória",
+  "442c5c8050a34d8e": "Escreva contexto durável do projeto. Segredos e tokens são rejeitados automaticamente.",
+  "1325c822dac1f156": "Conteúdo da nota de memória",
+  "1ad34bb6345edce6": "Repositório de Memória com Proveniência",
+  "c97362c4d1853a78": "Buscar notas de memória",
+  "5b08c81d5f16f493": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " itens de atenção"
+  ],
+  "ecab1748c97e858d": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " aprovações pendentes"
+  ],
+  "3efa0a5e1aa77389": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " perfis de agentes"
+  ],
+  "1cd1d62c91b97131": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " notas de memória"
+  ],
+  "3a758dc339527dde": "Alguns dados do plano de controle não puderam ser carregados",
+  "79fb80d33b0c8afa": [
+    "Verifique seus escopos de acesso em ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ou atualize para tentar novamente."
+  ],
+  "d72847bc2bf3cc9e": [
+    "Atenção (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "e52d3f6bbd09c6d2": [
+    "Aprovações e Auditoria (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "07b08704b23434b7": [
+    "Observatório e Perfis (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "f44ba10d7782a1f5": [
+    "Memória (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "1b6aa78f72b9dab7": "Caixa de atenção limpa",
+  "895353dad79b082b": "Stretches pausados, aprovações MCP pendentes e rotinas desativadas automaticamente aparecem aqui.",
+  "61b48c84f3d88e9b": [
+    "Thread: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b2078675d7eb4749": "Continuar stretch",
+  "21b1182895e9b1a9": "Nenhuma aprovação pendente",
+  "449857f3a668ae5e": "Chamadas MCP de alto impacto controladas por política pausam aqui para revisão antes da execução.",
+  "a5638d9054686f43": [
+    "Expira em ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3b5c5ae41777fc89": "Motivo da solicitação",
+  "1c5e7932dcf14fbe": "Risco / Contra-argumento",
+  "4ed4f1c8e34802f3": "Prévia redigida dos argumentos",
+  "4a5ffe16106c8e40": "Aprovar e Executar",
+  "09e409a914e00842": "Filtrar",
+  "93166628da740141": "Nenhum registro de auditoria correspondente",
+  "db59c113f0d37b1c": "Invocações de ferramentas MCP governadas são registradas aqui antes da execução.",
+  "8f6230667e3ad810": "Inspecionar árvore",
+  "7cd4b099507f217d": "Entrada sem cache",
+  "7ea263c6ab5847e8": "Entrada em cache",
+  "2508291fa7a57e1f": "Saída / Raciocínio",
+  "735b90450b209541": "USD estimado",
+  "bb8af27a712d499c": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " threads (",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " subagentes)"
+  ],
+  "e69e34d4f44d4136": "Integrado",
+  "89d3277dcab4ce27": [
+    "Sandbox: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "f2b9ed86d20d572c": [
+    "Rede: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "5a5cc5606639783d": [
+    "Limites de subagentes: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "6bb82148b1197bac": "Fato",
+  "c5d1771a84191f08": "Decisão",
+  "68196abfc18026cb": "Preferência",
+  "cb74ae783fe753d1": "Lição",
+  "ba64cc0157eba8a0": "Compartilhar entre perfis de agentes",
+  "36c6e69999cac2ae": "Salvar nota do dono",
+  "d05f56d2129e990b": "Buscar",
+  "cbd22b01b0edb0ea": "Mostrar retraídas",
+  "14dc9a3b2127a4fd": "Nenhuma entrada de memória encontrada",
+  "581bb45e9459f3db": "Adicione uma nota do dono acima ou ative entradas retraídas para inspecionar o histórico.",
+  "f42b4be78f7bc99c": "Retraída",
+  "4fc630d6b2bf647f": "Restaurar",
+  "bf64be111f929813": "Retrair",
   "0e0007dd7a694472": "valor",
   "c9bacc3dea4ba2ba": "Valor da opção",
   "9f054868dad69700": "Rótulo da opção",
@@ -8926,7 +9136,6 @@
   "d8b4ac8d8177199f": "{label} runs a T3 Code server without inference servers.",
   "49d57330680a7b24": "Restart this app to install its own server there. It updates SSH machines each time it connects.",
   "3afff91e049d176a": "Install this app's server on that machine to use model servers there.",
-  "239de1e5faeccb6b": "No environment connected.",
   "7e93bee79a62edcf": "Connect an environment to register the model servers it can reach.",
   "79e4d73c1bc8cf45": "Checking",
   "79ca35232b791625": "No model servers yet.",
@@ -10173,6 +10382,11 @@
   "4a1e6124e121d54f": "Copiar ID de rastreamento",
   "8693499e957364d1": "Obter mais túneis",
   "903d91cbbe864b52": "Nenhum ambiente remoto salvo",
+  "91876b8b9618d1b0": "Não agendada",
+  "53de4bfd253ccd17": "em menos de um minuto",
+  "888035725b30714f": "em {minutes} min",
+  "79388cd4070508fa": "em {hours} h",
+  "6355e6686be9e238": "em {days} d",
   "c6ecee717dfa118b": "Do",
   "47ef4ce689384c76": "Se",
   "05b6ad57ddc9cf50": "Te",
@@ -10187,11 +10401,6 @@
   "8792ce1caba45445": "Carregando tarefas agendadas em {environments}",
   "6c8d4ee4bbbf40bc": "Não foi possível carregar as tarefas agendadas: {environments}",
   "aa37be1124aaa509": "Nenhuma tarefa em {environments}",
-  "91876b8b9618d1b0": "Não agendada",
-  "53de4bfd253ccd17": "em menos de um minuto",
-  "888035725b30714f": "em {minutes} min",
-  "79388cd4070508fa": "em {hours} h",
-  "6355e6686be9e238": "em {days} d",
   "dc0757ac71736c2b": "Nunca executada",
   "7652438fbefdbc56": "Em execução",
   "5d9d7de68e2488a2": "Concluída com sucesso",
@@ -12759,7 +12968,6 @@
     }
   ],
   "625f25278bc683ba": "Ambiente escolhido (indisponível)",
-  "e69e34d4f44d4136": "Integrado",
   "ae0b91ed52736998": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",
   "81f82840d9589bc9": "Redefinir \"Novos worktrees começam a partir do remoto\" para o padrão",
   "f68e05c50f67ab91": "Iniciar novos worktrees do remoto por padrão",
@@ -12873,6 +13081,7 @@
   "4beeab8d1814b251": "Diffs e pull requests",
   "3b958faa12d54484": "Atalhos de teclado",
   "525a1961725bfe48": "Inference",
+  "4ec0ba28f69dbcb0": "Control plane",
   "2ab325baee3ec9a3": "Tarefas agendadas",
   "0a59e086514a62a9": "Controle de versão e issues",
   "1de0df2b8a4fb96e": "Compartilhamento e acesso",
@@ -13026,6 +13235,7 @@
   "0f4c31b00cf755e6": "mlx lora dora fine-tuning training local model adapter fuse gguf apple silicon gpu loss chart eval",
   "2cd0c3f80d3213d9": "Training datasets",
   "997731ec4fb768f9": "sft dpo curated threads dataset builder secret redaction audit jsonl training storage directory",
+  "9f6ae6fe7aaa728b": "control plane plano de controle caixa de atenção stretch budget aprovações mcp auditoria perfis de agentes explorer reviewer sandbox observatório memória proveniência desfazer",
   "ad371af21e5b4b01": "Provedores de uso",
   "9d9d31a4f3d5ff69": "fontes de uso CLIProxyAPI proxy de CLI hub cota assinatura limites chave de gerenciamento adicionar remover",
   "d65fa0946585b245": "Geradores de texto",
@@ -13121,7 +13331,7 @@
   "9c73aa0c2e2b4e7d": "Escolher atalho",
   "300a948f90c4d75c": "Voltar",
   "2a50e229df85d553": "Avançar",
-  "904752f4d16d8b05": "mn3code home",
+  "3dc6569cd51eef09": "mncode home",
   "8e9626aa27cb188a": "Issues",
   "9d2fc1003e82feb1": "Uso",
   "20283eb1dd6119f9": "{count, plural, one {{count} anexo} other {{count} anexos}}",

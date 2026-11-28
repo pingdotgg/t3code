@@ -1,9 +1,11 @@
-<h1 align="center">mn3code</h1>
+<h1 align="center">mncode</h1>
 
 <p align="center">Local-first control plane &amp; in-app MLX fine-tuning interface for coding agents.<br/>
 <em>An unofficial fork based on the MIT-licensed <a href="https://github.com/pingdotgg/t3code">T3 Code</a> source code (not affiliated with or endorsed by T3 Tools, Inc.).</em></p>
 
-## What mn3code adds
+## What mncode adds
+
+- **Agent Control Plane (`Settings → Control plane`):** thread-tree usage observatory (uncached vs cached tokens, estimated USD, 9 derived run outcomes), provider quota pools with ADR-0032 side-effect failover guards, durable stretch budgets & stuck-loop detector with 1-click Continue, named agent profiles (`@explorer`, `@reviewer`, Persona Pack) with explicit provider governance capability matrix and fail-closed Claude/Codex sandboxing, fail-closed MCP policy engine + SHA-256 single-use approval replay executor + redacted audit trail, provenance-gated FTS5 memory with secret hygiene and 1-click Undo, and Preview Browser **Take-the-Wheel** human handoff.
 
 - **Local-first inference registry &amp; gateway** (`Settings → Inference`): supports `llama.cpp`, LM Studio, Ollama, TensorFold, and Apple Silicon **MLX (`mlx_lm.server`)** with per-server queues, queue position badges, TTFT &amp; decode tok/s stats, prompt cache health, probe freshness, vision detection/testing, bounded retries (never retrying cancellations), loop/rant/hang watchdog, fallback servers while primary is down, one-step `"Use a local model"` setup, `"Find server"` repair, and cross-machine server sharing.
 - **In-app MLX fine-tuning &amp; closed-loop evals** (`Settings → Training`): durable SQLite thread curation, 9-category secret/PII redaction (always-on key/token/credential passes plus configurable env/path/email/entropy passes and custom literal terms) with pre-export audit preview, SFT &amp; DPO dataset extraction, `mlx_lm.lora` / `mlx_lm.fuse` orchestration with exclusive GPU/Inference drain lock, live loss/tok-sec charts, one-click adapter serving into the Inference Gateway, and offline coding + held-out perplexity evals.

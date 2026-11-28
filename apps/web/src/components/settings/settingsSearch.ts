@@ -30,6 +30,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/inference"
   | "/settings/training"
+  | "/settings/control-plane"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -110,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": msg("Providers"),
   "/settings/inference": msg("Inference"),
   "/settings/training": msg("Training"),
+  "/settings/control-plane": msg("Control plane"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -162,6 +164,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/inference",
       "/settings/training",
+      "/settings/control-plane",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1146,6 +1149,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "control-plane-governance",
+    title: msg("Agent Control Plane"),
+    to: "/settings/control-plane",
+    searchTerms: [
+      msg(
+        "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
+      ),
+    ],
+  },
+  {
     id: "usage-providers",
     title: msg("Usage providers"),
     to: "/settings/providers",
@@ -1596,6 +1609,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/inference": null,
   "/settings/training": null,
+  "/settings/control-plane": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
