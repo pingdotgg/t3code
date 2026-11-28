@@ -188,6 +188,21 @@ const INTERPRETERS: Record<string, Interpreter> = {
 INTERPRETERS.powershell = INTERPRETERS.pwsh!;
 INTERPRETERS.mariadb = INTERPRETERS.mysql!;
 
+const JXA: Interpreter = { ...INTERPRETERS.osascript!, language: "javascript" };
+
+/** `osascript -l JavaScript` runs JXA; the last `-l` option wins, and the name is case-sensitive. */
+function isJxa(args: ReadonlyArray<Word>): boolean {
+  let language = "AppleScript";
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index]!.value;
+    if (value === "-l") language = args[++index]?.value ?? language;
+    else if (value.startsWith("-l")) language = value.slice(2);
+    else if (value === "-e" || value === "-s") index += 1;
+    else if (!value.startsWith("-") || value === "-" || value === "--") break;
+  }
+  return language === "JavaScript";
+}
+
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   env: new Set(["-u", "--unset", "-C", "--chdir"]),
   sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
@@ -340,8 +355,8 @@ function commandScripts(
   const program = words[index];
   if (!program) return [];
   const name = programName(program);
-  const interpreter = interpreterFor(name);
   const args = words.slice(index + 1);
+  const interpreter = name === "osascript" && isJxa(args) ? JXA : interpreterFor(name);
   const scripts: Array<{ language: string; mapped: MappedText }> = [];
 
   let readsStdinScript = false;
