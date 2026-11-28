@@ -1,6 +1,6 @@
 import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
-import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
+import { ReadOnlySourcePreview } from "./files/fileSurfaceChrome";
 import type {
   ChatAttachment,
   ComposerContextId,

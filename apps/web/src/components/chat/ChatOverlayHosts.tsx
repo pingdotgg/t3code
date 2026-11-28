@@ -9,11 +9,11 @@ import type {
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
+import { lazy, Suspense } from "react";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { DeviceSetup } from "../device/DeviceSetup";
 import { PullRequestThreadDialog } from "../PullRequestThreadDialog";
 import {
   AlertDialog,
@@ -103,6 +103,9 @@ export function PullRequestThreadDialogHost(props: {
 }
 
 const deviceSetupDialogAtom = makeThreadOverlayAtom<true>("device-setup-dialog");
+const DeviceSetup = lazy(() =>
+  import("../device/DeviceSetup").then((module) => ({ default: module.DeviceSetup })),
+);
 
 export function openDeviceSetupDialog(threadKey: string): void {
   appAtomRegistry.set(deviceSetupDialogAtom, { threadKey, value: true });
@@ -124,14 +127,16 @@ export function DeviceSetupDialogHost(props: {
     >
       <WizardPopup>
         {threadRef ? (
-          <DeviceSetup
-            environmentId={threadRef.environmentId}
-            state={props.state}
-            onComplete={() => {
-              useRightPanelStore.getState().open(threadRef, "device");
-              closeThreadOverlay(deviceSetupDialogAtom);
-            }}
-          />
+          <Suspense fallback={null}>
+            <DeviceSetup
+              environmentId={threadRef.environmentId}
+              state={props.state}
+              onComplete={() => {
+                useRightPanelStore.getState().open(threadRef, "device");
+                closeThreadOverlay(deviceSetupDialogAtom);
+              }}
+            />
+          </Suspense>
         ) : null}
       </WizardPopup>
     </Dialog>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 
 import { T, useGT } from "gt-react";
 import { Spinner } from "~/components/ui/spinner";
@@ -125,6 +125,16 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
     >
       <Spinner size="lg" />
     </div>
+  );
+}
+
+const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
+
+export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
+  return (
+    <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
+      <SourcePreview {...props} />
+    </Suspense>
   );
 }
 

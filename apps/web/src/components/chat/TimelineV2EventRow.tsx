@@ -1,4 +1,4 @@
-import { WorkLogBlock } from "./WorkLog";
+import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentThreadDetails } from "../../state/threads";
@@ -6,17 +6,48 @@ import {
   subagentGroupSummary,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { useGT, useMessages } from "gt-react";
-import { memo, use, useState } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { lazy, memo, type ReactNode, Suspense, use, useState } from "react";
+import { ChevronDownIcon, CircleAlertIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { Button } from "../ui/button";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../ui/collapsible";
 import { EnvironmentSubagentAvatar, SubagentElapsed, V2LifecycleRow } from "./V2LifecycleRow";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
-import { LinkRequestCard } from "./LinkRequestCard";
-import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
+
+// Few threads hold these requests, and their secret and machine pickers would load with every timeline.
+const SecretRequestCard = lazy(() =>
+  import("./SecretRequestCard").then((module) => ({ default: module.SecretRequestCard })),
+);
+const LinkRequestCard = lazy(() =>
+  import("./LinkRequestCard").then((module) => ({ default: module.LinkRequestCard })),
+);
+
+// The agent waits on these rows, so a card chunk that still fails after the
+// one-time reload stays in its row instead of taking the thread down with it.
+function LazyRequestCard({ children }: { readonly children: ReactNode }) {
+  const gt = useGT();
+  return (
+    <RenderErrorBoundary
+      fallback={
+        <WorkLogRow
+          icon={<CircleAlertIcon className="size-3.5 text-icon-muted" aria-hidden />}
+          label={gt("Something went wrong.")}
+          trailing={
+            <Button size="xs" variant="ghost" onClick={() => window.location.reload()}>
+              <T>Reload app</T>
+            </Button>
+          }
+        />
+      }
+    >
+      <Suspense fallback={null}>{children}</Suspense>
+    </RenderErrorBoundary>
+  );
+}
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -26,11 +57,13 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   }
   if (item.type === "secret_request") {
     return (
-      <SecretRequestCard
-        environmentId={ctx.activeThreadEnvironmentId}
-        item={item}
-        visibility={visibility}
-      />
+      <LazyRequestCard>
+        <SecretRequestCard
+          environmentId={ctx.activeThreadEnvironmentId}
+          item={item}
+          visibility={visibility}
+        />
+      </LazyRequestCard>
     );
   }
   if (item.type === "feedback_request") {
@@ -44,11 +77,13 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   }
   if (item.type === "link_request") {
     return (
-      <LinkRequestCard
-        environmentId={ctx.activeThreadEnvironmentId}
-        item={item}
-        visibility={visibility}
-      />
+      <LazyRequestCard>
+        <LinkRequestCard
+          environmentId={ctx.activeThreadEnvironmentId}
+          item={item}
+          visibility={visibility}
+        />
+      </LazyRequestCard>
     );
   }
   return (

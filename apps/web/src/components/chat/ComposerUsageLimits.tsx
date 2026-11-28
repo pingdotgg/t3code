@@ -3,6 +3,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { GaugeIcon } from "lucide-react";
+import { lazy, Suspense } from "react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
@@ -10,9 +11,16 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
-import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+
+// Only /usage-limits opens this banner; a static import ships the meters with every composer.
+const LimitWindows = lazy(() =>
+  import("../usage/UsageLimits").then((module) => ({ default: module.LimitWindows })),
+);
+const ResetCredits = lazy(() =>
+  import("../usage/UsageLimits").then((module) => ({ default: module.ResetCredits })),
+);
 
 function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   if (!account.instanceId) return account.label;
@@ -73,7 +81,11 @@ export function usageLimitsBannerItem(
     description: summary,
     dismissLabel: resolve(msg("Dismiss usage limits")),
     onDismiss,
-    children: <UsageLimitsBannerBody report={report} environmentId={environmentId} />,
+    children: (
+      <Suspense fallback={null}>
+        <UsageLimitsBannerBody report={report} environmentId={environmentId} />
+      </Suspense>
+    ),
   };
 }
 

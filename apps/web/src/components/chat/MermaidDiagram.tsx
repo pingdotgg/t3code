@@ -1,4 +1,4 @@
-import DOMPurify from "dompurify";
+import type { DOMPurify } from "dompurify";
 import type { DiagramType, MathResolver } from "pele/lazy";
 import { T, useGT, Var } from "gt-react";
 import { use, useState } from "react";
@@ -7,26 +7,32 @@ import { serializeCodeBlockToMarkdown } from "../../markdown-clipboard";
 import { Button } from "../ui/button";
 
 type Pele = typeof import("pele/lazy");
-type PeleLoad = { readonly status: "loaded"; readonly pele: Pele } | { readonly status: "failed" };
+type LoadedCore = { readonly status: "loaded"; readonly pele: Pele; readonly purifier: DOMPurify };
+type PeleLoad = LoadedCore | { readonly status: "failed" };
 
 let coreLoad: Promise<PeleLoad> | null = null;
 // Each diagram type is its own chunk, so a chat with one flowchart loads only
 // the flowchart parser and layout.
 const diagramLoads = new Map<DiagramType, Promise<PeleLoad>>();
 
+// The sanitizer loads with the renderer, so a diagram never mounts without it.
 function loadCore(): Promise<PeleLoad> {
-  coreLoad ??= import("pele/lazy").then(
-    (pele): PeleLoad => ({ status: "loaded", pele }),
+  coreLoad ??= Promise.all([import("pele/lazy"), import("dompurify")]).then(
+    ([pele, { default: createPurifier }]): PeleLoad => ({
+      status: "loaded",
+      pele,
+      purifier: createPurifier(window),
+    }),
     (): PeleLoad => ({ status: "failed" }),
   );
   return coreLoad;
 }
 
-function loadDiagramType(pele: Pele, type: DiagramType): Promise<PeleLoad> {
+function loadDiagramType(core: LoadedCore, type: DiagramType): Promise<PeleLoad> {
   let load = diagramLoads.get(type);
   if (!load) {
-    load = pele.load(type).then(
-      (): PeleLoad => ({ status: "loaded", pele }),
+    load = core.pele.load(type).then(
+      (): PeleLoad => core,
       (): PeleLoad => ({ status: "failed" }),
     );
     diagramLoads.set(type, load);
@@ -152,13 +158,10 @@ const KATEX_MATHML_ATTRIBUTES = new Set([
   "voffset",
 ]);
 
-let purifier: ReturnType<typeof DOMPurify> | null = null;
-
 // Diagrams can come from untrusted PR descriptions. Pele escapes labels and
 // links and images are off, so this is defense in depth against anything that
 // could navigate, run script, or fetch remote content.
-function sanitizeDiagramSvg(svg: string): Node {
-  purifier ??= DOMPurify(window);
+function sanitizeDiagramSvg(purifier: DOMPurify, svg: string): Node {
   return purifier.sanitize(svg, {
     FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
     FORBID_TAGS: ["a", "image", "foreignObject", "style"],
@@ -168,8 +171,7 @@ function sanitizeDiagramSvg(svg: string): Node {
 }
 
 // Pele puts MathML labels in a <foreignObject> with an HTML <div> around them.
-function sanitizeMathDiagramSvg(svg: string): Node {
-  purifier ??= DOMPurify(window);
+function sanitizeMathDiagramSvg(purifier: DOMPurify, svg: string): Node {
   return purifier.sanitize(svg, {
     // DOMPurify still only accepts <math> under an HTML parent and checks every
     // MathML child's namespace.
@@ -233,19 +235,22 @@ export function MermaidDiagram({
   const trimmedSource = source.trim();
   const core = use(loadCore());
   const type = core.status === "loaded" ? detectDiagramType(core.pele, trimmedSource) : null;
-  const load = core.status === "loaded" && type ? use(loadDiagramType(core.pele, type)) : core;
+  const load = core.status === "loaded" && type ? use(loadDiagramType(core, type)) : core;
   const math = trimmedSource.includes("$$") ? use(loadMath()) : null;
 
   // Re-created, and so remounted, whenever the renderer, math support or source changes.
   const mountDiagram = (container: HTMLSpanElement) => {
     if (load.status !== "loaded") return;
+    const { purifier } = load;
     const mounted = load.pele.mount(container, trimmedSource, {
       links: false,
       images: false,
       zoom: false,
       // Keep the author's direction; a wide diagram scales down to fit instead of turning vertical.
       autoDirection: false,
-      ...(math ? { math, sanitize: sanitizeMathDiagramSvg } : { sanitize: sanitizeDiagramSvg }),
+      ...(math
+        ? { math, sanitize: (svg: string) => sanitizeMathDiagramSvg(purifier, svg) }
+        : { sanitize: (svg: string) => sanitizeDiagramSvg(purifier, svg) }),
       onRender: () => setRenderError(null),
       onError: (error) =>
         setRenderError(

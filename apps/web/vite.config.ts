@@ -268,10 +268,13 @@ function chunkCycleGuardPlugin(): Plugin {
 // without any visible change, so fail the build when a cold-load chunk statically reaches one.
 const COLD_LOAD_ROOT_MODULES = [
   MAIN_MODULE_ID,
+  "/src/routes/_chat.index.tsx?tsr-split=component",
   "/src/components/ThreadRouteView.tsx",
   "/src/components/ChatMarkdown.tsx",
 ];
 const ON_DEMAND_MODULES = [
+  "/node_modules/@clerk/",
+  "/node_modules/dompurify/",
   "/node_modules/unbash/",
   "/node_modules/react-day-picker/",
   "/src/components/ThreadTerminalDrawer.tsx",
@@ -279,6 +282,13 @@ const ON_DEMAND_MODULES = [
   "/src/components/issue/IssueDetailPanel.tsx",
   "/src/components/settings/ScheduledTasksSettings.tsx",
   "/src/components/mcp/UseInAnotherAppDialog.tsx",
+  "/src/components/cloud/ConnectOnboardingDialog.tsx",
+  "/src/components/HostedEmptyState.tsx",
+  "/src/components/chat/SecretRequestCard.tsx",
+  "/src/components/chat/LinkRequestCard.tsx",
+  "/src/components/device/DeviceSetup.tsx",
+  "/src/components/files/AttachmentFilePreview.tsx",
+  "/src/components/usage/UsageLimits.tsx",
   "/src/components/DiffWorkerPoolProvider.tsx",
   "/@pierre/diffs/dist/components/FileDiff.js",
 ];

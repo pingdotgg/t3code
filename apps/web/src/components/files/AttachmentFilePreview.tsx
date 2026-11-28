@@ -47,6 +47,7 @@ import {
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
+  ReadOnlySourcePreview,
 } from "./fileSurfaceChrome";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -63,8 +64,6 @@ const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
 
-const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
-
 const STALE_URL_MS = 5 * 60_000;
 
 const blobKeys = new WeakMap<Blob, string>();
@@ -74,14 +73,6 @@ function blobKey(blob: Blob) {
   const key = blobKeys.get(blob) ?? `blob:${nextBlobKey++}`;
   blobKeys.set(blob, key);
   return key;
-}
-
-export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
-  return (
-    <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
-      <SourcePreview {...props} />
-    </Suspense>
-  );
 }
 
 function renderedToggleLabel(
