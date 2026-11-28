@@ -1,3 +1,4 @@
+internal import AVFoundation
 internal import Foundation
 internal import NitroModules
 internal import ReactNitroRenderer
@@ -92,6 +93,44 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
           continuation.resume(returning: -1)
         })
+        presenter.present(alert, animated: true)
+      }
+    }
+  }
+
+  func cameraPermission() throws -> String {
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized: return "granted"
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    default: return "undetermined"
+    }
+  }
+
+  func requestCameraPermission() throws -> any Promise<Bool> {
+    return .async {
+      if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+        return await AVCaptureDevice.requestAccess(for: .video)
+      }
+      return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    }
+  }
+
+  func alert(title: String, message: String, buttons: [AlertButton]) throws -> any Promise<Double> {
+    return .async { @MainActor in
+      guard let presenter = topViewController() else { return -1 }
+      return await withCheckedContinuation { (continuation: CheckedContinuation<Double, Never>) in
+        let alert = UIAlertController(
+          title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
+        let actions = buttons.isEmpty ? [AlertButton(title: "OK", style: "default")] : buttons
+        for (index, button) in actions.enumerated() {
+          let style: UIAlertAction.Style =
+            button.style == "cancel" ? .cancel : button.style == "destructive" ? .destructive : .default
+          alert.addAction(
+            UIAlertAction(title: button.title, style: style) { _ in
+              continuation.resume(returning: Double(index))
+            })
+        }
         presenter.present(alert, animated: true)
       }
     }

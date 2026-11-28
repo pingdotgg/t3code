@@ -60,4 +60,10 @@ export declare class T3Platform extends HybridObject {
 
   /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
   openURL(url: string): Promise<boolean>;
+
+  /** Opens this app's page in the Settings app, e.g. after a permission was denied. */
+  openAppSettings(): void;
+
+  /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
+  copyText(text: string): void;
 }

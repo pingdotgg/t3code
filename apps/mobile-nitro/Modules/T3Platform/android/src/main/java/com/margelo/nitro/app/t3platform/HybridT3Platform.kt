@@ -96,6 +96,10 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun openURL(url: String): Promise<Boolean> = Promise.resolved(false)
 
+  override fun openAppSettings() = Unit
+
+  override fun copyText(text: String) = Unit
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 

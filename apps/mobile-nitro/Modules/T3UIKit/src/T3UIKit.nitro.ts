@@ -16,6 +16,12 @@ export interface ChoiceOption {
   readonly selected: boolean;
 }
 
+/** A button in {@linkcode T3UIKit.alert}: `default`, `cancel` or `destructive`. */
+export interface AlertButton {
+  readonly title: string;
+  readonly style: string;
+}
+
 /** UIKit behavior React Nitro alpha.17 does not expose: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
@@ -63,4 +69,13 @@ export declare class T3UIKit extends HybridObject {
 
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
+
+  /** A native alert over the top view controller; resolves the tapped button's index. */
+  alert(title: string, message: string, buttons: AlertButton[]): Promise<number>;
+
+  /** The camera permission: `granted`, `denied`, `restricted` or `undetermined`. */
+  cameraPermission(): string;
+
+  /** Asks for the camera when undetermined; resolves whether it is granted. */
+  requestCameraPermission(): Promise<boolean>;
 }

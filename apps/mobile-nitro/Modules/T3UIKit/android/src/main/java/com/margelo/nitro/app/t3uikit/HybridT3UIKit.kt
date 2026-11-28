@@ -30,6 +30,13 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun chooseOption(title: String, options: Array<ChoiceOption>): Promise<Double> =
     Promise.resolved(-1.0)
 
+  override fun cameraPermission(): String = "restricted"
+
+  override fun requestCameraPermission(): Promise<Boolean> = Promise.resolved(false)
+
+  override fun alert(title: String, message: String, buttons: Array<AlertButton>): Promise<Double> =
+    Promise.resolved(-1.0)
+
   companion object : HybridT3UIKitSpec.Companion {
     override fun constructor() = HybridT3UIKit()
   }

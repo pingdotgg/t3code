@@ -25,6 +25,11 @@ export function randomUUID(): `${string}-${string}-${string}-${string}-${string}
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
+export function copyText(text: string): void {
+  t3Platform().copyText(text);
+}
+
 /** Opens a web link in Safari (or the app that claims it). */
 export function openUrl(url: string): void {
   void t3Platform().openURL(url);
