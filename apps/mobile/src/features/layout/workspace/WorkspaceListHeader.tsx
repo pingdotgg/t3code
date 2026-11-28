@@ -85,6 +85,7 @@ function SidebarColumnHeader(
             search.onChangeText("");
           },
           onChangeText: (event) => search.onChangeText(event.nativeEvent.text),
+          onSearchButtonPress: () => searchHistory.remember(search.value),
         },
         unstable_headerRightItems: () => items,
       }}

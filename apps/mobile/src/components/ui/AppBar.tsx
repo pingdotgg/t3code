@@ -211,6 +211,7 @@ export function AppBar(props: AppBarProps) {
                       ref: searchBarRef,
                       onChangeText: (event) => reportSearchText(event.nativeEvent.text),
                       onCancelButtonPress: () => reportSearchText(""),
+                      onSearchButtonPress: search.onSubmit,
                     },
               }
             : undefined),

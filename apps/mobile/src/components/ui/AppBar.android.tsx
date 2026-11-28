@@ -112,6 +112,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         }
         value={search.value}
         onChangeText={search.onChangeText}
+        onSubmit={search.onSubmit}
         autoFocus={!inline}
       />
     ) : null;

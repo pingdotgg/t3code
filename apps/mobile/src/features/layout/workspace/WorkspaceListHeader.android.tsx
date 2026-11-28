@@ -77,15 +77,26 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
+        onSubmit: () => searchHistory.remember(search.value),
       }}
       menus={
         connectionState.hasConnections
           ? [
-              ...(searchHistory.menu ? [searchHistory.menu] : []),
               {
                 title: gt("Filter threads"),
                 icon: workspaceListFilterIcon(props.filter.customized),
-                items: props.filter.items,
+                items: [
+                  ...props.filter.items,
+                  ...(searchHistory.menu
+                    ? [
+                        {
+                          id: "search-history",
+                          title: searchHistory.menu.title,
+                          items: searchHistory.menu.items,
+                        },
+                      ]
+                    : []),
+                ],
               },
             ]
           : undefined

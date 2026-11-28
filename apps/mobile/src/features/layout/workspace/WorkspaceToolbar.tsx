@@ -57,12 +57,6 @@ export function WorkspaceToolbar(props: {
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
-  const searchHistory = useThreadSearchHistory((query) => {
-    workspace.dispatch({ type: "search", tab: "threads" });
-    workspace.dispatch({ type: "query", query, tab: "threads" });
-    searchRef.current?.setText(query);
-    searchRef.current?.focus();
-  });
   const searchLabel = m(
     SEARCH_LABELS[selectedTab === "usage" || selectedTab === "workflows" ? "threads" : selectedTab],
   );
@@ -86,6 +80,12 @@ export function WorkspaceToolbar(props: {
     workspace.dispatch({ type: "search", tab: selectedTab });
     if (props.sidebar && !panes.primarySidebarVisible) togglePrimarySidebar();
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
+  const searchHistory = useThreadSearchHistory((query) => {
+    enterSearch();
+    workspace.dispatch({ type: "query", query, tab: "threads" });
+    searchRef.current?.setText(query);
+    searchRef.current?.focus();
+  });
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
     if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
@@ -189,7 +189,10 @@ export function WorkspaceToolbar(props: {
                   cancelButtonHidden: foldedSearch,
                   onFocus: searchFocused,
                   onBlur: () => workspace.dispatch({ type: "expand", tab: selectedTab }),
-                  onSearchButtonPress: () => searchRef.current?.blur(),
+                  onSearchButtonPress: () => {
+                    if (selectedTab === "threads") searchHistory.remember(tab.query);
+                    searchRef.current?.blur();
+                  },
                   onChangeText: ({ nativeEvent }) => {
                     if (selectedTab === "threads" && nativeEvent.text.length === 0)
                       searchHistory.remember(tab.query);
