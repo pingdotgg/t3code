@@ -39,7 +39,7 @@ The name in `[Voice message from Nils]` is the author name set on the phone. Cli
 
 - Recordings run one at a time, in order.
 - The model loads when a recording starts and unloads after two minutes without use (`whisperIdleSeconds`), so an idle PC holds no RAM or VRAM for it. If that server fails, the job falls back to `whisper-cli`.
-- While someone records, the app streams the growing file and shows a live preview. It is a quick, greedy pass that yields to finished recordings; the text that counts always comes from the full upload. Preview audio is deleted when the upload arrives, after five idle minutes, or at the next service start.
+- While someone records, the app streams the growing file and shows a live preview. It is a quick, greedy pass that yields to finished recordings; the text that counts always comes from the full upload. That upload sends only what the preview has not received yet; the service joins both and checks size and SHA-256 of the whole recording, and on a mismatch the phone sends the whole file. `service.log` notes each upload with its size, the part taken from the preview and its duration. Preview audio is deleted when the upload arrives, after five idle minutes, or at the next service start.
 - The phone gets its success only after the audio is on disk here; jobs survive a restart of the service.
 - A failing transcription retries, then ends as failed with the audio kept. Sending retries for as long as T3 is unreachable.
 - A recording whisper mostly had to guess (a covered or distant mic, heavy noise) ends as failed at once instead of sending invented words. Retry on the phone transcribes it anyway.
