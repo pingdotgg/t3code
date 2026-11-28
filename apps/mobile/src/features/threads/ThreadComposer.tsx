@@ -85,6 +85,7 @@ import {
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerUsageMeter } from "./ComposerUsageMeter";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -718,6 +719,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         iconOnly={!compactEditor.isExpanded}
         onPress={openSettings}
       />
+      {compactEditor.isExpanded ? (
+        <ComposerUsageMeter environmentId={props.environmentId} instanceId={currentModelSelection.instanceId} model={currentModelSelection.model} />
+      ) : null}
     </View>
   );
 

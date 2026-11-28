@@ -23,7 +23,7 @@ export function ThreadDetailsItemsRow() {
     <SettingsRow
       {...searchableSetting("thread-details-items")}
       description={gt(
-        "Choose what the thread details card shows. You can also right-click the card.",
+        "Choose what the thread details card shows. Usage limits also shows a five-hour meter under the composer model. You can also right-click the card.",
       )}
       resetAction={
         isDefaultThreadDetailsVisibility(visibility) ? null : (

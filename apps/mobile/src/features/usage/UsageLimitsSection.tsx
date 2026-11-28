@@ -49,10 +49,24 @@ const PACE_LABEL = {
 
 type Driver = ServerProvider["driver"];
 
-function useBarColor(driver: Driver): string | null {
+export function useBarColor(driver: Driver | undefined): string | null {
   const colors = useProviderColors();
-  const kind = usageProviderKind(driver);
+  const kind = driver ? usageProviderKind(driver) : null;
   return kind ? colors[kind] : null;
+}
+
+export function UsageLimitBar({ remaining, color, thin = false, width }: {
+  readonly remaining: number;
+  readonly color: string | null;
+  readonly thin?: boolean;
+  readonly width?: number;
+}) {
+  return (
+    <View className={thin ? "h-0.5 flex-row overflow-hidden rounded-full bg-subtle" : "h-1.5 flex-row overflow-hidden rounded-full bg-subtle"} style={width ? { width } : undefined}>
+      <View className={remaining <= 10 ? "h-full rounded-full bg-red-500" : remaining <= 30 ? "h-full rounded-full bg-amber-500" : "h-full rounded-full bg-foreground"} style={[{ flex: remaining }, remaining > 30 && color ? { backgroundColor: color } : null]} />
+      <View style={{ flex: 100 - remaining }} />
+    </View>
+  );
 }
 
 function WindowRow(props: {
@@ -71,27 +85,7 @@ function WindowRow(props: {
     timeLeft === null || barWidth < 6
       ? null
       : Math.min(Math.max((barWidth * timeLeft) / 100, 3), barWidth - 3);
-  const bar = (
-    <View
-      className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
-      style={barWidth > 0 ? { width: barWidth } : undefined}
-    >
-      <View
-        className={
-          remaining <= 10
-            ? "h-full rounded-full bg-red-500"
-            : remaining <= 30
-              ? "h-full rounded-full bg-amber-500"
-              : "h-full rounded-full bg-foreground"
-        }
-        style={[
-          { flex: remaining },
-          remaining > 30 && props.color ? { backgroundColor: props.color } : null,
-        ]}
-      />
-      <View style={{ flex: 100 - remaining }} />
-    </View>
-  );
+  const bar = <UsageLimitBar remaining={remaining} color={props.color} width={barWidth} />;
   return (
     <View className="gap-1">
       <View className="flex-row items-baseline justify-between gap-3">

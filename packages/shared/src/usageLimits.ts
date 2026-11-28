@@ -24,6 +24,22 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+/** Read only the selected instance's own five-hour allowance, never another login's pool. */
+export function composerUsageRemaining(provider: ServerProvider | undefined, model: string) {
+  const limits = provider?.usageLimits;
+  if (!provider?.enabled || provider.auth.status === "unauthenticated" || limits?.unavailable) {
+    return null;
+  }
+  const window = limits?.windows.find(
+    (window) =>
+      window.windowDurationMins === 300 &&
+      Number.isFinite(window.usedPercent) &&
+      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
+  );
+  return window ? remainingPercent(window) : null;
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,

@@ -33,6 +33,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ComposerUsageMeter } from "./ComposerUsageMeter";
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -285,7 +286,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
-      props.isComposerOwned && "max-w-56",
+      props.isComposerOwned && "relative max-w-56",
     ),
     "data-chat-provider-model-picker-label": "true",
   } as const;
@@ -433,7 +434,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </span>
           ) : null}
           {props.isComposerOwned ? (
-            <span {...triggerTextProps}>{triggerText}</span>
+            <span {...triggerTextProps}>
+              {triggerText}
+              {props.environmentId !== null && !selectedEntries ? (
+                <ComposerUsageMeter environmentId={props.environmentId} instanceId={props.activeInstanceId} model={props.model} />
+              ) : null}
+            </span>
           ) : (
             <SharedTooltipTrigger
               render={<span {...triggerTextProps} />}

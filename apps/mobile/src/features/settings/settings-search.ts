@@ -29,6 +29,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("agent activity", { $context: "settings search keyword" }),
   ],
   SettingsAppearance: [
+    msg("usage limits", { $context: "settings search keyword" }),
     msg("theme", { $context: "settings search keyword" }),
     msg("dark mode", { $context: "settings search keyword" }),
     msg("light mode", { $context: "settings search keyword" }),
