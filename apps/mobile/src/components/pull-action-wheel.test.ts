@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  PULL_AIM_HYSTERESIS_DEGREES,
-  PULL_FAN_DEGREES,
   overscrollPastEnd,
   pointPullAction,
   selectedPullAction,
@@ -63,17 +61,32 @@ describe("pull release", () => {
 describe("pull wheel selection", () => {
   const pick = (dx: number, dy: number, previous = 1, armed = true) =>
     pointPullAction(dx, dy, armed, previous, 3, 1);
-  const atAngle = (degrees: number) => Math.tan((degrees * Math.PI) / 180) * 150;
+  const tilted = (degrees: number, previous = 1) =>
+    pick(
+      Math.sin((degrees * Math.PI) / 180) * 150,
+      Math.cos((degrees * Math.PI) / 180) * 150,
+      previous,
+    );
 
-  it("picks the cone the finger points into from the pull's start, once armed", () => {
-    const pastCentreEdge = atAngle(PULL_FAN_DEGREES / 6 + PULL_AIM_HYSTERESIS_DEGREES / 2);
-    expect(pick(0, 150)).toBe(1);
-    expect(pick(-150, 150)).toBe(0);
-    expect(pick(150, 150)).toBe(2);
-    expect(pick(pastCentreEdge, 150)).toBe(1);
-    expect(pick(pastCentreEdge, 150, 2)).toBe(2);
+  it("keeps New for a straight pull and leaves it for a small sideways drift", () => {
+    expect(tilted(0)).toBe(1);
+    expect(tilted(-20)).toBe(0);
+    expect(tilted(20)).toBe(2);
+  });
+
+  it("holds the current action a little past either side of its edge", () => {
+    expect(tilted(14)).toBe(1);
+    expect(tilted(-14)).toBe(1);
+    expect(tilted(10, 2)).toBe(2);
+    expect(tilted(6, 2)).toBe(1);
+    expect(tilted(-10, 0)).toBe(0);
+    expect(tilted(-6, 0)).toBe(1);
+  });
+
+  it("holds the outer action past the fan's edge, and the default until armed", () => {
     expect(pick(400, 10)).toBe(2);
-    expect(selectedPullAction(pick(-150, 150), 0b110)).toBe(-1);
+    expect(pick(-400, 10)).toBe(0);
     expect(pick(-150, 150, 1, false)).toBe(1);
+    expect(selectedPullAction(tilted(-45), 0b110)).toBe(-1);
   });
 });

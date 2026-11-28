@@ -53,10 +53,12 @@ export function shouldRunPullAction(
   );
 }
 
-// Equal cones across this fan, centred on straight up; past its edges the outer action holds.
+// The default action's cone is centred on straight up, and the other actions share the rest of
+// the fan equally; past the fan's edges the outer action holds.
 export const PULL_FAN_DEGREES = 135;
+export const PULL_DEFAULT_CONE_DEGREES = 24;
 // A finger resting on the line between two cones would flip the selection back and forth.
-export const PULL_AIM_HYSTERESIS_DEGREES = 6;
+export const PULL_AIM_HYSTERESIS_DEGREES = 4;
 // Closer to where the pull started than this, the finger's direction is noise.
 export const PULL_AIM_MIN_TRAVEL = 16;
 
@@ -69,6 +71,22 @@ export function pullFingerAngle(dx: number, dy: number) {
 export function pullSlotAngle(index: number, count: number) {
   "worklet";
   return -PULL_FAN_DEGREES / 2 + (PULL_FAN_DEGREES / count) * (index + 0.5);
+}
+
+function pullConeWidth(index: number, count: number, defaultIndex: number) {
+  "worklet";
+  return index === defaultIndex
+    ? PULL_DEFAULT_CONE_DEGREES
+    : (PULL_FAN_DEGREES - PULL_DEFAULT_CONE_DEGREES) / Math.max(count - 1, 1);
+}
+
+function pullConeStart(index: number, count: number, defaultIndex: number) {
+  "worklet";
+  let start = -PULL_FAN_DEGREES / 2;
+  for (let before = 0; before < index; before++) {
+    start += pullConeWidth(before, count, defaultIndex);
+  }
+  return start;
 }
 
 export function pullNeedleAngle(dx: number, dy: number, count: number, defaultIndex: number) {
@@ -95,15 +113,21 @@ export function pointPullAction(
   "worklet";
   if (!armed || Math.hypot(dx, dy) < PULL_AIM_MIN_TRAVEL) return defaultIndex;
   const angle = pullNeedleAngle(dx, dy, count, defaultIndex);
-  const cone = PULL_FAN_DEGREES / count;
-  if (
-    previous >= 0 &&
-    previous < count &&
-    Math.abs(angle - pullSlotAngle(previous, count)) <= cone / 2 + PULL_AIM_HYSTERESIS_DEGREES
-  ) {
-    return previous;
+  if (previous >= 0 && previous < count) {
+    const start = pullConeStart(previous, count, defaultIndex);
+    const end = start + pullConeWidth(previous, count, defaultIndex);
+    if (
+      angle >= start - PULL_AIM_HYSTERESIS_DEGREES &&
+      angle <= end + PULL_AIM_HYSTERESIS_DEGREES
+    ) {
+      return previous;
+    }
   }
-  return Math.min(Math.max(Math.floor((angle + PULL_FAN_DEGREES / 2) / cone), 0), count - 1);
+  let pointed = 0;
+  for (let index = 1; index < count; index++) {
+    if (angle >= pullConeStart(index, count, defaultIndex)) pointed = index;
+  }
+  return pointed;
 }
 
 export function selectedPullAction(pointed: number, enabledMask: number) {
