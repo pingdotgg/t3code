@@ -31,6 +31,7 @@ The goal of this fork is to turn T3 Code into a **first-class multi-user ADE for
 
 ## Documents in this folder
 
+- **[setup-guide.md](./setup-guide.md)** — Production Team Owner setup guide: hosting & HTTPS, creating a team & logo, Team Providers, creating & registering a GitHub App (OAuth + Device Flow), Views/Environments, invites/roles, Skills/Scheduled Tasks, mobile pairing, and troubleshooting.
 - **[architecture.md](./architecture.md)** — Full functional requirements, data model, authorization rules, provider routing, per-turn GitHub credential brokering, UI/UX design, and upstream merge strategy.
 - **[roadmap.md](./roadmap.md)** — Phased implementation plan from core team identity through RBAC/views, UI/notifications, and per-turn GitHub forwarding.
 - **[testing-e2e.md](./testing-e2e.md)** — Multi-member E2E testing architecture (1 Team Server + ≥2 isolated local apps, fake LLM proxy, fake Git/GitHub server).
