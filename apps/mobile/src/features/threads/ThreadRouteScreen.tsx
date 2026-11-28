@@ -907,8 +907,8 @@ function ThreadRouteContent(
   };
   const confirmedStopTargetRef = useRef<string | null>(null);
   const handleRequestStopThread = () => {
-    if (!selectedThread || (!awaitingBootstrapTurn && composer.interruptibleRunId === null))
-      return;
+    if (!selectedThread) return;
+    if (!awaitingBootstrapTurn && composer.interruptibleRunId === null) return;
     const target = JSON.stringify([
       selectedThread.environmentId,
       selectedThread.id,
