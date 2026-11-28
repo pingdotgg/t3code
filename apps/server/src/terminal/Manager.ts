@@ -2060,8 +2060,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     options.maxRetainedInactiveSessions ?? DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS;
   const registerTerminalProcesses = options.registerTerminalProcesses ?? (() => Effect.void);
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
-  const { persistSessionPid, clearSessionPid } =
-    TerminalSessionPids.withTerminalSessionPidDefaults(options);
+  const { persistSessionPid, clearSessionPid } = TerminalSessionPids.sessionPidDefaults(options);
 
   yield* fileSystem.makeDirectory(logsDir, { recursive: true }).pipe(Effect.orDie);
 
@@ -3114,7 +3113,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             });
 
             yield* persistSessionPid({ ...session, pid: processPid, shellCommand: startedShell });
-
             yield* publishEvent({
               type: eventType,
               threadId: session.threadId,

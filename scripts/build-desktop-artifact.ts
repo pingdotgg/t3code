@@ -30,7 +30,7 @@ import {
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
-import * as ForkDesktopArtifact from "./fork/desktopArtifact.ts";
+import * as ForkArtifact from "./fork/desktopArtifact.ts";
 import {
   BRAND_ASSET_PATHS,
   resolveWebAssetBrandForChannel,
@@ -2850,7 +2850,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
-      ...(platform === "mac" ? [ForkDesktopArtifact.LOCAL_DOMAIN_LISTENER_EXTRA_RESOURCE] : []),
+      ...(platform === "mac" ? [ForkArtifact.LOCAL_DOMAIN_LISTENER_EXTRA_RESOURCE] : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -3038,7 +3038,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.win = winConfig;
   }
 
-  yield* ForkDesktopArtifact.applyMacSelfSignIdentity(buildConfig, platform, signed);
+  yield* ForkArtifact.applyMacSelfSignIdentity(buildConfig, platform, signed);
   return buildConfig;
 });
 
@@ -3870,12 +3870,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
-  yield* ForkDesktopArtifact.stageLocalDomainListener(
-    options,
-    repoRoot,
-    stageResourcesDir,
-    runCommand,
-  );
+  yield* ForkArtifact.stageLocalDomainListener(options, repoRoot, stageResourcesDir, runCommand);
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({

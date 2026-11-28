@@ -221,7 +221,7 @@ export interface TerminalSessionPidHooks {
   readonly clearSessionPid?: ((input: TerminalSessionKey) => Effect.Effect<void>) | undefined;
 }
 
-export const withTerminalSessionPidDefaults = (hooks: TerminalSessionPidHooks) => ({
+export const sessionPidDefaults = (hooks: TerminalSessionPidHooks) => ({
   persistSessionPid: hooks.persistSessionPid ?? (() => Effect.void),
   clearSessionPid: hooks.clearSessionPid ?? (() => Effect.void),
 });
