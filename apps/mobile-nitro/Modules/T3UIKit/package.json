@@ -10,6 +10,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+    "react-nitro-renderer": "0.0.1-alpha.17"
   }
 }

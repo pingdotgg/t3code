@@ -17,7 +17,10 @@ Native modules in `Modules/`:
   paints from its cached snapshot during the push. Android stubs the files as empty.
 - `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
-- `T3UIKit`: keyboard frames and scroll edge effects, neither of which alpha.17 exposes.
+- `T3UIKit`: keyboard avoidance and scroll edge effects, neither of which alpha.17 exposes.
+  `KeyboardInsetView` follows `keyboardLayoutGuide` in its own layout pass, which UIKit runs
+  inside the keyboard's animation and during interactive dismissal; the composer and the thread
+  list's inset move there, not from JS keyboard events, which arrive late and with the wrong curve.
 - `T3Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
   view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency

@@ -5,7 +5,6 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useRoute } from "react-nitro-navigation";
 import { LiquidGlassView } from "react-nitro-glass";
 import {
-  AnimationCurve,
   createListDataSource,
   List,
   type ListItem,
@@ -15,13 +14,13 @@ import {
   type TextInputRef,
   useSafeAreaInsets,
   View,
-  type ViewRef,
 } from "react-nitro-renderer";
 
 import type { RootRoutes } from "../../routes.ts";
 import { environmentThreadDetails, sendMessage, visitThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { hideFlippedScrollEdgeEffects, subscribeKeyboard } from "../../ui/uikit.ts";
+import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
@@ -162,27 +161,10 @@ const renderers: ListRenderers<Rows> = {
 
 function Composer(props: { readonly threadRef: ScopedThreadRef; readonly bottomInset: number }) {
   const theme = useTheme();
-  const container = useRef<ViewRef>(null);
   const input = useRef<TextInputRef>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const canSend = draft.trim() !== "";
-
-  // Keyboard frames come from UIKit; the composer rides them with the system's timing.
-  useEffect(
-    () =>
-      subscribeKeyboard((height, duration) => {
-        const view = container.current;
-        if (view === null) return;
-        const offset = -Math.max(0, height - props.bottomInset);
-        if (duration === 0) view.setTranslation(0, offset, 0);
-        else
-          view
-            .animate(duration, AnimationCurve.EaseOut, () => view.setTranslation(0, offset, 0))
-            .startAnimation();
-      }),
-    [props.bottomInset],
-  );
 
   const send = () => {
     const text = draft.trim();
@@ -200,7 +182,6 @@ function Composer(props: { readonly threadRef: ScopedThreadRef; readonly bottomI
 
   return (
     <View
-      ref={container}
       layout={{ position: "absolute", left: 12, right: 12, bottom: props.bottomInset + 8, gap: 6 }}
     >
       {error === null ? null : (
@@ -252,7 +233,6 @@ export function ThreadScreen() {
   const runs = thread?.projection.runs;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
@@ -269,8 +249,6 @@ export function ThreadScreen() {
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
-
-  useEffect(() => subscribeKeyboard((height) => setKeyboardHeight(height)), []);
 
   const working =
     runs?.some((run) =>
@@ -300,14 +278,15 @@ export function ThreadScreen() {
 
   return (
     <ToggleRunContext.Provider value={toggleRun}>
-      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
+      <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <List
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={60}
           // Flipped: `top` pads the visual bottom under the composer, `bottom` the nav bar.
           contentPadding={{
-            top: COMPOSER_HEIGHT + 24 + Math.max(insets.bottom, keyboardHeight),
+            top: COMPOSER_HEIGHT + 24 + insets.bottom,
             bottom: insets.top + 8,
           }}
           style={{ scaleY: -1 }}
@@ -326,7 +305,7 @@ export function ThreadScreen() {
           }}
         />
         <Composer threadRef={threadRef} bottomInset={insets.bottom} />
-      </View>
+      </KeyboardInset>
     </ToggleRunContext.Provider>
   );
 }

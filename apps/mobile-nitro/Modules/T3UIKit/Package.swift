@@ -6,7 +6,8 @@ import PackageDescription
 let name = "T3UIKit"
 let generated = "nitrogen/generated"
 let nitroDependencies: [Target.Dependency] = [
-  .product(name: "NitroModules", package: "nitro-core")
+  .product(name: "NitroModules", package: "nitro-core"),
+  .product(name: "ReactNitroRenderer", package: "react-nitro-renderer"),
 ]
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)),
@@ -38,12 +39,14 @@ func userHeaderSearchPaths(relativeTo targetPath: String) -> [CXXSetting] {
 // Bare-host integration. Nitrogen generates the bindings; this manifest owns the targets.
 let package = Package(
   name: name,
-  platforms: [.iOS(.v16), .macOS(.v13)],
+  platforms: [.iOS(.v17), .macOS(.v13)],
   products: [
     .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge"])
   ],
   dependencies: [
-    .package(path: "../nitro-core")
+    .package(path: "../nitro-core"),
+    .package(path: "../react-nitro-renderer"),
+    .package(path: "../react-nitro-layout")
   ],
   targets: [
     .target(

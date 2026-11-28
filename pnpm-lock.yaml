@@ -973,6 +973,9 @@ importers:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      react-nitro-renderer:
+        specifier: 0.0.1-alpha.17
+        version: 0.0.1-alpha.17(patch_hash=634bef1298a600728089fae10d3ba0a0853f7aea923691ff8d1afc8803d0c2de)(@types/react@19.3.0)
 
   apps/server:
     dependencies:
