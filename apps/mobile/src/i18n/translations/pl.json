@@ -15520,5 +15520,10 @@
     "Przytrzymaj puste miejsce na ekranie głównym, stuknij Widżety i dodaj Custom Widget z T3 Code. Następnie wybierz „",
     ["title"],
     "”."
-  ]
+  ],
+  "ea8ce1c79f81b25d": "Zmienianie remote do pushowania",
+  "18cf05cd2cd7dd0e": "Remote do pushowania",
+  "8ba218cd9a65f767": "Nie wybrano",
+  "00c1e5d0b43e70be": "To repozytorium ma kilka remote'ów, a dla tej gałęzi nie wybrano jeszcze żadnego. Gałąź będzie śledzić ten, który wybierzesz.",
+  "db3369af717edbfb": "Do którego remote wypchnąć?"
 }
