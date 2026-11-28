@@ -10,6 +10,30 @@
     "./credentials": {
       "types": "./src/credentials.ts",
       "import": "./src/credentials.ts"
+    },
+    "./mcp/schema": {
+      "types": "./src/mcp/schema.ts",
+      "import": "./src/mcp/schema.ts"
+    },
+    "./mcp/ssrf-guard": {
+      "types": "./src/mcp/BotMcpSsrfGuard.ts",
+      "import": "./src/mcp/BotMcpSsrfGuard.ts"
+    },
+    "./mcp/http": {
+      "types": "./src/mcp/BotMcpHttp.ts",
+      "import": "./src/mcp/BotMcpHttp.ts"
+    },
+    "./mcp/credential-store": {
+      "types": "./src/mcp/BotMcpCredentialStore.ts",
+      "import": "./src/mcp/BotMcpCredentialStore.ts"
+    },
+    "./mcp/connections": {
+      "types": "./src/mcp/BotMcpConnectionsService.ts",
+      "import": "./src/mcp/BotMcpConnectionsService.ts"
+    },
+    "./mcp/system": {
+      "types": "./src/mcp/BotSystemMcp.ts",
+      "import": "./src/mcp/BotSystemMcp.ts"
     }
   },
   "scripts": {
