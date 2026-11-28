@@ -6,6 +6,7 @@ import { useContext } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { loadBalancingWeight } from "../../lib/loadBalancingWeights";
+import { loadBalancingCandidates } from "./new-task-load-balancing";
 
 // Mirrors the freshness window in chooseLoadBalancedEnvironment.
 const HOST_RESOURCES_FRESH_MS = 15_000;
@@ -40,10 +41,9 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
 );
 
 /** Pass no machines unless a draft is balancing, so idle phones do not poll hosts. */
-export function useLoadBalancedEnvironment(
-  environmentIds: readonly EnvironmentId[],
-  weights: Readonly<Record<string, number>>,
-) {
+export function useLoadBalancedEnvironment(input: Parameters<typeof loadBalancingCandidates>[0]) {
+  const { weights } = input;
+  const environmentIds = loadBalancingCandidates(input);
   const registry = useContext(RegistryContext);
   const refresh = (ids: readonly EnvironmentId[]) => {
     for (const environmentId of ids) {

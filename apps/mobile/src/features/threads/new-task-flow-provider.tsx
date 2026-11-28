@@ -113,7 +113,6 @@ import {
 import {
   type AutomaticEnvironmentState,
   type LoadBalancingMachine,
-  loadBalancingCandidates,
   nextAutomaticEnvironmentStep,
   resolveAutomaticEnvironment,
 } from "./new-task-load-balancing";
@@ -957,22 +956,20 @@ export function NewTaskFlowProvider(
       machine.connectionState === "connecting" ||
       (machine.connectionState === "connected" && machine.serverConfig === null),
   );
-  const loadBalancing = useLoadBalancedEnvironment(
-    loadBalancingCandidates({
-      machines,
-      weights: loadBalancingWeights,
-      provider: selectedProviderStatus
-        ? {
-            driver: selectedProviderStatus.driver,
-            instanceId: draftModelSelection?.instanceId ?? null,
-          }
-        : null,
-      referencedEnvironmentIds: (selectedProjectDraft.context?.records ?? []).flatMap((record) =>
-        record.kind === "thread" && "threadId" in record ? [record.environmentId] : [],
-      ),
-    }),
-    loadBalancingWeights,
-  );
+  // The hook derives the candidates, so the compiler sees these inputs frozen, not mutated.
+  const loadBalancing = useLoadBalancedEnvironment({
+    machines,
+    weights: loadBalancingWeights,
+    provider: selectedProviderStatus
+      ? {
+          driver: selectedProviderStatus.driver,
+          instanceId: draftModelSelection?.instanceId ?? null,
+        }
+      : null,
+    referencedEnvironmentIds: (selectedProjectDraft.context?.records ?? []).flatMap((record) =>
+      record.kind === "thread" && "threadId" in record ? [record.environmentId] : [],
+    ),
+  });
   const automaticPending = balancing && (loadBalancing.pending || machinesSettling);
   const automaticStep = nextAutomaticEnvironmentStep({
     balancing,
