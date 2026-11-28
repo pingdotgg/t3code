@@ -2097,8 +2097,9 @@ it("handles real right-click context menus on non-launcher tabs and multi-tab dr
     </>,
     { container },
   );
+  // The strip's tab: once the Issues page loads, its notch carries the same tab id.
   const tabEl = (id: string) =>
-    document.querySelector<HTMLElement>(`[data-layout-pane-tab="${id}"]`)!;
+    document.querySelector<HTMLElement>(`button[data-layout-pane-tab="${id}"]`)!;
   await vi.waitFor(() => expect(tabEl(issuesTab!.id)).not.toBeNull());
 
   // Shift-select [diffTab, fileTab, issuesTab] (all non-launcher tabs).
