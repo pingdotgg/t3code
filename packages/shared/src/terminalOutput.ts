@@ -1186,7 +1186,7 @@ export function terminalOutputReplayLineEdits(line: string): string {
         const [first, second] = params!.split(";", 2).map(Number);
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) erase(first);
-        else {
+        else if ("CDGHf".includes(command!)) {
           const next =
             command === "C"
               ? col + distance
@@ -1194,21 +1194,11 @@ export function terminalOutputReplayLineEdits(line: string): string {
                 ? col - distance
                 : command === "G"
                   ? distance - 1
-                  : command === "H" || command === "f"
-                    ? (second || 1) - 1
-                    : col;
-          if (
-            command === "C" ||
-            command === "D" ||
-            command === "G" ||
-            command === "H" ||
-            command === "f"
-          ) {
-            base = undefined;
-            wrotePrefix = false;
-            // Keep existing columns addressable. Limit only padding past the written line.
-            col = Math.max(0, Math.min(Math.max(length, 2 * TERMINAL_OUTPUT_TAIL_CHARS), next));
-          }
+                  : (second || 1) - 1;
+          base = undefined;
+          wrotePrefix = false;
+          // Keep existing columns addressable. Limit only padding past the written line.
+          col = Math.max(0, Math.min(Math.max(length, 2 * TERMINAL_OUTPUT_TAIL_CHARS), next));
         }
         continue;
       }
