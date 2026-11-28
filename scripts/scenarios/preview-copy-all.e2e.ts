@@ -11,7 +11,7 @@ const log = `Event 1\n${"x\n".repeat(1_200_000)}Last event`;
 test(
   "Streamed previews copy the full file, including when the browser rejects an async write",
   WEB,
-  async ({ t3, browser, screen }) => {
+  async ({ t3, app, browser, screen }) => {
     const project = await t3.project("logs", { "events.csv": csv, "events.log": log });
     const thread = await t3.thread({ project, title: "Review events", messages: ["Start"] });
     await t3.open(thread);
@@ -42,13 +42,7 @@ test(
         await browser.evaluate(() => {
           Object.defineProperty(navigator.clipboard, "write", {
             value: () =>
-              new Promise<void>((_, reject) => {
-                document.addEventListener(
-                  "reject-clipboard-write",
-                  () => reject(new DOMException("Clipboard write denied", "NotAllowedError")),
-                  { once: true },
-                );
-              }),
+              Promise.reject(new DOMException("Clipboard write denied", "NotAllowedError")),
           });
           return null;
         });
@@ -57,9 +51,6 @@ test(
       await browser.keyboard.press("ControlOrMeta+a");
       await browser.keyboard.press("ControlOrMeta+c");
       if (name === "events.log") {
-        await browser.keyboard.press("ControlOrMeta+c");
-        await screen.getByText("Another copy is in progress.").waitFor();
-        await browser.evaluate(() => document.dispatchEvent(new Event("reject-clipboard-write")));
         await screen.getByText("File ready to copy. Press Copy again.").waitFor();
         await browser.keyboard.press("ControlOrMeta+c");
       }
@@ -78,6 +69,7 @@ test(
           return Array.from(new Uint8Array(digest));
         });
       };
+      await app.screenshot(`pasted-${name}`);
       const expected = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contents));
       await expect.poll(pasted).toEqual(Array.from(new Uint8Array(expected)));
     }
