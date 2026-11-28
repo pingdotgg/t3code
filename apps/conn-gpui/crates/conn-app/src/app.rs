@@ -4179,6 +4179,9 @@ impl ConnApp {
         }
         self.chat.update(cx, |chat, cx| chat.set_error(None, cx));
         self.sync_chat(cx);
+        self.thread_details.open_in_menu_open = false;
+        self.thread_details.scripts_menu_open = false;
+        self.thread_details.copy_menu = None;
         if self.thread_details.open {
             self.refresh_thread_details(cx);
         }
@@ -5560,9 +5563,10 @@ impl ConnApp {
         .detach();
     }
 
-    /// Closes open shell popovers (Thread Actions menu, details card and its menus).
+    /// Closes transient shell popovers (Thread Actions menu, rail menu, and details card sub-menus)
+    /// while preserving the Thread Details panel's open/closed state.
     /// Returns whether anything closed.
-    fn dismiss_shell_popovers(&mut self, cx: &mut Context<'_, Self>) -> bool {
+    fn dismiss_transient_popovers(&mut self, cx: &mut Context<'_, Self>) -> bool {
         let mut changed = self.thread_menu.take().is_some();
         changed |= self.rail_menu.take().is_some();
         if changed {
@@ -5575,14 +5579,25 @@ impl ConnApp {
             details.open_in_menu_open = false;
             details.scripts_menu_open = false;
             changed = true;
-        } else if details.open {
-            details.open = false;
-            changed = true;
         }
         if changed {
             cx.notify();
         }
         changed
+    }
+
+    /// Closes open shell popovers (Thread Actions menu, details card and its menus).
+    /// Returns whether anything closed.
+    fn dismiss_shell_popovers(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if self.dismiss_transient_popovers(cx) {
+            return true;
+        }
+        if self.thread_details.open {
+            self.thread_details.open = false;
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     /// Writes `text` to the system clipboard.
@@ -8383,7 +8398,7 @@ impl Render for ConnApp {
                         app.sidebar_filter_menu_open = false;
                         changed = true;
                     }
-                    changed |= app.dismiss_shell_popovers(cx);
+                    changed |= app.dismiss_transient_popovers(cx);
                     if changed {
                         cx.notify();
                     }
@@ -8392,7 +8407,7 @@ impl Render for ConnApp {
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
                 cx.listener(|app, _, _window, cx| {
-                    app.dismiss_shell_popovers(cx);
+                    app.dismiss_transient_popovers(cx);
                 }),
             )
             .on_action(cx.listener(|app, _: &ToggleSidebar, _window, cx| {

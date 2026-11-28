@@ -953,6 +953,101 @@ fn header_details_card_and_overlays_open_render_and_dismiss(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn thread_details_panel_persists_open_and_closed_state_across_thread_switches(
+    cx: &mut TestAppContext,
+) {
+    let (window, app) = mount_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_shell(kitchen_sink_shell(), cx);
+            app.set_thread_for_test("thread-selected".to_owned(), kitchen_sink_thread(), cx);
+        });
+    });
+
+    // 1. Open Thread Details panel and its transient "Open in" sub-menu.
+    let details_btn = match cx.update_window(window, |_, window, cx| {
+        center_by_label(window, cx, "Toggle thread details panel")
+    }) {
+        Ok(pt) => pt,
+        Err(err) => panic!("failed to locate header.thread-details: {err}"),
+    };
+    let _ = cx.update_window(window, |_, window, cx| {
+        window.pointer_move(details_btn, None, cx);
+        window.pointer_down(details_btn, MouseButton::Left, cx);
+        window.pointer_up(details_btn, MouseButton::Left, cx);
+        window.render_frame(cx);
+        assert!(
+            has_label(window, cx, "Thread details"),
+            "clicking header.thread-details must open Thread details panel"
+        );
+    });
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.toggle_details_open_in_menu(cx);
+        });
+    });
+    let _ = cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+    });
+
+    // 2. Switch to another thread by clicking its sidebar row: panel stays open, sub-menu closes.
+    let pinned_row = match cx.update_window(window, |_, window, cx| {
+        center_by_label(window, cx, "Pinned active thread")
+    }) {
+        Ok(pt) => pt,
+        Err(err) => panic!("failed to locate Pinned active thread row: {err}"),
+    };
+    let _ = cx.update_window(window, |_, window, cx| {
+        window.pointer_move(pinned_row, None, cx);
+        window.pointer_down(pinned_row, MouseButton::Left, cx);
+        window.pointer_up(pinned_row, MouseButton::Left, cx);
+        window.render_frame(cx);
+        assert!(
+            has_label(window, cx, "Thread details"),
+            "Thread details panel must stay open when switching threads"
+        );
+    });
+    assert_eq!(
+        cx.read(|cx| app.read(cx).selected_thread_for_test().map(str::to_owned)),
+        Some("thread-pinned".to_owned()),
+        "clicking sidebar row must switch active thread"
+    );
+
+    // 3. Close Thread Details panel, then switch back: panel stays closed.
+    let _ = cx.update_window(window, |_, window, cx| {
+        window.pointer_move(details_btn, None, cx);
+        window.pointer_down(details_btn, MouseButton::Left, cx);
+        window.pointer_up(details_btn, MouseButton::Left, cx);
+        window.render_frame(cx);
+        assert!(
+            !has_label(window, cx, "Thread details"),
+            "clicking header.thread-details again must close Thread details panel"
+        );
+    });
+    let selected_row = match cx.update_window(window, |_, window, cx| {
+        center_by_label(window, cx, "Selected kitchen-sink thread")
+    }) {
+        Ok(pt) => pt,
+        Err(err) => panic!("failed to locate Selected kitchen-sink thread row: {err}"),
+    };
+    let _ = cx.update_window(window, |_, window, cx| {
+        window.pointer_move(selected_row, None, cx);
+        window.pointer_down(selected_row, MouseButton::Left, cx);
+        window.pointer_up(selected_row, MouseButton::Left, cx);
+        window.render_frame(cx);
+        assert!(
+            !has_label(window, cx, "Thread details"),
+            "Thread details panel must stay closed when switching threads"
+        );
+    });
+    assert_eq!(
+        cx.read(|cx| app.read(cx).selected_thread_for_test().map(str::to_owned)),
+        Some("thread-selected".to_owned()),
+        "clicking sidebar row must switch back to thread-selected"
+    );
+}
+
+#[gpui_kit::test]
 fn composer_popups_model_picker_and_plan_mode_render_cleanly(cx: &mut TestAppContext) {
     let (window, app) = mount_app(cx);
     cx.update(|cx| {
