@@ -38,19 +38,6 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.
 - **MCP OAuth**: When a Claude MCP server needs sign-in, click **Sign in** on the thread notice, approve in your browser, and paste the final redirect URL into T3 Code (**Finish sign-in**). Connectors added on `claude.ai` authenticate there instead.
 
-## Load MCP servers on demand
-
-Every MCP server in your Claude configuration adds its tool list to the start of
-each session, even when the task never uses it. Turn on **Load MCP servers on
-demand** in the Claude provider settings to start sessions with only T3 Code's
-own tools plus the servers this project used in the last 30 days. When a task
-needs another server, the agent turns it on by itself and keeps working; T3 Code
-remembers it for the project's next sessions.
-
-The setting reads servers from your user, local, and approved project
-(`.mcp.json`) scopes. MCP servers bundled with Claude plugins and claude.ai
-connectors are not loaded while it is on. Turn it off to load everything again.
-
 ## Claude in Chrome
 
 To use the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) in T3 Code threads, add `--chrome` to **Launch arguments** in the Claude instance settings (applies to new sessions). Requires a direct Anthropic `/login` plan—not supported with API keys, `setup-token`, Bedrock/Vertex, or WSL.
