@@ -47,6 +47,21 @@ powershell -File tools\server-runtime\ship.ps1 -Archive <path to .zip> -Commit <
 
 Log: `~/.t3/fork-switch/ship.log`; a successful switch writes `~/.t3/fork-switch/done`. Delete old `backup-*` and `rollback/*` folders once the new version has run for a day.
 
+## Adopt a desktop app's data (`--from-desktop`)
+
+A host that ran only the desktop app (its built-in server owns `~/.t3`) switches to the service with `--from-desktop`. The service takes over `~/.t3` with all threads, and the desktop app becomes a client of it:
+
+```sh
+bash tools/server-runtime/ship.sh <archive> --commit <sha> --from-desktop [--desktop-home ~/.t3-desktop] [--now] [--notify-thread <threadId>]
+```
+
+- Step 4 quits the desktop app (its server's parent process) instead of stopping a service, and backs up the whole `~/.t3/userdata` to `backup-<time>/userdata` (only the database files if the disk is short). Keep that backup until the threads have been checked in the service.
+- After the service is up, every `.desktop` entry and autostart entry of the app gets `env T3CODE_HOME=<desktop home>` (overrides in `~/.local/share/applications`), so the app runs its own small server in a separate home and does not try to own `~/.t3`. `~/.local/bin/t3` and `~/.t3/bin/t3` point to the fork runtime without the desktop app's marker, so the app leaves them alone.
+- It pairs the app with the service (`t3 pair`, valid 24 h), starts the app and opens the pairing link; the link is also saved in `~/.t3/fork-switch/desktop-pair-link`. If the app did not pick it up, open that link once by hand.
+- Rollback removes the service and the entry overrides and starts the desktop app on `~/.t3` again.
+
+The keeper's `t3-fork-ship` job takes the host over from then on, since `service-state.json` now exists.
+
 ## Roll back by hand
 
 Stop the service, copy the files from `backup-<time>` back to `~/.t3/userdata`, move `rollback/<version>` back to `~/.t3/runtime/versions/<version>`, and run its `t3 service install --allow-downgrade`. Add `~/.t3/fork-switch/failed-<fork version>` so the keeper leaves the host there.
