@@ -41,7 +41,14 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
-const REVOKE_RETRY_DELAYS = ["30 seconds", "2 minutes", "10 minutes", "1 hour", "6 hours", "18 hours"] as const;
+const REVOKE_RETRY_DELAYS = [
+  "30 seconds",
+  "2 minutes",
+  "10 minutes",
+  "1 hour",
+  "6 hours",
+  "18 hours",
+] as const;
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
   .add(EnvironmentHttpApi.groups.mcpOAuth)

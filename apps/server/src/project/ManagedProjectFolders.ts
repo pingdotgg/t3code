@@ -26,7 +26,11 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { assertInsideProjectRoots, OutsideProjectRootsError, scratchFolderRoot } from "./projectRoots.ts";
+import {
+  assertInsideProjectRoots,
+  OutsideProjectRootsError,
+  scratchFolderRoot,
+} from "./projectRoots.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
   "ScratchUnavailableError",

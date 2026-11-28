@@ -178,7 +178,12 @@ describe("resolveUserMessagePresentation", () => {
     expect(text).toBe("[Voice message from Nils]\n\nBitte die Tests ergaenzen");
     // The voice service sends through the CLI as an agent; the server vouches for seen dictation.
     expect(
-      resolveUserMessagePresentation({ role: "user", createdBy: "agent", markerFromSender: true, text }),
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "agent",
+        markerFromSender: true,
+        text,
+      }),
     ).toEqual({
       text: "Bitte die Tests ergaenzen",
       attribution: null,
@@ -247,7 +252,12 @@ describe("resolveUserMessagePresentation", () => {
       voice: true,
     };
     expect(
-      resolveUserMessagePresentation({ role: "user", createdBy: "agent", markerFromSender: true, text }),
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "agent",
+        markerFromSender: true,
+        text,
+      }),
     ).toEqual(voice);
     expect(resolveUserMessagePresentation({ role: "user", createdBy: "user", text })).toEqual(
       voice,

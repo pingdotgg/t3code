@@ -138,7 +138,9 @@ export const asCallerAuthor = (
  * marker typed into the text) vouches for nobody, so a leading marker is defused.
  */
 export const asOutsideAuthor = (
-  client: { readonly linked?: boolean | undefined; readonly senderAuthor?: string | undefined } | undefined,
+  client:
+    | { readonly linked?: boolean | undefined; readonly senderAuthor?: string | undefined }
+    | undefined,
   text: string,
 ): { readonly text: string; readonly markerFromSender?: true } =>
   client?.linked === true && client.senderAuthor !== undefined
