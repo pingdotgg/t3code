@@ -12,6 +12,7 @@ mod ui;
 mod workspace;
 
 use crate::a11y::ConnA11yExt as _;
+use gpui_kit::TestSupportExt as _;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -51,9 +52,9 @@ use self::hosts::{
     SshCheckState, render_host_config,
 };
 use self::logic::{
-    DeviceKey, HostKind, all_hosts, device_hub_readiness, empty_device_state, find_host,
-    format_client_error, group_devices, host_diagnostics, platform_group_title,
-    show_missing_android_avd_hint,
+    DeviceKey, HostKind, HubFailure, all_hosts, device_hub_readiness, empty_device_state,
+    find_host, format_client_error, group_devices, host_diagnostics, hub_failure,
+    platform_group_title, show_missing_android_avd_hint,
 };
 use self::setup::{SetupPending, SetupStep, render_setup_wizard};
 use self::stream::{
@@ -70,6 +71,10 @@ use self::workspace::{ToolsInputs, WorkspaceMenu, render_workspace};
 use super::chrome::{self, ConnTooltipExt as _, XS_LINE_HEIGHT_PX, XS_TEXT_PX};
 use super::color::to_hsla;
 use super::header::{CONTROL_RADIUS_PX, superhero_icon};
+
+/// How long the panel waits for `device.list` before it leaves the loading view. The server
+/// waits up to 30 s for the device hub alone, and may install tools first.
+const DEVICE_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// In-flight open/close/shutdown operation scoped to a single thread (`DevicePanel.tsx`).
 #[derive(Clone, Debug)]
@@ -95,6 +100,11 @@ pub(crate) struct DevicePanel {
     stream_id: Option<StreamId>,
     stream_generation: u64,
     list_pending: bool,
+    /// The last `device.list` failure or timeout, cleared by the next call that succeeds.
+    list_error: Option<String>,
+    /// The newest `revision` applied since the subscription started. Older states that
+    /// arrive late (the list reply and the stream race) are dropped.
+    applied_revision: Option<i64>,
     retrying_host_id: Option<String>,
 
     // Discovery warnings state (`DeviceDiscoveryWarning`).
@@ -219,6 +229,8 @@ impl DevicePanel {
             stream_id: None,
             stream_generation: 0,
             list_pending: false,
+            list_error: None,
+            applied_revision: None,
             retrying_host_id: None,
             dismissed_warnings: HashMap::new(),
             open_warning_details: None,
@@ -984,6 +996,7 @@ impl DevicePanel {
         self.stream_generation = self.stream_generation.wrapping_add(1);
         let generation = self.stream_generation;
         self.state_error = None;
+        self.applied_revision = None;
 
         let (stream_id, mut rx) = conn.stream_json("subscribeDeviceState", serde_json::json!({}));
         self.stream_id = Some(stream_id);
@@ -1022,6 +1035,13 @@ impl DevicePanel {
     }
 
     fn apply_device_state(&mut self, next: DeviceServiceState, cx: &mut Context<'_, Self>) {
+        if self
+            .applied_revision
+            .is_some_and(|applied| next.revision < applied)
+        {
+            return;
+        }
+        self.applied_revision = Some(next.revision);
         let should_probe = !self.probed_once && next.host_status != DeviceHostStatus::Disabled;
         self.state = next;
         self.loaded = true;
@@ -1213,12 +1233,21 @@ impl DevicePanel {
             return;
         };
         self.list_pending = true;
+        self.list_error = None;
         cx.notify();
 
+        let timer = cx.background_executor().timer(DEVICE_LIST_TIMEOUT);
         cx.spawn(async move |this, cx| {
-            let res = conn
-                .call::<list::Payload, list::Success>("device.list", &payload)
-                .await;
+            let call = conn.call::<list::Payload, list::Success>("device.list", &payload);
+            let res = match futures::future::select(std::pin::pin!(call), timer).await {
+                futures::future::Either::Left((res, _)) => {
+                    res.map_err(|err| format_client_error(&err))
+                }
+                futures::future::Either::Right(_) => Err(format!(
+                    "The device list did not answer within {} seconds.",
+                    DEVICE_LIST_TIMEOUT.as_secs()
+                )),
+            };
             let _ = this.update(cx, |panel, cx| {
                 panel.list_pending = false;
                 if panel.setup_pending == Some(SetupPending::Check) {
@@ -1229,20 +1258,58 @@ impl DevicePanel {
                 }
                 match res {
                     Ok(next) => {
+                        panel.list_error = None;
                         panel.apply_device_state(next, cx);
                     }
                     Err(err) => {
-                        if !panel.loaded {
-                            panel.state_error = Some(format_client_error(&err));
-                        } else {
-                            panel.set_operation_error(format_client_error(&err));
-                        }
+                        panel.record_list_error(err);
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// A failed or timed-out `device.list`. Before the first state it is the load error; while
+    /// hosts still look busy the loading view shows it with Retry; otherwise a notice.
+    fn record_list_error(&mut self, err: String) {
+        if !self.loaded {
+            self.state_error = Some(err.clone());
+        } else if !device_hub_readiness(&self.state).busy {
+            self.set_operation_error(err.clone());
+        }
+        self.list_error = Some(err);
+    }
+
+    /// Whether the picker gives way to the loading view: an open is pending, a host is still
+    /// installing or starting, or no state has arrived yet.
+    fn loading_without_device(&self) -> bool {
+        self.current_operation()
+            .is_some_and(|op| op.pending.is_some())
+            || device_hub_readiness(&self.state).busy
+            || !self.loaded
+    }
+
+    #[cfg(test)]
+    pub(super) fn loading_for_test(&self) -> bool {
+        self.active_device().is_none() && self.loading_without_device()
+    }
+
+    /// Retry for [`hub_failure`]: the host's own retry when the server has one, else a list.
+    fn retry_failed_host(&mut self, host_id: String, cx: &mut Context<'_, Self>) {
+        if self.state.supports_host_retry.unwrap_or(false) {
+            self.retry_host(host_id, cx);
+        } else {
+            self.fetch_device_list(
+                DeviceListInput {
+                    update_tool: None,
+                    inspect_only: None,
+                    retry_host_id: None,
+                },
+                cx,
+            );
+        }
     }
 
     pub(super) fn refresh_devices_for_setup(&mut self, cx: &mut Context<'_, Self>) {
@@ -1809,7 +1876,11 @@ impl DevicePanel {
         .detach();
     }
 
-    fn render_picker(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn render_picker(
+        &self,
+        failure: Option<&HubFailure>,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let tokens = &self.tokens;
         let state = &self.state;
         let entity = cx.entity();
@@ -1829,13 +1900,47 @@ impl DevicePanel {
             .gap(px(24.0))
             .when(grouped.is_empty(), |el| el.my_auto().items_center());
 
-        if grouped.is_empty() {
-            let empty_msg = if state.host_status == DeviceHostStatus::Failed {
-                state
-                    .host_status_detail
-                    .as_deref()
-                    .unwrap_or("The device hub failed to start.")
-            } else if state.host_status == DeviceHostStatus::Disabled {
+        if let Some(failure) = failure.filter(|_| grouped.is_empty()) {
+            let retrying = self.list_pending || self.retrying_host_id.is_some();
+            let host_id = failure.host_id.clone();
+            let entity_retry = entity.clone();
+            container = container
+                .child(superhero_icon(
+                    "superhero/phone.svg",
+                    24.0,
+                    muted.opacity(0.60),
+                ))
+                .child(
+                    div()
+                        .id("device-hub-failure")
+                        .a11y(
+                            gpui_kit::Role::Alert,
+                            "panel.device.hub-failure",
+                            failure.detail.clone(),
+                        )
+                        .max_w(px(384.0))
+                        .text_size(px(SM_TEXT_PX))
+                        .line_height(px(SM_LINE_HEIGHT_PX))
+                        .text_color(to_hsla(tokens.destructive))
+                        .child(failure.detail.clone())
+                        .test_support(),
+                )
+                .child(
+                    outline_sm_button(
+                        "device-hub-retry",
+                        retrying.then_some("superhero/spinner.svg"),
+                        if retrying { "Retrying…" } else { "Retry" },
+                        tokens,
+                        retrying,
+                        move |_, _, cx| {
+                            let id = host_id.clone();
+                            entity_retry.update(cx, |p, cx| p.retry_failed_host(id, cx));
+                        },
+                    )
+                    .test_support(),
+                );
+        } else if grouped.is_empty() {
+            let empty_msg = if state.host_status == DeviceHostStatus::Disabled {
                 "Device support is turned off on this environment."
             } else {
                 "No simulators or emulators were found on this environment."
@@ -2103,12 +2208,18 @@ impl Render for DevicePanel {
         let readiness = device_hub_readiness(&self.state);
         let pending_device = self.current_operation().and_then(|op| op.pending.clone());
         let operation_error = self.current_operation().and_then(|op| op.error.clone());
-        let loading =
-            active_device.is_none() && (pending_device.is_some() || readiness.busy || !self.loaded);
-        let load_error = if self.loaded {
-            None
-        } else {
+        let loading = active_device.is_none() && self.loading_without_device();
+        let load_error = if !self.loaded {
             self.state_error.clone()
+        } else if readiness.busy && !self.list_pending {
+            self.list_error.clone()
+        } else {
+            None
+        };
+        let failure = if active_device.is_none() && group_devices(&self.state).is_empty() {
+            hub_failure(&self.state)
+        } else {
+            None
         };
 
         let booting_names: Vec<&str> = self
@@ -2185,10 +2296,15 @@ impl Render for DevicePanel {
             }
         }
 
+        // The empty picker shows `failure` with its own Retry; leave that host out here.
+        let mut banner_statuses = self.state.host_statuses.clone();
+        if let Some(failure) = &failure {
+            banner_statuses.remove(&failure.host_id);
+        }
         if let Some(updates) = device_host_updates(
             tokens,
             &hosts,
-            &self.state.host_statuses,
+            &banner_statuses,
             self.state.supports_host_retry.unwrap_or(false),
             self.retrying_host_id.as_deref(),
             {
@@ -2259,6 +2375,7 @@ impl Render for DevicePanel {
                         entity.update(cx, |p, cx| p.start_state_subscription(cx));
                     },
                 )
+                .test_support()
                 .into_any_element()
             });
             device_loading_view(
@@ -2272,7 +2389,7 @@ impl Render for DevicePanel {
             )
             .into_any_element()
         } else {
-            self.render_picker(cx)
+            self.render_picker(failure.as_ref(), cx)
         };
 
         v_flex()
@@ -2312,3 +2429,6 @@ impl Render for DevicePanel {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -25,6 +25,7 @@ use super::logic::{
 };
 use crate::a11y::ConnA11yExt as _;
 use crate::theme::MONO_FONT;
+use gpui_kit::TestSupportExt as _;
 
 /// The AX id of a Device control from its element id: `panel.device.<slug>`.
 fn ax_id_for(id: &ElementId) -> SharedString {
@@ -1005,7 +1006,18 @@ pub(super) fn device_loading_view(
         );
     }
 
+    let message: SharedString = message.into();
     let mut status_row = h_flex()
+        .id("device-loading-status")
+        .a11y(
+            if is_error {
+                gpui_kit::Role::Alert
+            } else {
+                gpui_kit::Role::Status
+            },
+            "panel.device.loading-status",
+            message.clone(),
+        )
         .items_center()
         .justify_center()
         .gap(px(8.0))
@@ -1019,7 +1031,7 @@ pub(super) fn device_loading_view(
     if !is_error {
         status_row = status_row.child(superhero_icon("superhero/spinner.svg", 14.0, muted));
     }
-    status_row = status_row.child(message.into());
+    status_row = status_row.child(message);
 
     let mut inner = v_flex()
         .max_w(px(384.0))
@@ -1038,7 +1050,7 @@ pub(super) fn device_loading_view(
                 .child(superhero_icon("superhero/phone.svg", 24.0, muted)),
         )
         .child(title_block)
-        .child(status_row);
+        .child(status_row.test_support());
 
     if let Some(action) = action {
         inner = inner.child(action);

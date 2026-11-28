@@ -359,6 +359,49 @@ pub(super) fn device_hub_readiness(state: &DeviceServiceState) -> HubReadiness {
     HubReadiness { ready, busy }
 }
 
+/// A failed device host the empty picker names, with the server's detail and a retry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HubFailure {
+    pub(super) host_id: String,
+    pub(super) detail: String,
+}
+
+/// The failure to show when no host is ready or still starting and at least one host failed.
+/// The local host comes first; then the first failed host in `host_statuses`.
+#[must_use]
+pub(super) fn hub_failure(state: &DeviceServiceState) -> Option<HubFailure> {
+    let readiness = device_hub_readiness(state);
+    if readiness.ready || readiness.busy {
+        return None;
+    }
+    const LOCAL: &str = "local";
+    let local = state.host_statuses.get(LOCAL);
+    let local_failed = local.map_or(state.host_status == DeviceHostStatus::Failed, |s| {
+        s.status == DeviceHostStatus::Failed
+    });
+    if local_failed {
+        let detail = local
+            .and_then(|s| s.detail.clone())
+            .or_else(|| state.host_status_detail.clone())
+            .unwrap_or_else(|| "The device hub failed to start.".to_owned());
+        return Some(HubFailure {
+            host_id: LOCAL.to_owned(),
+            detail,
+        });
+    }
+    state
+        .host_statuses
+        .iter()
+        .find(|(_, s)| s.status == DeviceHostStatus::Failed)
+        .map(|(id, s)| HubFailure {
+            host_id: id.clone(),
+            detail: s
+                .detail
+                .clone()
+                .unwrap_or_else(|| "Device support could not start.".to_owned()),
+        })
+}
+
 /// Platforms whose latest listing on a ready host may be missing devices (`incompleteListings`).
 #[must_use]
 pub(super) fn incomplete_listings(status: Option<&DeviceHostStatusesValue>) -> Vec<DevicePlatform> {
@@ -1315,5 +1358,49 @@ mod tests {
                 "device panel superheroicon `{path}` must exist in embedded assets"
             );
         }
+    }
+
+    #[test]
+    fn hub_failure_names_the_failed_host_only_when_nothing_is_ready_or_starting() {
+        let failed = |detail: Option<&str>| DeviceHostStatusesValue {
+            status: DeviceHostStatus::Failed,
+            detail: detail.map(str::to_owned),
+            android_discovery_incomplete: None,
+            incomplete_platforms: None,
+        };
+        let mut state = empty_device_state();
+        state.host_status = DeviceHostStatus::Failed;
+        state.host_statuses.insert(
+            "local".to_owned(),
+            failed(Some(
+                "Device support failed during waiting for the device hub to answer.",
+            )),
+        );
+        assert_eq!(
+            hub_failure(&state),
+            Some(HubFailure {
+                host_id: "local".to_owned(),
+                detail: "Device support failed during waiting for the device hub to answer."
+                    .to_owned(),
+            })
+        );
+
+        // Another host still starting keeps the loading view instead.
+        let mut starting = failed(None);
+        starting.status = DeviceHostStatus::Starting;
+        state.host_statuses.insert("mac".to_owned(), starting);
+        assert_eq!(hub_failure(&state), None);
+
+        // A failed remote host with no detail still gets copy.
+        let mut remote = empty_device_state();
+        remote.host_status = DeviceHostStatus::Idle;
+        remote.host_statuses.insert("mac".to_owned(), failed(None));
+        assert_eq!(
+            hub_failure(&remote).map(|f| (f.host_id, f.detail)),
+            Some((
+                "mac".to_owned(),
+                "Device support could not start.".to_owned()
+            ))
+        );
     }
 }
