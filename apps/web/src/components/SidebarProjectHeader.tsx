@@ -3,6 +3,8 @@ import { ChevronDownIcon, FolderIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { SidebarActiveProjectBlock, useSidebarActiveProjects } from "./sidebarProjectBlocks";
 
+export { useSidebarActiveProjects } from "./sidebarProjectBlocks";
+
 const TRAILING_HEADER_MARKERS = new Set(["working-header", "snoozed-header", "settled-header"]);
 
 /**
@@ -16,9 +18,12 @@ export function sidebarProjectHeaderSlots(layout: ReturnType<typeof useSidebarAc
       <SidebarProjectHeader key={`project-${block.projectKey}`} {...layout.header(block)} />
     ));
   return {
-    beforeThread: (threadKey: string) => render(layout.headersBefore.get(threadKey)),
-    beforeMarker: (marker: string) => {
-      if (trailingShown || !TRAILING_HEADER_MARKERS.has(marker)) return [];
+    /** The headers to render ahead of one sidebar list item. */
+    before: (
+      item: { readonly kind: "thread"; readonly key: string } | { readonly marker: string },
+    ) => {
+      if ("key" in item) return render(layout.headersBefore.get(item.key));
+      if (trailingShown || !TRAILING_HEADER_MARKERS.has(item.marker)) return [];
       trailingShown = true;
       return render(layout.trailingHeaders);
     },

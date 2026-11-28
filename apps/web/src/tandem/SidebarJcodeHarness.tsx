@@ -10,8 +10,10 @@ import { JcodeIcon } from "../components/chat/JcodeIcon";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import type { SidebarProviderEntry } from "../components/sidebar/SidebarThreadRow";
 
+type JcodeThread = { readonly modelSelection: Parameters<typeof sidebarJcodeHarness>[1] };
+
 /** The backend a Jcode thread routes to, shown in place of the Jcode harness icon. */
-export function sidebarJcodeHarness(
+function sidebarJcodeHarness(
   driverKind: string | null,
   modelSelection: {
     readonly model: string;
@@ -25,7 +27,32 @@ export function sidebarJcodeHarness(
   );
 }
 
-export function SidebarJcodeProviderIcon(props: {
+/** The row icon for a Jcode thread, or null to keep the provider's own icon. */
+export function jcodeProviderIcon(entry: SidebarProviderEntry, thread: JcodeThread) {
+  const harness = sidebarJcodeHarness(entry.driverKind, thread.modelSelection);
+  return harness ? <SidebarJcodeProviderIcon entry={entry} harness={harness} /> : null;
+}
+
+/** The tooltip's provider row for a Jcode thread, or null to keep the provider's own row. */
+export function jcodeTooltipRow(
+  thread: JcodeThread,
+  providerEntry: SidebarProviderEntry | null,
+  showInstanceBadge: boolean,
+  modelLabel: string,
+) {
+  const harness = sidebarJcodeHarness(providerEntry?.driverKind ?? null, thread.modelSelection);
+  if (!harness) return null;
+  return (
+    <SidebarJcodeTooltipProvider
+      harness={harness}
+      providerEntry={providerEntry}
+      showInstanceBadge={showInstanceBadge}
+      modelLabel={modelLabel}
+    />
+  );
+}
+
+function SidebarJcodeProviderIcon(props: {
   entry: SidebarProviderEntry;
   harness: JcodeInnerProvider;
 }) {
@@ -48,7 +75,7 @@ export function SidebarJcodeProviderIcon(props: {
   );
 }
 
-export function SidebarJcodeTooltipProvider(props: {
+function SidebarJcodeTooltipProvider(props: {
   harness: JcodeInnerProvider;
   providerEntry: SidebarProviderEntry | null;
   showInstanceBadge: boolean;
