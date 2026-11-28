@@ -191,6 +191,8 @@ private final class ComposeTab: UIView {
 
   private weak var controller: UITabBarController?
   private let onPress: any Callback<(), Void>
+  private let title: String
+  private let systemImage: String
   private let capsule = UIVisualEffectView()
   private let selection = UIView()
   private let stack = UIStackView()
@@ -201,6 +203,8 @@ private final class ComposeTab: UIView {
                onPress: any Callback<(), Void>) {
     self.controller = controller
     self.onPress = onPress
+    self.title = title
+    self.systemImage = systemImage
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
 
@@ -269,6 +273,41 @@ private final class ComposeTab: UIView {
     observation = controller.observe(\.selectedViewController) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.updateSelection(animated: true) }
     }
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+        (bar: ComposeTab, _: UITraitCollection) in bar.applyPlacement()
+      }
+    }
+    #endif
+  }
+
+  /// The iPhone Duo's system rail holds the tab bar, like apps/mobile's: the floating capsule steps
+  /// aside, and compose moves into the bar of a screen that asks for it (UIKit lifts it into the rail).
+  private var usesRail: Bool {
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      switch traitCollection.verticalBarEdge {
+      case .leading, .trailing: return true
+      default: return false
+      }
+    }
+    #endif
+    return false
+  }
+
+  fileprivate func applyPlacement() {
+    guard let controller else { return }
+    let rail = usesRail
+    isHidden = rail
+    controller.tabBar.isHidden = !rail
+    // What the hidden UITabBar reserved, so tab content still clears the floating bar.
+    controller.additionalSafeAreaInsets.bottom = rail ? 0 : Self.height - 12
+    let next: RailCompose.Action? = rail ? (title, systemImage, { [onPress] in onPress.callAndForget(()) }) : nil
+    if (RailCompose.action == nil) != (next == nil) {
+      RailCompose.action = next
+      NotificationCenter.default.post(name: RailCompose.changed, object: nil)
+    }
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -292,9 +331,6 @@ private final class ComposeTab: UIView {
     let bar = ComposeTab(
       controller: controller, title: title, systemImage: systemImage, onPress: onPress)
     current = bar
-    controller.tabBar.isHidden = true
-    // What the hidden UITabBar reserved, so tab content still clears the floating bar.
-    controller.additionalSafeAreaInsets.bottom = height - 12
     controller.view.addSubview(bar)
     NSLayoutConstraint.activate([
       bar.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 28),
@@ -302,6 +338,7 @@ private final class ComposeTab: UIView {
       bar.bottomAnchor.constraint(
         equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor, constant: height - 12 - 4),
     ])
+    bar.applyPlacement()
   }
 
   private func rebuildButtons() {
@@ -370,4 +407,12 @@ private final class ComposeTab: UIView {
     }
     return nil
   }
+}
+
+/// Compose for the tab roots' navigation bars while the Duo's rail holds the tab bar.
+@MainActor
+enum RailCompose {
+  typealias Action = (title: String, systemImage: String, run: () -> Void)
+  static let changed = Notification.Name("T3RailComposeChanged")
+  static var action: Action?
 }

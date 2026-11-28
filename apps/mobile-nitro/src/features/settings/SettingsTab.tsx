@@ -13,6 +13,7 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
+import { sideSafe } from "../../ui/sideSafe.tsx";
 
 const SettingsStack = createStackNavigator<SettingsRoutes>();
 
@@ -21,90 +22,106 @@ export function SettingsTab() {
     <SettingsStack.Navigator initialRouteName="Settings">
       <SettingsStack.Screen
         name="Settings"
-        component={SettingsScreen}
+        component={sideSafe(SettingsScreen)}
         options={{ title: "Settings" }}
       />
       <SettingsStack.Screen
         name="Environments"
-        component={EnvironmentsScreen}
+        component={sideSafe(EnvironmentsScreen)}
         options={{ title: "Environments" }}
       />
       <SettingsStack.Screen
         name="Environment"
-        component={EnvironmentScreen}
+        component={sideSafe(EnvironmentScreen)}
         options={{ title: "Environment" }}
       />
       <SettingsStack.Screen
         name="AddEnvironment"
-        component={AddEnvironmentScreen}
+        component={sideSafe(AddEnvironmentScreen)}
         options={{ title: "Pair with a link" }}
       />
       <SettingsStack.Screen
         name="Connect"
-        component={ConnectScreen}
+        component={sideSafe(ConnectScreen)}
         options={{ title: "T3 Connect" }}
       />
       <SettingsStack.Screen
         name="General"
-        component={GeneralScreen}
+        component={sideSafe(GeneralScreen)}
         options={{ title: "General" }}
       />
       <SettingsStack.Screen
         name="Appearance"
-        component={AppearanceScreen}
+        component={sideSafe(AppearanceScreen)}
         options={{ title: "Appearance" }}
       />
-      <SettingsStack.Screen name="Chat" component={ChatScreen} options={{ title: "Chat" }} />
-      <SettingsStack.Screen name="Voice" component={VoiceScreen} options={{ title: "Voice" }} />
+      <SettingsStack.Screen
+        name="Chat"
+        component={sideSafe(ChatScreen)}
+        options={{ title: "Chat" }}
+      />
+      <SettingsStack.Screen
+        name="Voice"
+        component={sideSafe(VoiceScreen)}
+        options={{ title: "Voice" }}
+      />
       <SettingsStack.Screen
         name="VoiceModels"
-        component={VoiceModelsScreen}
+        component={sideSafe(VoiceModelsScreen)}
         options={{ title: "Transcription models" }}
       />
       <SettingsStack.Screen
         name="Providers"
-        component={ProvidersScreen}
+        component={sideSafe(ProvidersScreen)}
         options={{ title: "Providers" }}
       />
       <SettingsStack.Screen
         name="ServerSettings"
-        component={ServerSettingsScreen}
+        component={sideSafe(ServerSettingsScreen)}
         options={({ route }) => ({ title: SERVER_SETTINGS_TITLES[route.params.page] })}
       />
       <SettingsStack.Screen
         name="ScheduledTasks"
-        component={ScheduledTasksScreen}
+        component={sideSafe(ScheduledTasksScreen)}
         options={{ title: "Scheduled tasks" }}
       />
       <SettingsStack.Screen
         name="ScheduledTask"
-        component={ScheduledTaskScreen}
+        component={sideSafe(ScheduledTaskScreen)}
         options={({ route }) => ({
           title: route.params.taskId === null ? "New scheduled task" : "Scheduled task",
         })}
       />
       <SettingsStack.Screen
         name="Projects"
-        component={ProjectsScreen}
+        component={sideSafe(ProjectsScreen)}
         options={{ title: "Projects" }}
       />
       <SettingsStack.Screen
         name="Project"
-        component={ProjectScreen}
+        component={sideSafe(ProjectScreen)}
         options={{ title: "Project" }}
       />
-      <SettingsStack.Screen name="About" component={AboutScreen} options={{ title: "About" }} />
+      <SettingsStack.Screen
+        name="About"
+        component={sideSafe(AboutScreen)}
+        options={{ title: "About" }}
+      />
       <SettingsStack.Screen
         name="ClientStorage"
-        component={ClientStorageScreen}
+        component={sideSafe(ClientStorageScreen)}
         options={{ title: "Client storage" }}
       />
       <SettingsStack.Screen
         name="Licenses"
-        component={LicensesScreen}
+        component={sideSafe(LicensesScreen)}
         options={{ title: "Open source licenses" }}
       />
-      <SettingsStack.Screen name="Legal" component={LegalScreen} options={{ title: "Legal" }} />
+      <SettingsStack.Screen
+        name="Legal"
+        component={sideSafe(LegalScreen)}
+        options={{ title: "Legal" }}
+      />
     </SettingsStack.Navigator>
   );
 }

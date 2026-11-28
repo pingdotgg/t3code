@@ -19,6 +19,7 @@ private constructor(
   override var leadingTitleBrand: Boolean = false
   override var leadingSubtitle: String? = null
   override var titleMenu: Array<NavigationFilter> = emptyArray()
+  override var railCompose: Boolean = false
 
   override fun setOnTitleMenuSelected(listener: Callback<(id: String) -> Unit>?) = Unit
 

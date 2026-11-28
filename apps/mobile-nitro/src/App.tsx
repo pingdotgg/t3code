@@ -26,6 +26,7 @@ import { loadPreferences } from "./state/preferences.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { installComposeTab } from "./ui/uikit.ts";
+import { sideSafe } from "./ui/sideSafe.tsx";
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
@@ -37,7 +38,11 @@ const PullRequestsStack = createStackNavigator<{ PullRequestList: undefined }>()
 function ChatsTab() {
   return (
     <ChatsStack.Navigator initialRouteName="Chats">
-      <ChatsStack.Screen name="Chats" component={HomeScreen} options={{ title: "Chats" }} />
+      <ChatsStack.Screen
+        name="Chats"
+        component={sideSafe(HomeScreen)}
+        options={{ title: "Chats" }}
+      />
     </ChatsStack.Navigator>
   );
 }
@@ -47,7 +52,7 @@ function PullRequestsTab() {
     <PullRequestsStack.Navigator initialRouteName="PullRequestList">
       <PullRequestsStack.Screen
         name="PullRequestList"
-        component={ForgeListScreen}
+        component={sideSafe(ForgeListScreen)}
         options={{ title: "Pull requests" }}
       />
     </PullRequestsStack.Navigator>
@@ -57,10 +62,14 @@ function PullRequestsTab() {
 function UsageTab() {
   return (
     <UsageStack.Navigator initialRouteName="Usage">
-      <UsageStack.Screen name="Usage" component={UsageScreen} options={{ title: "Usage" }} />
+      <UsageStack.Screen
+        name="Usage"
+        component={sideSafe(UsageScreen)}
+        options={{ title: "Usage" }}
+      />
       <UsageStack.Screen
         name="UsageAccount"
-        component={UsageAccountScreen}
+        component={sideSafe(UsageAccountScreen)}
         options={{ title: "Account" }}
       />
     </UsageStack.Navigator>
@@ -81,37 +90,37 @@ export function App() {
           <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
           <RootStack.Screen
             name="NewChat"
-            component={NewChatScreen}
+            component={sideSafe(NewChatScreen)}
             options={{ title: "New thread" }}
           />
           <RootStack.Screen
             name="Thread"
-            component={ThreadScreen}
+            component={sideSafe(ThreadScreen)}
             options={({ route }) => ({ title: route.params.title })}
           />
           <RootStack.Screen
             name="PullRequest"
-            component={PullRequestScreen}
+            component={sideSafe(PullRequestScreen)}
             options={({ route }) => ({ title: route.params.title })}
           />
           <RootStack.Screen
             name="PullRequestFiles"
-            component={PullRequestFilesScreen}
+            component={sideSafe(PullRequestFilesScreen)}
             options={{ title: "Files changed" }}
           />
           <RootStack.Screen
             name="PullRequestDiff"
-            component={PullRequestDiffScreen}
+            component={sideSafe(PullRequestDiffScreen)}
             options={({ route }) => ({ title: `#${route.params.number} changes` })}
           />
           <RootStack.Screen
             name="ThreadReview"
-            component={ThreadReviewScreen}
+            component={sideSafe(ThreadReviewScreen)}
             options={{ title: "Review" }}
           />
           <RootStack.Screen
             name="Issue"
-            component={IssueScreen}
+            component={sideSafe(IssueScreen)}
             options={({ route }) => ({ title: route.params.title })}
           />
         </RootStack.Navigator>

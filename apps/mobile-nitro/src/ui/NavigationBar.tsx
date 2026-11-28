@@ -10,6 +10,7 @@ interface NativeProps extends SharedViewProps {
   leadingTitleBrand?: boolean;
   leadingSubtitle?: string;
   titleMenu?: NavigationFilter[];
+  railCompose?: boolean;
 }
 
 declare module "react-nitro-renderer" {
@@ -40,6 +41,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   titleMenu: (view, value) => {
     view.titleMenu = value ?? [];
+  },
+  railCompose: (view, value) => {
+    view.railCompose = value ?? false;
   },
 });
 
@@ -78,6 +82,8 @@ export function NavigationBar(props: {
     readonly items: ReadonlyArray<NavigationAction>;
     readonly onSelect: (id: string) => void;
   };
+  /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs. */
+  readonly railCompose?: boolean;
 }) {
   const { search, filters, actions, title } = props;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -106,6 +112,7 @@ export function NavigationBar(props: {
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
+      railCompose={props.railCompose ?? false}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);

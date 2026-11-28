@@ -38,6 +38,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.leadingSubtitle = leadingSubtitle }
   }
 
+  var railCompose: Bool = false {
+    didSet { view.railCompose = railCompose }
+  }
+
   func setOnTitleMenuSelected(listener: (any Callback<(String), Void>)?) throws {
     view.onTitleMenuSelected = listener
   }
@@ -67,17 +71,24 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var leadingTitleBrand = false { didSet { apply() } }
   var titleMenu: [NavigationFilter] = [] { didSet { apply() } }
   var leadingSubtitle: String? { didSet { apply() } }
+  var railCompose = false { didSet { apply() } }
   var onTitleMenuSelected: (any Callback<(String), Void>)?
   private var leadingItem: UIBarButtonItem?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
   private var actionButtons: [UIBarButtonItem] = []
 
+  private var composeButton: UIBarButtonItem?
+
   override init(frame: CGRect) {
     super.init(frame: frame)
     isHidden = true
     isUserInteractionEnabled = false
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(railComposeChanged), name: RailCompose.changed, object: nil)
   }
+
+  @objc private func railComposeChanged() { apply() }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
@@ -98,7 +109,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private func removeItems() {
     guard let item = configuredItem else { return }
-    let mine: [UIBarButtonItem] = actionButtons + [filterButton, leadingItem].compactMap { $0 }
+    let mine: [UIBarButtonItem] =
+      actionButtons + [filterButton, leadingItem, composeButton].compactMap { $0 }
     item.rightBarButtonItems = item.rightBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
@@ -112,6 +124,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     actionButtons = []
     filterButton = nil
     leadingItem = nil
+    composeButton = nil
     configuredItem = nil
   }
 
@@ -175,6 +188,27 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         item.rightBarButtonItems = (item.rightBarButtonItems ?? []) + [button]
       }
     }
+    applyCompose(item, controller: controller)
+  }
+
+  /// apps/mobile's folded Duo: compose sits in the Chats list's bar, on its own glass.
+  private func applyCompose(_ item: UINavigationItem, controller: UIViewController) {
+    let without = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
+    guard railCompose, let action = RailCompose.action else {
+      if composeButton != nil { item.rightBarButtonItems = without }
+      composeButton = nil
+      return
+    }
+    let button =
+      composeButton
+      ?? UIBarButtonItem(
+        image: UIImage(systemName: action.systemImage),
+        primaryAction: UIAction(title: action.title) { _ in RailCompose.action?.run() })
+    button.accessibilityLabel = action.title
+    if #available(iOS 26.0, *) { button.sharesBackground = false }
+    composeButton = button
+    // The first right item is the outermost, so compose leads the rail.
+    item.rightBarButtonItems = [button] + without
   }
 
   private func applyLeadingTitle(_ item: UINavigationItem) {

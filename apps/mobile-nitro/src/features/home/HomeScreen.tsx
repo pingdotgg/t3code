@@ -291,6 +291,7 @@ export function HomeScreen() {
       <NavigationBar
         title={{ text: "T3 Code", brand: true }}
         search={{ placeholder: "Search chats", onChange: setQuery }}
+        railCompose
       />
       <List
         dataSource={rows}
