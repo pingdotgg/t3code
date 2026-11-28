@@ -10,7 +10,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
 import { CalendarIcon, Settings2Icon } from "lucide-react";
-import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
@@ -40,7 +39,17 @@ type SnoozeChoice = { readonly snoozedUntil: string };
 type Request = { readonly resolve: (choice: SnoozeChoice | null) => void };
 const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
 
+type CalendarComponent = typeof import("./ui/calendar").Calendar;
+let calendarModule: Promise<CalendarComponent> | undefined;
+// The day picker is a large dependency that only this dialog uses. The popover opens only once it
+// has loaded: a popover that opens on a suspended placeholder keeps the placeholder's size.
+function loadCalendar() {
+  calendarModule ??= import("./ui/calendar").then((module) => module.Calendar);
+  return calendarModule;
+}
+
 export function requestCustomSnooze(): Promise<SnoozeChoice | null> {
+  void loadCalendar();
   useRequest.getState().request?.resolve(null);
   return new Promise((resolve) => useRequest.setState({ request: { resolve } }));
 }
@@ -76,6 +85,7 @@ function CustomSnoozeDialog() {
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [Calendar, setCalendar] = useState<CalendarComponent | null>(null);
   const [time, setTime] = useState(localSnoozeTime(initial));
   const [amount, setAmount] = useState("2");
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
@@ -140,7 +150,19 @@ function CustomSnoozeDialog() {
                       <Label htmlFor={`${id}-date`}>
                         <T context="calendar date">Date</T>
                       </Label>
-                      <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                      <Popover
+                        open={calendarOpen}
+                        onOpenChange={(open) => {
+                          if (!open) {
+                            setCalendarOpen(false);
+                            return;
+                          }
+                          void loadCalendar().then((calendar) => {
+                            setCalendar(() => calendar);
+                            setCalendarOpen(true);
+                          });
+                        }}
+                      >
                         <PopoverTrigger
                           render={
                             <Button
@@ -158,19 +180,21 @@ function CustomSnoozeDialog() {
                           <CalendarIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
                         <PopoverPopup align="start" aria-label={gt("Choose snooze date")}>
-                          <Calendar
-                            mode="single"
-                            required
-                            selected={date}
-                            defaultMonth={date}
-                            {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
-                            disabled={{ before: today }}
-                            onSelect={(selected) => {
-                              setDate(selected);
-                              setCalendarOpen(false);
-                              setError(null);
-                            }}
-                          />
+                          {Calendar && (
+                            <Calendar
+                              mode="single"
+                              required
+                              selected={date}
+                              defaultMonth={date}
+                              {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
+                              disabled={{ before: today }}
+                              onSelect={(selected) => {
+                                setDate(selected);
+                                setCalendarOpen(false);
+                                setError(null);
+                              }}
+                            />
+                          )}
                         </PopoverPopup>
                       </Popover>
                     </div>

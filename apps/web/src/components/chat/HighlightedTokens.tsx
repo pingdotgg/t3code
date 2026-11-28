@@ -1,15 +1,23 @@
 import { use, type CSSProperties } from "react";
 
-import {
-  withEmbeddedScripts,
-  type EmbeddedScript,
-  type SyntaxToken,
+import type {
+  EmbeddedScript,
+  SyntaxToken,
 } from "@t3tools/client-runtime/work-log/embedded-scripts";
 
 import { resolveDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 
 const NO_EMBEDDED_SCRIPTS: ReadonlyArray<EmbeddedScript> = [];
+
+let embeddedScriptsModule:
+  | Promise<typeof import("@t3tools/client-runtime/work-log/embedded-scripts")>
+  | undefined;
+// Any static import of this module bundles its shell parser into every chat chunk; keep it lazy.
+export function loadEmbeddedScripts() {
+  embeddedScriptsModule ??= import("@t3tools/client-runtime/work-log/embedded-scripts");
+  return embeddedScriptsModule;
+}
 
 function syntaxTokenStyle(token: SyntaxToken): CSSProperties {
   const fontStyle = token.fontStyle ?? 0;
@@ -40,9 +48,12 @@ export function HighlightedTokens({
   const themeName = resolveDiffThemeName(theme);
   const tokenize = (text: string, lang: string) =>
     highlighter.codeToTokens(text, { lang, theme: themeName }).tokens;
+  const tokens = tokenize(code, language);
   const lines = keyedLines(
     code,
-    withEmbeddedScripts(code, tokenize(code, language), embedded, tokenize),
+    embedded.length === 0
+      ? tokens
+      : use(loadEmbeddedScripts()).withEmbeddedScripts(code, tokens, embedded, tokenize),
   );
 
   // The compiler requires JSX to recognize this component; `use` alone does not suffice.

@@ -6,17 +6,9 @@ import { Suspense, use } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
-import { HighlightedTokens } from "./HighlightedTokens";
+import { HighlightedTokens, loadEmbeddedScripts } from "./HighlightedTokens";
 
 const WORD_CLASS_NAME = "[overflow-wrap:anywhere]";
-
-let embeddedScriptsModule:
-  | Promise<typeof import("@t3tools/client-runtime/work-log/embedded-scripts")>
-  | undefined;
-function loadEmbeddedScripts() {
-  embeddedScriptsModule ??= import("@t3tools/client-runtime/work-log/embedded-scripts");
-  return embeddedScriptsModule;
-}
 
 // Match highlighted layout to prevent reflow when the grammar arrives.
 function PlainWords({ code }: { code: string }) {

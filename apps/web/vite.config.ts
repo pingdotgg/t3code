@@ -6,7 +6,7 @@ import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
-import { defineConfig, type Connect, type Plugin } from "vite-plus";
+import { defineConfig, normalizePath, type Connect, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
@@ -206,6 +206,40 @@ function devCompressionPlugin(): Plugin {
   };
 }
 
+// Vite module ids use forward slashes, even on Windows.
+const MAIN_MODULE_ID = normalizePath(`${import.meta.dirname}/src/main.tsx`);
+const HTML_ENTRY_MODULE_ID = normalizePath(`${import.meta.dirname}/src/bootstrap.ts`);
+const NODE_MODULES_PATH = /[\\/]node_modules[\\/]/;
+
+// The modules a root statically imports, directly or not, walked once per chunking pass.
+function staticImportsOf(rootId: string, { stopAtDependencies = false } = {}) {
+  // Rolldown recreates module info per chunking pass (watch rebuilds), so it keys the cache.
+  const byPass = new WeakMap<object, ReadonlySet<string>>();
+  return (graph: {
+    getModuleInfo(id: string): { readonly importedIds: readonly string[] } | null;
+  }): ReadonlySet<string> => {
+    const root = graph.getModuleInfo(rootId);
+    if (!root) return new Set();
+    const cached = byPass.get(root);
+    if (cached) return cached;
+    const seen = new Set<string>();
+    const pending = [...root.importedIds];
+    for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (stopAtDependencies && NODE_MODULES_PATH.test(id)) continue;
+      pending.push(...(graph.getModuleInfo(id)?.importedIds ?? []));
+    }
+    byPass.set(root, seen);
+    return seen;
+  };
+}
+
+const htmlEntryImports = staticImportsOf(HTML_ENTRY_MODULE_ID);
+// importedIds are unlinked, so walking into a package would take every re-export of its
+// barrel. Stop at each package's entry and let Rolldown link from there.
+const mainSourceImports = staticImportsOf(MAIN_MODULE_ID, { stopAtDependencies: true });
+
 // A static import cycle between chunks can run a chunk before the values it imports exist,
 // which blanks the app at boot. Fail the build instead of shipping it.
 function chunkCycleGuardPlugin(): Plugin {
@@ -226,6 +260,58 @@ function chunkCycleGuardPlugin(): Plugin {
         done.add(fileName);
       };
       for (const fileName of Object.keys(bundle)) visit(fileName, []);
+    },
+  };
+}
+
+// These load on demand. One static import from a cold-load chunk would ship them to every visit
+// without any visible change, so fail the build when a cold-load chunk statically reaches one.
+const COLD_LOAD_ROOT_MODULES = [
+  MAIN_MODULE_ID,
+  "/src/components/ThreadRouteView.tsx",
+  "/src/components/ChatMarkdown.tsx",
+];
+const ON_DEMAND_MODULES = [
+  "/node_modules/unbash/",
+  "/node_modules/react-day-picker/",
+  "/src/components/ThreadTerminalDrawer.tsx",
+  "/src/components/pullRequest/PullRequestDetailPanel.tsx",
+  "/src/components/issue/IssueDetailPanel.tsx",
+  "/src/components/settings/ScheduledTasksSettings.tsx",
+  "/src/components/mcp/UseInAnotherAppDialog.tsx",
+  "/src/components/DiffWorkerPoolProvider.tsx",
+  "/@pierre/diffs/dist/components/FileDiff.js",
+];
+
+function onDemandModuleGuardPlugin(): Plugin {
+  return {
+    name: "t3code:on-demand-module-guard",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const chunks = Object.values(bundle).filter((output) => output.type === "chunk");
+      const roots = COLD_LOAD_ROOT_MODULES.map((root) => {
+        const chunk = chunks.find((candidate) =>
+          candidate.moduleIds.some((id) => normalizePath(id).endsWith(root)),
+        );
+        if (!chunk) this.error(`No chunk contains cold-load root ${root}`);
+        return chunk;
+      });
+      const reached = new Set<string>();
+      const visit = (fileName: string) => {
+        if (reached.has(fileName)) return;
+        reached.add(fileName);
+        const chunk = bundle[fileName];
+        if (chunk?.type === "chunk") for (const imported of chunk.imports) visit(imported);
+      };
+      for (const root of roots) visit(root.fileName);
+      for (const fileName of reached) {
+        const chunk = bundle[fileName];
+        if (chunk?.type !== "chunk") continue;
+        const moduleId = chunk.moduleIds
+          .map(normalizePath)
+          .find((id) => ON_DEMAND_MODULES.some((pattern) => id.includes(pattern)));
+        if (moduleId) this.error(`On-demand module ${moduleId} is in cold-load chunk ${fileName}`);
+      }
     },
   };
 }
@@ -296,6 +382,7 @@ export default defineConfig(({ command }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
+      onDemandModuleGuardPlugin(),
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
@@ -407,6 +494,40 @@ export default defineConfig(({ command }) => {
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         output: {
+          codeSplitting: {
+            // Default splitting cuts main's static closure into ~230 chunks that every cold load
+            // requests at once, a round trip each on HTTP/1.1 remote links. All of it loads
+            // before first render anyway, so grouping it costs no bytes. Third-party code gets
+            // its own chunk, which changes less often between releases.
+            groups: [
+              {
+                // Claimed first so the boot group never swallows them: bootstrap's chunk-error
+                // guard must not wait on the boot download.
+                name: (moduleId, graph) =>
+                  htmlEntryImports(graph).has(moduleId) ? "boot-guard" : null,
+                debugName: "boot-guard",
+                priority: 3,
+              },
+              {
+                name: (moduleId, graph) =>
+                  NODE_MODULES_PATH.test(moduleId) && mainSourceImports(graph).has(moduleId)
+                    ? "boot-vendor"
+                    : null,
+                debugName: "boot-vendor",
+                priority: 2,
+              },
+              {
+                // Rolldown adds each captured module's linked dependencies, so a barrel
+                // contributes only the exports main uses.
+                name: (moduleId, graph) =>
+                  graph.getModuleInfo(MAIN_MODULE_ID)?.importedIds.includes(moduleId)
+                    ? "boot"
+                    : null,
+                debugName: "boot",
+                priority: 1,
+              },
+            ],
+          },
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))

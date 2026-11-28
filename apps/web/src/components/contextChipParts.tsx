@@ -63,11 +63,20 @@ export function ContextChipPopover(props: {
   accessibleLabel: string;
   /** Overrides the kind's accent color. */
   accent?: string | undefined;
+  /** Opening waits for it, so content that loads on demand is measured at its real size. */
+  beforeOpen?: () => Promise<unknown>;
   children: ReactNode;
 }) {
   const gt = useGT();
+  const [open, setOpen] = useState(false);
   return (
-    <Popover>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next && props.beforeOpen) void props.beforeOpen().then(() => setOpen(true));
+        else setOpen(next);
+      }}
+    >
       <PopoverTrigger
         render={
           <ContextChip

@@ -19,7 +19,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
-import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
+import { UseInAnotherAppDialogHost } from "../components/mcp/useInAnotherAppRequest";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { AddProjectDialogHost } from "../components/AddProjectDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";

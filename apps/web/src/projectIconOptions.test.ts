@@ -1,4 +1,4 @@
-import { AlarmClockCheck, ArrowDown01, Layers3 } from "lucide-react";
+import { AlarmClockCheck, ArrowDown01, Layers3 } from "lucide-react/dist/cjs/lucide-react.js";
 import { describe, expect, it } from "vite-plus/test";
 import { lucideIconByName } from "./lib/lucideIconByName";
 import { filterProjectIconNames, firstEmoji, isValidProjectMonogram } from "./projectIconOptions";
