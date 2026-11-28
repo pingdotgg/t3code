@@ -194,8 +194,6 @@ export function WorkspaceToolbar(props: {
                     searchRef.current?.blur();
                   },
                   onChangeText: ({ nativeEvent }) => {
-                    if (selectedTab === "threads" && nativeEvent.text.length === 0)
-                      searchHistory.remember(tab.query);
                     workspace.dispatch({
                       type: "query",
                       query: nativeEvent.text,

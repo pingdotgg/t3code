@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { BackHandler, Keyboard } from "react-native";
+import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
@@ -25,7 +25,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const connectionState = useWorkspaceConnectionState();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
-  const searchHistory = useThreadSearchHistory(onSearchQueryChange);
+  const searchInputRef = useRef<TextInputInstance>(null);
+  const searchHistory = useThreadSearchHistory((query) => {
+    onSearchQueryChange(query);
+    searchInputRef.current?.focus();
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {
@@ -36,6 +40,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   useHardwareKeyboardCommand("focusSearch", openSearch);
 
   const closeSearch = () => {
+    searchHistory.remember(search.value);
     onSearchQueryChange("");
     setSearchOpen(false);
     Keyboard.dismiss();
@@ -70,6 +75,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         />
       }
       search={{
+        inputRef: searchInputRef,
         value: search.value,
         onChangeText: onSearchQueryChange,
         placeholder: search.placeholder,
@@ -78,6 +84,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onOpen: openSearch,
         onClose: closeSearch,
         onSubmit: () => searchHistory.remember(search.value),
+        onClear: () => searchHistory.remember(search.value),
       }}
       menus={
         connectionState.hasConnections

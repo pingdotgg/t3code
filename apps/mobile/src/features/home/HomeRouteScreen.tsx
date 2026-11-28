@@ -72,10 +72,6 @@ export function HomeRouteScreen() {
     else setLocalSearchQuery(query);
   };
   const { remember: rememberQuery } = useThreadSearchHistory(setSearchQuery);
-  const changeSearchQuery = (query: string) => {
-    if (query.length === 0) rememberQuery(searchQuery);
-    setSearchQuery(query);
-  };
   // Split layouts keep the query; only the stacked layout opens the thread over the list.
   // Android's search field keeps its own open state, which a cleared query would leave open.
   const clearsSearchOnOpen = Platform.OS !== "android" && !layout.usesSplitView;
@@ -175,7 +171,7 @@ export function HomeRouteScreen() {
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           search={{
             value: searchQuery,
-            onChangeText: changeSearchQuery,
+            onChangeText: setSearchQuery,
             placeholder: gt("Search", { $context: "search field placeholder" }),
             accessibilityLabel: gt("Search threads"),
           }}
@@ -214,7 +210,7 @@ export function HomeRouteScreen() {
           onEnvironmentChange={setSelectedEnvironmentId}
           onProjectChange={setSelectedProjectKey}
           onOpenSettings={() => selectTab("settings")}
-          onSearchQueryChange={changeSearchQuery}
+          onSearchQueryChange={setSearchQuery}
           onSelectThread={handleSelectThread}
           onSelectPendingTask={openPendingTask}
           onDeletePendingTask={confirmDeletePendingTask}

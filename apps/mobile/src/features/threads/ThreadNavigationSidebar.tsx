@@ -544,10 +544,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       onOpenSettings={props.onOpenSettings}
       search={{
         value: props.searchQuery,
-        onChangeText: (query) => {
-          if (query.length === 0) searchHistory.remember(props.searchQuery);
-          props.onSearchQueryChange(query);
-        },
+        onChangeText: props.onSearchQueryChange,
         placeholder: gt("Search", { $context: "search field placeholder" }),
         accessibilityLabel: gt("Search threads"),
       }}

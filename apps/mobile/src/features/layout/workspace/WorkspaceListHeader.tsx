@@ -28,6 +28,7 @@ function SidebarColumnHeader(
   const searchHistory = useThreadSearchHistory((query) => {
     searchBarRef.current?.setText(query);
     search.onChangeText(query);
+    searchBarRef.current?.focus();
   });
   useHardwareKeyboardCommand("focusSearch", () => {
     const focus = () => searchBarRef.current?.focus();
@@ -82,6 +83,7 @@ function SidebarColumnHeader(
           placeholder: search.placeholder,
           placement: "stacked",
           onCancelButtonPress: () => {
+            searchHistory.remember(search.value);
             search.onChangeText("");
           },
           onChangeText: (event) => search.onChangeText(event.nativeEvent.text),
