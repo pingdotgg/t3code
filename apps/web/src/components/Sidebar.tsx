@@ -1108,7 +1108,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
+  // BEGIN LILBOT-HOOK: hide-bot-execution-threads
+  const scopeGroups = pickableProjectGroups(projectGroups).filter(
+    (group) => !group.memberProjectRefs.every((ref) => ref.projectId.startsWith("project:bot:")),
+  );
+  // END LILBOT-HOOK
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -1131,7 +1135,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
-  const threads = useQuietThreadShells();
+  // BEGIN LILBOT-HOOK: hide-bot-execution-threads
+  const threads = useQuietThreadShells().filter(
+    (thread) => !thread.projectId.startsWith("project:bot:"),
+  );
+  // END LILBOT-HOOK
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
