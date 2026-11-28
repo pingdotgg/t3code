@@ -81,6 +81,7 @@ import {
 } from "./threadListV2";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { QuickUsageButton } from "../usage/QuickUsageButton";
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -611,6 +612,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return (
       <>
         {header}
+        <QuickUsageButton />
         <View className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -702,6 +704,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         )}
       </View>
       {header}
+      <QuickUsageButton />
       <ThreadUndoNotice visible={props.visible} />
     </View>
   );

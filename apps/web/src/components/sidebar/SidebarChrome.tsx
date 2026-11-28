@@ -38,6 +38,7 @@ import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
+import { SidebarUsageSummary } from "./SidebarUsageSummary";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
@@ -205,10 +206,12 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  tooltip = label,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  tooltip?: ReactNode;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
@@ -218,7 +221,7 @@ function SidebarUtilityItem({
             {icon}
           </SidebarMenuButton>
         }
-        label={label}
+        label={tooltip}
       />
     </SidebarMenuItem>
   );
@@ -303,6 +306,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}
             onClick={handleUsageClick}
+            tooltip={<SidebarUsageSummary />}
           />
         </>
       )}

@@ -41,6 +41,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { QuickUsageButton } from "../usage/QuickUsageButton";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -188,6 +189,7 @@ export function HomeRouteScreen() {
           }}
         />
 
+        <QuickUsageButton />
         <HomeScreen
           catalogState={catalogState}
           environments={environments}
