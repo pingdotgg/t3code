@@ -1,5 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { ORCHESTRATION_PROTOCOL_VERSION, WS_METHODS } from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -45,6 +45,28 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("probes a live primary once when connectivity goes from unknown to offline", () => {
+    const primary = Story.Host.define("env-primary-probe", {
+      httpBaseUrl: "http://127.0.0.1:3773",
+    });
+
+    return Story.make({
+      name: "primary-offline-probe",
+      initialNetworkStatus: "unknown",
+      hosts: [primary],
+    })(
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("offline"),
+      Story.settle(),
+      Story.Rpc.expectRequests(primary, WS_METHODS.serverProbe, "one offline probe", (requests) =>
+        expect(requests).toHaveLength(1),
+      ),
+      Story.Client.expectConnected(primary, { generation: 1 }),
+    );
+  });
 
   it.effect(
     "self-heals crashed connectivity stream on online and presents involuntary close as reconnecting while keeping cached config",
