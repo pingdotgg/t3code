@@ -16,6 +16,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import * as TandemSettingsSearch from "../../tandem/settingsSearchEntries";
 
 export type SettingsPath =
   | "/settings/projects"
@@ -413,12 +414,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
-  {
-    id: "companion-pet",
-    title: msg("Companion pet"),
-    to: "/settings/appearance",
-    searchTerms: [msg("ascii blob floating drag mood companion")],
-  },
+  TandemSettingsSearch.COMPANION_PET_SEARCH_ITEM,
   {
     id: "panel-animations",
     title: msg("Panel animations"),
@@ -474,12 +470,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [msg("long lines code blocks diffs file previews")],
   },
-  {
-    id: "empty-chat-animation",
-    title: msg("Empty chat animation"),
-    to: "/settings/appearance",
-    searchTerms: [msg("ascii jcode blob logo idle")],
-  },
+  TandemSettingsSearch.EMPTY_CHAT_ANIMATION_SEARCH_ITEM,
   {
     id: "composer-context",
     title: msg("Composer context"),
