@@ -1245,16 +1245,14 @@ export function canEditPromptWithoutConfirmation(
         foundPrompt = true;
         break;
       case "assistant_message":
-        if (
-          item.phase === "final_answer" ||
-          (item.phase === undefined && item.delivery !== "async")
-        )
-          return false;
+        if (item.phase !== "partial_answer" && item.phase !== "commentary") return false;
         nonFinalMessages.add(item.messageId);
         break;
       case "command_execution":
-        // Workspace preparation is a T3 bookkeeping item, not a provider shell call.
+        // A local checkout needs no setup script; worktree preparation can run one.
         if (
+          projection.thread.worktreePath !== null ||
+          (run.workspacePreparation !== undefined && run.workspacePreparation.type !== "root") ||
           item.nativeItemRef !== null ||
           item.providerTurnId !== null ||
           !turnItemIsWorkspacePreparation(item)

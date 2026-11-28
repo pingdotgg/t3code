@@ -490,6 +490,7 @@ describe("V2 session presentation", () => {
       for (const work of [
         answer,
         { ...answer, phase: "final_answer" },
+        { ...answer, delivery: "async" },
         { ...user, messageId: MessageId.make("steer") },
         { ...reasoning, type: "command_execution", input: "pwd" },
         { ...reasoning, type: "file_change", fileName: "notes.md" },

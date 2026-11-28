@@ -1462,7 +1462,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       return {
         threadId,
-        rollback: (commandId: CommandId) =>
+        rollback: (commandId: CommandId, ifThreadSequence?: number) =>
           orchestrator.dispatch({
             type: "checkpoint.rollback",
             commandId,
@@ -1470,9 +1470,46 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             checkpointId,
             scopeId: scope.id,
             restoreFiles: false,
+            ...(ifThreadSequence === undefined ? {} : { ifThreadSequence }),
           }),
       };
     });
+
+  it.effect("rejects a guarded rewind when the thread changes before dispatch or execution", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { threadId, rollback } = yield* seedFailingRollbackThread("guarded-rollback");
+      const sequence = yield* eventSink.latestSequence({ threadId });
+      const rename = (title: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(title),
+          threadId,
+          title,
+        });
+      yield* rename("Before dispatch");
+      const rejected = yield* rollback(CommandId.make("stale-rollback"), sequence).pipe(
+        Effect.flip,
+      );
+      assert.equal(rejected.cause, "The thread has changed. Select a message to rewind again.");
+
+      const requestId = CommandId.make("raced-rollback");
+      yield* rollback(requestId, yield* eventSink.latestSequence({ threadId }));
+      yield* rename("Before execution");
+      for (let attempt = 0; attempt < 5; attempt++) {
+        yield* worker.drain();
+        yield* TestClock.adjust("30 seconds");
+      }
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(after.thread.rollbackFailure, {
+        requestId,
+        message: "The thread has changed. Select a message to rewind again.",
+      });
+      assert.isFalse(after.runs.some((run) => run.status === "rolled_back"));
+    }),
+  );
 
   it.effect("projects a rollback that fails every attempt and clears it on the next one", () =>
     Effect.gen(function* () {
@@ -1666,7 +1703,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }
       assert.equal(rollbackThread.mock.calls.length, 0);
 
-      const rewind = (name: string) =>
+      const rewind = (name: string, ifThreadSequence?: number) =>
         Effect.gen(function* () {
           const commandId = CommandId.make(name);
           yield* orchestrator.dispatch({
@@ -1676,6 +1713,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             checkpointId: baseline.id,
             scopeId: baseline.scopeId,
             restoreFiles: false,
+            ...(ifThreadSequence === undefined ? {} : { ifThreadSequence }),
           });
           yield* worker.drain();
           assert.deepEqual(
@@ -1714,7 +1752,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 
       const resent = yield* completeMessage("non-git-resent");
       assert.isAbove(resent.run.ordinal, second.run.ordinal);
-      yield* rewind("non-git-rewind-again");
+      yield* rewind("non-git-rewind-again", yield* eventSink.latestSequence({ threadId }));
       assert.equal(rollbackThread.mock.calls.length, 2);
       assert.equal(rollbackThread.mock.calls[1]![0].target.type, "thread_start");
       assert.deepEqual(

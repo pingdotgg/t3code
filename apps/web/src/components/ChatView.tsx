@@ -3084,11 +3084,11 @@ export default function ChatView(props: ChatViewProps) {
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
-      hasCleanWorkspace:
-        threadStatus === "live" &&
-        gitStatusQuery.data?.isRepo === true &&
-        !gitStatusQuery.data.hasWorkingTreeChanges &&
-        (activeProject?.trackedFolders?.length ?? 0) === 0,
+      autoRewindCwd:
+        serverConfig?.environment.capabilities?.guardedCheckpointRollback === true &&
+        (activeProject?.trackedFolders?.length ?? 0) === 0
+          ? gitStatusCwd
+          : null,
       environmentId,
       routeThreadRef,
       routeThreadKey,

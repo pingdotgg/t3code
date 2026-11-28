@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
@@ -52,6 +53,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
     reason: Schema.Literals([
       "rollback-target-invalid",
       "active-provider-changed",
+      "thread-changed",
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
@@ -66,6 +68,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
     switch (this.reason) {
       case "rollback-target-invalid":
         return `Rollback target ${this.checkpointId} for provider thread ${this.providerThreadId} on thread ${this.threadId} is incomplete or invalid.`;
+      case "thread-changed":
+        return "The thread has changed. Select a message to rewind again.";
       case "active-provider-changed":
         return `Active provider changed before rollback target ${this.checkpointId} could execute on thread ${this.threadId}.`;
       case "provider-turn-unavailable":
@@ -89,6 +93,7 @@ const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingErro
  * output, so they fall back to the generic message.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
+  if (error.reason === "thread-changed") return error.message;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
@@ -103,6 +108,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly checkpointId: CheckpointId;
     readonly scopeId: CheckpointScopeId;
     readonly restoreFiles?: boolean;
+    readonly requireCurrentRequest?: boolean;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
@@ -153,10 +159,33 @@ export const layer: Layer.Layer<
       readonly checkpointId: CheckpointId;
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
+      readonly requireCurrentRequest?: boolean;
       readonly requestId?: CommandId;
     }) {
       const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
       if (context.thread.deletedAt !== null) return;
+      if (input.requireCurrentRequest) {
+        // A send can commit after dispatch but before this effect reads the rollback suffix.
+        const request =
+          input.requestId === undefined
+            ? undefined
+            : Option.getOrUndefined(
+                yield* eventSink
+                  .readByCommandId({ commandId: input.requestId })
+                  .pipe(Stream.runLast),
+              );
+        if (
+          !request ||
+          request.sequence !== (yield* eventSink.latestSequence({ threadId: input.threadId }))
+        ) {
+          return yield* new CheckpointRollbackExecutionError({
+            reason: "thread-changed",
+            threadId: input.threadId,
+            providerThreadId: input.providerThreadId,
+            checkpointId: input.checkpointId,
+          });
+        }
+      }
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
       const restoreFiles = input.restoreFiles !== false;
