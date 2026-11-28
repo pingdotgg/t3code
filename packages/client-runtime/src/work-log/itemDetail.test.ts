@@ -70,10 +70,31 @@ describe("tool image output parsing", () => {
         expect(turnItemOutputText(item)).toBe(JSON.stringify(structuredContent, null, 2));
         expect(turnItemOutputImages(item)).toHaveLength(1);
       }
-      for (const structuredContent of [null, {}, [], ""]) {
-        const item = toolItem({ structuredContent, content: [{ type: "text", text: "Sunny" }] });
-        expect(turnItemOutputText(item)).toBe("Sunny");
+      for (const structuredContent of [null, {}, [], "", undefined]) {
+        const emptyStructured = toolItem({ structuredContent, content });
+        expect(turnItemOutputText(emptyStructured)).toBe(
+          shape === "image-only" ? null : shape === "summary" ? "Sunny" : '{\n  "temp": 21\n}',
+        );
+        expect(turnItemOutputImages(emptyStructured)).toHaveLength(1);
+        expect(turnItemOutputText(toolItem({ structuredContent, content: [] }))).toBeNull();
+        expect(
+          turnItemOutputText(
+            toolItem({ structuredContent, content: [{ type: "text", text: "   " }] }),
+          ),
+        ).toBeNull();
+        expect(
+          turnItemOutputText(
+            toolItem({ structuredContent, content: [{ type: "text", text: "Sunny" }] }),
+          ),
+        ).toBe("Sunny");
       }
+      const unrecognized = {
+        structuredContent: null,
+        content: [{ type: "audio", data: "abc" }],
+      };
+      expect(turnItemOutputText(toolItem(unrecognized))).toBe(
+        JSON.stringify(unrecognized, null, 2),
+      );
       expect(
         turnItemOutputText(
           toolItem({
