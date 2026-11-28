@@ -2385,6 +2385,7 @@ describe("Kin migrations", () => {
           [240, "RemovedRuleCards"],
           [241, "BillPreviewIds"],
           [242, "RemovedRuleLimits"],
+          [243, "BillCorrections"],
         ]);
         assert.deepStrictEqual(yield* sql`SELECT * FROM kin_bill_reads`, [
           {
@@ -2395,6 +2396,7 @@ describe("Kin migrations", () => {
             mail_from: null,
             mail_at: null,
             preview_id: billPhotoPreviewId("attachment"),
+            said_json: null,
           },
         ]);
         yield* sql`UPDATE kin_bill_reads SET parent_sha256 = 'parent', cut_page = 1,
@@ -2452,6 +2454,7 @@ describe("Kin migrations", () => {
         assert.deepStrictEqual(yield* runKinMigrations(), [
           [241, "BillPreviewIds"],
           [242, "RemovedRuleLimits"],
+          [243, "BillCorrections"],
         ]);
         assert.deepStrictEqual(yield* ids, [
           { org: "org-ambermill", attachment: ambermill, preview: billPhotoPreviewId(ambermill) },
@@ -2476,6 +2479,7 @@ describe("Kin migrations", () => {
         assert.deepStrictEqual(yield* runKinMigrations(), [
           [241, "BillPreviewIds"],
           [242, "RemovedRuleLimits"],
+          [243, "BillCorrections"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM kin_bill_reads ORDER BY org_id, sha256`,
@@ -2579,12 +2583,13 @@ describe("Kin migrations", () => {
         [240, "RemovedRuleCards"],
         [241, "BillPreviewIds"],
         [242, "RemovedRuleLimits"],
+        [243, "BillCorrections"],
       ]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM kin_bill_reads ORDER BY sha256`, [
         { ...before[0], preview_id: billPhotoPreviewId(photo) },
         { ...before[1], preview_id: null },
       ]);
-      assert.deepStrictEqual(kinMigrations.at(-1), [242, "RemovedRuleLimits"]);
+      assert.deepStrictEqual(kinMigrations.at(-1), [243, "BillCorrections"]);
       assert.deepStrictEqual(yield* runKinMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
