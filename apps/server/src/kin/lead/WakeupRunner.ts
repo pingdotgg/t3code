@@ -236,13 +236,6 @@ const decodeRunning = Schema.decodeUnknownEffect(RunningRow);
 const decodeTaskIds = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
-// `cacheWeights` arrives with the instructions-boundary change; until then no turn is priced.
-const pricing: typeof cachePricing & {
-  readonly cacheWeights?: (
-    driver: string,
-    model: string,
-  ) => { readonly read: number; readonly write1h: number; readonly output: number } | undefined;
-} = cachePricing;
 
 const make = Effect.gen(function* () {
   const boot = yield* Effect.serviceOption(KinBoot);
@@ -2387,7 +2380,7 @@ const make = Effect.gen(function* () {
             const send = yield* Effect.gen(function* () {
               const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
               const weights = ownerClaude
-                ? pricing.cacheWeights?.(claude.driver, modelSelection.model)
+                ? cachePricing.cacheWeights(claude.driver, modelSelection.model)
                 : undefined;
               // The owner seat writes its prompt cache for an hour.
               const cacheWeights =
