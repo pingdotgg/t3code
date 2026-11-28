@@ -635,6 +635,10 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+    // BEGIN LILBOT-HOOK: bot-inspector
+    case "bot":
+      return resolve(msg("Bot"));
+    // END LILBOT-HOOK
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -737,6 +741,10 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
+    // BEGIN LILBOT-HOOK: bot-inspector
+    case "bot":
+      return <Bot className="size-3 shrink-0" />;
+    // END LILBOT-HOOK
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

@@ -45,6 +45,9 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+// BEGIN LILBOT-HOOK: bot-chat-banner
+import { BotChatBanner } from "../bots/BotChatBanner";
+// END LILBOT-HOOK
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -409,6 +412,11 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {/* BEGIN LILBOT-HOOK: bot-chat-banner */}
+      {isServerThread ? (
+        <BotChatBanner environmentId={activeThreadEnvironmentId} threadId={activeThreadId} />
+      ) : null}
+      {/* END LILBOT-HOOK */}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );
