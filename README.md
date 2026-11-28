@@ -97,6 +97,14 @@ Behavior worth knowing:
 
 Shared changes outside the new files: the chat citation comment editor takes its comment and dictation owner instead of a whole assistant citation, `addReviewComment` takes `focusComposer: false` so the comment box keeps focus, and the composer chip for a review comment whose `sectionId` starts with `markdown-quote:` gets the pencil.
 
+### Agent replies stay in view
+
+Upstream shows only a turn's last message once the turn ends and folds every earlier one under "Worked for". Codex marks its progress notes, so that works for Codex. omp, other ACP agents and mostly Claude don't mark anything, so a report written before a short closing note ("I stopped the `adb` server…") disappeared the moment the turn finished.
+
+The fork folds work, not messages. Every message the agent wrote stays on screen, and each stretch of tool calls between two messages folds under its own row: the first row keeps the whole turn's time ("Worked for 23m"), later rows show their own stretch ("Continued for 2m"). Codex messages marked `commentary` still fold. The "final answer only" tool view shows these messages too. Web (`MessagesTimeline.logic.ts`) and mobile (`threadActivity.ts`) carry the same rule.
+
+Upstream removed the old "keep the first message too" rule in [#8828](https://github.com/pingdotgg/t3code/pull/8828), so this is a deliberate difference; short progress notes such as "Now wire the layer." now show as one-line messages.
+
 ## Installing on Arch Linux
 
 `packaging/fork/PKGBUILD` builds a package named `t3code-nightly-patched`. It replaces `t3code-nightly-bin`.
