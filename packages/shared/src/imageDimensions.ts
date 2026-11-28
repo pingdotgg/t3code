@@ -82,8 +82,9 @@ function readJpeg(bytes: Uint8Array): ImageDimensions | null {
   const data = view(bytes);
   let offset = 2;
   let rotated = false;
+  let frame: ImageDimensions | null = null;
   while (offset + 9 <= bytes.length) {
-    if (bytes[offset] !== 0xff) return null;
+    if (bytes[offset] !== 0xff) break;
     const marker = bytes[offset + 1]!;
     if (marker === 0xff) {
       offset += 1;
@@ -93,9 +94,9 @@ function readJpeg(bytes: Uint8Array): ImageDimensions | null {
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       const height = data.getUint16(offset + 5);
       const width = data.getUint16(offset + 7);
-      return rotated ? { width: height, height: width } : { width, height };
+      frame ??= { width, height };
     }
-    if (marker === 0xd9 || marker === 0xda) return null;
+    if (marker === 0xd9 || marker === 0xda) break;
     // TEM and the restart markers stand alone, with no length field.
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       offset += 2;
@@ -106,9 +107,11 @@ function readJpeg(bytes: Uint8Array): ImageDimensions | null {
     if (marker === 0xe1 && !rotated) {
       rotated = exifOrientationSwapsAxes(bytes, offset + 4, offset + 2 + length);
     }
+    if (frame && rotated) return { width: frame.height, height: frame.width };
+    if (length < 2) break;
     offset += 2 + length;
   }
-  return null;
+  return frame;
 }
 
 function exifOrientationSwapsAxes(bytes: Uint8Array, start: number, end: number): boolean {
