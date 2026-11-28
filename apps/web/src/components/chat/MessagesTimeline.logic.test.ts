@@ -1226,13 +1226,13 @@ describe("deriveMessagesTimelineRows", () => {
       (row): row is Extract<(typeof collapsedRows)[number], { kind: "turn-fold" }> =>
         row.kind === "turn-fold",
     );
-    expect(foldRow?.runId).toBe("turn-1:reply:assistant-first-entry");
+    expect(foldRow?.runId).toBe("turn-1");
     expect(foldRow?.expanded).toBe(false);
     expect(foldRow?.label).toBe("Worked for 22s");
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
       "assistant-first-entry",
-      "turn-fold:turn-1:reply:assistant-first-entry",
+      "turn-fold:turn-1",
       "assistant-final-entry",
     ]);
 
@@ -1248,10 +1248,13 @@ describe("deriveMessagesTimelineRows", () => {
     expect(expandedRows.map((row) => row.id)).toEqual([
       "user-entry",
       "assistant-first-entry",
-      "turn-fold:turn-1:reply:assistant-first-entry",
+      "turn-fold:turn-1",
       "work-entry-1",
       "assistant-final-entry",
     ]);
+    expect(
+      expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
+    ).toBeDefined();
   });
 
   it("keeps a report in view when a short closing note follows it", () => {
@@ -1355,9 +1358,9 @@ describe("deriveMessagesTimelineRows", () => {
       "fold:Worked for 1m 53s",
       "work",
       "progress",
-      "fold:Continued for 54s",
+      "fold:Continued for 25s",
       "report",
-      "fold:Continued for 13s",
+      "fold:Continued for 3s",
       "closing",
     ]);
   });
@@ -3460,6 +3463,8 @@ describe("v2 run and attempt history", () => {
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "context-handoff-entry",
       "initial-user-entry",
+      // A reply stays in view; the attempt fold hides only its work.
+      "superseded-assistant-entry",
       `attempt-fold:${supersededAttemptId}`,
       "superseded-thread-created-entry",
       "steer-user-entry",
@@ -3480,8 +3485,8 @@ describe("v2 run and attempt history", () => {
     expect(expandedRows.map((row) => row.id)).toEqual([
       "context-handoff-entry",
       "initial-user-entry",
-      `attempt-fold:${supersededAttemptId}`,
       "superseded-assistant-entry",
+      `attempt-fold:${supersededAttemptId}`,
       "superseded-work-entry",
       "superseded-thread-created-entry",
       "steer-user-entry",
@@ -3649,22 +3654,21 @@ describe("v2 run and attempt history", () => {
       });
 
     it.each([
-      ["final_answer", 4, true],
-      ["final_answer", 11, true],
-      ["commentary", 4, false],
-      ["commentary", 11, false],
-      ["partial_answer", 11, false],
-      [undefined, 4, true],
-      [undefined, 11, false],
+      ["final_answer", 4],
+      ["final_answer", 11],
+      ["commentary", 4],
+      ["commentary", 11],
+      ["partial_answer", 11],
+      [undefined, 4],
+      [undefined, 11],
     ] as const)(
-      "retains phase %s ending at %s only when it is a final reply: %s",
-      (phase, completedSecond, retained) => {
+      "keeps a phase %s reply ending at %s in view unless it is commentary",
+      (phase, completedSecond) => {
         for (const runStatus of ["running", "completed"] as const) {
           for (const visibility of ["showAll", "zen"] as const) {
             const rows = rowsFor(completedSecond, runStatus, visibility, phase);
-            expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
+            expect(rows.some((row) => row.id === "old-reply-entry")).toBe(phase !== "commentary");
             if (phase !== undefined && runStatus === "completed") {
-              // Within one attempt, only a commentary note folds away.
               const nativeRows = rowsFor(completedSecond, runStatus, visibility, phase, true);
               expect(nativeRows.some((row) => row.id === "old-reply-entry")).toBe(
                 phase !== "commentary",

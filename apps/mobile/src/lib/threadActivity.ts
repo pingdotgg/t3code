@@ -1190,13 +1190,12 @@ export function messageFoldRunId(
 }
 
 // Only a provider that labels progress notes (Codex commentary) gets them folded;
-// any other reply was written for the user and stays in view.
-function feedEntryIsAgentReply(
-  entry: ThreadFeedEntry,
-): entry is Extract<ThreadFeedEntry, { readonly type: "message" }> {
+// any other non-empty reply was written for the user and stays in view.
+function feedEntryIsAgentReply(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "message" &&
     entry.message.role === "assistant" &&
+    entry.message.text.trim() !== "" &&
     !(
       entry.message.projectedItem?.item.type === "assistant_message" &&
       entry.message.projectedItem.item.phase === "commentary"
@@ -1403,7 +1402,8 @@ function deriveThreadFeedRunFolds(
       ...splits.map(({ startIndex, boundary, key }, index) => ({
         runId: RunId.make(`${runId}:${key}`),
         entries: group.entries.slice(startIndex, splits[index + 1]?.startIndex),
-        start: boundary.createdAt,
+        // After a reply, time counts from the work it folds, not from the reply's start.
+        start: feedEntryIsAgentReply(boundary) ? null : boundary.createdAt,
         // A reply ends its segment, but ACP stretches its timestamps to the next one.
         end: splits[index + 1]?.boundary.createdAt ?? null,
       })),
@@ -1436,7 +1436,8 @@ function deriveThreadFeedRunFolds(
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
-        runId: segment.runId,
+        // The first row shown keeps the run's key, so a live or interrupted turn opens in place.
+        runId: turnLabelShown ? segment.runId : runId,
         createdAt: firstHiddenEntry.createdAt,
         hiddenEntryIds: new Set(
           segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
@@ -1537,7 +1538,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
   );
 }
 
-/** Rows a fold leaves in view; the live fold skips them too, so settling keeps its place. */
+/** Rows a fold leaves in view besides replies; the live fold skips both, so settling keeps its place. */
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
@@ -1903,6 +1904,8 @@ export function deriveThreadFeedPresentation(
       } else if (
         liveFoldReady &&
         !staysOutOfFold(entry) &&
+        // A finished reply stays above the fold once the turn settles; a streaming one still holds it.
+        !(feedEntryIsAgentReply(entry) && entry.type === "message" && !entry.message.streaming) &&
         !(entry.type === "activity-group" && isContextCompactionActivityGroup(entry))
       ) {
         result.push(liveFold);

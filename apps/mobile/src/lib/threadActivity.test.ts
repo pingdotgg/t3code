@@ -972,26 +972,38 @@ describe("buildThreadFeed", () => {
   });
 
   it("keeps a report in view when a short closing note follows it", () => {
-    const reply = (name: string, at: string) => ({
+    const reply = (name: string, at: string, phase?: "commentary") => ({
       ...assistantMessage(at),
       id: TurnItemId.make(`item-${name}`),
       messageId: MessageId.make(name),
       text: name,
+      ...(phase ? { phase } : {}),
     });
     const feed = buildThreadFeed(
       [
         userMessage(),
+        reply("opening", "2026-06-20T00:00:01.200Z"),
         command("2026-06-20T00:00:01.500Z"),
         reply("report", "2026-06-20T00:00:02.000Z"),
         { ...command("2026-06-20T00:00:02.500Z"), id: TurnItemId.make("item-cleanup") },
+        reply("note", "2026-06-20T00:00:02.700Z", "commentary"),
         reply("closing", "2026-06-20T00:00:03.000Z"),
       ].map((item, position) => projected(item, position)),
     );
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
     expect(
-      deriveThreadFeedPresentation(feed, null, new Set()).map((entry) =>
-        entry.type === "run-fold" ? `fold:${entry.label}` : entry.id,
+      presented.map((entry) =>
+        entry.type === "run-fold" ? `fold:${entry.runId}:${entry.label}` : entry.id,
       ),
-    ).toEqual(["message-user", "fold:Worked for 2s", "report", "fold:Continued for 1s", "closing"]);
+    ).toEqual([
+      "message-user",
+      "opening",
+      `fold:${runId}:Worked for 2s`,
+      "report",
+      `fold:${runId}:reply:report:Continued for 500ms`,
+      "closing",
+    ]);
+    expect(messageFoldRunId(feed, "note", presented)).toBe(`${runId}:reply:report`);
   });
 
   it("splits a settled turn's work fold at a steer", () => {

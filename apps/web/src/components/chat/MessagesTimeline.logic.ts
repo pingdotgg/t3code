@@ -780,13 +780,12 @@ interface SupersededAttemptFold {
 }
 
 // Only a provider that labels progress notes (Codex commentary) gets them folded;
-// any other reply was written for the user and stays in view.
-function timelineEntryIsAgentReply(
-  entry: TimelineEntry,
-): entry is Extract<TimelineEntry, { kind: "message" }> {
+// any other non-empty reply was written for the user and stays in view.
+function timelineEntryIsAgentReply(entry: TimelineEntry): boolean {
   return (
     entry.kind === "message" &&
     entry.message.role === "assistant" &&
+    entry.message.text.trim() !== "" &&
     !(
       entry.projectedItem?.item.type === "assistant_message" &&
       entry.projectedItem.item.phase === "commentary"
@@ -874,7 +873,8 @@ function deriveSupersededAttemptFolds(
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      (entry.kind === "work" && entry.entry.itemType === "system_notice") ||
+      timelineEntryIsAgentReply(entry)
     ) {
       continue;
     }
@@ -1305,7 +1305,11 @@ function deriveTurnFolds(input: {
         return {
           runId: RunId.make(`${runId}:${key}`),
           anchorEntryId: entries[0]?.id,
-          createdAt: boundary.createdAt,
+          // After a reply, time counts from the work it folds, not from the reply's start.
+          createdAt:
+            (timelineEntryIsAgentReply(boundary)
+              ? entries.find((entry) => hiddenEntryIds.has(entry.id))?.createdAt
+              : undefined) ?? boundary.createdAt,
           // A reply ends its segment, but ACP stretches its timestamps to the next one.
           endsAt: splits[index + 1]?.boundary.createdAt,
           entries,
@@ -1327,7 +1331,8 @@ function deriveTurnFolds(input: {
           )
         : null;
       foldsByAnchorEntryId.set(segment.anchorEntryId, {
-        runId: segment.runId,
+        // The first row shown keeps the run's key, so a live or interrupted turn opens in place.
+        runId: turnLabelShown ? segment.runId : runId,
         anchorEntryId: segment.anchorEntryId,
         createdAt: segment.createdAt,
         hiddenEntryIds: new Set(
@@ -2565,8 +2570,8 @@ interface MessagesTimelineRowsProjection {
 }
 
 /**
- * Runless (imported V1) turns and work after a steer fold under synthetic
- * keys, so the entry's own run id is not enough to open them.
+ * Runless (imported V1) turns and work after a steer or a reply fold under
+ * synthetic keys, so the entry's own run id is not enough to open them.
  */
 export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
