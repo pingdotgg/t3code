@@ -45,6 +45,45 @@ use crate::protocol::{
 /// per thread the provider ran.
 pub(crate) type AppliedTitles = Arc<Mutex<HashMap<String, String>>>;
 
+/// Bounded per-native-thread model ledger anchors that outlive idle session releases
+/// (`modelLedgers` in `ClaudeAdapterV2.ts`).
+const MODEL_LEDGERS_CAP: usize = 512;
+
+#[derive(Default)]
+struct ModelLedgerMap {
+    order: VecDeque<String>,
+    entries: HashMap<String, crate::mapper::ModelLedger>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ModelLedgers(Arc<Mutex<ModelLedgerMap>>);
+
+impl ModelLedgers {
+    pub(crate) fn get(&self, session_id: &str) -> Option<crate::mapper::ModelLedger> {
+        crate::lock(&self.0).entries.get(session_id).cloned()
+    }
+
+    pub(crate) fn set(&self, session_id: &str, ledger: crate::mapper::ModelLedger) {
+        let mut map = crate::lock(&self.0);
+        if !map.entries.contains_key(session_id) {
+            if map.entries.len() >= MODEL_LEDGERS_CAP
+                && let Some(oldest) = map.order.pop_front()
+            {
+                map.entries.remove(&oldest);
+            }
+            map.order.push_back(session_id.to_owned());
+        }
+        map.entries.insert(session_id.to_owned(), ledger);
+    }
+
+    pub(crate) fn remove(&self, session_id: &str) {
+        let mut map = crate::lock(&self.0);
+        if map.entries.remove(session_id).is_some() {
+            map.order.retain(|id| id != session_id);
+        }
+    }
+}
+
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 /// T3 gives `renameSession` 10 s.
 const RENAME_TIMEOUT: Duration = Duration::from_secs(10);
@@ -89,6 +128,8 @@ struct Inner {
     state: Mutex<State>,
     /// The provider's `AppliedTitles`, shared by its sessions.
     applied_titles: AppliedTitles,
+    /// Per-native-thread `modelUsage` anchors shared across idle session releases.
+    model_ledgers: ModelLedgers,
     /// Runs turn starts and interrupts one at a time, as T3's effect outbox runs a thread's
     /// effects: a turn sent after a Stop starts once the interrupted CLI has exited.
     turn_control: tokio::sync::Mutex<()>,
@@ -303,6 +344,7 @@ struct Live {
     permission_mode: String,
     /// The mode the CLI reported in its first `init` (T3's `openedPermissionMode`).
     opened_permission_mode: String,
+    should_resume: bool,
     received_init: bool,
     emitted: VecDeque<String>,
     check_sign_ins: bool,
@@ -328,6 +370,7 @@ struct Live {
 }
 
 impl ClaudeSession {
+    #[cfg(test)]
     pub(crate) fn open(
         id: ProviderSessionId,
         instance_id: &str,
@@ -337,12 +380,39 @@ impl ClaudeSession {
         mcp_servers: Vec<McpServer>,
         applied_titles: AppliedTitles,
     ) -> Self {
+        Self::open_with_ledgers(
+            id,
+            instance_id,
+            config,
+            helper,
+            events,
+            mcp_servers,
+            applied_titles,
+            ModelLedgers::default(),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "provider-owned dependencies injected at session open"
+    )]
+    pub(crate) fn open_with_ledgers(
+        id: ProviderSessionId,
+        instance_id: &str,
+        config: ClaudeConfig,
+        helper: Helper,
+        events: mpsc::Sender<ProviderEvent>,
+        mcp_servers: Vec<McpServer>,
+        applied_titles: AppliedTitles,
+        model_ledgers: ModelLedgers,
+    ) -> Self {
         let mapper = Mapper::new(SystemEnv, id.as_str());
         let inner = Arc::new(Inner {
             instance_id: instance_id.to_string(),
             config,
             helper,
             applied_titles,
+            model_ledgers,
             state: Mutex::new(State {
                 mapper,
                 goal_stop_check: None,
@@ -1104,7 +1174,22 @@ async fn drive(
                 continue;
             }
             touch(&mut state, Some(generation));
+            let is_result = matches!(message, Inbound::Result(_));
             let outs = state.mapper.handle(message);
+            // A stopping process's late result must not replace its successor's anchor.
+            if is_result
+                && !stopping.load(Ordering::Relaxed)
+                && let Some(session_id) = state
+                    .live
+                    .as_ref()
+                    .filter(|l| l.generation == generation)
+                    .map(|l| l.native_thread_id.clone())
+            {
+                match state.mapper.ledger() {
+                    Some(ledger) => inner.model_ledgers.set(&session_id, ledger),
+                    None => inner.model_ledgers.remove(&session_id),
+                }
+            }
             if state.mapper.retry_active() {
                 retry_at.get_or_insert_with(|| tokio::time::Instant::now() + budget);
             } else {
@@ -1146,6 +1231,10 @@ fn note_init(state: &mut State, generation: u64, init: &Value) {
         .filter(|l| l.generation == generation && !l.received_init)
     {
         live.received_init = true;
+        let reset_legacy_ledger = live.should_resume
+            && !crate::mapper::claude_resume_restores_model_ledger(
+                init["claude_code_version"].as_str(),
+            );
         live.check_sign_ins = init["mcp_servers"].as_array().is_some_and(|servers| {
             servers.iter().any(|s| {
                 matches!(s["status"].as_str(), Some("needs-auth" | "pending"))
@@ -1167,6 +1256,9 @@ fn note_init(state: &mut State, generation: u64, init: &Value) {
         });
         if let Some(mode) = init["permissionMode"].as_str() {
             live.opened_permission_mode = mode.to_string();
+        }
+        if reset_legacy_ledger {
+            state.mapper.reset_ledger_for_legacy_resume();
         }
     }
 }
@@ -2139,11 +2231,18 @@ impl ClaudeSession {
         let handle = query.handle();
         let (ended_tx, ended) = watch::channel(false);
         let stopping = Arc::new(AtomicBool::new(false));
+        let initial_ledger = if input.resume {
+            inner.model_ledgers.get(&input.native_thread_id)
+        } else {
+            Some(Vec::new())
+        };
         let generation = {
             let mut state = inner.lock();
             state.generation += 1;
             let generation = state.generation;
-            state.mapper.new_process(generation);
+            state
+                .mapper
+                .new_process_with_ledger(generation, initial_ledger);
             state.live = Some(Live {
                 query: handle.clone(),
                 generation,
@@ -2154,6 +2253,7 @@ impl ClaudeSession {
                 cwd: input.cwd.clone(),
                 permission_mode: input.policy.permission_mode.clone(),
                 opened_permission_mode: input.policy.permission_mode.clone(),
+                should_resume: input.resume,
                 received_init: false,
                 emitted: VecDeque::new(),
                 check_sign_ins: false,

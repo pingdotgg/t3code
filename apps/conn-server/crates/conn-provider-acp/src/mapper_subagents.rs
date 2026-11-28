@@ -93,6 +93,11 @@ impl TurnSubagents {
         self.by_session.get(session_id).cloned()
     }
 
+    pub(super) fn contains(&self, native_task_id: &str, child_session_id: Option<&str>) -> bool {
+        self.get(native_task_id).is_some()
+            || child_session_id.is_some_and(|session| self.by_session.contains_key(session))
+    }
+
     fn put(&mut self, native_task_id: &str, subagent: Subagent) {
         match self.get_mut(native_task_id) {
             Some(existing) => *existing = subagent,

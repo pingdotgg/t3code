@@ -290,3 +290,105 @@ async fn fresh_codex_history_respects_the_stored_native_background_item_while_st
         rejected["thread"]["activeProviderThreadId"]
     );
 }
+
+#[tokio::test]
+async fn antigravity_recovers_in_fresh_native_session_when_start_turn_loses_native_session() {
+    let db = TempDb::new("antigravity-lost-session-on-start");
+    let fake = FakeProvider::new("antigravity").with_driver("antigravity");
+    let (engine, fake) = open_with(&db, fake);
+    let mut created = create("t1", "create");
+    created["modelSelection"] = json!({"instanceId": "antigravity", "model": "gemini-3"});
+    dispatch(&engine, created).await;
+    dispatch(&engine, message("t1", "m1", "first turn")).await;
+    let first = run_to_end(&engine, "t1", "run:t1:1").await;
+    let first_native = first["providerThreads"][0]["nativeThreadRef"]["nativeId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // The thread is already loaded in the live session, so turn 2 skips resume_thread and
+    // hits a session/load error during start_turn (restarted ACP agent lost the trajectory).
+    fake.fail_start_session_load_once
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    dispatch(&engine, message("t1", "m2", "second turn")).await;
+    let second = run_to_end(&engine, "t1", "run:t1:2").await;
+    assert_eq!(second["runs"][1]["status"], "completed");
+    let active_pt_id = second["thread"]["activeProviderThreadId"].as_str().unwrap();
+    let active_pt = second["providerThreads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pt| pt["id"] == active_pt_id)
+        .unwrap();
+    let second_native = active_pt["nativeThreadRef"]["nativeId"].as_str().unwrap();
+    assert_ne!(second_native, first_native);
+    assert!(
+        second["turnItems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["runId"] == "run:t1:2"
+                && item["type"] == "handoff"
+                && item["title"] == "Recovered context"),
+        "expected Recovered context handoff item: {:?}",
+        second["turnItems"]
+    );
+    let prompts = crate::lock(&fake.prompts);
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1].contains("first turn"), "{prompts:?}");
+    assert!(prompts[1].contains("second turn"), "{prompts:?}");
+}
+
+#[tokio::test]
+async fn antigravity_keeps_recovering_after_replacement_open_fails() {
+    let db = TempDb::new("antigravity-replacement-open-fails");
+    let fake = FakeProvider::new("antigravity").with_driver("antigravity");
+    let (engine, fake) = open_with(&db, fake);
+    let mut created = create("t1", "create");
+    created["modelSelection"] = json!({"instanceId": "antigravity", "model": "gemini-3"});
+    dispatch(&engine, created).await;
+    dispatch(&engine, message("t1", "m1", "first turn")).await;
+    let first = run_to_end(&engine, "t1", "run:t1:1").await;
+    let first_native = first["providerThreads"][0]["nativeThreadRef"]["nativeId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Release the live session so turn 2 goes through resume_thread, which fails with
+    // session/resume, and opening the replacement session also fails once.
+    engine.inner().close_session("t1").await;
+    fake.fail_resume_session_load_once
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    fake.fail_ensure_once
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    dispatch(&engine, message("t1", "m2", "second turn")).await;
+    let second = run_to_end(&engine, "t1", "run:t1:2").await;
+    assert_eq!(second["runs"][1]["status"], "failed");
+    assert_eq!(
+        second["providerThreads"][0]["status"], "error",
+        "abandoned native session must be marked error before replacement open"
+    );
+
+    // Retry (run 3) must immediately recover in a fresh native session instead of prompting
+    // the abandoned native session again.
+    dispatch(&engine, message("t1", "m3", "third turn")).await;
+    let third = run_to_end(&engine, "t1", "run:t1:3").await;
+    assert_eq!(third["runs"][2]["status"], "completed");
+    let active_pt_id = third["thread"]["activeProviderThreadId"].as_str().unwrap();
+    let active_pt = third["providerThreads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pt| pt["id"] == active_pt_id)
+        .unwrap();
+    assert_ne!(
+        active_pt["nativeThreadRef"]["nativeId"].as_str().unwrap(),
+        first_native
+    );
+    let resumes = crate::lock(&fake.resumes);
+    assert_eq!(
+        resumes.len(),
+        1,
+        "retry must not attempt to resume the abandoned native session again: {resumes:?}"
+    );
+}

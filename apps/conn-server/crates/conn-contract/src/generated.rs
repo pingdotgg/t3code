@@ -5655,6 +5655,8 @@ pub struct OrchestrationV2ToolCapabilities {
     pub emits_tool_output: bool,
     pub supports_mcp_tools: bool,
     pub supports_dynamic_tool_callbacks: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_background_wait: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

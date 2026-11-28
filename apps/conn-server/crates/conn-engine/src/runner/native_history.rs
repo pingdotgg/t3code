@@ -4,6 +4,37 @@ use crate::store::{StoreResult, Tx};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
+/// An ACP agent that restarted under a loaded thread reloads its session when the turn
+/// starts, before any prompt. A failed `session/load` or `session/resume` RPC means the
+/// native session is gone and can recover into a fresh session.
+pub(super) fn native_session_load_failed(error: &conn_provider::ProviderError) -> bool {
+    matches!(
+        error,
+        conn_provider::ProviderError::Failed {
+            operation: "session/load" | "session/resume",
+            ..
+        }
+    )
+}
+
+/// A native session abandoned during an earlier failed recovery (or broken ACP session)
+/// stays marked `error` so retries open a fresh native session instead of prompting it again.
+pub(super) fn abandoned_native_session(
+    tx: &Tx<'_>,
+    thread: &str,
+    provider: &Value,
+) -> StoreResult<bool> {
+    if provider["status"] != "error"
+        || !matches!(provider["driver"].as_str(), Some("antigravity" | "grok"))
+    {
+        return Ok(false);
+    }
+    if crate::shell::has_native_background_work(tx, thread, provider)? {
+        return Err("Stop the active background work before recovering the conversation.".into());
+    }
+    Ok(true)
+}
+
 pub(super) fn rejected(
     tx: &Tx<'_>,
     thread: &str,

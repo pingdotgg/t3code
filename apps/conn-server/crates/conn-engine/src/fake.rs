@@ -135,6 +135,15 @@ pub struct FakeProvider {
     pub(crate) late_start_entered: Arc<tokio::sync::Notify>,
     #[cfg(test)]
     pub(crate) workflow_stop_entered: Arc<tokio::sync::Notify>,
+    /// Fails the next `start_turn` with `ProviderError::Failed { operation: "session/load", .. }`.
+    #[cfg(test)]
+    pub(crate) fail_start_session_load_once: Arc<AtomicBool>,
+    /// Fails the next `resume_thread` with `ProviderError::Failed { operation: "session/resume", .. }`.
+    #[cfg(test)]
+    pub(crate) fail_resume_session_load_once: Arc<AtomicBool>,
+    /// Fails the next `ensure_thread` once (simulating a replacement open/initialize timeout).
+    #[cfg(test)]
+    pub(crate) fail_ensure_once: Arc<AtomicBool>,
 }
 
 #[cfg(test)]
@@ -204,6 +213,12 @@ impl FakeProvider {
             late_start_entered: Arc::default(),
             #[cfg(test)]
             workflow_stop_entered: Arc::default(),
+            #[cfg(test)]
+            fail_start_session_load_once: Arc::default(),
+            #[cfg(test)]
+            fail_resume_session_load_once: Arc::default(),
+            #[cfg(test)]
+            fail_ensure_once: Arc::default(),
         }
     }
 
@@ -335,6 +350,12 @@ struct FakeSession {
     late_start_entered: Arc<tokio::sync::Notify>,
     #[cfg(test)]
     workflow_stop_entered: Arc<tokio::sync::Notify>,
+    #[cfg(test)]
+    fail_start_session_load_once: Arc<AtomicBool>,
+    #[cfg(test)]
+    fail_resume_session_load_once: Arc<AtomicBool>,
+    #[cfg(test)]
+    fail_ensure_once: Arc<AtomicBool>,
     id: ProviderSessionId,
     /// The run whose start the engine abandoned (`abandon_turn_start`), and its wake-up.
     abandoned: Arc<(Mutex<Option<String>>, tokio::sync::Notify)>,
@@ -493,6 +514,12 @@ impl Provider for FakeProvider {
                     late_start_entered: self.late_start_entered.clone(),
                     #[cfg(test)]
                     workflow_stop_entered: self.workflow_stop_entered.clone(),
+                    #[cfg(test)]
+                    fail_start_session_load_once: self.fail_start_session_load_once.clone(),
+                    #[cfg(test)]
+                    fail_resume_session_load_once: self.fail_resume_session_load_once.clone(),
+                    #[cfg(test)]
+                    fail_ensure_once: self.fail_ensure_once.clone(),
                     id: input.provider_session_id,
                     abandoned: Arc::default(),
                     instance: self.id.as_str().to_owned(),
@@ -761,6 +788,13 @@ impl Session for FakeSession {
         input: EnsureThreadInput,
     ) -> BoxFuture<'_, ProviderResult<ProviderThread>> {
         Box::pin(async move {
+            #[cfg(test)]
+            if self.fail_ensure_once.swap(false, Ordering::SeqCst) {
+                return Err(ProviderError::Failed {
+                    operation: "ensure_thread",
+                    detail: "initialize timed out".into(),
+                });
+            }
             let now = now_iso();
             // Each instance has its own provider thread; the default instance keeps the short id.
             let base = if self.instance == "claudeAgent" {
@@ -811,6 +845,16 @@ impl Session for FakeSession {
                 })
                 .unwrap_or_else(|| "-".into());
             crate::lock(&self.resumes).push(format!("{native} {model}"));
+            #[cfg(test)]
+            if self
+                .fail_resume_session_load_once
+                .swap(false, Ordering::SeqCst)
+            {
+                return Err(ProviderError::Failed {
+                    operation: "session/resume",
+                    detail: format!("Session not found: {native}"),
+                });
+            }
             Ok(input.provider_thread)
         })
     }
@@ -821,6 +865,19 @@ impl Session for FakeSession {
         }
         Box::pin(async move {
             let provider_thread = conn_contract::to_json(&input.provider_thread);
+            #[cfg(test)]
+            if self
+                .fail_start_session_load_once
+                .swap(false, Ordering::SeqCst)
+            {
+                let native = provider_thread["nativeThreadRef"]["nativeId"]
+                    .as_str()
+                    .unwrap_or("-");
+                return Err(ProviderError::Failed {
+                    operation: "session/load",
+                    detail: format!("Session not found: {native}"),
+                });
+            }
             crate::lock(&self.heads).push(
                 provider_thread["nativeConversationHeadRef"]["nativeId"]
                     .as_str()

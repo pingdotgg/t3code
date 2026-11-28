@@ -1631,3 +1631,218 @@ fn a_text_only_gateway_limit_preserves_its_reset() {
     }
     assert!(seen);
 }
+
+#[test]
+fn claude_resume_restores_model_ledger_version_boundary() {
+    assert!(!crate::mapper::claude_resume_restores_model_ledger(None));
+    assert!(!crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.1.111"
+    )));
+    assert!(!crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.1.279"
+    )));
+    assert!(crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.1.280"
+    )));
+    assert!(crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.1.332-rc.1"
+    )));
+    assert!(crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.2.0"
+    )));
+}
+
+#[test]
+fn blocking_non_goal_stop_hooks_preserve_answer_and_emit_notification() {
+    let stop_hook_effects = |events: &[Value]| -> Vec<String> {
+        let mut by_id: Vec<(String, String)> = Vec::new();
+        for event in events {
+            if event["type"] != "turn_item.updated" {
+                continue;
+            }
+            let item = &event["turnItem"];
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
+            let entry = if item["type"] == "notification" {
+                Some(format!(
+                    "{}: {}",
+                    item["summary"].as_str().unwrap_or_default(),
+                    item["detail"].as_str().unwrap_or_default()
+                ))
+            } else if item["type"] == "assistant_message" && item["phase"] == "final_answer" {
+                Some(format!(
+                    "final answer: {}",
+                    item["text"].as_str().unwrap_or_default()
+                ))
+            } else {
+                None
+            };
+            if let Some(label) = entry {
+                if let Some(existing) = by_id.iter_mut().find(|(k, _)| k == id) {
+                    existing.1 = label;
+                } else {
+                    by_id.push((id.to_owned(), label));
+                }
+            }
+        }
+        by_id.into_iter().map(|(_, v)| v).collect()
+    };
+
+    for active_goal in [false, true] {
+        let mut m = Mapper::new(FixedEnv::default(), SESSION);
+        let t = provider_thread("stop-hook");
+        m.begin_turn(
+            &turn_input(1, &t, "Check the changes.", "full-access"),
+            "default",
+        );
+        let mut events = Vec::new();
+        let mut feed = |frame: Value| {
+            for out in m.observe_goal(&frame) {
+                if let Out::Event(e) = out {
+                    events.push(to_json(&e));
+                }
+            }
+            for out in m.handle(Inbound::from_value(frame)) {
+                if let Out::Event(e) = out {
+                    events.push(to_json(&e));
+                }
+            }
+        };
+        if active_goal {
+            feed(json!({
+                "type": "assistant", "uuid": "goal-set", "parent_tool_use_id": null,
+                "message": {"id": "msg-goal", "model": "<synthetic>", "content": [{"type": "text", "text": "Goal set: all tests pass"}]}
+            }));
+        }
+        feed(json!({
+            "type": "assistant", "uuid": "a1", "parent_tool_use_id": null,
+            "message": {"id": "msg-1", "content": [{"type": "text", "text": "Here is the answer."}]}
+        }));
+        feed(json!({
+            "type": "user", "uuid": "stop-hook", "parent_tool_use_id": null, "isSynthetic": true,
+            "message": {"role": "user", "content": "Stop hook feedback:\n[./check.sh]: Run the formatter before finishing."}
+        }));
+        feed(json!({
+            "type": "assistant", "uuid": "a2", "parent_tool_use_id": null,
+            "message": {"id": "msg-2", "content": [{"type": "text", "text": "The formatter has run."}]}
+        }));
+        // Without a uuid on the synthetic user frame: still gets unique ids per hook.
+        feed(json!({
+            "type": "user", "parent_tool_use_id": null, "isSynthetic": true,
+            "message": {"role": "user", "content": [{"type": "text", "text": "Stop hook feedback:\n[./check.sh]: Run the linter."}]}
+        }));
+        feed(json!({
+            "type": "assistant", "uuid": "a3", "parent_tool_use_id": null,
+            "message": {"id": "msg-3", "content": [{"type": "text", "text": "The linter has run."}]}
+        }));
+        feed(json!({
+            "type": "user", "parent_tool_use_id": null, "isSynthetic": true,
+            "message": {"role": "user", "content": "Stop hook feedback:\n[./check.sh]: Run the tests."}
+        }));
+        feed(json!({
+            "type": "assistant", "uuid": "a4", "parent_tool_use_id": null,
+            "message": {"id": "msg-4", "content": [{"type": "text", "text": "The tests pass."}]}
+        }));
+        feed(json!({
+            "type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed",
+            "result": "The tests pass.", "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1,
+            "usage": {}, "modelUsage": {}, "total_cost_usd": 0
+        }));
+        assert_eq!(
+            stop_hook_effects(&events),
+            vec![
+                "final answer: Here is the answer.",
+                "Stop hook asked Claude to continue: [./check.sh]: Run the formatter before finishing.",
+                "final answer: The formatter has run.",
+                "Stop hook asked Claude to continue: [./check.sh]: Run the linter.",
+                "final answer: The linter has run.",
+                "Stop hook asked Claude to continue: [./check.sh]: Run the tests.",
+            ],
+            "active_goal={active_goal}"
+        );
+    }
+
+    // Matching goal feedback does not emit a non-goal Stop hook notification.
+    let mut m = Mapper::new(FixedEnv::default(), SESSION);
+    let t = provider_thread("goal-hook");
+    m.begin_turn(&turn_input(1, &t, "Work", "full-access"), "default");
+    let mut events = Vec::new();
+    for frame in [
+        json!({
+            "type": "assistant", "uuid": "goal-set", "parent_tool_use_id": null,
+            "message": {"id": "msg-goal", "model": "<synthetic>", "content": [{"type": "text", "text": "Goal set: all tests pass"}]}
+        }),
+        json!({
+            "type": "assistant", "uuid": "a1", "parent_tool_use_id": null,
+            "message": {"id": "msg-1", "content": [{"type": "text", "text": "Checking"}]}
+        }),
+        json!({
+            "type": "user", "uuid": "goal-fb", "parent_tool_use_id": null, "isSynthetic": true,
+            "message": {"role": "user", "content": "Stop hook feedback:\n[all tests pass]: 1 test still failing."}
+        }),
+        json!({
+            "type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed",
+            "result": "Done", "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1,
+            "usage": {}, "modelUsage": {}, "total_cost_usd": 0
+        }),
+    ] {
+        for out in m.observe_goal(&frame) {
+            if let Out::Event(e) = out {
+                events.push(to_json(&e));
+            }
+        }
+        for out in m.handle(Inbound::from_value(frame)) {
+            if let Out::Event(e) = out {
+                events.push(to_json(&e));
+            }
+        }
+    }
+    assert!(stop_hook_effects(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn plan_ids_live_with_the_turn_and_do_not_persist_after_finalize() {
+    let mut m = Mapper::new(FixedEnv::default(), SESSION);
+    let t = provider_thread("plan-scope");
+    let todo_frame = json!({
+        "type": "assistant", "uuid": "a1", "parent_tool_use_id": null,
+        "message": {
+            "id": "m1",
+            "content": [{"type": "tool_use", "id": "todo-1", "name": "TodoWrite", "input": {
+                "todos": [{"content": "Step 1", "status": "in_progress"}]
+            }}]
+        }
+    });
+    let result_frame = json!({
+        "type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed",
+        "result": "ok", "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1,
+        "usage": {}, "modelUsage": {}, "total_cost_usd": 0
+    });
+    m.begin_turn(&turn_input(1, &t, "first", "full-access"), "default");
+    let first_outs = m.handle(Inbound::from_value(todo_frame.clone()));
+    let first_plan_id = first_outs
+        .iter()
+        .find_map(|o| match o {
+            Out::Event(ProviderEvent::PlanUpdated { plan }) => Some(to_json(plan)["id"].clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(m.held_sizes()[4], 1);
+    m.handle(Inbound::from_value(result_frame));
+    assert_eq!(m.held_sizes()[4], 0, "plan_ids drop with the turn");
+
+    m.begin_turn(&turn_input(2, &t, "second", "full-access"), "default");
+    let second_outs = m.handle(Inbound::from_value(todo_frame));
+    let second_plan_id = second_outs
+        .iter()
+        .find_map(|o| match o {
+            Out::Event(ProviderEvent::PlanUpdated { plan }) => {
+                let p = to_json(plan);
+                (p["status"] == "active").then(|| p["id"].clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(first_plan_id, second_plan_id);
+}

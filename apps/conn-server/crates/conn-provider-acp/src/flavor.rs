@@ -122,6 +122,9 @@ pub struct Flavor {
     /// Background work: `deferFinalizeForBackgroundWork` and `enablePostSettleContinuation`
     /// with the hooks that find background tasks. `None` for an agent without them.
     pub(crate) background: Option<BackgroundHooks>,
+    /// `toolOutlivesPrompt`: whether a running tool call holds the turn open past prompt settle
+    /// and can be released via `await_background_tasks(..., awaited: false)`.
+    pub(crate) tool_outlives_prompt: Option<fn(&ToolState) -> bool>,
     /// `mcpOverHttp`: the `/mcp` entry goes as HTTP when the agent offers HTTP; otherwise
     /// it is the stdio bridge. In T3: Grok, Kiro and fx no; Antigravity yes; the registry
     /// only for Copilot.
@@ -413,6 +416,7 @@ pub static GROK: Flavor = Flavor {
     capabilities: grok_capabilities,
     supports_compaction: true,
     background: Some(GROK_BACKGROUND),
+    tool_outlives_prompt: None,
     mcp_over_http: false,
     supports_image_prompts: true,
     rpc_failure: |_| None,

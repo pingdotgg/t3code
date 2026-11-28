@@ -58,6 +58,8 @@ pub(super) struct TurnBackground {
     tool_of_task: HashMap<String, String>,
     /// `persistentBackgroundTaskIds`.
     persistent: HashSet<String>,
+    /// `unawaitedToolCallIds`: outliving tool calls released via `await_background_tasks(..., false)`.
+    pub(super) unawaited_tool_call_ids: HashSet<String>,
     /// `awaitingBackgroundHydration`.
     awaiting_hydration: HashSet<String>,
     /// `pendingInjectedReport`.
@@ -126,6 +128,9 @@ pub(super) struct SessionBackground {
     /// its row, oldest first. Running ones stay; ended ones are bounded by
     /// [`ENDED_DETACHED_KEPT`], so a later authoritative end still corrects the row.
     detached: VecDeque<(String, u64)>,
+    /// `detachedUnawaitedTools`' keys: tool call id → the `seq` of the completed turn that owns
+    /// its row, oldest first. Running ones stay; ended ones are bounded by [`ENDED_DETACHED_KEPT`].
+    detached_unawaited: VecDeque<(String, u64)>,
 }
 
 impl SessionBackground {
@@ -343,12 +348,9 @@ impl<E: Env> Mapper<E> {
                 || turn.tools.values().any(|t| {
                     open(t)
                         && t.status.as_deref() != Some("pending")
-                        && (matches!(
-                            t.title.as_deref(),
-                            Some("Running schedule" | "Run schedule")
-                        ) || (!ignore_commands
-                            && t.kind.as_deref() == Some("execute")
-                            && t.data.get("rawInput").is_none_or(|r| r["IsDaemon"] != true)))
+                        && !turn.bg.unawaited_tool_call_ids.contains(&t.tool_call_id)
+                        && (crate::antigravity::is_schedule_tool(t)
+                            || (!ignore_commands && crate::antigravity::command_outlives_prompt(t)))
                 }))
         {
             return true;
@@ -604,6 +606,16 @@ impl<E: Env> Mapper<E> {
             return false;
         };
         let suppress = update.suppress_normal_tool;
+        let is_new_suppressed = suppress
+            && !(update.prompt.is_empty() && update.title.is_none())
+            && self.turn.as_ref().is_some_and(|turn| {
+                !turn
+                    .subagents
+                    .contains(&update.native_task_id, update.child_session_id.as_deref())
+            });
+        if is_new_suppressed {
+            self.close_text_streams_for_new_tool(out);
+        }
         self.emit_subagent(update, out);
         if suppress {
             self.rearm_deferred_finalize(out);
@@ -793,6 +805,7 @@ impl<E: Env> Mapper<E> {
         self.bg.unreported.clear();
         self.bg.route = None;
         self.bg.detached.clear();
+        self.bg.detached_unawaited.clear();
         self.detached_turns.clear();
     }
 
@@ -803,6 +816,7 @@ impl<E: Env> Mapper<E> {
         self.bg.offered_reports.clear();
         self.bg.wake_buffer.clear();
         self.bg.detached.clear();
+        self.bg.detached_unawaited.clear();
         self.detached_turns.clear();
     }
 
@@ -945,7 +959,7 @@ impl<E: Env> Mapper<E> {
     }
 
     /// `bufferPostSettleWake`.
-    fn buffer_post_settle_wake(&mut self, params: &Value) -> WakeOutcome {
+    fn buffer_post_settle_wake(&mut self, params: &Value, out: &mut Vec<Out>) -> WakeOutcome {
         let Some(hooks) = self.hooks() else {
             return WakeOutcome::default();
         };
@@ -956,11 +970,20 @@ impl<E: Env> Mapper<E> {
             };
         }
         let session_id = params["sessionId"].as_str().unwrap_or("");
-        if !self.is_root(session_id) || !self.wake_evidence(params) {
+        if !self.is_root(session_id) {
             return WakeOutcome::default();
         }
         let update = &params["update"];
         let kind = update["sessionUpdate"].as_str().unwrap_or("");
+        let projected_detached_unawaited =
+            self.project_detached_unawaited_tool(session_id, kind, update, out);
+        if !self.wake_evidence(params) {
+            return WakeOutcome {
+                buffered: false,
+                offer: false,
+                stop: projected_detached_unawaited,
+            };
+        }
         let mut handled_tool = false;
         if kind == "tool_call" || kind == "tool_call_update" {
             self.track_running_background_tools(update);
@@ -980,7 +1003,7 @@ impl<E: Env> Mapper<E> {
         let should_buffer =
             !running || (kind != "agent_message_chunk" && kind != "agent_thought_chunk");
         let mut buffered = false;
-        if !handled_tool && !chatter && should_buffer {
+        if !handled_tool && !projected_detached_unawaited && !chatter && should_buffer {
             self.buffer_wake(params);
             buffered = true;
         }
@@ -1013,7 +1036,7 @@ impl<E: Env> Mapper<E> {
         if self.bg.quarantined {
             return;
         }
-        let outcome = self.buffer_post_settle_wake(params);
+        let outcome = self.buffer_post_settle_wake(params, out);
         if outcome.offer {
             self.offer_continuation(out);
         }
@@ -1078,7 +1101,7 @@ impl<E: Env> Mapper<E> {
             .clone()
             .unwrap_or_else(|| "completed".into());
         out.extend(self.finalize(&status, None));
-        let wake = self.buffer_post_settle_wake(params);
+        let wake = self.buffer_post_settle_wake(params, out);
         if wake.offer {
             self.offer_continuation(out);
         }
@@ -1396,16 +1419,29 @@ impl<E: Env> Mapper<E> {
             .is_some_and(|t| t.bg.command_of_tool.contains_key(&tool.tool_call_id))
     }
 
-    /// `detachBackgroundCommands`: a completed turn keeps the rows of its background commands,
-    /// so their output and end still land on its run.
+    /// `detachBackgroundCommands`: a completed turn keeps the rows of its background commands
+    /// and released outliving tools, so their output and end still land on its run.
     pub(super) fn detach_background_commands(&mut self, turn: super::Turn) {
-        if self.hooks().is_none() || self.bg.quarantined || turn.bg.commands.is_empty() {
+        if self.hooks().is_none()
+            || self.bg.quarantined
+            || (turn.bg.commands.is_empty() && turn.bg.unawaited_tool_call_ids.is_empty())
+        {
             return;
         }
         let seq = turn.seq;
         for (task_id, _) in &turn.bg.commands {
             self.bg.detached.retain(|(id, _)| id != task_id);
             self.bg.detached.push_back((task_id.clone(), seq));
+        }
+        for tool_call_id in &turn.bg.unawaited_tool_call_ids {
+            if turn.tools.contains_key(tool_call_id) {
+                self.bg
+                    .detached_unawaited
+                    .retain(|(id, _)| id != tool_call_id);
+                self.bg
+                    .detached_unawaited
+                    .push_back((tool_call_id.clone(), seq));
+            }
         }
         self.detached_turns.push(turn);
         // Ended commands beyond the bound go, oldest first; running ones stay.
@@ -1420,9 +1456,29 @@ impl<E: Env> Mapper<E> {
         for task_id in ended.iter().take(drop) {
             self.bg.detached.retain(|(id, _)| id != task_id);
         }
+        let ended_unawaited: Vec<String> = self
+            .bg
+            .detached_unawaited
+            .iter()
+            .filter(|(tool_call_id, seq)| !self.detached_unawaited_open(tool_call_id, *seq))
+            .map(|(tool_call_id, _)| tool_call_id.clone())
+            .collect();
+        let drop_unawaited = ended_unawaited.len().saturating_sub(ENDED_DETACHED_KEPT);
+        for tool_call_id in ended_unawaited.iter().take(drop_unawaited) {
+            self.bg
+                .detached_unawaited
+                .retain(|(id, _)| id != tool_call_id);
+        }
+        self.prune_detached_turns();
+    }
+
+    fn prune_detached_turns(&mut self) {
         let detached = &self.bg.detached;
-        self.detached_turns
-            .retain(|turn| detached.iter().any(|(_, seq)| *seq == turn.seq));
+        let detached_unawaited = &self.bg.detached_unawaited;
+        self.detached_turns.retain(|turn| {
+            detached.iter().any(|(_, seq)| *seq == turn.seq)
+                || detached_unawaited.iter().any(|(_, seq)| *seq == turn.seq)
+        });
     }
 
     fn detached_command_open(&self, task_id: &str, seq: u64) -> bool {
@@ -1434,6 +1490,150 @@ impl<E: Env> Mapper<E> {
                 turn.tools.get(id)
             })
             .is_some_and(open)
+    }
+
+    fn detached_unawaited_open(&self, tool_call_id: &str, seq: u64) -> bool {
+        self.detached_turns
+            .iter()
+            .find(|turn| turn.seq == seq)
+            .and_then(|turn| turn.tools.get(tool_call_id))
+            .is_some_and(open)
+    }
+
+    /// `failReleasedTools`: released commands die with their agent; fail any still-open rows.
+    pub(super) fn fail_released_tools(&mut self, out: &mut Vec<Out>) {
+        let detached: Vec<(String, u64)> = self.bg.detached_unawaited.drain(..).collect();
+        for (tool_call_id, seq) in detached {
+            self.with_detached(seq, |m| {
+                let tool = m
+                    .turn
+                    .as_ref()
+                    .and_then(|turn| turn.tools.get(&tool_call_id))
+                    .cloned();
+                if let Some(tool) = tool.filter(open) {
+                    m.tool_updated(tool, Some("failed"), out);
+                }
+            });
+        }
+        self.prune_detached_turns();
+        let active_tools: Vec<ToolState> = self
+            .turn
+            .as_ref()
+            .map(|turn| {
+                turn.bg
+                    .unawaited_tool_call_ids
+                    .iter()
+                    .filter_map(|id| turn.tools.get(id))
+                    .filter(|tool| open(tool))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for tool in active_tools {
+            self.tool_updated(tool, Some("failed"), out);
+        }
+    }
+
+    /// `projectDetachedUnawaitedTool`: a released outliving tool keeps its original row updated
+    /// when its real completion arrives.
+    pub(super) fn project_detached_unawaited_tool(
+        &mut self,
+        session_id: &str,
+        kind: &str,
+        update: &Value,
+        out: &mut Vec<Out>,
+    ) -> bool {
+        if kind != "tool_call" && kind != "tool_call_update" {
+            return false;
+        }
+        let Some(tool_call_id) = update["toolCallId"].as_str() else {
+            return false;
+        };
+        if self
+            .turn
+            .as_ref()
+            .is_some_and(|t| t.tools.contains_key(tool_call_id))
+        {
+            return false;
+        }
+        if self.bg.quarantined || !self.is_root(session_id) {
+            return false;
+        }
+        let Some(seq) = self
+            .bg
+            .detached_unawaited
+            .iter()
+            .rev()
+            .find(|(id, _)| id == tool_call_id)
+            .map(|(_, seq)| *seq)
+        else {
+            return false;
+        };
+        let fallback = (kind == "tool_call").then_some("pending");
+        let Some(state) = tools::parse_tool_call(update, fallback) else {
+            return true;
+        };
+        self.with_detached(seq, |m| m.tool_updated(state, None, out));
+        true
+    }
+
+    /// `awaitBackgroundTasks`: marks or releases outliving tools on the active turn.
+    pub(crate) fn await_background_tasks(
+        &mut self,
+        native_thread_id: &str,
+        task_ids: &[String],
+        awaited: bool,
+    ) -> (Vec<String>, Vec<Out>) {
+        let mut out = Vec::new();
+        let Some(outlives) = self.flavor.tool_outlives_prompt else {
+            return (Vec::new(), out);
+        };
+        if self.hooks().is_none() {
+            return (Vec::new(), out);
+        }
+        let Some(turn) = self.turn.as_mut() else {
+            return (Vec::new(), out);
+        };
+        if turn.native_thread_id != native_thread_id {
+            return (Vec::new(), out);
+        }
+        let running_outliving: Vec<String> = turn
+            .tools
+            .values()
+            .filter(|tool| {
+                tools::item_status(tool.status.as_deref()) == "running" && outlives(tool)
+            })
+            .map(|tool| tool.tool_call_id.clone())
+            .collect();
+        let deduped = || {
+            let mut seen = HashSet::new();
+            task_ids
+                .iter()
+                .filter(|id| seen.insert((*id).clone()))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if awaited {
+            if running_outliving.is_empty() {
+                return (Vec::new(), out);
+            }
+            for id in &running_outliving {
+                turn.bg.unawaited_tool_call_ids.remove(id);
+            }
+            return (deduped(), out);
+        }
+        let held: Vec<String> = running_outliving
+            .into_iter()
+            .filter(|id| !turn.bg.unawaited_tool_call_ids.contains(id))
+            .collect();
+        if held.is_empty() {
+            return (Vec::new(), out);
+        }
+        for id in held {
+            turn.bg.unawaited_tool_call_ids.insert(id);
+        }
+        self.rearm_deferred_finalize(&mut out);
+        (deduped(), out)
     }
 
     /// The completed turn that owns a background command's row.

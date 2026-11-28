@@ -65,6 +65,7 @@ pub struct ClaudeProvider {
     /// The entry the last status probe built; `None` before the first one.
     status: std::sync::Mutex<Option<Value>>,
     applied_titles: session::AppliedTitles,
+    model_ledgers: session::ModelLedgers,
     text_only_models: text_generation::TextOnlyModels,
 }
 
@@ -85,6 +86,7 @@ impl ClaudeProvider {
             helper,
             status: std::sync::Mutex::new(None),
             applied_titles: Default::default(),
+            model_ledgers: Default::default(),
             text_only_models: Default::default(),
         }
     }
@@ -116,6 +118,7 @@ impl ClaudeProvider {
             helper,
             status: std::sync::Mutex::new(Some(pending)),
             applied_titles: Default::default(),
+            model_ledgers: Default::default(),
             text_only_models: Default::default(),
         }
     }
@@ -319,7 +322,7 @@ impl Provider for ClaudeProvider {
                 from_json(provider_session).map_err(|e| ProviderError::Protocol {
                     detail: e.to_string(),
                 })?;
-            let session = ClaudeSession::open(
+            let session = ClaudeSession::open_with_ledgers(
                 input.provider_session_id,
                 self.instance_id.as_str(),
                 self.config.clone(),
@@ -327,6 +330,7 @@ impl Provider for ClaudeProvider {
                 tx,
                 input.mcp_servers,
                 self.applied_titles.clone(),
+                self.model_ledgers.clone(),
             );
             Ok(OpenedSession {
                 session: Box::new(session),

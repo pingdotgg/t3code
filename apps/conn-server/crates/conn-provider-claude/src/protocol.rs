@@ -246,6 +246,8 @@ pub struct SystemMsg {
     pub uuid: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub claude_code_version: Option<String>,
     #[serde(default, rename = "permissionMode")]
     pub permission_mode: Option<String>,
     /// `status` subtype: `"requesting"`, `"compacting"`, or null.
@@ -536,6 +538,8 @@ pub struct UserMsg {
     pub tool_result_meta: Option<Vec<ToolResultMeta>>,
     #[serde(default, rename = "isReplay")]
     pub is_replay: bool,
+    #[serde(default, rename = "isSynthetic")]
+    pub is_synthetic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

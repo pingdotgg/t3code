@@ -251,6 +251,36 @@ impl CodexSession {
             })
             .await?;
         let summary = config["config"]["model_reasoning_summary"].as_str();
+        let stdio_servers = stdio_mcp_server_names(&config);
+        if let Some(current) = &stdio_servers
+            && inner.server.has_removed_pinned_stdio_mcp(native, current)
+        {
+            // Only a fresh load drops the removed server's override. Like withLoadedThread,
+            // resume with the thread's saved model and cwd.
+            inner
+                .unless_abandoned(run_id, async {
+                    let mut closes = inner.server.watch_closes();
+                    inner
+                        .server
+                        .request("thread/unsubscribe", json!({ "threadId": native }))
+                        .await
+                        .map_err(call_failed("thread/unsubscribe"))?;
+                    inner.server.forget_loaded(native);
+                    inner
+                        .resume_with_stdio(
+                            native,
+                            Some(input.thread_id.as_str()),
+                            None,
+                            None,
+                            true,
+                            Some(current),
+                            Some(&mut closes),
+                        )
+                        .await
+                        .map(|_| ())
+                })
+                .await?;
+        }
         inner.check_open()?;
         // TS: `hasT3Mcp` when the thread has an MCP session; the engine passes it as the
         // `conn` server, with the session's `device` capability. Browser tools on: the
@@ -1049,20 +1079,28 @@ impl Inner {
         thread: Option<&str>,
         cwd: Option<&str>,
         model: Option<&str>,
-    ) -> ProviderResult<Value> {
+    ) -> ProviderResult<(Value, Vec<String>)> {
         let config = self.config(cwd).await.map_err(call_failed("config/read"))?;
+        let stdio = stdio_mcp_server_names(&config).unwrap_or_default();
+        let params = self.thread_params_with_stdio(thread, cwd, model, &stdio);
+        Ok((params, stdio))
+    }
+
+    fn thread_params_with_stdio(
+        &self,
+        thread: Option<&str>,
+        cwd: Option<&str>,
+        model: Option<&str>,
+        stdio_servers: &[String],
+    ) -> Value {
         let mut params = launch::thread_params(thread, cwd, model, &self.lock().mcp_servers);
-        if let (Some(thread), Some(servers)) = (thread, config["config"]["mcp_servers"].as_object())
-        {
-            for (name, server) in servers {
-                if !name.contains('.') && server["command"].is_string() {
-                    params["config"]
-                        [format!("mcp_servers.{name}.env.{}", launch::AGENT_THREAD_ENV)] =
-                        json!(thread);
-                }
+        if let Some(thread) = thread {
+            for name in stdio_servers {
+                params["config"][format!("mcp_servers.{name}.env.{}", launch::AGENT_THREAD_ENV)] =
+                    json!(thread);
             }
         }
-        Ok(params)
+        params
     }
 
     /// The native thread loaded on the running app-server, resuming it after a restart.
@@ -1103,6 +1141,24 @@ impl Inner {
         model: Option<&str>,
         force: bool,
     ) -> ProviderResult<Value> {
+        self.resume_with_stdio(native, app_thread, cwd, model, force, None, None)
+            .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "thread resume parameters plus optional pre-read stdio MCP servers and close watcher"
+    )]
+    async fn resume_with_stdio(
+        &self,
+        native: &str,
+        app_thread: Option<&str>,
+        cwd: Option<&str>,
+        model: Option<&str>,
+        force: bool,
+        preloaded_stdio: Option<&[String]>,
+        prewatched_closes: Option<&mut tokio::sync::broadcast::Receiver<String>>,
+    ) -> ProviderResult<Value> {
         // Another session that owns the thread (a closed one waiting for its subagent) keeps
         // its frames until Codex accepts the resume: a completion sent before a refusal reaches
         // it.
@@ -1114,11 +1170,24 @@ impl Inner {
             }
             return Ok(json!({ "thread": { "id": native } }));
         }
-        let mut params = self.thread_params(app_thread, cwd, model).await?;
+        let (mut params, stdio) = match preloaded_stdio {
+            Some(stdio) => (
+                self.thread_params_with_stdio(app_thread, cwd, model, stdio),
+                stdio.to_vec(),
+            ),
+            None => self.thread_params(app_thread, cwd, model).await?,
+        };
         params["threadId"] = json!(native);
         params["excludeTurns"] = json!(true);
         let claim = self.server.claim_route(native, &self.inbox);
-        let mut closes = self.server.watch_closes();
+        let mut own_closes;
+        let closes = match prewatched_closes {
+            Some(rx) => rx,
+            None => {
+                own_closes = self.server.watch_closes();
+                &mut own_closes
+            }
+        };
         let result = match self
             .server
             .resume_for(native, params.clone(), &self.inbox)
@@ -1175,6 +1244,7 @@ impl Inner {
             _ => call_failed("resume_thread")(e),
         })?;
         self.server.mark_loaded(native);
+        self.server.pin_stdio_mcp(native, &stdio);
         let generation = self.server.generation();
         if let Some(thread) = &mut self.lock().thread {
             thread.1 = generation;
@@ -1727,6 +1797,20 @@ fn call_failed(operation: &'static str) -> impl Fn(CallError) -> ProviderError {
     }
 }
 
+fn stdio_mcp_server_names(config: &Value) -> Option<Vec<String>> {
+    let obj = config.get("config")?.as_object()?;
+    let Some(servers) = obj.get("mcp_servers").and_then(Value::as_object) else {
+        return Some(Vec::new());
+    };
+    Some(
+        servers
+            .iter()
+            .filter(|(name, server)| !name.contains('.') && server["command"].is_string())
+            .map(|(name, _)| name.clone())
+            .collect(),
+    )
+}
+
 fn native_thread_id(thread: &ProviderThread) -> Option<String> {
     to_json(thread)["nativeThreadRef"]["nativeId"]
         .as_str()
@@ -1845,6 +1929,72 @@ impl Inner {
             .request(method, params)
             .await
             .map_err(call_failed(operation))
+    }
+
+    /// `revertCodexThreadAfterTurn`: reverts every turn newer than `kept_turn_id` in the live
+    /// thread. Unlike a turn count, this is safe to retry: once the kept turn is the newest,
+    /// nothing more is reverted.
+    async fn revert_after_turn(
+        &self,
+        operation: &'static str,
+        native: &str,
+        kept_turn_id: &str,
+        expected_reverted_turns: usize,
+    ) -> ProviderResult<Value> {
+        let mut oldest_reverted: Option<String> = None;
+        let mut cursor = Value::Null;
+        let mut visited: Vec<Value> = Vec::new();
+        let limit = expected_reverted_turns.saturating_add(1).min(100);
+        loop {
+            if visited.contains(&cursor) {
+                return Err(failed(
+                    operation,
+                    "Thread history pagination repeated a cursor.",
+                ));
+            }
+            visited.push(cursor.clone());
+            let page = self
+                .server
+                .request(
+                    "thread/turns/list",
+                    json!({
+                        "threadId": native,
+                        "cursor": cursor,
+                        "limit": limit,
+                        "sortDirection": "desc",
+                        "itemsView": "summary",
+                    }),
+                )
+                .await
+                .map_err(call_failed(operation))?;
+            for turn in page["data"].as_array().into_iter().flatten() {
+                if turn["id"].as_str() == Some(kept_turn_id) {
+                    let (method, params) = match oldest_reverted {
+                        Some(before) => (
+                            "thread/revert",
+                            json!({"threadId": native, "beforeTurnId": before}),
+                        ),
+                        None => (
+                            "thread/read",
+                            json!({"threadId": native, "includeTurns": false}),
+                        ),
+                    };
+                    return self
+                        .server
+                        .request(method, params)
+                        .await
+                        .map_err(call_failed(operation));
+                }
+                oldest_reverted = turn["id"].as_str().map(str::to_owned);
+            }
+            cursor = page["nextCursor"].clone();
+            if cursor.is_null() {
+                return Err(failed(
+                    operation,
+                    format!("Turn {kept_turn_id} is not in Codex thread {native}."),
+                ));
+            }
+        }
     }
 }
 
@@ -1986,7 +2136,7 @@ impl Session for CodexSession {
                     .await;
             }
             let model = launch::selection_model(&input.model_selection);
-            let mut params = inner
+            let (mut params, stdio_servers) = inner
                 .thread_params(
                     Some(input.thread_id.as_str()),
                     input.runtime_policy.cwd.as_deref(),
@@ -2014,6 +2164,7 @@ impl Session for CodexSession {
                 .to_owned();
             inner.server.route(&native, inner.inbox.clone());
             inner.server.mark_loaded(&native);
+            inner.server.pin_stdio_mcp(&native, &stdio_servers);
             {
                 let mut state = inner.lock();
                 state.thread = Some((native.clone(), inner.server.generation()));
@@ -2456,7 +2607,13 @@ impl Session for CodexSession {
                         )
                         .await?;
                 }
-                let response = inner.revert(OP, &native, count).await?;
+                let kept_native_turn_id = row["nativeConversationHeadRef"]["nativeId"]
+                    .as_str()
+                    .map(str::to_owned);
+                let response = match kept_native_turn_id.as_deref() {
+                    Some(kept) => inner.revert_after_turn(OP, &native, kept, count).await?,
+                    None => inner.revert(OP, &native, count).await?,
+                };
                 inner.lock().mapper.forget_usage(&native);
                 let id = response["thread"]["id"]
                     .as_str()
@@ -2513,7 +2670,7 @@ impl Session for CodexSession {
             // `codexThreadRuntimeParams`: the fork's own model and cwd, left out when absent.
             let model = input.model_selection.as_ref().map(launch::selection_model);
             let cwd = input.runtime_policy.as_ref().and_then(|p| p.cwd.clone());
-            let mut params = inner
+            let (mut params, stdio_servers) = inner
                 .thread_params(
                     Some(input.target_thread_id.as_str()),
                     cwd.as_deref(),
@@ -2566,6 +2723,7 @@ impl Session for CodexSession {
             }
             let id = thread["id"].as_str().unwrap_or(&forked).to_owned();
             inner.server.mark_loaded(&id);
+            inner.server.pin_stdio_mcp(&id, &stdio_servers);
             let mut forked_from = json!({"providerThreadId": source["id"]});
             if let Some(turn) = &input.provider_turn_id {
                 forked_from["providerTurnId"] = json!(turn.as_str());
@@ -4208,6 +4366,365 @@ done
             .collect();
         assert_eq!(starts.len(), 1);
         assert_eq!(starts[0]["input"], json!([]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream #44418 (`452d8f0dfd`): when a stdio MCP server pinned onto a loaded Codex
+    /// thread disappears from `config/read`, the next `turn/start` unsubscribes and resumes
+    /// the thread with only the remaining stdio servers' env overrides.
+    #[tokio::test(flavor = "current_thread")]
+    async fn keeps_loaded_thread_usable_after_stdio_mcp_server_is_removed() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-codex-stdio-removed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("beta-removed");
+        let script = dir.join("codex");
+        let fake = format!(
+            r#"#!/bin/sh
+emit() {{ printf '%s\n' "$1"; }}
+marker="{marker}"
+has_beta=0
+turn_n=0
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$0.stdin"
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) emit "{{\"id\":$id,\"result\":{{\"userAgent\":\"t3code_desktop/0.167.0 (x)\"}}}}" ;;
+    *'"method":"model/list"'*) emit "{{\"id\":$id,\"result\":{{\"data\":[],\"nextCursor\":null}}}}" ;;
+    *'"method":"config/read"'*)
+      if [ -f "$marker" ]; then
+        emit "{{\"id\":$id,\"result\":{{\"config\":{{\"mcp_servers\":{{\"alpha\":{{\"command\":\"alpha-bin\"}}}}}}}}}}"
+      else
+        emit "{{\"id\":$id,\"result\":{{\"config\":{{\"mcp_servers\":{{\"alpha\":{{\"command\":\"alpha-bin\"}},\"beta\":{{\"command\":\"beta-bin\"}},\"remote\":{{\"url\":\"https://example.invalid/mcp\"}}}}}}}}}}"
+      fi ;;
+    *'"method":"thread/start"'*)
+      case "$line" in *'mcp_servers.beta.env.'*) has_beta=1 ;; *) has_beta=0 ;; esac
+      emit "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"th1\",\"createdAt\":1,\"updatedAt\":2}}}}}}" ;;
+    *'"method":"thread/unsubscribe"'*)
+      has_beta=0
+      emit "{{\"id\":$id,\"result\":{{}}}}"
+      emit '{{"method":"thread/closed","params":{{"threadId":"th1"}}}}' ;;
+    *'"method":"thread/resume"'*)
+      case "$line" in *'mcp_servers.beta.env.'*) has_beta=1 ;; *) has_beta=0 ;; esac
+      emit "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"th1\",\"createdAt\":1,\"updatedAt\":2}}}}}}" ;;
+    *'"method":"turn/start"'*)
+      if [ -f "$marker" ] && [ "$has_beta" = 1 ]; then
+        emit "{{\"id\":$id,\"error\":{{\"code\":-32600,\"message\":\"stale stdio server beta still pinned\"}}}}"
+      else
+        turn_n=$((turn_n + 1))
+        emit "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"tu$turn_n\",\"startedAt\":null}}}}}}"
+        emit "{{\"method\":\"item/completed\",\"params\":{{\"threadId\":\"th1\",\"turnId\":\"tu$turn_n\",\"item\":{{\"type\":\"agentMessage\",\"id\":\"m$turn_n\",\"text\":\"pong\",\"phase\":\"final_answer\"}},\"completedAtMs\":5}}}}"
+        emit "{{\"method\":\"turn/completed\",\"params\":{{\"threadId\":\"th1\",\"turn\":{{\"id\":\"tu$turn_n\",\"status\":\"completed\",\"completedAt\":3}}}}}}"
+      fi ;;
+    *'"method":"thread/name/set"'*) emit "{{\"id\":$id,\"result\":{{}}}}" ;;
+  esac
+done
+"#,
+            marker = marker.display()
+        );
+        conn_support::test_util::executable(&script, &fake).unwrap();
+        let log = dir.join("codex.stdin");
+        let provider = CodexProvider::new(
+            "codex".into(),
+            CodexConfig {
+                binary: script,
+                home_path: Some(dir.clone()),
+                ..CodexConfig::default()
+            },
+        );
+        let selection: conn_contract::ModelSelection =
+            from_json(json!({"instanceId": "codex", "model": "gpt-6-luna"})).unwrap();
+        let OpenedSession {
+            session,
+            mut events,
+            ..
+        } = provider
+            .open_session(OpenSessionInput {
+                thread_id: "t1".into(),
+                provider_session_id: "s1".into(),
+                model_selection: selection.clone(),
+                runtime_policy: policy(),
+                resume_from_session: None,
+                mcp_servers: vec![],
+                host: None,
+            })
+            .await
+            .unwrap();
+        let thread = session
+            .ensure_thread(EnsureThreadInput {
+                thread_id: "t1".into(),
+                title: None,
+                model_selection: selection,
+                runtime_policy: policy(),
+                existing_provider_thread: None,
+            })
+            .await
+            .unwrap();
+
+        // Turn 1: both alpha and beta are configured.
+        session.start_turn(turn(&thread, 1, "one")).await.unwrap();
+        assert_eq!(
+            until(&mut events, "turn.terminal").await.last().unwrap()["status"],
+            "completed"
+        );
+
+        // Remove beta from config/read before turn 2.
+        std::fs::write(&marker, "removed").unwrap();
+        session.start_turn(turn(&thread, 2, "two")).await.unwrap();
+        assert_eq!(
+            until(&mut events, "turn.terminal").await.last().unwrap()["status"],
+            "completed"
+        );
+        session.close().await;
+
+        let frames: Vec<Value> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect();
+        let alpha_key = format!("mcp_servers.alpha.env.{}", launch::AGENT_THREAD_ENV);
+        let beta_key = format!("mcp_servers.beta.env.{}", launch::AGENT_THREAD_ENV);
+        let remote_key = format!("mcp_servers.remote.env.{}", launch::AGENT_THREAD_ENV);
+
+        let start = frames
+            .iter()
+            .find(|f| f["method"] == "thread/start")
+            .expect("thread/start");
+        assert_eq!(start["params"]["config"][&alpha_key], "t1");
+        assert_eq!(start["params"]["config"][&beta_key], "t1");
+        assert!(start["params"]["config"].get(&remote_key).is_none());
+
+        let unsub_idx = frames
+            .iter()
+            .position(|f| f["method"] == "thread/unsubscribe")
+            .expect("thread/unsubscribe after stdio removal");
+        let resume_idx = frames
+            .iter()
+            .position(|f| f["method"] == "thread/resume")
+            .expect("thread/resume after unsubscribe");
+        assert!(unsub_idx < resume_idx);
+        let resume = &frames[resume_idx];
+        assert_eq!(resume["params"]["config"][&alpha_key], "t1");
+        assert!(
+            resume["params"]["config"].get(&beta_key).is_none(),
+            "removed stdio server must not be re-pinned: {resume}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream #44109 (`fd9b7e83ec`): rolling back to a known `keptNativeTurnId` computes the
+    /// exact turn count from `thread/turns/list` (paginating if needed), avoids rewinding past
+    /// the kept turn on retry, and fails cleanly when the kept turn is absent.
+    #[tokio::test(flavor = "current_thread")]
+    async fn retried_rollback_does_not_rewind_kept_turn() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-codex-idempotent-rollback-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let turns_file = dir.join("turns.txt");
+        let max_page_file = dir.join("max_page.txt");
+        std::fs::write(&turns_file, "tu1\ntu2\ntu3\n").unwrap();
+        std::fs::write(&max_page_file, "100").unwrap();
+        let script = dir.join("codex");
+        let fake = format!(
+            r#"#!/bin/sh
+emit() {{ printf '%s\n' "$1"; }}
+turns_file="{turns_file}"
+max_page_file="{max_page_file}"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$0.stdin"
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) emit "{{\"id\":$id,\"result\":{{\"userAgent\":\"t3code_desktop/0.167.0 (x)\"}}}}" ;;
+    *'"method":"model/list"'*) emit "{{\"id\":$id,\"result\":{{\"data\":[],\"nextCursor\":null}}}}" ;;
+    *'"method":"config/read"'*) emit "{{\"id\":$id,\"result\":{{\"config\":{{}}}}}}" ;;
+    *'"method":"thread/read"'*)
+      emit "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"th1\",\"historyMode\":\"paginated\",\"status\":{{\"type\":\"idle\"}},\"updatedAt\":10}}}}}}" ;;
+    *'"method":"thread/turns/list"'*)
+      limit=$(printf '%s' "$line" | sed -n 's/.*"limit":\([0-9]*\).*/\1/p')
+      cursor=$(printf '%s' "$line" | sed -n 's/.*"cursor":"\([^"]*\)".*/\1/p')
+      max_page=$(cat "$max_page_file")
+      [ -z "$limit" ] && limit=100
+      [ "$limit" -gt "$max_page" ] && limit="$max_page"
+      [ -z "$cursor" ] && cursor=0
+      payload=$(awk -v off="$cursor" -v lim="$limit" '
+        NF {{ a[++n] = $0 }}
+        END {{
+          out = ""
+          cnt = 0
+          for (i = n - off; i >= 1 && cnt < lim; i--) {{
+            if (cnt > 0) out = out ","
+            out = out "{{\"id\":\"" a[i] "\"}}"
+            cnt++
+          }}
+          if (off + cnt < n) {{
+            nextc = "\"" (off + cnt) "\""
+          }} else {{
+            nextc = "null"
+          }}
+          printf "{{\"data\":[%s],\"nextCursor\":%s}}", out, nextc
+        }}
+      ' "$turns_file")
+      emit "{{\"id\":$id,\"result\":$payload}}" ;;
+    *'"method":"thread/revert"'*)
+      before=$(printf '%s' "$line" | sed -n 's/.*"beforeTurnId":"\([^"]*\)".*/\1/p')
+      awk -v stop="$before" '
+        NF {{
+          if ($0 == stop) exit
+          print $0
+        }}
+      ' "$turns_file" > "$turns_file.tmp" && mv "$turns_file.tmp" "$turns_file"
+      emit "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"th1\",\"updatedAt\":20}}}}}}" ;;
+  esac
+done
+"#,
+            turns_file = turns_file.display(),
+            max_page_file = max_page_file.display(),
+        );
+        conn_support::test_util::executable(&script, &fake).unwrap();
+        let log = dir.join("codex.stdin");
+        let provider = CodexProvider::new(
+            "codex".into(),
+            CodexConfig {
+                binary: script,
+                home_path: Some(dir.clone()),
+                ..CodexConfig::default()
+            },
+        );
+        let selection: conn_contract::ModelSelection =
+            from_json(json!({"instanceId": "codex", "model": "gpt-6-luna"})).unwrap();
+        let OpenedSession { session, .. } = provider
+            .open_session(OpenSessionInput {
+                thread_id: "t1".into(),
+                provider_session_id: "s1".into(),
+                model_selection: selection,
+                runtime_policy: policy(),
+                resume_from_session: None,
+                mcp_servers: vec![],
+                host: None,
+            })
+            .await
+            .unwrap();
+        let provider_thread: ProviderThread = from_json(json!({
+            "id": "provider-thread:codex:th1", "driver": "codex",
+            "providerInstanceId": "codex", "providerSessionId": "s1", "appThreadId": "t1",
+            "ownerNodeId": null,
+            "nativeThreadRef": {"driver": "codex", "nativeId": "th1", "strength": "strong"},
+            "nativeConversationHeadRef": null, "status": "idle", "firstRunOrdinal": 1,
+            "lastRunOrdinal": 3, "handoffIds": [], "forkedFrom": null,
+            "createdAt": "2026-11-14T00:00:00.000Z", "updatedAt": "2026-11-14T00:00:00.000Z",
+        }))
+        .unwrap();
+        let mk_turn =
+            |id: &str, ordinal: u32, native: &str| -> conn_contract::OrchestrationV2ProviderTurn {
+                from_json(json!({
+                    "id": id,
+                    "providerThreadId": "provider-thread:codex:th1",
+                    "nodeId": format!("n{ordinal}"),
+                    "runAttemptId": format!("a{ordinal}"),
+                    "ordinal": ordinal,
+                    "status": "completed",
+                    "nativeTurnRef": {"driver": "codex", "nativeId": native, "strength": "strong"},
+                    "startedAt": "2026-11-14T00:00:00.000Z",
+                    "completedAt": "2026-11-14T00:00:01.000Z",
+                }))
+                .unwrap()
+            };
+        let t1 = mk_turn("pt1", 1, "tu1");
+        let t2 = mk_turn("pt2", 2, "tu2");
+        let t3 = mk_turn("pt3", 3, "tu3");
+
+        // First rollback to tu1 reverts tu2 + tu3 (numTurns=2).
+        session
+            .rollback_thread(RollbackThreadInput {
+                provider_thread: provider_thread.clone(),
+                target: RollbackTarget::ProviderTurn {
+                    checkpoint_id: "cp1".into(),
+                    provider_turn: t1.clone(),
+                    app_run_ordinal: 1,
+                },
+                provider_thread_turns: vec![t1.clone(), t2.clone(), t3.clone()],
+            })
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&turns_file).unwrap(), "tu1\n");
+
+        // Retrying the exact same rollback with stale provider_thread_turns must NOT revert tu1.
+        session
+            .rollback_thread(RollbackThreadInput {
+                provider_thread: provider_thread.clone(),
+                target: RollbackTarget::ProviderTurn {
+                    checkpoint_id: "cp1".into(),
+                    provider_turn: t1.clone(),
+                    app_run_ordinal: 1,
+                },
+                provider_thread_turns: vec![t1.clone(), t2.clone(), t3.clone()],
+            })
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&turns_file).unwrap(), "tu1\n");
+
+        // Missing kept native turn must error rather than blindly calling thread/revert.
+        let missing_turn = mk_turn("pt-missing", 1, "tu-missing");
+        let err = session
+            .rollback_thread(RollbackThreadInput {
+                provider_thread: provider_thread.clone(),
+                target: RollbackTarget::ProviderTurn {
+                    checkpoint_id: "cp-missing".into(),
+                    provider_turn: missing_turn.clone(),
+                    app_run_ordinal: 1,
+                },
+                provider_thread_turns: vec![missing_turn, t2.clone()],
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("is not in Codex thread"),
+            "expected missing turn error, got: {err}"
+        );
+
+        // Pagination: 4 turns on server, max page size 2, count=1 -> must page to find tu1 and revert from tu2.
+        std::fs::write(&turns_file, "tu1\ntu2\ntu3\ntu4\n").unwrap();
+        std::fs::write(&max_page_file, "2").unwrap();
+        session
+            .rollback_thread(RollbackThreadInput {
+                provider_thread,
+                target: RollbackTarget::ProviderTurn {
+                    checkpoint_id: "cp1".into(),
+                    provider_turn: t1.clone(),
+                    app_run_ordinal: 1,
+                },
+                provider_thread_turns: vec![t1, t2],
+            })
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&turns_file).unwrap(), "tu1\n");
+
+        session.close().await;
+        let frames: Vec<Value> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect();
+        let reverts: Vec<&Value> = frames
+            .iter()
+            .filter(|f| f["method"] == "thread/revert")
+            .collect();
+        assert_eq!(
+            reverts.len(),
+            2,
+            "only the initial rollback and paginated rollback should revert: {reverts:?}"
+        );
+        assert_eq!(reverts[0]["params"]["beforeTurnId"], "tu2");
+        assert_eq!(reverts[1]["params"]["beforeTurnId"], "tu2");
+        let first_list = frames
+            .iter()
+            .find(|f| f["method"] == "thread/turns/list")
+            .expect("thread/turns/list");
+        assert_eq!(first_list["params"]["limit"], 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -250,6 +250,84 @@ fn status_name(status: TurnStatus) -> &'static str {
     }
 }
 
+/// Rank external fork/merge history the way T3's `withRecoveryHandoff` does: old transfers
+/// first, replacement history next, current-run transfers last.
+fn insert_recovery_handoff(
+    ready: &mut Vec<Value>,
+    run_id: &str,
+    handoff: Value,
+    previous_provider_thread_id: Option<&str>,
+) {
+    ready.sort_by_key(|h| h["targetRunId"] == run_id);
+    let before_current = ready
+        .iter()
+        .position(|h| h["targetRunId"] == run_id)
+        .unwrap_or(ready.len());
+    ready.insert(before_current, handoff);
+    if let Some(previous_id) = previous_provider_thread_id {
+        for h in ready {
+            if h["toProviderThreadId"] == previous_id {
+                h["toProviderThreadId"] =
+                    json!(crate::merge_back::provisional_provider_thread(run_id));
+            }
+        }
+    }
+}
+
+/// Builds the `"Recovered context"` handoff turn item (`ProviderTurnStartService.recoveryRecords`).
+fn recovery_handoff_turn_item(
+    tx: &crate::store::Tx<'_>,
+    thread_id: &str,
+    run: &Value,
+    previous_provider: &Value,
+    handoff: &Value,
+    now: &str,
+) -> crate::store::StoreResult<Value> {
+    let run_id = run["id"].as_str().unwrap_or_default();
+    let run_ordinal = run["ordinal"].as_u64().unwrap_or(1);
+    let root_node_id = run["rootNodeId"].as_str().unwrap_or_default();
+    let previous_selection = tx
+        .entities(thread_id, "runs")?
+        .into_iter()
+        .filter(|candidate| {
+            candidate["providerThreadId"] == previous_provider["id"]
+                && candidate["ordinal"].as_u64().unwrap_or(0) < run_ordinal
+                && !candidate["startedAt"].is_null()
+        })
+        .max_by_key(|candidate| candidate["ordinal"].as_u64().unwrap_or(0))
+        .map(|candidate| candidate["modelSelection"].clone());
+    let from_model_selections = match previous_selection {
+        Some(selection) => json!([selection]),
+        None => json!([]),
+    };
+    Ok(json!({
+        "id": conn_support::ids::join_id("turn-item", &["run", run_id, "signal", "resume-fallback-handoff"]),
+        "threadId": thread_id,
+        "runId": run_id,
+        "nodeId": root_node_id,
+        "providerThreadId": previous_provider["id"],
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": run_ordinal * 1_000_000,
+        "status": "completed",
+        "title": "Recovered context",
+        "startedAt": now,
+        "completedAt": now,
+        "updatedAt": now,
+        "type": "handoff",
+        "contextHandoffId": handoff["id"],
+        "fromProviderThreadIds": handoff["fromProviderThreadIds"],
+        "toProviderThreadId": handoff["toProviderThreadId"],
+        "fromProviderInstanceIds": [previous_provider["providerInstanceId"]],
+        "toProviderInstanceId": run["providerInstanceId"],
+        "fromModelSelections": from_model_selections,
+        "toModel": run["modelSelection"]["model"],
+        "strategy": handoff["strategy"],
+        "summary": handoff["summaryText"],
+    }))
+}
+
 impl Inner {
     pub(crate) async fn start_turn(self: Arc<Self>, thread_id: String, run_id: String) {
         let result = Box::pin(self.try_start_turn(&thread_id, &run_id)).await;
@@ -803,7 +881,9 @@ impl Inner {
                                     "Stop the active background work before recovering the conversation.".into()
                                 );
                             }
-                            replace || native_history::rejected(&tx, &tid, &run, pt)?
+                            replace
+                                || native_history::abandoned_native_session(&tx, &tid, pt)?
+                                || native_history::rejected(&tx, &tid, &run, pt)?
                         } else {
                             false
                         };
@@ -906,17 +986,20 @@ impl Inner {
 
         let instance = context.run["providerInstanceId"]
             .as_str()
-            .unwrap_or_default();
-        let replaced_native = context
+            .unwrap_or_default()
+            .to_owned();
+        let mut replaced_native = context
             .provider_thread
             .as_ref()
             .filter(|_| context.recover_history)
             .and_then(native_thread_id);
+        let mut recovery_turn_item: Option<Value> = None;
         if context.recover_history {
+            let old_pt = context.provider_thread.clone();
             if self
                 .live_thread(thread_id)
                 .is_some_and(|live| live.has_background_work())
-                || context.provider_thread.as_ref().is_some_and(|pt| {
+                || old_pt.as_ref().is_some_and(|pt| {
                     pt["pendingBackgroundTasks"]
                         .as_array()
                         .is_some_and(|tasks| !tasks.is_empty())
@@ -928,7 +1011,8 @@ impl Inner {
             }
             self.close_session(thread_id).await;
             let (tid, rid) = (thread_id.to_owned(), run_id.to_owned());
-            let handoff = self
+            let old_pt_for_item = old_pt.clone();
+            let (handoff, turn_item) = self
                 .write(move |tx| {
                     let thread = tx.thread(&tid)?.ok_or("Missing recovery thread")?;
                     let run = tx
@@ -941,26 +1025,21 @@ impl Inner {
                         Draft::new(&tid, "context-handoff.updated", handoff.clone())
                             .run(Some(&rid)),
                     )?;
-                    Ok(handoff)
+                    let now = tx.now().to_owned();
+                    let item = old_pt_for_item
+                        .as_ref()
+                        .map(|pt| recovery_handoff_turn_item(tx, &tid, &run, pt, &handoff, &now))
+                        .transpose()?;
+                    Ok((handoff, item))
                 })
                 .await?;
-            // Preserve external fork/merge history and rank it the way T3's withRecoveryHandoff
-            // does: old transfers first, replacement history next, current-run transfers last.
-            context.ready.sort_by_key(|h| h["targetRunId"] == run_id);
-            let before_current = context
-                .ready
-                .iter()
-                .position(|h| h["targetRunId"] == run_id)
-                .unwrap_or(context.ready.len());
-            context.ready.insert(before_current, handoff);
-            if let Some(previous) = &context.provider_thread {
-                for h in &mut context.ready {
-                    if h["toProviderThreadId"] == previous["id"] {
-                        h["toProviderThreadId"] =
-                            json!(crate::merge_back::provisional_provider_thread(run_id));
-                    }
-                }
-            }
+            recovery_turn_item = turn_item;
+            insert_recovery_handoff(
+                &mut context.ready,
+                run_id,
+                handoff,
+                old_pt.as_ref().and_then(|pt| pt["id"].as_str()),
+            );
             context.provider_thread = None;
         }
         // A live session of another instance closes; the run opens one on its own instance.
@@ -990,7 +1069,7 @@ impl Inner {
                 self.close_session(thread_id).await;
             }
         }
-        let live = match self.live_thread(thread_id) {
+        let mut live = match self.live_thread(thread_id) {
             Some(live) => live,
             // The run stays `starting`; the next server start picks it up (`restart.rs`).
             None if self.shutting_down() => return Err(StartError::Abandoned),
@@ -998,7 +1077,7 @@ impl Inner {
                 match self
                     .open_live(
                         thread_id,
-                        instance,
+                        &instance,
                         &format!("provider-session:{thread_id}:{run_id}"),
                         &model_selection,
                         &runtime_policy,
@@ -1014,18 +1093,10 @@ impl Inner {
 
         live.touch(self.clock.now_millis());
         let known = lock(&live.state).provider_thread.clone();
-        let stored = match (known, context.provider_thread) {
+        let stored = match (known, context.provider_thread.take()) {
             (Some(known), _) => Some(known),
             (None, Some(stored)) => Some(from_json(stored).map_err(|e| e.to_string())?),
             (None, None) => None,
-        };
-        let load_key = |thread: &ProviderThread| {
-            thread_load_key(
-                live.session.as_ref(),
-                thread,
-                &model_selection,
-                &runtime_policy,
-            )
         };
         // T3's `ProviderTurnStartService` resumes a thread with a native id at every turn
         // start; its session manager skips the load when the session already loaded that
@@ -1033,22 +1104,136 @@ impl Inner {
         // count, so a send after a rollback on a new process resumes again.
         let provider_thread = match stored {
             Some(stored) if stored.native_thread_ref.is_some() => {
-                let key = load_key(&stored);
+                let key = thread_load_key(
+                    live.session.as_ref(),
+                    &stored,
+                    &model_selection,
+                    &runtime_policy,
+                );
                 if lock(&live.loaded_key).as_deref() == Some(key.as_str()) {
                     stored
                 } else {
-                    let resumed = live
+                    match live
                         .session
                         .resume_thread(ResumeThreadInput {
-                            provider_thread: stored,
+                            provider_thread: stored.clone(),
                             thread_id: Some(thread_id.into()),
                             model_selection: Some(model_selection.clone()),
                             runtime_policy: Some(runtime_policy.clone()),
                         })
                         .await
-                        .map_err(|e| e.to_string())?;
-                    *lock(&live.loaded_key) = Some(load_key(&resumed));
-                    resumed
+                    {
+                        Ok(resumed) => {
+                            *lock(&live.loaded_key) = Some(thread_load_key(
+                                live.session.as_ref(),
+                                &resumed,
+                                &model_selection,
+                                &runtime_policy,
+                            ));
+                            resumed
+                        }
+                        Err(err)
+                            if !context.recover_history
+                                && native_history::native_session_load_failed(&err) =>
+                        {
+                            let old_json = to_json(&stored);
+                            if self
+                                .has_pending_background_work(thread_id, &live, &old_json)
+                                .await?
+                            {
+                                return Err(StartError::Failed(
+                                    "Stop the active background work before recovering the conversation."
+                                        .into(),
+                                ));
+                            }
+                            if !self
+                                .mark_provider_thread_abandoned(
+                                    thread_id, run_id, &old_json, "starting",
+                                )
+                                .await?
+                            {
+                                return Err(StartError::Abandoned);
+                            }
+                            self.close_session(thread_id).await;
+                            let fresh_live = match self
+                                .open_live(
+                                    thread_id,
+                                    &instance,
+                                    &format!("provider-session:{thread_id}:{run_id}:recover"),
+                                    &model_selection,
+                                    &runtime_policy,
+                                    &context.thread,
+                                )
+                                .await?
+                            {
+                                Some(fresh) => fresh,
+                                None => return Err(StartError::Abandoned),
+                            };
+                            let replacement = fresh_live
+                                .session
+                                .ensure_thread(EnsureThreadInput {
+                                    thread_id: thread_id.into(),
+                                    title: context.thread["title"].as_str().map(str::to_owned),
+                                    model_selection: model_selection.clone(),
+                                    runtime_policy: runtime_policy.clone(),
+                                    existing_provider_thread: None,
+                                })
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            let (tid, rid) = (thread_id.to_owned(), run_id.to_owned());
+                            let old_for_item = old_json.clone();
+                            let (handoff, turn_item) = self
+                                .write(move |tx| {
+                                    let thread =
+                                        tx.thread(&tid)?.ok_or("Missing recovery thread")?;
+                                    let run = tx
+                                        .entity(&tid, "runs", &rid)?
+                                        .filter(|r| r["status"] == "starting")
+                                        .ok_or("Recovery run ended")?;
+                                    let handoff =
+                                        crate::provider_handoff::prepare_recovered_history(
+                                            tx, &thread, &run,
+                                        )?;
+                                    tx.append(
+                                        Draft::new(
+                                            &tid,
+                                            "context-handoff.updated",
+                                            handoff.clone(),
+                                        )
+                                        .run(Some(&rid)),
+                                    )?;
+                                    let now = tx.now().to_owned();
+                                    let item = recovery_handoff_turn_item(
+                                        tx,
+                                        &tid,
+                                        &run,
+                                        &old_for_item,
+                                        &handoff,
+                                        &now,
+                                    )?;
+                                    Ok((handoff, item))
+                                })
+                                .await?;
+                            recovery_turn_item = Some(turn_item);
+                            insert_recovery_handoff(
+                                &mut context.ready,
+                                run_id,
+                                handoff,
+                                old_json["id"].as_str(),
+                            );
+                            context.recover_history = true;
+                            replaced_native = native_thread_id(&old_json);
+                            live = fresh_live;
+                            *lock(&live.loaded_key) = Some(thread_load_key(
+                                live.session.as_ref(),
+                                &replacement,
+                                &model_selection,
+                                &runtime_policy,
+                            ));
+                            replacement
+                        }
+                        Err(err) => return Err(StartError::Failed(err.to_string())),
+                    }
                 }
             }
             stored => {
@@ -1146,7 +1331,12 @@ impl Inner {
                         .await
                         .map_err(|e| e.to_string())?,
                 };
-                *lock(&live.loaded_key) = Some(load_key(&thread));
+                *lock(&live.loaded_key) = Some(thread_load_key(
+                    live.session.as_ref(),
+                    &thread,
+                    &model_selection,
+                    &runtime_policy,
+                ));
                 thread
             }
         };
@@ -1246,6 +1436,11 @@ impl Inner {
                 for mut handoff in rebound {
                     handoff["updatedAt"] = json!(now);
                     tx.append(draft("context-handoff.updated", handoff))?;
+                }
+                if let Some(mut item) = recovery_turn_item {
+                    item["providerThreadId"] = pt_id.clone();
+                    item["toProviderThreadId"] = pt_id.clone();
+                    tx.append(draft("turn-item.updated", item))?;
                 }
                 let mut stored_row = None;
                 // `providerTurnOrdinal`: after every turn already on the provider thread, as a
@@ -1448,24 +1643,60 @@ impl Inner {
         }
         // A run the provider asked for (`continuation.requested`) is an agent message with
         // `creationSource: provider`; the provider shows the output it holds for it.
-        let started = live
-            .session
-            .start_turn(input)
-            .await
-            .map_err(|e| StartError::Failed(e.to_string()));
+        let mut active_delivery = delivery;
+        let mut active_running_json = running_json;
+        let started = match live.session.start_turn(input.clone()).await {
+            Ok(()) => Ok(()),
+            Err(err)
+                if !context.recover_history && native_history::native_session_load_failed(&err) =>
+            {
+                // Restore pending handoff markers for the lost native session before recovering.
+                if let Some(plan) = active_delivery.take()
+                    && let Err(error) = self
+                        .persist_handoffs(thread_id, run_id, plan.handoffs)
+                        .await
+                {
+                    eprintln!("conn-engine: could not restore unsent context handoffs: {error}");
+                }
+                if self
+                    .has_pending_background_work(thread_id, &live, &active_running_json)
+                    .await
+                    .unwrap_or(true)
+                {
+                    Err(StartError::Failed(err.to_string()))
+                } else {
+                    let lost_thread_json = active_running_json.clone();
+                    self.recover_lost_native_session_on_start(
+                        thread_id,
+                        run_id,
+                        &attempt_id,
+                        &root,
+                        &instance,
+                        &mut context,
+                        &lost_thread_json,
+                        &user_text,
+                        &input,
+                        &mut active_delivery,
+                        &mut active_running_json,
+                    )
+                    .await
+                }
+            }
+            Err(err) => Err(StartError::Failed(err.to_string())),
+        };
         if started.is_ok()
-            && let Some(native) = native_thread_id(&running_json)
+            && let Some(native) = native_thread_id(&active_running_json)
             && let Some(mut note) = context.side_note
         {
-            note["toProviderThreadId"] = running_json["id"].clone();
+            note["toProviderThreadId"] = active_running_json["id"].clone();
             note["delivery"] = json!({"nativeThreadId":native,"status":"inline","itemIds":[]});
             if let Err(error) = self.persist_handoffs(thread_id, run_id, vec![note]).await {
                 eprintln!("conn-engine: could not record side chat context delivery: {error}");
             }
         }
         // Inline history went with the prompt, or the handoffs wait as they were.
-        if let Some(plan) = delivery {
-            let native = native_thread_id(&running_json);
+        if let Some(plan) = active_delivery {
+            let native = native_thread_id(&active_running_json);
             let records = if started.is_ok() {
                 plan.recorded(native.as_deref(), "inline")
             } else {
@@ -1477,6 +1708,291 @@ impl Inner {
             }
         }
         started
+    }
+
+    async fn has_pending_background_work(
+        &self,
+        thread_id: &str,
+        live: &Arc<LiveThread>,
+        provider_thread: &Value,
+    ) -> Result<bool, StartError> {
+        if live.has_background_work()
+            || provider_thread["pendingBackgroundTasks"]
+                .as_array()
+                .is_some_and(|tasks| !tasks.is_empty())
+        {
+            return Ok(true);
+        }
+        let tid = thread_id.to_owned();
+        let pt = provider_thread.clone();
+        self.db(move |store| {
+            let tx = store.tx()?;
+            let pending = crate::shell::has_native_background_work(&tx, &tid, &pt);
+            tx.rollback();
+            pending
+        })
+        .await
+        .map_err(StartError::Failed)
+    }
+
+    async fn mark_provider_thread_abandoned(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        provider_thread: &Value,
+        expected_run_status: &str,
+    ) -> Result<bool, StartError> {
+        if provider_thread["status"] == "error" {
+            return Ok(true);
+        }
+        let tid = thread_id.to_owned();
+        let rid = run_id.to_owned();
+        let mut pt = provider_thread.clone();
+        let expected = expected_run_status.to_owned();
+        self.write(move |tx| {
+            let Some(run) = tx.entity(&tid, "runs", &rid)? else {
+                return Ok(false);
+            };
+            if run["status"] != expected {
+                return Ok(false);
+            }
+            let now = tx.now().to_owned();
+            pt["status"] = json!("error");
+            pt["updatedAt"] = json!(now);
+            tx.append(Draft::new(&tid, "provider-thread.updated", pt).instance_of(&run))?;
+            Ok(true)
+        })
+        .await
+        .map_err(StartError::Failed)
+    }
+
+    /// The turn start (not resume) found the native session gone before any prompt was sent.
+    /// Recover into a fresh native session with a context handoff within this running run.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "turn-start recovery state passed from try_start_turn"
+    )]
+    async fn recover_lost_native_session_on_start(
+        self: &Arc<Self>,
+        thread_id: &str,
+        run_id: &str,
+        attempt_id: &str,
+        root: &str,
+        instance: &str,
+        context: &mut TurnContext,
+        lost_thread_json: &Value,
+        user_text: &str,
+        original_input: &TurnInput,
+        active_delivery: &mut Option<crate::handoff::Delivery>,
+        active_running_json: &mut Value,
+    ) -> Result<(), StartError> {
+        let old_native = native_thread_id(lost_thread_json);
+        if !self
+            .mark_provider_thread_abandoned(thread_id, run_id, lost_thread_json, "running")
+            .await?
+        {
+            return Err(StartError::Abandoned);
+        }
+        // Detach the active run from the dead session before closing it so its release
+        // pump does not fail the run we are recovering onto a fresh session.
+        if let Some(old_live) = self.live_thread(thread_id) {
+            old_live.take_active();
+        }
+        self.close_session(thread_id).await;
+        let fresh_live = match self
+            .open_live(
+                thread_id,
+                instance,
+                &format!("provider-session:{thread_id}:{run_id}:recover"),
+                &original_input.model_selection,
+                &original_input.runtime_policy,
+                &context.thread,
+            )
+            .await?
+        {
+            Some(live) => live,
+            None => return Err(StartError::Abandoned),
+        };
+        let replacement = fresh_live
+            .session
+            .ensure_thread(EnsureThreadInput {
+                thread_id: thread_id.into(),
+                title: context.thread["title"].as_str().map(str::to_owned),
+                model_selection: original_input.model_selection.clone(),
+                runtime_policy: original_input.runtime_policy.clone(),
+                existing_provider_thread: None,
+            })
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))?;
+        let mut recovered_json = to_json(&replacement);
+        let new_native = native_thread_id(&recovered_json);
+        if new_native.is_none() || new_native == old_native {
+            self.close_session(thread_id).await;
+            return Err(StartError::Failed(
+                "The provider returned the previous native thread during context recovery.".into(),
+            ));
+        }
+        if recovered_json.is_object() {
+            recovered_json["providerInstanceId"] = json!(instance);
+            let ordinal = context.run["ordinal"].clone();
+            if recovered_json["firstRunOrdinal"].is_null() {
+                recovered_json["firstRunOrdinal"] = ordinal.clone();
+            }
+            recovered_json["lastRunOrdinal"] = ordinal;
+            recovered_json["status"] = json!("active");
+            recovered_json["contextUsage"] = Value::Null;
+        }
+        if recovered_json.get("appThreadId").is_none_or(Value::is_null) {
+            recovered_json["appThreadId"] = json!(thread_id);
+        }
+        let (tid, rid, aid, root_id) = (
+            thread_id.to_owned(),
+            run_id.to_owned(),
+            attempt_id.to_owned(),
+            root.to_owned(),
+        );
+        let lost_for_item = lost_thread_json.clone();
+        let recovered_for_write = recovered_json.clone();
+        let committed = self
+            .write(move |tx| {
+                let Some(mut run) = tx.entity(&tid, "runs", &rid)? else {
+                    return Ok(None);
+                };
+                if run["status"] != "running" {
+                    return Ok(None);
+                }
+                let Some(thread) = tx.thread(&tid)? else {
+                    return Ok(None);
+                };
+                let now = tx.now().to_owned();
+                let mut handoff =
+                    crate::provider_handoff::prepare_recovered_history(tx, &thread, &run)?;
+                let pt_id = recovered_for_write["id"].clone();
+                handoff["toProviderThreadId"] = pt_id.clone();
+                let mut item =
+                    recovery_handoff_turn_item(tx, &tid, &run, &lost_for_item, &handoff, &now)?;
+                item["providerThreadId"] = pt_id.clone();
+                item["toProviderThreadId"] = pt_id.clone();
+                let draft = |event_type, payload| {
+                    Draft::new(&tid, event_type, payload)
+                        .run(Some(&rid))
+                        .node(Some(&root_id))
+                };
+                tx.append(draft("context-handoff.updated", handoff.clone()))?;
+                tx.append(draft("turn-item.updated", item))?;
+                let mut running = recovered_for_write.clone();
+                running["updatedAt"] = json!(now);
+                tx.append(
+                    Draft::new(&tid, "provider-thread.updated", running.clone()).instance_of(&run),
+                )?;
+                if thread["activeProviderThreadId"] != pt_id {
+                    let mut updated_thread = thread;
+                    updated_thread["activeProviderThreadId"] = pt_id.clone();
+                    tx.append(
+                        Draft::new(&tid, "thread.metadata-updated", updated_thread)
+                            .payload_instance(),
+                    )?;
+                }
+                if let Some(mut attempt) = tx.entity(&tid, "attempts", &aid)? {
+                    attempt["providerThreadId"] = pt_id.clone();
+                    if let Some(native) = native_thread_id(&running) {
+                        attempt["nativeThreadId"] = json!(native);
+                    }
+                    tx.append(draft("run-attempt.updated", attempt))?;
+                }
+                run["providerThreadId"] = pt_id.clone();
+                tx.append(draft("run.updated", run))?;
+                if let Some(mut node) = tx.entity(&tid, "nodes", &root_id)? {
+                    node["providerThreadId"] = pt_id.clone();
+                    tx.append(draft("node.updated", node))?;
+                }
+                let turn_ordinal = match pt_id.as_str() {
+                    Some(id) => tx
+                        .entities_where(&tid, "providerTurns", "providerThreadId", id)?
+                        .iter()
+                        .filter_map(|turn| turn["ordinal"].as_u64())
+                        .max()
+                        .unwrap_or(0),
+                    None => 0,
+                } + 1;
+                Ok(Some((handoff, running, turn_ordinal)))
+            })
+            .await?;
+        let Some((handoff, stored_running, turn_ordinal)) = committed else {
+            return Err(StartError::Abandoned);
+        };
+        let recovered_pt: ProviderThread = from_json(stored_running.clone()).unwrap_or(replacement);
+        {
+            let mut state = lock(&fresh_live.state);
+            state.provider_thread = Some(recovered_pt.clone());
+            state.streaming_mode = self
+                .host
+                .as_ref()
+                .map_or_else(crate::ResponseStreamingMode::default, |host| {
+                    host.response_streaming_mode(context.thread["projectId"].as_str())
+                });
+            state.active = Some(ActiveRun {
+                run_id: run_id.to_owned(),
+                ordinal: context.run["ordinal"].as_u64().unwrap_or(1),
+                root_node_id: root.to_owned(),
+                provider_turn_id: None,
+            });
+        }
+        *lock(&fresh_live.loaded_key) = Some(thread_load_key(
+            fresh_live.session.as_ref(),
+            &recovered_pt,
+            &original_input.model_selection,
+            &original_input.runtime_policy,
+        ));
+        insert_recovery_handoff(
+            &mut context.ready,
+            run_id,
+            handoff,
+            lost_thread_json["id"].as_str(),
+        );
+        for h in &mut context.ready {
+            if crate::merge_back::is_provisional(&h["toProviderThreadId"]) {
+                h["toProviderThreadId"] = stored_running["id"].clone();
+            }
+        }
+        *active_delivery = self
+            .deliver_handoffs(
+                &fresh_live,
+                &context.ready,
+                &context.handoffs,
+                &context.message,
+                &recovered_pt,
+                &stored_running,
+                thread_id,
+                run_id,
+                user_text,
+            )
+            .await?;
+        let intro = active_delivery
+            .as_ref()
+            .map(|plan| plan.inline_text())
+            .into_iter()
+            .chain(
+                context
+                    .side_note
+                    .as_ref()
+                    .and_then(|note| note["summaryText"].as_str())
+                    .map(str::to_owned),
+            )
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let text = crate::handoff::with_inline_context(&intro, user_text);
+        let mut recovered_input = original_input.clone();
+        recovered_input.provider_thread = recovered_pt;
+        recovered_input.provider_turn_ordinal = u32::try_from(turn_ordinal).unwrap_or(u32::MAX);
+        recovered_input.message.text = text;
+        *active_running_json = stored_running;
+        fresh_live
+            .session
+            .start_turn(recovered_input)
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))
     }
 
     /// `deliverContextHandoffs` for this run's ready handoffs: injected into the native

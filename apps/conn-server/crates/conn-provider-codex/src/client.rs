@@ -7,7 +7,7 @@
 //! resume their thread on it (see `generation`).
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -178,6 +178,10 @@ struct State {
     relays: Vec<Relay>,
     /// Native threads loaded on a process (started, resumed or forked there), by generation.
     loaded: HashMap<String, u64>,
+    /// Stdio MCP server names pinned into each loaded native thread's config overrides.
+    /// Codex keeps those overrides across in-place `thread/resume`, so removing a server
+    /// from config requires `thread/unsubscribe` + fresh `thread/resume`.
+    pinned_stdio_mcp: HashMap<String, HashSet<String>>,
     /// At most [`UNROUTED_KEPT`] frames, oldest first, with the native thread they name.
     unrouted: VecDeque<(String, Inbound)>,
     /// Closed sessions that wait for their subagents, by session id: the process generation
@@ -301,7 +305,25 @@ impl AppServer {
     }
 
     pub fn forget_loaded(&self, native: &str) {
-        self.lock().loaded.remove(native);
+        let mut state = self.lock();
+        state.loaded.remove(native);
+        state.pinned_stdio_mcp.remove(native);
+    }
+
+    pub fn pin_stdio_mcp(&self, native: &str, names: &[String]) {
+        let mut state = self.lock();
+        let entry = state.pinned_stdio_mcp.entry(native.to_owned()).or_default();
+        for name in names {
+            entry.insert(name.clone());
+        }
+    }
+
+    pub fn has_removed_pinned_stdio_mcp(&self, native: &str, current: &[String]) -> bool {
+        let state = self.lock();
+        state
+            .pinned_stdio_mcp
+            .get(native)
+            .is_some_and(|pinned| pinned.iter().any(|name| !current.contains(name)))
     }
 
     /// How many sessions share the process.
@@ -413,6 +435,7 @@ impl AppServer {
             let generation = state.generation;
             self.logins.clear();
             state.loaded.clear();
+            state.pinned_stdio_mcp.clear();
             state.unrouted.clear();
             state.limits = Value::Null;
             state.live = Some(Live {
@@ -795,6 +818,8 @@ impl AppServer {
                 };
                 let mut state = self.lock();
                 if method == "thread/closed" {
+                    state.loaded.remove(thread);
+                    state.pinned_stdio_mcp.remove(thread);
                     let _ = self.closed_threads.send(thread.to_owned());
                 }
                 let route = state.routes.get(thread).cloned();

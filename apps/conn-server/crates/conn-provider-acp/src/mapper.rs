@@ -770,6 +770,20 @@ impl<E: Env> Mapper<E> {
         self.close_text(TextKind::Assistant, out);
     }
 
+    pub(super) fn close_text_streams_for_new_tool(&mut self, out: &mut Vec<Out>) {
+        for kind in [TextKind::Assistant, TextKind::Reasoning] {
+            let should_close = self.turn.as_mut().is_some_and(|turn| {
+                Self::stream(turn, kind).current.as_ref().is_some_and(|s| {
+                    s.source_message_id.is_none() && !unnamed_text_ends_inside_code(&s.text)
+                })
+            });
+            if should_close {
+                self.close_text(kind, out);
+            }
+        }
+        self.close_text(TextKind::User, out);
+    }
+
     /// `appendText`.
     fn append_text(
         &mut self,
@@ -881,6 +895,11 @@ impl<E: Env> Mapper<E> {
             self.mark_compacted(Some(&format!("{session_id}\u{0}{id}")));
         }
         if self.project_detached_command(&session_id, kind, update, &mut out) {
+            return out;
+        }
+        if self.turn.is_some()
+            && self.project_detached_unawaited_tool(&session_id, kind, update, &mut out)
+        {
             return out;
         }
         if self.driver() == "antigravity" && self.is_root(&session_id) {
@@ -1157,27 +1176,6 @@ impl<E: Env> Mapper<E> {
             self.skip("a tool update with no turn running");
             return;
         };
-        // Named segments stay open across a tool; unnamed ones close.
-        let close_assistant = turn
-            .assistant
-            .current
-            .as_ref()
-            .is_some_and(|s| s.source_message_id.is_none());
-        let close_reasoning = turn
-            .reasoning
-            .current
-            .as_ref()
-            .is_some_and(|s| s.source_message_id.is_none());
-        if close_assistant {
-            self.close_text(TextKind::Assistant, out);
-        }
-        if close_reasoning {
-            self.close_text(TextKind::Reasoning, out);
-        }
-        self.close_text(TextKind::User, out);
-        let Some(turn) = self.turn.as_mut() else {
-            return;
-        };
         let key = incoming.tool_call_id.clone();
         let previous = turn.tools.get(&key).cloned();
         let merged = tools::merge(previous.as_ref(), incoming);
@@ -1221,6 +1219,10 @@ impl<E: Env> Mapper<E> {
         // `stoppedToolStatus`: after Stop a failure shows as the interruption it was.
         let stopped =
             (turn.interrupted && tool.status.as_deref() == Some("failed")).then_some("interrupted");
+        let item_native = format!("{}:tool:{}", turn.native_thread_id, tool.tool_call_id);
+        if !turn.item_ordinals.contains_key(&item_native) {
+            self.close_text_streams_for_new_tool(out);
+        }
         self.emit_tool(&tool, previous.as_ref(), projected.or(stopped), out);
     }
 
@@ -1352,6 +1354,13 @@ impl<E: Env> Mapper<E> {
             })
             .unwrap_or_default();
         for tool in open {
+            if foreground_only
+                && self.turn.as_ref().is_some_and(|turn| {
+                    turn.bg.unawaited_tool_call_ids.contains(&tool.tool_call_id)
+                })
+            {
+                continue;
+            }
             // Progress output replaces the start ACK, so the registered task id outlives it.
             if foreground_only && (self.is_background_tool(&tool) || self.is_command_tool(&tool)) {
                 continue;
@@ -2148,6 +2157,7 @@ impl<E: Env> Mapper<E> {
             turn.bg.reply_open = false;
             turn.bg.native_reply_pending = false;
         }
+        self.fail_released_tools(&mut out);
         self.bg.clear_exit_state();
         self.cancel_pending(&mut out);
         if self.turn.is_none() {
@@ -2192,6 +2202,86 @@ fn plan_step_status(raw: &Value) -> String {
         _ => "pending",
     }
     .to_owned()
+}
+
+fn leading_fence(line: &str) -> Option<(char, usize, &str)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < 3 && bytes.get(i) == Some(&b' ') {
+        i += 1;
+    }
+    let ch = *bytes.get(i)?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let start = i;
+    while bytes.get(i) == Some(&ch) {
+        i += 1;
+    }
+    let len = i - start;
+    if len < 3 {
+        return None;
+    }
+    Some((char::from(ch), len, line.get(i..)?))
+}
+
+/// `acpUnnamedTextEndsInsideCode`: returns `true` when unnamed streaming ACP text ends inside
+/// an unclosed code fence or inline code span, where splitting before a new tool call would
+/// corrupt the Markdown.
+pub(crate) fn unnamed_text_ends_inside_code(text: &str) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    let mut inline_code_ticks = 0usize;
+
+    for raw_line in text.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if let Some((fence_char, fence_len)) = fence {
+            if let Some((ch, len, rest)) = leading_fence(line)
+                && ch == fence_char
+                && len >= fence_len
+                && rest.bytes().all(|b| b == b' ' || b == b'\t')
+            {
+                fence = None;
+                inline_code_ticks = 0;
+            }
+            continue;
+        }
+
+        if let Some((ch, len, info)) = leading_fence(line)
+            && (ch == '~' || !info.contains('`'))
+        {
+            fence = Some((ch, len));
+            inline_code_ticks = 0;
+            continue;
+        }
+
+        if line.trim().is_empty() {
+            inline_code_ticks = 0;
+            continue;
+        }
+
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if inline_code_ticks == 0 && ch == '\\' {
+                let _ = chars.next();
+                continue;
+            }
+            if ch != '`' {
+                continue;
+            }
+            let mut run_len = 1usize;
+            while chars.peek() == Some(&'`') {
+                chars.next();
+                run_len += 1;
+            }
+            if inline_code_ticks == 0 {
+                inline_code_ticks = run_len;
+            } else if run_len == inline_code_ticks {
+                inline_code_ticks = 0;
+            }
+        }
+    }
+
+    fence.is_some() || inline_code_ticks > 0
 }
 
 fn set(value: &mut Value, key: &str, v: Value) {
@@ -2468,5 +2558,349 @@ mod tests {
         let outs = mapper.agent_exited("process crashed");
         assert!(outs.is_empty());
         assert!(!mapper.pending_background_work());
+    }
+
+    #[test]
+    fn unnamed_text_ends_inside_code_detects_unclosed_fences_and_inline_spans() {
+        assert!(unnamed_text_ends_inside_code(
+            "Permissions (config `umask 027` app `0750` & keyring `0"
+        ));
+        assert!(unnamed_text_ends_inside_code(
+            "Use ``git status`` and ``npm test"
+        ));
+        assert!(unnamed_text_ends_inside_code("Look at `foo."));
+        assert!(unnamed_text_ends_inside_code(
+            "Here is the script:\n```bash\necho 'done.'\n"
+        ));
+        assert!(unnamed_text_ends_inside_code("~~~\nls\n"));
+
+        assert!(!unnamed_text_ends_inside_code(
+            "Let me check `config.json`."
+        ));
+        assert!(!unnamed_text_ends_inside_code("Use \\`escaped\\` ticks."));
+        assert!(!unnamed_text_ends_inside_code(
+            "Here is the script:\n```bash\necho ok\n```\n"
+        ));
+        assert!(!unnamed_text_ends_inside_code(
+            "I'll search **/*.ts for usages."
+        ));
+        assert!(!unnamed_text_ends_inside_code("Checking"));
+        assert!(!unnamed_text_ends_inside_code(""));
+    }
+
+    #[test]
+    fn interleaved_tool_updates_preserve_streaming_markdown_and_split_clean_preambles() {
+        let run_steps = |steps: Vec<Value>| -> Vec<Value> {
+            let mut mapper = Mapper::new(
+                FixedEnv::default(),
+                &crate::antigravity::ANTIGRAVITY,
+                "antigravity",
+                "s",
+            );
+            mapper.set_root_session("sess-1");
+            let thread = mapper.make_provider_thread("t1", "sess-1");
+            let input = TurnInput {
+                native_thread_has_turns: None,
+                restart_continuation_of_run_id: None,
+                app_context: vec![],
+                app_thread: conn_contract::from_json(json!({
+                    "createdBy": "user", "creationSource": "web", "id": "t1", "projectId": "p1",
+                    "title": "T", "providerInstanceId": "antigravity",
+                    "modelSelection": {"instanceId": "antigravity", "model": "gemini-3"},
+                    "runtimeMode": "full-access", "interactionMode": "default", "branch": null,
+                    "worktreePath": null, "activeProviderThreadId": null,
+                    "lineage": {"parentThreadId": null, "relationshipToParent": null, "rootThreadId": "t1"},
+                    "forkedFrom": null, "createdAt": "x", "updatedAt": "x", "archivedAt": null,
+                }))
+                .unwrap(),
+                thread_id: "t1".into(),
+                run_id: "r1".into(),
+                run_ordinal: 1,
+                provider_turn_ordinal: 1,
+                attempt_id: "a1".into(),
+                root_node_id: "n1".into(),
+                provider_thread: conn_contract::from_json(thread).unwrap(),
+                message: conn_provider::TurnMessage::user("m1".into(), "hi".into(), vec![]),
+                model_selection: conn_contract::from_json(
+                    json!({"instanceId": "antigravity", "model": "gemini-3"}),
+                )
+                .unwrap(),
+                runtime_policy: conn_contract::from_json(
+                    json!({"runtimeMode": "full-access", "interactionMode": "default", "cwd": "/w"}),
+                )
+                .unwrap(),
+            };
+            let mut latest: HashMap<String, Value> = HashMap::new();
+            let mut record = |outs: Vec<Out>| {
+                for out in outs {
+                    if let Out::Event(e) = out {
+                        let v = serde_json::to_value(e).unwrap();
+                        if v["type"] == "turn_item.updated"
+                            && let Some(id) = v["turnItem"]["id"].as_str()
+                        {
+                            latest.insert(id.to_owned(), v["turnItem"].clone());
+                        }
+                    }
+                }
+            };
+            record(mapper.begin_turn(&input, "sess-1", "hi"));
+            for update in steps {
+                record(mapper.session_update(&json!({"sessionId": "sess-1", "update": update})));
+            }
+            record(mapper.finalize("completed", None));
+            let mut items: Vec<Value> = latest.into_values().collect();
+            items.sort_by_key(|item| item["ordinal"].as_u64().unwrap_or(u64::MAX));
+            items
+        };
+
+        let chunk = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
+
+        // 1. Brand-new tool mid-inline-code keeps a single assistant message intact.
+        let items = run_steps(vec![
+            chunk("Check permissions (bootstrap `umask 027` app `0750` & keyring `0"),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "cmd-1", "title": "ls", "kind": "execute", "status": "in_progress"}),
+            chunk("640`, OpenSSH `01-` ordering + `sshd -T`)."),
+        ]);
+        let assistants: Vec<&str> = items
+            .iter()
+            .filter(|i| i["type"] == "assistant_message")
+            .filter_map(|i| i["text"].as_str())
+            .collect();
+        assert_eq!(
+            assistants,
+            vec![
+                "Check permissions (bootstrap `umask 027` app `0750` & keyring `0640`, OpenSSH `01-` ordering + `sshd -T`)."
+            ]
+        );
+
+        // 2. Already-tracked background tool progress/completion mid-answer keeps one message.
+        let items = run_steps(vec![
+            json!({"sessionUpdate": "tool_call", "toolCallId": "bg-1", "title": "sleep 3", "kind": "execute", "status": "in_progress"}),
+            chunk("First sentence done."),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg-1", "status": "in_progress", "rawOutput": {"stdout": "."}}),
+            chunk(" Second sentence "),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg-1", "status": "completed", "rawOutput": {"stdout": "done"}}),
+            chunk("continues cleanly."),
+        ]);
+        let assistants: Vec<&str> = items
+            .iter()
+            .filter(|i| i["type"] == "assistant_message")
+            .filter_map(|i| i["text"].as_str())
+            .collect();
+        assert_eq!(
+            assistants,
+            vec!["First sentence done. Second sentence continues cleanly."]
+        );
+
+        // 3. Clean preamble (and unpaired ** glob) splits cleanly around a new sequential tool.
+        let items = run_steps(vec![
+            chunk("I'll search **/*.ts for usages."),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "seq-1", "title": "Read", "kind": "read", "status": "in_progress"}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "seq-1", "status": "completed"}),
+            chunk("Found 3 usages."),
+        ]);
+        let assistants: Vec<&Value> = items
+            .iter()
+            .filter(|i| i["type"] == "assistant_message")
+            .collect();
+        let tool = items
+            .iter()
+            .find(|i| i["type"] == "dynamic_tool")
+            .expect("sequential tool item");
+        assert_eq!(assistants.len(), 2);
+        assert_eq!(assistants[0]["text"], "I'll search **/*.ts for usages.");
+        assert_eq!(assistants[1]["text"], "Found 3 usages.");
+        assert!(assistants[0]["ordinal"].as_u64().unwrap() < tool["ordinal"].as_u64().unwrap());
+        assert!(tool["ordinal"].as_u64().unwrap() < assistants[1]["ordinal"].as_u64().unwrap());
+    }
+
+    #[test]
+    fn antigravity_advertises_supports_background_wait_and_releases_unawaited_outliving_tools() {
+        let caps_json = (crate::antigravity::ANTIGRAVITY.capabilities)();
+        assert_eq!(caps_json["tools"]["supportsBackgroundWait"], json!(true));
+        let parsed: conn_contract::ProviderCapabilities =
+            conn_contract::from_json(caps_json).unwrap();
+        assert_eq!(parsed.tools.supports_background_wait, Some(true));
+
+        let make_turn = |mapper: &mut Mapper<FixedEnv>| {
+            mapper.set_root_session("sess-1");
+            let thread = mapper.make_provider_thread("t1", "sess-1");
+            TurnInput {
+                native_thread_has_turns: None,
+                restart_continuation_of_run_id: None,
+                app_context: vec![],
+                app_thread: conn_contract::from_json(json!({
+                    "createdBy": "user", "creationSource": "web", "id": "t1", "projectId": "p1",
+                    "title": "T", "providerInstanceId": "antigravity",
+                    "modelSelection": {"instanceId": "antigravity", "model": "gemini-3"},
+                    "runtimeMode": "full-access", "interactionMode": "default", "branch": null,
+                    "worktreePath": null, "activeProviderThreadId": null,
+                    "lineage": {"parentThreadId": null, "relationshipToParent": null, "rootThreadId": "t1"},
+                    "forkedFrom": null, "createdAt": "x", "updatedAt": "x", "archivedAt": null,
+                }))
+                .unwrap(),
+                thread_id: "t1".into(),
+                run_id: "r1".into(),
+                run_ordinal: 1,
+                provider_turn_ordinal: 1,
+                attempt_id: "a1".into(),
+                root_node_id: "n1".into(),
+                provider_thread: conn_contract::from_json(thread).unwrap(),
+                message: conn_provider::TurnMessage::user("m1".into(), "start".into(), vec![]),
+                model_selection: conn_contract::from_json(
+                    json!({"instanceId": "antigravity", "model": "gemini-3"}),
+                )
+                .unwrap(),
+                runtime_policy: conn_contract::from_json(
+                    json!({"runtimeMode": "full-access", "interactionMode": "default", "cwd": "/w"}),
+                )
+                .unwrap(),
+            }
+        };
+
+        let mut mapper = Mapper::new(
+            FixedEnv::default(),
+            &crate::antigravity::ANTIGRAVITY,
+            "antigravity",
+            "s",
+        );
+        let input = make_turn(&mut mapper);
+        let _ = mapper.begin_turn(&input, "sess-1", "start");
+        let cmd_update = mapper.session_update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "cmd-bg-1",
+                "kind": "execute",
+                "title": "npm run dev",
+                "status": "in_progress",
+                "rawInput": {"CommandLine": "npm run dev", "WaitMsBeforeAsync": 10000}
+            }
+        }));
+        let original_item_id = cmd_update
+            .iter()
+            .find_map(|o| match o {
+                Out::Event(e) => {
+                    let v = serde_json::to_value(e).unwrap();
+                    (v["type"] == "turn_item.updated"
+                        && v["turnItem"]["nativeItemRef"]["nativeId"] == "cmd-bg-1")
+                        .then(|| v["turnItem"]["id"].as_str().unwrap().to_owned())
+                }
+                _ => None,
+            })
+            .expect("initial command item");
+
+        // Prompt settles while the command is still running: turn stays deferred.
+        let settle_outs = mapper.prompt_settled(PromptOutcome::Stopped("end_turn".into()));
+        assert!(mapper.has_turn());
+        assert!(mapper.has_deferred_work());
+        assert!(
+            !settle_outs
+                .iter()
+                .any(|o| matches!(o, Out::Event(ProviderEvent::TurnTerminal(_))))
+        );
+
+        // `awaited: false` releases the command and arms deferred finalization.
+        let (matched, release_outs) =
+            mapper.await_background_tasks("sess-1", &["sess-1/task-2".into()], false);
+        assert_eq!(matched, vec!["sess-1/task-2"]);
+        assert!(!mapper.has_deferred_work());
+        let timer = release_outs
+            .into_iter()
+            .find_map(|o| match o {
+                Out::Timer(t) => Some(t),
+                _ => None,
+            })
+            .expect("deferred finalize timer armed");
+
+        // Firing the finalize timer completes the turn without marking the released tool completed.
+        let finalized = mapper.timer_fired(timer);
+        assert!(!mapper.has_turn());
+        assert!(finalized.iter().any(|o| match o {
+            Out::Event(e) => {
+                let v = serde_json::to_value(e).unwrap();
+                v["type"] == "turn.terminal" && v["status"] == "completed"
+            }
+            _ => false,
+        }));
+        assert!(
+            !finalized.iter().any(|o| match o {
+                Out::Event(e) => {
+                    let v = serde_json::to_value(e).unwrap();
+                    v["type"] == "turn_item.updated"
+                        && v["turnItem"]["nativeItemRef"]["nativeId"] == "cmd-bg-1"
+                        && v["turnItem"]["status"] == "completed"
+                }
+                _ => false,
+            }),
+            "released running command must stay running at turn settle"
+        );
+
+        // Real completion later updates the original row and offers a continuation wake.
+        let late = mapper.session_update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "cmd-bg-1",
+                "kind": "execute",
+                "status": "completed",
+                "rawOutput": {"output": "Command exited with code 0.", "exit_code": 0}
+            }
+        }));
+        assert!(late.iter().any(|o| match o {
+            Out::Event(e) => {
+                let v = serde_json::to_value(e).unwrap();
+                v["type"] == "turn_item.updated"
+                    && v["turnItem"]["id"] == original_item_id
+                    && v["turnItem"]["status"] == "completed"
+                    && v.to_string().contains("Command exited with code 0.")
+            }
+            _ => false,
+        }));
+        assert!(late.iter().any(|o| match o {
+            Out::Event(e) => serde_json::to_value(e).unwrap()["type"] == "continuation.requested",
+            _ => false,
+        }));
+
+        // Agent exit fails a still-running released command's row.
+        let mut mapper2 = Mapper::new(
+            FixedEnv::default(),
+            &crate::antigravity::ANTIGRAVITY,
+            "antigravity",
+            "s",
+        );
+        let input2 = make_turn(&mut mapper2);
+        let _ = mapper2.begin_turn(&input2, "sess-1", "start");
+        let _ = mapper2.session_update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "cmd-bg-2",
+                "kind": "execute",
+                "title": "npm run dev",
+                "status": "in_progress",
+                "rawInput": {"CommandLine": "npm run dev", "WaitMsBeforeAsync": 10000}
+            }
+        }));
+        let _ = mapper2.prompt_settled(PromptOutcome::Stopped("end_turn".into()));
+        let (_, outs) = mapper2.await_background_tasks("sess-1", &["task-2".into()], false);
+        let timer = outs
+            .into_iter()
+            .find_map(|o| match o {
+                Out::Timer(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        let _ = mapper2.timer_fired(timer);
+        let exit_outs = mapper2.agent_exited("process died");
+        assert!(exit_outs.iter().any(|o| match o {
+            Out::Event(e) => {
+                let v = serde_json::to_value(e).unwrap();
+                v["type"] == "turn_item.updated"
+                    && v["turnItem"]["nativeItemRef"]["nativeId"] == "cmd-bg-2"
+                    && v["turnItem"]["status"] == "failed"
+            }
+            _ => false,
+        }));
     }
 }

@@ -94,7 +94,6 @@ pub struct Mapper<E: Env> {
     continuation_requested: bool,
     /// The last todo list per kind of source, so a new list supersedes it.
     latest_todo: Option<Value>,
-    plan_ids: HashMap<String, String>,
     task_list: Option<Vec<TaskEntry>>,
     /// Context window sizes the CLI reported per model (`modelUsage[model].contextWindow`).
     context_windows: HashMap<String, u64>,
@@ -143,6 +142,31 @@ const HELD_ROOT_CAP: usize = 512;
 pub(crate) struct Ledger {
     input: u64,
     output: u64,
+}
+
+pub(crate) type ModelLedger = Vec<(String, Ledger)>;
+
+/// Claude Code restores a resumed session's model ledger from 2.1.280 onward; earlier releases
+/// restart it at zero per process (`CLAUDE_RESUME_RESTORES_MODEL_LEDGER_VERSION`).
+pub(crate) fn claude_resume_restores_model_ledger(version: Option<&str>) -> bool {
+    let Some(version) = version else {
+        return false;
+    };
+    let mut parts = version.trim().split('.');
+    let Some(major) = parts.next().and_then(|p| p.parse::<u64>().ok()) else {
+        return false;
+    };
+    let Some(minor) = parts.next().and_then(|p| p.parse::<u64>().ok()) else {
+        return false;
+    };
+    let Some(patch) = parts
+        .next()
+        .and_then(|p| p.split(['-', '+']).next())
+        .and_then(|p| p.parse::<u64>().ok())
+    else {
+        return false;
+    };
+    (major, minor, patch) >= (2, 1, 280)
 }
 
 impl Ledger {
@@ -245,6 +269,13 @@ pub(crate) struct ToolCall {
     presentation: presentation::Presentation,
 }
 
+#[derive(Debug, Clone)]
+struct LastReply {
+    item_id: String,
+    text: String,
+    started_at: String,
+}
+
 struct Turn {
     thread_id: String,
     run_id: String,
@@ -262,6 +293,8 @@ struct Turn {
     started_at: String,
     permission_mode: String,
     ordinals: HashMap<String, u32>,
+    plan_ids: HashMap<String, String>,
+    last_reply: Option<LastReply>,
     message_id: Option<String>,
     next_block: HashMap<(String, bool), u32>,
     snapshot_block: HashMap<(String, bool), u32>,
@@ -375,7 +408,6 @@ impl<E: Env> Mapper<E> {
             wake: VecDeque::new(),
             continuation_requested: false,
             latest_todo: None,
-            plan_ids: HashMap::new(),
             task_list: None,
             context_windows: HashMap::new(),
             policy_asks: None,
@@ -415,13 +447,34 @@ impl<E: Env> Mapper<E> {
 
     /// A new CLI process: its `modelUsage` starts from nothing (`modelLedger: new Map()`).
     pub fn new_process(&mut self, generation: u64) {
+        self.new_process_with_ledger(generation, Some(Vec::new()));
+    }
+
+    /// A new CLI process with an explicit initial model ledger anchor (`Some(empty)` for a
+    /// fresh session, `Some(saved)` for a resumed session with a known anchor, or `None` for
+    /// a resumed session without a saved anchor).
+    pub(crate) fn new_process_with_ledger(
+        &mut self,
+        generation: u64,
+        initial_ledger: Option<ModelLedger>,
+    ) {
         self.process_generation = generation;
-        self.ledger = Some(Vec::new());
+        self.ledger = initial_ledger;
         self.echo_mode = EchoMode::Unknown;
         // Replacing the process cancels Claude's wakeup.
         self.scheduled.clear();
         // The SDK sends no first roster: a new process starts with none.
         self.roster.clear();
+    }
+
+    /// Older Claude Code releases (< 2.1.280) restart `modelUsage` at zero on resume.
+    pub(crate) fn reset_ledger_for_legacy_resume(&mut self) {
+        self.ledger = Some(Vec::new());
+    }
+
+    /// The current process's model ledger anchor, for persistence across idle releases.
+    pub(crate) fn ledger(&self) -> Option<ModelLedger> {
+        self.ledger.clone()
     }
 
     /// `requiresClaudeApproval` from the query policy. Unset, the live permission mode decides
@@ -452,7 +505,7 @@ impl<E: Env> Mapper<E> {
             self.pending.len(),
             self.subagents.len(),
             self.wake.len(),
-            self.plan_ids.len(),
+            self.turn.as_ref().map_or(0, |t| t.plan_ids.len()),
             self.context_windows.len(),
             self.task_list.as_ref().map_or(0, Vec::len),
             self.roster.sizes(),
@@ -567,7 +620,6 @@ impl<E: Env> Mapper<E> {
         self.wake.clear();
         self.continuation_requested = false;
         self.subagents.prune_settled();
-        self.plan_ids.clear();
         self.roster.release_notifications();
         let selection = conn_contract::to_json(&input.model_selection);
         let native_turn_id = format!("turn:{}", input.attempt_id.as_str());
@@ -590,6 +642,8 @@ impl<E: Env> Mapper<E> {
             started_at: now.clone(),
             permission_mode: permission_mode.into(),
             ordinals: HashMap::new(),
+            plan_ids: HashMap::new(),
+            last_reply: None,
             message_id: None,
             next_block: HashMap::new(),
             snapshot_block: HashMap::new(),
@@ -828,6 +882,9 @@ impl<E: Env> Mapper<E> {
                     _ => return,
                 };
                 let thinking = kind == StreamKind::Thinking;
+                if !thinking {
+                    turn.last_reply = None;
+                }
                 let counter = turn
                     .next_block
                     .entry((message_id.clone(), thinking))
@@ -886,17 +943,37 @@ impl<E: Env> Mapper<E> {
         };
         let message_id = msg.message.id.clone();
         complete_retry(turn, &now, out);
+        turn.last_reply = None;
         let mut agent_launches = Vec::new();
         let mut todos = Vec::new();
         for block in &msg.message.content {
             match block {
                 Block::Text { text } => {
                     let item_id = next_snapshot_item(turn, &message_id, false);
-                    if turn.streams.contains_key(&item_id) {
+                    if let Some(stream_started) =
+                        turn.streams.get(&item_id).map(|s| s.started_at.clone())
+                    {
                         let final_text = (!text.is_empty()).then_some(text.as_str());
                         complete_stream(turn, &item_id, final_text, "completed", &now, out);
+                        let reply_text = turn
+                            .streams
+                            .get(&item_id)
+                            .map(|s| s.text.clone())
+                            .unwrap_or_else(|| text.clone());
+                        if !reply_text.trim().is_empty() {
+                            turn.last_reply = Some(LastReply {
+                                item_id,
+                                text: reply_text,
+                                started_at: stream_started,
+                            });
+                        }
                     } else if !text.is_empty() && turn.emitted.insert(item_id.clone()) {
                         assistant_artifacts(turn, &item_id, text, "completed", &now, &now, out);
+                        turn.last_reply = Some(LastReply {
+                            item_id,
+                            text: text.clone(),
+                            started_at: now.clone(),
+                        });
                     }
                 }
                 Block::Thinking { thinking } => {
@@ -955,6 +1032,49 @@ impl<E: Env> Mapper<E> {
         let now = self.env.now();
         if msg.is_replay || self.turn.is_none() {
             return;
+        }
+        if let Some(feedback) = stop_hook_feedback(&msg)
+            && let Some(turn) = self.turn.as_mut()
+        {
+            let current = &turn.provider_thread["goal"];
+            let is_goal_feedback = current.is_object()
+                && feedback.starts_with(&format!(
+                    "[{}]: ",
+                    current["objective"].as_str().unwrap_or("")
+                ));
+            if !is_goal_feedback {
+                // Claude ended its native turn on this reply; the run continues only for the hook.
+                if let Some(answer) = turn.last_reply.clone() {
+                    assistant_artifacts_with_phase(
+                        turn,
+                        &answer.item_id,
+                        &answer.text,
+                        "completed",
+                        &answer.started_at,
+                        &now,
+                        Some("final_answer"),
+                        out,
+                    );
+                }
+                let native_item_id = msg.uuid.clone().unwrap_or_else(|| {
+                    format!(
+                        "stop-hook:{}:{}",
+                        turn.provider_turn_id,
+                        turn.ordinals.len()
+                    )
+                });
+                let mut item = notice_base(turn, &native_item_id, &now, "completed");
+                if msg.uuid.is_none() {
+                    item["nativeItemRef"]["strength"] = json!("weak");
+                }
+                item["type"] = json!("notification");
+                item["title"] = json!("Stop hook asked Claude to continue");
+                item["source"] = json!({"kind": "system"});
+                item["outcome"] = json!("updated");
+                item["summary"] = json!("Stop hook asked Claude to continue");
+                item["detail"] = json!(feedback.trim());
+                out.push(turn_item(item));
+            }
         }
         let UserContent::Blocks(blocks) = &msg.message.content else {
             return;
@@ -1307,6 +1427,7 @@ impl<E: Env> Mapper<E> {
             Some("aborted_streaming" | "aborted_tools")
         );
         if turn.steered && !turn.interrupt_requested && steer_abort {
+            turn.last_reply = None;
             if let Some(usage) = &msg.usage {
                 turn.steered_usage = Some(match turn.steered_usage.take() {
                     Some(sum) => sum.plus(usage),
@@ -2317,7 +2438,11 @@ impl<E: Env> Mapper<E> {
             return;
         };
         let native = format!("proposed_plan:{tool_use_id}");
-        let plan_id = ids::plan_id(&turn.thread_id, Some(&turn.run_id), DRIVER, &uuid);
+        let plan_id = turn
+            .plan_ids
+            .entry(native.clone())
+            .or_insert_with(|| ids::plan_id(&turn.thread_id, Some(&turn.run_id), DRIVER, &uuid))
+            .clone();
         let node_id = ids::node_from_item(DRIVER, &native);
         let native_ref = json!({"driver": DRIVER, "nativeId": tool_use_id, "strength": "strong"});
         let item_ordinal = ordinal(turn, &native);
@@ -2526,6 +2651,25 @@ fn complete_stream(
     }
 }
 
+/// `claudeStopHookFeedback`: what a blocking Stop hook told Claude when it continued the root turn.
+fn stop_hook_feedback(msg: &UserMsg) -> Option<String> {
+    if msg.parent_tool_use_id.is_some() || !msg.is_synthetic {
+        return None;
+    }
+    let text = match &msg.message.content {
+        UserContent::Text(s) => s.clone(),
+        UserContent::Blocks(blocks) => blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>(),
+    };
+    text.strip_prefix("Stop hook feedback:\n")
+        .map(str::to_owned)
+}
+
 /// `publishAssistantArtifacts`: node, message, turn item.
 fn assistant_artifacts(
     turn: &mut Turn,
@@ -2534,6 +2678,23 @@ fn assistant_artifacts(
     status: &str,
     started_at: &str,
     now: &str,
+    out: &mut Vec<Out>,
+) {
+    assistant_artifacts_with_phase(turn, item_id, text, status, started_at, now, None, out);
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fields of one assistant artifact emission"
+)]
+fn assistant_artifacts_with_phase(
+    turn: &mut Turn,
+    item_id: &str,
+    text: &str,
+    status: &str,
+    started_at: &str,
+    now: &str,
+    phase: Option<&str>,
     out: &mut Vec<Out>,
 ) {
     let item_ordinal = ordinal(turn, item_id);
@@ -2564,7 +2725,7 @@ fn assistant_artifacts(
             "createdAt": started_at, "updatedAt": now,
         }),
     );
-    out.push(turn_item(json!({
+    let mut item = json!({
         "id": ids::turn_item_from_item(DRIVER, item_id), "threadId": turn.thread_id,
         "runId": turn.run_id, "nodeId": node_id,
         "providerThreadId": turn.provider_thread_id, "providerTurnId": turn.provider_turn_id,
@@ -2572,7 +2733,11 @@ fn assistant_artifacts(
         "status": status, "title": null, "startedAt": started_at, "completedAt": completed_at,
         "updatedAt": now, "type": "assistant_message", "messageId": message_id,
         "text": text, "streaming": running,
-    })));
+    });
+    if let Some(phase) = phase {
+        item["phase"] = json!(phase);
+    }
+    out.push(turn_item(item));
 }
 
 fn reasoning_item(
@@ -3649,7 +3814,7 @@ impl<E: Env> Mapper<E> {
             return;
         };
         let projection = format!("todo_list:{native_item_id}");
-        let plan_id = self
+        let plan_id = turn
             .plan_ids
             .entry(projection.clone())
             .or_insert_with(|| ids::plan_id(&turn.thread_id, Some(&turn.run_id), DRIVER, &uuid))

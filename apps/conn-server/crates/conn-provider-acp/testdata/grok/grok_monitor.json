@@ -1,5 +1,5 @@
 {
- "note": "ProviderAdapterV2 calls and events from T3's grok adapter replaying fixtures/grok_monitor/grok_transcript.ndjson through the orchestrator fixture runner at 328fe32fd0; driver dropped. Thread usage projections captured separately from T3 16acd71825.",
+ "note": "ProviderAdapterV2 calls and events from T3's grok adapter replaying fixtures/grok_monitor/grok_transcript.ndjson through the orchestrator fixture runner at 328fe32fd0; driver dropped. Thread usage projections captured separately from T3 16acd71825. Updated for upstream 494d328909 (#44638): updates to already-tracked or suppressed tools no longer split active text/reasoning streams.",
  "capturedOn": "2026-11-22",
  "outcome": "passed",
  "gates": [
@@ -618,7 +618,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -644,7 +644,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -964,7 +964,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -990,7 +990,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -3645,7 +3645,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -3671,7 +3671,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -5252,7 +5252,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -5278,7 +5278,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -5623,7 +5623,7 @@
       "sessionId": "00000000-0000-4000-8000-000000000001",
       "update": {
        "sessionUpdate": "last_turn_summary",
-       "summary": "ROOT_DONE — tick monitor is running",
+       "summary": "ROOT_DONE \u2014 tick monitor is running",
        "prompt_id": "t3-xai-prompt-1"
       },
       "_meta": {
@@ -7794,7 +7794,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -7820,7 +7820,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -9967,7 +9967,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -9993,7 +9993,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -12498,7 +12498,7 @@
         },
         {
          "name": "implement",
-         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2–7 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
+         "description": "Run the full implement-review-fix loop using implementer and reviewer personas. Supports effort-based multi-reviewer scaling (2\u20137 reviewers) with automatic specialization selection. Includes memory-based feedback loop that learns from past review patterns. Loops until all reviewers find 0 issues of any severity.",
          "input": {
           "hint": "[--effort N] <description of what to implement>"
          },
@@ -12524,7 +12524,7 @@
         },
         {
          "name": "long-running-background-tasks",
-         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it — background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
+         "description": "Required reading before you start, watch, or wait on anything that keeps running after you launch it \u2014 background jobs, watchers, scheduled loops, CI, pull requests, training runs, dev servers, long builds. Read it before you launch such work and before you report on its state. Saying where a running job stands counts as working on it. Use when: about to launch, supervise, inspect, diagnose, or report on work that keeps running after it is started.",
          "input": null,
          "_meta": {
           "scope": "bundled",
@@ -12768,7 +12768,7 @@
       "sessionId": "00000000-0000-4000-8000-000000000001",
       "update": {
        "sessionUpdate": "last_turn_summary",
-       "summary": "Watch finished; ticks 1–3 printed cleanly",
+       "summary": "Watch finished; ticks 1\u20133 printed cleanly",
        "prompt_id": "task-completed-00000000-0000-4000-8000-000000000002"
       },
       "_meta": {
@@ -14062,307 +14062,233 @@
    }
   },
   {
-   "type": "node.updated",
    "node": {
-    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "kind": "reasoning",
-    "status": "completed",
-    "countsForRun": false,
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:2",
-     "strength": "weak"
-    },
-    "runtimeRequestId": null,
     "checkpointScopeId": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": "1970-01-01T00:00:00.002Z"
-   }
-  },
-  {
-   "type": "turn_item.updated",
-   "turnItem": {
-    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:2",
-     "strength": "weak"
-    },
-    "parentItemId": null,
-    "ordinal": 106,
-    "status": "completed",
-    "title": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": "1970-01-01T00:00:00.002Z",
-    "updatedAt": "1970-01-01T00:00:00.002Z",
-    "type": "reasoning",
-    "text": "The user asked me to start a monitor and then end my turn with exactly ROOT_DONE. I did that. Now a monitor event came in with \"tick 1\". \nI see the monitor event for tick 1. Since the user specifically told me to start the monitor and then end my turn with ROOT_DONE as soon as it started, I should acknowledge this event without doing anything else that would delay or interfere with the original request.",
-    "streaming": false
-   }
-  },
-  {
-   "type": "node.updated",
-   "node": {
-    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "kind": "tool_call",
-    "status": "running",
-    "countsForRun": true,
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-     "strength": "strong"
-    },
-    "runtimeRequestId": null,
-    "checkpointScopeId": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": null
-   }
-  },
-  {
-   "type": "turn_item.updated",
-   "turnItem": {
-    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-     "strength": "strong"
-    },
-    "parentItemId": null,
-    "ordinal": 103,
-    "status": "running",
-    "title": "Start monitor: Watch three tick echoes",
-    "startedAt": "1970-01-01T00:00:00.002Z",
     "completedAt": null,
-    "updatedAt": "1970-01-01T00:00:00.002Z",
-    "type": "command_execution",
+    "countsForRun": true,
+    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+    "kind": "tool_call",
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+     "strength": "strong"
+    },
+    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "runtimeRequestId": null,
+    "startedAt": "<now>",
+    "status": "running",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7"
+   },
+   "type": "node.updated"
+  },
+  {
+   "turnItem": {
+    "completedAt": null,
+    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
     "input": "for i in 1 2 3; do sleep 8; echo tick $i; done",
+    "monitor": true,
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+     "strength": "strong"
+    },
+    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+    "ordinal": 103,
     "output": "tick 1\ntick 2\n",
-    "monitor": true
-   }
-  },
-  {
-   "type": "node.updated",
-   "node": {
-    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A3",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "kind": "reasoning",
-    "status": "running",
-    "countsForRun": false,
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:3",
-     "strength": "weak"
-    },
-    "runtimeRequestId": null,
-    "checkpointScopeId": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": null
-   }
-  },
-  {
-   "type": "turn_item.updated",
-   "turnItem": {
-    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A3",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A3",
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:3",
-     "strength": "weak"
-    },
     "parentItemId": null,
-    "ordinal": 107,
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "startedAt": "<now>",
     "status": "running",
-    "title": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": null,
-    "updatedAt": "1970-01-01T00:00:00.002Z",
-    "type": "reasoning",
-    "text": "\n\nThe event is just a notification that the monitor is running - not a new user input.",
-    "streaming": true
-   }
-  },
-  {
-   "type": "node.updated",
-   "node": {
-    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A3",
     "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "kind": "reasoning",
-    "status": "completed",
-    "countsForRun": false,
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:3",
-     "strength": "weak"
-    },
-    "runtimeRequestId": null,
-    "checkpointScopeId": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": "1970-01-01T00:00:00.002Z"
-   }
-  },
-  {
-   "type": "turn_item.updated",
-   "turnItem": {
-    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A3",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A3",
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:3",
-     "strength": "weak"
-    },
-    "parentItemId": null,
-    "ordinal": 107,
-    "status": "completed",
-    "title": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": "1970-01-01T00:00:00.002Z",
-    "updatedAt": "1970-01-01T00:00:00.002Z",
-    "type": "reasoning",
-    "text": "\n\nThe event is just a notification that the monitor is running - not a new user input. I'll keep working by staying quiet on this turn, as there's no additional task to perform right now. The monitor will continue with ticks 2 and 3 as expected.",
-    "streaming": false
-   }
-  },
-  {
-   "type": "node.updated",
-   "node": {
-    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "kind": "tool_call",
-    "status": "running",
-    "countsForRun": true,
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-     "strength": "strong"
-    },
-    "runtimeRequestId": null,
-    "checkpointScopeId": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": null
-   }
-  },
-  {
-   "type": "turn_item.updated",
-   "turnItem": {
-    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
-    "nativeItemRef": {
-     "driver": "grok",
-     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-     "strength": "strong"
-    },
-    "parentItemId": null,
-    "ordinal": 103,
-    "status": "running",
     "title": "Start monitor: Watch three tick echoes",
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": null,
-    "updatedAt": "1970-01-01T00:00:00.002Z",
     "type": "command_execution",
-    "input": "for i in 1 2 3; do sleep 8; echo tick $i; done",
-    "output": "tick 1\ntick 2\ntick 3\n",
-    "monitor": true
-   }
+    "updatedAt": "<now>"
+   },
+   "type": "turn_item.updated"
   },
   {
-   "type": "node.updated",
    "node": {
-    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
-    "kind": "tool_call",
-    "status": "completed",
+    "checkpointScopeId": null,
+    "completedAt": null,
     "countsForRun": true,
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+    "kind": "tool_call",
     "nativeItemRef": {
      "driver": "grok",
      "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
      "strength": "strong"
     },
+    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
     "runtimeRequestId": null,
-    "checkpointScopeId": null,
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": "1970-01-01T00:00:00.002Z"
-   }
+    "startedAt": "<now>",
+    "status": "running",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7"
+   },
+   "type": "node.updated"
   },
   {
-   "type": "turn_item.updated",
    "turnItem": {
+    "completedAt": null,
     "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
-    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
-    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "input": "for i in 1 2 3; do sleep 8; echo tick $i; done",
+    "monitor": true,
     "nativeItemRef": {
      "driver": "grok",
      "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
      "strength": "strong"
     },
-    "parentItemId": null,
+    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
     "ordinal": 103,
-    "status": "completed",
-    "title": "Start monitor: Watch three tick echoes",
-    "startedAt": "1970-01-01T00:00:00.002Z",
-    "completedAt": "1970-01-01T00:00:00.002Z",
-    "updatedAt": "1970-01-01T00:00:00.002Z",
-    "type": "command_execution",
-    "input": "for i in 1 2 3; do sleep 8; echo tick $i; done",
     "output": "tick 1\ntick 2\ntick 3\n",
-    "monitor": true
-   }
+    "parentItemId": null,
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "startedAt": "<now>",
+    "status": "running",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
+    "title": "Start monitor: Watch three tick echoes",
+    "type": "command_execution",
+    "updatedAt": "<now>"
+   },
+   "type": "turn_item.updated"
+  },
+  {
+   "node": {
+    "checkpointScopeId": null,
+    "completedAt": "<now>",
+    "countsForRun": true,
+    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+    "kind": "tool_call",
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+     "strength": "strong"
+    },
+    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "runtimeRequestId": null,
+    "startedAt": "<now>",
+    "status": "completed",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7"
+   },
+   "type": "node.updated"
+  },
+  {
+   "turnItem": {
+    "completedAt": "<now>",
+    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+    "input": "for i in 1 2 3; do sleep 8; echo tick $i; done",
+    "monitor": true,
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "call-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+     "strength": "strong"
+    },
+    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Atool%3Acall-dc9963d7-11f8-4dce-a8b4-2d8efbd7b60c-0",
+    "ordinal": 103,
+    "output": "tick 1\ntick 2\ntick 3\n",
+    "parentItemId": null,
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "startedAt": "<now>",
+    "status": "completed",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
+    "title": "Start monitor: Watch three tick echoes",
+    "type": "command_execution",
+    "updatedAt": "<now>"
+   },
+   "type": "turn_item.updated"
+  },
+  {
+   "turnItem": {
+    "completedAt": null,
+    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:2",
+     "strength": "weak"
+    },
+    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
+    "ordinal": 106,
+    "parentItemId": null,
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "startedAt": "<now>",
+    "status": "running",
+    "streaming": true,
+    "text": "The user asked me to start a monitor and then end my turn with exactly ROOT_DONE. I did that. Now a monitor event came in with \"tick 1\". \nI see the monitor event for tick 1. Since the user specifically told me to start the monitor and then end my turn with ROOT_DONE as soon as it started, I should acknowledge this event without doing anything else that would delay or interfere with the original request.\n\nThe event is just a notification that the monitor is running - not a new user input. I'll keep working by staying quiet on this turn, as there's no additional task to perform right now. The monitor will continue with ticks 2 and 3 as expected.",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
+    "title": null,
+    "type": "reasoning",
+    "updatedAt": "<now>"
+   },
+   "type": "turn_item.updated"
+  },
+  {
+   "node": {
+    "checkpointScopeId": null,
+    "completedAt": "<now>",
+    "countsForRun": false,
+    "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
+    "kind": "reasoning",
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:2",
+     "strength": "weak"
+    },
+    "parentNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "rootNodeId": "node:run:run%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1:root",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "runtimeRequestId": null,
+    "startedAt": "<now>",
+    "status": "completed",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7"
+   },
+   "type": "node.updated"
+  },
+  {
+   "turnItem": {
+    "completedAt": "<now>",
+    "id": "turn-item:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
+    "nativeItemRef": {
+     "driver": "grok",
+     "nativeId": "00000000-0000-4000-8000-000000000001:turn:1:reasoning:2",
+     "strength": "weak"
+    },
+    "nodeId": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1%3Areasoning%3A2",
+    "ordinal": 106,
+    "parentItemId": null,
+    "providerThreadId": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:grok:native-turn:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A1",
+    "runId": "run:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ordinal:1",
+    "startedAt": "<now>",
+    "status": "completed",
+    "streaming": false,
+    "text": "The user asked me to start a monitor and then end my turn with exactly ROOT_DONE. I did that. Now a monitor event came in with \"tick 1\". \nI see the monitor event for tick 1. Since the user specifically told me to start the monitor and then end my turn with ROOT_DONE as soon as it started, I should acknowledge this event without doing anything else that would delay or interfere with the original request.\n\nThe event is just a notification that the monitor is running - not a new user input. I'll keep working by staying quiet on this turn, as there's no additional task to perform right now. The monitor will continue with ticks 2 and 3 as expected.",
+    "threadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
+    "title": null,
+    "type": "reasoning",
+    "updatedAt": "<now>"
+   },
+   "type": "turn_item.updated"
   },
   {
    "type": "provider_turn.updated",
@@ -15044,6 +14970,39 @@
    }
   },
   {
+   "type": "provider_thread.updated",
+   "providerThread": {
+    "id": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
+    "driver": "grok",
+    "providerInstanceId": "grok",
+    "providerSessionId": "provider-session:provider-instance:grok:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ea50ea93-b0ab-4c77-a9e4-4fcde38dabb3",
+    "appThreadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
+    "ownerNodeId": null,
+    "nativeThreadRef": {
+     "driver": "grok",
+     "nativeId": "00000000-0000-4000-8000-000000000001",
+     "strength": "strong"
+    },
+    "nativeConversationHeadRef": null,
+    "status": "active",
+    "firstRunOrdinal": 1,
+    "lastRunOrdinal": 2,
+    "handoffIds": [],
+    "forkedFrom": null,
+    "pendingBackgroundTasks": [],
+    "contextUsage": {
+     "usedTokens": 25327
+    },
+    "nativeMetadata": {
+     "title": "Monitor sleep-echo tick loop command",
+     "itemIdentityVersion": 2
+    },
+    "goal": null,
+    "createdAt": "1970-01-01T00:00:00.001Z",
+    "updatedAt": "1970-01-01T00:00:03.002Z"
+   }
+  },
+  {
    "type": "node.updated",
    "node": {
     "id": "node:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A2%3Aassistant%3A1",
@@ -15109,39 +15068,6 @@
     "messageId": "message:provider:grok:native-item:provider-instance%3Agrok%3A00000000-0000-4000-8000-000000000001%3Aturn%3A2%3Aassistant%3A1",
     "text": "The watch finished. I'll pull its output and confirm the three ticks.",
     "streaming": false
-   }
-  },
-  {
-   "type": "provider_thread.updated",
-   "providerThread": {
-    "id": "provider-thread:provider:grok:native-thread:pending%3Arun%3Athread%3Athread%253Afixture%253Agrok_monitor%253Aproject%253Aproject%25253Afixture%25253Agrok_monitor%25253Af2604e9d-55b7-45de-a716-838867faae7e%253A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7%3Aordinal%3A1",
-    "driver": "grok",
-    "providerInstanceId": "grok",
-    "providerSessionId": "provider-session:provider-instance:grok:thread:thread%3Afixture%3Agrok_monitor%3Aproject%3Aproject%253Afixture%253Agrok_monitor%253Af2604e9d-55b7-45de-a716-838867faae7e%3A0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7:ea50ea93-b0ab-4c77-a9e4-4fcde38dabb3",
-    "appThreadId": "thread:fixture:grok_monitor:project:project%3Afixture%3Agrok_monitor%3Af2604e9d-55b7-45de-a716-838867faae7e:0f2eb5a3-17c3-45d8-831a-e78b17f6c3d7",
-    "ownerNodeId": null,
-    "nativeThreadRef": {
-     "driver": "grok",
-     "nativeId": "00000000-0000-4000-8000-000000000001",
-     "strength": "strong"
-    },
-    "nativeConversationHeadRef": null,
-    "status": "active",
-    "firstRunOrdinal": 1,
-    "lastRunOrdinal": 2,
-    "handoffIds": [],
-    "forkedFrom": null,
-    "pendingBackgroundTasks": [],
-    "contextUsage": {
-     "usedTokens": 25327
-    },
-    "nativeMetadata": {
-     "title": "Monitor sleep-echo tick loop command",
-     "itemIdentityVersion": 2
-    },
-    "goal": null,
-    "createdAt": "1970-01-01T00:00:00.001Z",
-    "updatedAt": "1970-01-01T00:00:03.002Z"
    }
   },
   {

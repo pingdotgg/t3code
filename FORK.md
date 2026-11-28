@@ -49,12 +49,11 @@ engine, contract and MCP); the skill defines that scope. Keep the field names.
 
 <!-- provider-audit-checkpoint:start -->
 
-- **Upstream reviewed through:** `05e36746364bef7778ee9f2cc07dc2a3d4fe210b`
-- **Conn tested against:** `51f9f0bdabe15b3287910e85f6d4952140fd9b48`
-- **Date:** 2026-11-19
-- **Report:** none. This baseline is the last full upstream merge, not an audited point.
-  Conn PRs #438, #457 and #459 record no explicit "reviewed through" SHA.
-- **Unexamined areas:** every upstream provider change after this SHA.
+- **Upstream reviewed through:** `1068d8a6c6902353630c825fb45878b9c0ac43f1`
+- **Conn tested against:** `83c49746c0495f89d045f1d0db2db11c9a1d7a70`
+- **Date:** 2026-11-28
+- **Report:** Implemented and replay-verified P0 + highest-impact P1 upstream provider fixes on `fix/upstream-provider-p0-p1`: Antigravity/ACP `supportsBackgroundWait` & `awaited: false` detached tools (`9a9cfe2910`, #39990), Engine Antigravity missing native-session recovery (`d01ce6da1d`, #44172), Codex stdio MCP server removal reload (`452d8f0dfd`, #44418), Codex idempotent rollback (`fd9b7e83ec`, #44109), ACP mid-token tool updates preserving streaming Markdown (`494d328909`, #44638), and Claude blocking non-goal Stop hooks (`c4e93f21be`, #27747), turn-scoped `plan_ids` (`0356d68835`, #41244), and `>= 2.1.280` resumed model ledger anchoring (`2c019f21ec`, #44311).
+- **Unexamined areas:** Remaining deferred P1/P2 upstream items in this window (Antigravity idle subagent settlement without `send_message` `1068d8a6c6`, Antigravity `/goal` display `34ebf307f7`, ACP cross-project session history retry `2bebf9ebe9` and re-import after deletion `96d1bf04f9`, Codex declined file-change/auto-review status `36f4801cb3`/`cce3f8bccb` and start-failure diagnostics `755b73c2eb`, Claude settings/plugins main-checkout resolution `05d42458a6`, MCP model options object map `999b9ad3ac`, image attachment byte-sniffed media type `9d1f3629b7`, browser automation without a tab `fa5f73697f`), plus adjacent areas: `document extractors`, `skill discovery`, `text generation`, `bundled.json`.
 
 <!-- provider-audit-checkpoint:end -->
 

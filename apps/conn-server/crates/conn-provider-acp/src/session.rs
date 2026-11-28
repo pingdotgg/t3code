@@ -1284,7 +1284,10 @@ impl Inner {
         }
         let completed_load = result.is_some() && method == "session/load";
         let setup = match result {
-            Some(result) => result.map_err(|e| failed(self.config.flavor, method, &e))?,
+            Some(result) => result.map_err(|e| match e {
+                CallError::Closed => ProviderError::SessionStopped,
+                other => failed(self.config.flavor, method, &other),
+            })?,
             None => {
                 let weak = Arc::downgrade(self);
                 let connection = connection.clone();
@@ -3278,6 +3281,31 @@ impl Session for AcpSession {
         self.inner
             .pending_background
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn await_background_tasks(
+        &self,
+        input: conn_provider::AwaitBackgroundTasksInput,
+    ) -> BoxFuture<'_, ProviderResult<Vec<String>>> {
+        Box::pin(async move {
+            let inner = &self.inner;
+            if inner.config.flavor.tool_outlives_prompt.is_none() {
+                return Err(ProviderError::Unsupported {
+                    operation: "await_background_tasks",
+                });
+            }
+            let thread = to_json(&input.provider_thread);
+            let Some(native) = thread["nativeThreadRef"]["nativeId"].as_str() else {
+                return Ok(Vec::new());
+            };
+            let mut state = inner.state.lock().await;
+            let (matched, outs) =
+                state
+                    .mapper
+                    .await_background_tasks(native, &input.task_ids, input.awaited);
+            inner.deliver(&mut state, outs).await;
+            Ok(matched)
+        })
     }
 
     fn steer_turn(&self, input: conn_provider::SteerInput) -> BoxFuture<'_, ProviderResult<()>> {

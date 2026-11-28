@@ -783,8 +783,31 @@ fn capabilities() -> Value {
     caps["sessions"]["supportsModelSwitchInSession"] = json!(true);
     caps["sessions"]["supportsRuntimeModeSwitchInSession"] = json!(true);
     caps["tools"]["supportsMcpTools"] = json!(true);
+    caps["tools"]["supportsBackgroundWait"] = json!(true);
     caps["subagents"]["supportsSubagents"] = json!(true);
     caps
+}
+
+pub(crate) fn is_schedule_tool(tool: &crate::tools::ToolState) -> bool {
+    matches!(
+        tool.title.as_deref(),
+        Some("Running schedule" | "Run schedule")
+    )
+}
+
+/// `antigravityCommandOutlivesPrompt`: a non-daemon command the agent awaits.
+pub(crate) fn command_outlives_prompt(tool: &crate::tools::ToolState) -> bool {
+    !is_schedule_tool(tool)
+        && tool.kind.as_deref() == Some("execute")
+        && tool
+            .data
+            .get("rawInput")
+            .is_none_or(|r| r["IsDaemon"] != true)
+}
+
+/// `antigravityToolOutlivesPrompt`: schedules and non-daemon commands outlive prompt settle.
+pub(crate) fn tool_outlives_prompt(tool: &crate::tools::ToolState) -> bool {
+    is_schedule_tool(tool) || command_outlives_prompt(tool)
 }
 
 pub(crate) fn attachment_blocks(
@@ -1173,6 +1196,7 @@ pub static ANTIGRAVITY: Flavor = Flavor {
         lifecycle: |_, _| None,
         subagent,
     }),
+    tool_outlives_prompt: Some(tool_outlives_prompt),
     mcp_over_http: true,
     supports_image_prompts: true,
     rpc_failure,

@@ -1963,3 +1963,184 @@ async fn a_stop_hook_only_holds_an_active_goal_with_a_delegated_wake() {
         helper.stop_if_idle().await;
     }
 }
+
+/// Upstream #44311 (`2c019f21ec`): Claude Code >= 2.1.280 restores cumulative `modelUsage`
+/// across resumed sessions. Retaining the per-native-thread ledger anchor across idle session
+/// releases prevents double-counting earlier turns, while an unanchored resume skips only the
+/// first turn's `otherUsage` and a legacy `< 2.1.280` CLI resets the ledger per process.
+#[tokio::test(flavor = "current_thread")]
+async fn resumed_claude_session_does_not_double_count_earlier_turns() {
+    use serde_json::json;
+    if !node_available() {
+        eprintln!("skipped: no node");
+        return;
+    }
+    let dir = Scratch::new("resume-model-ledger");
+    let (helper, log) = fake_host(&dir.0, true);
+    let cwd = dir.cwd();
+    let shared_ledgers = crate::session::ModelLedgers::default();
+    let frames_path = format!("{}.frames", log.display());
+
+    let open_session = |id: &str, ledgers: crate::session::ModelLedgers| {
+        let (tx, events) = mpsc::channel(crate::session::EVENT_CAPACITY);
+        let session = ClaudeSession::open_with_ledgers(
+            id.into(),
+            "claudeAgent",
+            no_home_config(),
+            helper.clone(),
+            tx,
+            vec![],
+            Default::default(),
+            ledgers,
+        );
+        (session, events)
+    };
+    let turn_usage = |seen: &[serde_json::Value]| -> serde_json::Value {
+        seen.iter()
+            .rev()
+            .find(|e| {
+                e["type"] == "provider_turn.updated" && e["providerTurn"]["status"] == "completed"
+            })
+            .expect("completed provider_turn.updated")["providerTurn"]["turnTokenUsage"]
+            .clone()
+    };
+
+    // 1. Fresh session on >= 2.1.280: main usage 100/20, cumulative modelUsage 130/25 -> other 30/5.
+    let (session1, mut events1) = open_session("ledger-s1", shared_ledgers.clone());
+    let thread = new_thread(&session1, "full-access", &cwd).await;
+    std::fs::write(
+        &frames_path,
+        json!([
+            {"type": "system", "subtype": "init", "claude_code_version": "2.1.332"},
+            {
+                "type": "result", "subtype": "success", "is_error": false, "result": "one",
+                "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1, "total_cost_usd": 0.01,
+                "usage": {"input_tokens": 100, "output_tokens": 20},
+                "modelUsage": {"claude-sonnet-4-6": {"inputTokens": 130, "outputTokens": 25}}
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    session1
+        .start_turn(turn(1, &thread, "one", "full-access", &cwd))
+        .await
+        .unwrap();
+    let usage1 = turn_usage(&until(&mut events1, is_terminal).await);
+    assert_eq!(usage1["inputTokens"], 100);
+    assert_eq!(usage1["outputTokens"], 20);
+    assert_eq!(
+        usage1["otherUsage"],
+        json!({"inputTokens": 30, "outputTokens": 5})
+    );
+    session1.close().await;
+
+    // 2. Reopened session (idle release) with shared ModelLedgers on >= 2.1.280:
+    //    cumulative modelUsage 185/40 (growth 55/15), main usage 40/10 -> other 15/5 (no double-count).
+    let (session2, mut events2) = open_session("ledger-s2", shared_ledgers.clone());
+    std::fs::write(
+        &frames_path,
+        json!([
+            {"type": "system", "subtype": "init", "claude_code_version": "2.1.332"},
+            {
+                "type": "result", "subtype": "success", "is_error": false, "result": "two",
+                "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1, "total_cost_usd": 0.02,
+                "usage": {"input_tokens": 40, "output_tokens": 10},
+                "modelUsage": {"claude-sonnet-4-6": {"inputTokens": 185, "outputTokens": 40}}
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    session2
+        .start_turn(turn(2, &thread, "two", "full-access", &cwd))
+        .await
+        .unwrap();
+    let usage2 = turn_usage(&until(&mut events2, is_terminal).await);
+    assert_eq!(
+        usage2["otherUsage"],
+        json!({"inputTokens": 15, "outputTokens": 5}),
+        "resumed turn must subtract saved anchor: {usage2}"
+    );
+    session2.close().await;
+
+    // 3. Reopened session with NO saved anchor (e.g. server restart) on >= 2.1.280:
+    //    first turn omits otherUsage rather than counting earlier turns, then anchors the next turn.
+    let (session3, mut events3) =
+        open_session("ledger-s3", crate::session::ModelLedgers::default());
+    std::fs::write(
+        &frames_path,
+        json!([
+            {"type": "system", "subtype": "init", "claude_code_version": "2.1.332"},
+            {
+                "type": "result", "subtype": "success", "is_error": false, "result": "three",
+                "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1, "total_cost_usd": 0.03,
+                "usage": {"input_tokens": 20, "output_tokens": 5},
+                "modelUsage": {"claude-sonnet-4-6": {"inputTokens": 205, "outputTokens": 45}}
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    session3
+        .start_turn(turn(3, &thread, "three", "full-access", &cwd))
+        .await
+        .unwrap();
+    let usage3 = turn_usage(&until(&mut events3, is_terminal).await);
+    assert!(
+        usage3.get("otherUsage").is_none(),
+        "unanchored resumed turn must not emit earlier turns as otherUsage: {usage3}"
+    );
+    std::fs::write(
+        &frames_path,
+        json!([
+            {
+                "type": "result", "subtype": "success", "is_error": false, "result": "four",
+                "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1, "total_cost_usd": 0.04,
+                "usage": {"input_tokens": 10, "output_tokens": 3},
+                "modelUsage": {"claude-sonnet-4-6": {"inputTokens": 225, "outputTokens": 52}}
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    session3
+        .start_turn(turn(4, &thread, "four", "full-access", &cwd))
+        .await
+        .unwrap();
+    let usage4 = turn_usage(&until(&mut events3, is_terminal).await);
+    assert_eq!(
+        usage4["otherUsage"],
+        json!({"inputTokens": 10, "outputTokens": 4})
+    );
+    session3.close().await;
+
+    // 4. Legacy CLI (< 2.1.280) resets per-process modelUsage on resume even when an anchor exists.
+    let (session4, mut events4) = open_session("ledger-s4", shared_ledgers);
+    std::fs::write(
+        &frames_path,
+        json!([
+            {"type": "system", "subtype": "init", "claude_code_version": "2.1.111"},
+            {
+                "type": "result", "subtype": "success", "is_error": false, "result": "five",
+                "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1, "total_cost_usd": 0.005,
+                "usage": {"input_tokens": 12, "output_tokens": 4},
+                "modelUsage": {"claude-sonnet-4-6": {"inputTokens": 15, "outputTokens": 6}}
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    session4
+        .start_turn(turn(5, &thread, "five", "full-access", &cwd))
+        .await
+        .unwrap();
+    let usage5 = turn_usage(&until(&mut events4, is_terminal).await);
+    assert_eq!(
+        usage5["otherUsage"],
+        json!({"inputTokens": 3, "outputTokens": 2}),
+        "legacy < 2.1.280 resume must reset ledger per process: {usage5}"
+    );
+    session4.close().await;
+    helper.stop_if_idle().await;
+}
