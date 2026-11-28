@@ -576,6 +576,37 @@ it.effect("reports both failures when the HTTPS retry fails too", () =>
   }),
 );
 
+it.effect("explains how to set up HTTPS credentials when Git cannot prompt for a username", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "https://git.cafe/octocat/private.git";
+    const error = yield* Effect.flip(
+      cloneInTemporaryDirectory(
+        {
+          execute: (input: GitVcsDriver.ExecuteGitInput) =>
+            Effect.gen(function* () {
+              yield* (
+                input.progress?.onStderrLine?.(
+                  "fatal: could not read Username for 'https://git.cafe': terminal prompts disabled",
+                ) ?? Effect.void
+              );
+              return yield* new GitCommandError({
+                operation: input.operation,
+                command: "git",
+                cwd: input.cwd,
+                reason: "authentication_failed",
+                detail: "Git command exited with a non-zero status.",
+              });
+            }),
+        },
+        { remoteUrl, protocol: "https" },
+      ),
+    );
+
+    assert.match(error.detail, /git\.cafe/);
+    assert.match(error.detail, /credential helper/i);
+  }),
+);
+
 it.effect.each([
   "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
   "ssh://user:pa@rt@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
