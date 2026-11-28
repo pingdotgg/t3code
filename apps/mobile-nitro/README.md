@@ -6,7 +6,7 @@ Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app
 `src/cloud` are Nitro-specific.
 
 Scope: pair by link or sign in to T3 Connect; a cross-environment thread list; a thread view with
-markdown, collapsed work and a keyboard-following composer; send a message. Layout follows
+markdown, collapsed work and a keyboard-following, growing composer with dictation; send a message. Layout follows
 `apps/mobile`, and the colors come from its generated theme.
 
 Native modules in `Modules/`:
@@ -15,6 +15,10 @@ Native modules in `Modules/`:
   `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
   under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
   paints from its cached snapshot during the push. Android stubs the files as empty.
+- `T3Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
+  `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
+  (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
+  transcription fallback yet, and pool simulators cannot record (the host has no microphone).
 - `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard avoidance and scroll edge effects, neither of which alpha.17 exposes.

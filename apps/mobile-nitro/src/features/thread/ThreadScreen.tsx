@@ -1,29 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useRoute } from "react-nitro-navigation";
-import { LiquidGlassView } from "react-nitro-glass";
 import {
   createListDataSource,
   List,
   type ListItem,
   type ListRenderers,
   Text,
-  TextInput,
-  type TextInputRef,
   useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
 import type { RootRoutes } from "../../routes.ts";
-import { environmentThreadDetails, sendMessage, visitThread } from "../../state/threads.ts";
+import { environmentThreadDetails, visitThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { Composer } from "./Composer.tsx";
 import { buildFeedRows, type FeedRow } from "./feed.ts";
 
 type Rows = {
@@ -31,8 +28,6 @@ type Rows = {
     readonly threadRef: ScopedThreadRef;
   };
 };
-
-const COMPOSER_HEIGHT = 52;
 
 function toListItem(feedRow: FeedRow, threadRef: ScopedThreadRef): ListItem<Rows> {
   // The row's key is the list key; leaving it in the data would spread `key` into JSX.
@@ -159,70 +154,6 @@ const renderers: ListRenderers<Rows> = {
   activity: ({ item }) => <ActivityRow {...item.data} />,
 };
 
-function Composer(props: { readonly threadRef: ScopedThreadRef; readonly bottomInset: number }) {
-  const theme = useTheme();
-  const input = useRef<TextInputRef>(null);
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const canSend = draft.trim() !== "";
-
-  const send = () => {
-    const text = draft.trim();
-    if (text === "") return;
-    setDraft("");
-    setError(null);
-    input.current?.setText("");
-    input.current?.blur();
-    void sendMessage({ ...props.threadRef, text }).then((result) => {
-      if (result === null) setError("This thread is still loading.");
-      else if (result._tag === "Failure")
-        setError(Cause.pretty(result.cause).split("\n")[0] ?? null);
-    });
-  };
-
-  return (
-    <View
-      layout={{ position: "absolute", left: 12, right: 12, bottom: props.bottomInset + 8, gap: 6 }}
-    >
-      {error === null ? null : (
-        <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16 }}>
-          {error}
-        </Text>
-      )}
-      <LiquidGlassView
-        style={{ cornerRadius: COMPOSER_HEIGHT / 2 }}
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          minHeight: COMPOSER_HEIGHT,
-          paddingLeft: 18,
-          paddingRight: 6,
-          gap: 8,
-        }}
-      >
-        <TextInput
-          ref={input}
-          defaultValue=""
-          placeholder="Ask anything"
-          onTextChanged={(change) => setDraft(change.text)}
-          layout={{ flex: 1, height: COMPOSER_HEIGHT }}
-        />
-        <Pressable
-          onPress={send}
-          layout={{ width: 40, height: 40, justifyContent: "center", alignItems: "center" }}
-          style={{ background: canSend ? theme.primary : theme.groupedCard, cornerRadius: 20 }}
-        >
-          <Icon
-            name="arrow.up"
-            size={18}
-            color={canSend ? theme.primaryForeground : theme.tertiary}
-          />
-        </Pressable>
-      </LiquidGlassView>
-    </View>
-  );
-}
-
 export function ThreadScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -286,7 +217,8 @@ export function ThreadScreen() {
           estimatedItemSize={60}
           // Flipped: `top` pads the visual bottom under the composer, `bottom` the nav bar.
           contentPadding={{
-            top: COMPOSER_HEIGHT + 24 + insets.bottom,
+            // The composer's own height is added natively (KeyboardInset) as the draft grows.
+            top: insets.bottom + 24,
             bottom: insets.top + 8,
           }}
           style={{ scaleY: -1 }}

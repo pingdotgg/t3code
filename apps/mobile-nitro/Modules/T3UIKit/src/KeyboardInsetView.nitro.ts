@@ -5,8 +5,8 @@ export * from "#nitro/KeyboardInsetView";
 
 /**
  * Keeps a screen clear of the keyboard in UIKit's layout pass on `keyboardLayoutGuide`, so it moves
- * with the keyboard's curve and interactive dismissal: the last child rides the keyboard and the
- * first scroll view inside gains the overlap as inset. Lay children out for no keyboard.
+ * with the keyboard's curve and interactive dismissal: the last child rides the keyboard, and the first
+ * scroll view inside gains the overlap plus that child's height as inset. Lay out for no keyboard.
  */
 @iOS({ language: "swift", implementation: { className: "HybridKeyboardInsetView" } })
 @Android({ language: "kotlin", implementation: { className: "HybridKeyboardInsetView" } })

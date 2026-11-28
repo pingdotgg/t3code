@@ -16,8 +16,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 /// `layoutSubviews` changes moves with the keyboard.
 final class KeyboardInsetHostView: UIView {
   private let tracker = UIView()
-  private var appliedOverlap: CGFloat = 0
+  private var appliedInset: CGFloat = 0
   private weak var insetScrollView: UIScrollView?
+  private weak var observedComposer: UIView?
+  private var composerObservation: NSKeyValueObservation?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -43,23 +45,36 @@ final class KeyboardInsetHostView: UIView {
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
     let children = subviews.filter { $0 !== tracker }
-    children.last?.transform = CGAffineTransform(translationX: 0, y: -overlap)
-    // The composer's own text view is a scroll view too, so only the other children are searched.
-    applyInset(overlap, searching: children.dropLast())
+    let composer = children.last
+    composer?.transform = CGAffineTransform(translationX: 0, y: -overlap)
+    observeHeight(of: composer)
+    // The list keeps its newest row above the composer, however tall the draft grows. The
+    // composer's own text view is a scroll view too, so only the other children are searched.
+    applyInset(overlap + (composer?.bounds.height ?? 0), searching: children.dropLast())
   }
 
-  private func applyInset(_ overlap: CGFloat, searching children: ArraySlice<UIView>) {
+  /// A growing draft resizes the composer without laying this view out, so watch its bounds.
+  private func observeHeight(of composer: UIView?) {
+    guard composer !== observedComposer else { return }
+    observedComposer = composer
+    composerObservation = composer?.layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+      guard change.oldValue?.height != change.newValue?.height else { return }
+      self?.setNeedsLayout()
+    }
+  }
+
+  private func applyInset(_ total: CGFloat, searching children: ArraySlice<UIView>) {
     if insetScrollView == nil,
       let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first
     {
       insetScrollView = scrollView
       scrollView.keyboardDismissMode = .interactive
-      appliedOverlap = 0
+      appliedInset = 0
     }
     guard let scrollView = insetScrollView else { return }
-    let delta = overlap - appliedOverlap
+    let delta = total - appliedInset
     guard delta != 0 else { return }
-    appliedOverlap = overlap
+    appliedInset = total
     // A flipped (inverted) list shows its content's top edge at the visual bottom.
     let flipped = isFlipped(scrollView)
     var inset = scrollView.contentInset

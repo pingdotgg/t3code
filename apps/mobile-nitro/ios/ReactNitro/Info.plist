@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Allow T3 Code to use your microphone for voice input.</string>
 	<key>CFBundleDisplayName</key>
 	<string>T3Nitro</string>
 	<key>NSAppTransportSecurity</key>

@@ -912,6 +912,9 @@ importers:
       app-t3uikit:
         specifier: workspace:*
         version: link:Modules/T3UIKit
+      app-t3voice:
+        specifier: workspace:*
+        version: link:Modules/T3Voice
       effect:
         specifier: 4.1.5
         version: 4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a)
@@ -976,6 +979,12 @@ importers:
       react-nitro-renderer:
         specifier: 0.0.1-alpha.17
         version: 0.0.1-alpha.17(patch_hash=634bef1298a600728089fae10d3ba0a0853f7aea923691ff8d1afc8803d0c2de)(@types/react@19.3.0)
+
+  apps/mobile-nitro/Modules/T3Voice:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
 
   apps/server:
     dependencies:
