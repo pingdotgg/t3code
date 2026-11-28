@@ -29,8 +29,7 @@ function ToggleGroup({
         orientation === "horizontal"
           ? cn(
               "*:pointer-coarse:after:min-w-auto",
-              (variant === "segmented" || variant === "default" || variant === "outline") &&
-                "flex-wrap",
+              (variant === "segmented" || variant === "default") && "flex-wrap",
             )
           : "*:pointer-coarse:after:min-h-auto",
         variant === "segmented"

@@ -379,7 +379,7 @@ function ToastBodyContent({
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col gap-0.5",
-          stackedActionLayout ? "pr-5" : "flex-[1_1_8rem]",
+          stackedActionLayout ? "pr-5" : "min-w-16 flex-1",
         )}
       >
         <div
