@@ -1,0 +1,86 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  createIssueEnvironmentAtoms,
+  createMergedIssueListAtoms,
+} from "@t3tools/client-runtime/state/issues";
+import { createPullRequestEnvironmentAtoms } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
+import type { EnvironmentId, PullRequestListInput } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { Atom } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { environmentPresentations } from "./environments.ts";
+
+/** Pull request reads and commands. The trial keeps no pages past each listing's head. */
+export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime);
+
+export const issues = createIssueEnvironmentAtoms(connectionAtomRuntime);
+
+export function formatQueryError(cause: Cause.Cause<unknown>): string {
+  if (Cause.hasInterruptsOnly(cause)) return "The connection dropped before this finished.";
+  const error = Cause.squash(cause);
+  return error instanceof Error
+    ? (errorDisplayMessage(error) ?? (error.message.trim() || "The environment request failed."))
+    : "The environment request failed.";
+}
+
+/** Null on success; otherwise what to tell the person. */
+export function commandError(result: AtomCommandResult<unknown, unknown>): string | null {
+  if (result._tag !== "Failure") return null;
+  if (isAtomCommandInterrupted(result)) return "The connection dropped before this finished.";
+  const cause = squashAtomCommandFailure(result);
+  return cause instanceof Error
+    ? (errorDisplayMessage(cause) ?? cause.message)
+    : "The request failed. Try again.";
+}
+
+export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
+
+const sessions = createEnvironmentSessionAtoms(connectionAtomRuntime);
+
+export interface ForgeEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connected: boolean;
+  readonly pullRequests: boolean;
+  readonly pullRequestChecks: boolean;
+  readonly issues: boolean;
+}
+
+/** Each saved environment, with whether its server lists pull requests and issues. */
+export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnvironment> =>
+  [...get(environmentPresentations.presentationsAtom).values()]
+    .map((presentation) => {
+      const environmentId = presentation.entry.target.environmentId;
+      const capabilities = get(sessions.initialConfigValueAtom(environmentId))?.environment
+        .capabilities;
+      return {
+        environmentId,
+        label: presentation.entry.target.label,
+        connected: presentation.connection.phase === "connected",
+        pullRequests: capabilities?.pullRequests === true,
+        pullRequestChecks: capabilities?.pullRequestChecks === true,
+        issues: capabilities?.issues === true,
+      };
+    })
+    .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId)),
+);
+
+export type PullRequestListTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestListInput;
+};
+
+/** Every target's list read in one atom, since a hook cannot subscribe to a varying number. */
+export const pullRequestListsAtom = Atom.family((key: string) => {
+  const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(key);
+  return Atom.make((get) =>
+    targets.map((target) => ({ target, result: get(pullRequests.list(target)) })),
+  );
+});

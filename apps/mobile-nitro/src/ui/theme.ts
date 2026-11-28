@@ -24,6 +24,7 @@ const light = {
   warning: "#bb4d00",
   danger: "#c10007",
   online: "#009966",
+  merged: "#7f22fe",
   // Code block token colors from apps/mobile's EnrichedMarkdownText (GitHub's palette).
   syntax: {
     keyword: "#cf222e",
@@ -62,6 +63,7 @@ const dark: typeof light = {
   warning: "#ffb86a",
   danger: "#ff6467",
   online: "#00d492",
+  merged: "#a684ff",
   syntax: {
     keyword: "#ff7b72",
     string: "#a5d6ff",

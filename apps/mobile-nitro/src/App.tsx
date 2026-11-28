@@ -7,6 +7,10 @@ import {
 } from "react-nitro-navigation";
 
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
+import { IssueScreen } from "./features/issues/IssueScreen.tsx";
+import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
+import { PullRequestScreen } from "./features/pull-requests/PullRequestScreen.tsx";
+import { PullRequestsScreen } from "./features/pull-requests/PullRequestsScreen.tsx";
 import { AddEnvironmentScreen } from "./features/settings/AddEnvironmentScreen.tsx";
 import { ConnectScreen } from "./features/settings/ConnectScreen.tsx";
 import { EnvironmentScreen } from "./features/settings/EnvironmentScreen.tsx";
@@ -85,6 +89,16 @@ export function App() {
             component={ThreadScreen}
             options={({ route }) => ({ title: route.params.title })}
           />
+          <RootStack.Screen
+            name="PullRequest"
+            component={PullRequestScreen}
+            options={({ route }) => ({ title: route.params.title })}
+          />
+          <RootStack.Screen
+            name="Issue"
+            component={IssueScreen}
+            options={({ route }) => ({ title: route.params.title })}
+          />
         </RootStack.Navigator>
       </NavigationContainer>
     </RegistryContext.Provider>
@@ -100,6 +114,22 @@ function TabsScreen() {
         options={{
           title: "Chats",
           tabBarIcon: { sfSymbol: "bubble.left.and.text.bubble.right" },
+        }}
+      />
+      <Tabs.Screen
+        name="PullRequests"
+        component={PullRequestsScreen}
+        options={{
+          title: "PRs",
+          tabBarIcon: { sfSymbol: "arrow.triangle.pull" },
+        }}
+      />
+      <Tabs.Screen
+        name="Issues"
+        component={IssuesScreen}
+        options={{
+          title: "Issues",
+          tabBarIcon: { sfSymbol: "smallcircle.circle" },
         }}
       />
       <Tabs.Screen

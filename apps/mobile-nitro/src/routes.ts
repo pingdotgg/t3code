@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 /** The root stack: tabs, plus screens pushed over the tab bar. */
 export type RootRoutes = {
@@ -8,6 +8,23 @@ export type RootRoutes = {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly subtitle: string;
+  };
+  PullRequest: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly host?: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly title: string;
+  };
+  Issue: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly tracker: string;
+    readonly host?: string;
+    readonly scope: string;
+    readonly issueKey: string;
+    readonly title: string;
   };
 };
 
@@ -31,6 +48,8 @@ export type UsageRoutes = {
 
 export type TabRoutes = {
   Chats: undefined;
+  PullRequests: undefined;
+  Issues: undefined;
   UsageTab: undefined;
   SettingsTab: undefined;
 };
