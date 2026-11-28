@@ -414,14 +414,32 @@ const desktopMacResolvePr = new (Object.getPrototypeOf(async () => {}).construct
     .replace(/^ {12}/gm, ""),
 );
 
+const desktopMacHeadSha = "a".repeat(40);
+let desktopMacRunId = 500;
+
+function desktopMacApproval({
+  sha = desktopMacHeadSha,
+  createdAt = "2026-11-27T00:59:01Z",
+  jobs = [{ name: "Record preview approval", conclusion: "success" }],
+} = {}) {
+  return {
+    id: desktopMacRunId++,
+    display_title: `preview:mac approval of #42 at ${sha}`,
+    created_at: createdAt,
+    actor: { login: "labeler" },
+    jobs,
+  };
+}
+
 async function runDesktopMacResolvePr({
   conclusion = "success",
   permission = "write",
   timeline,
+  approvals = [desktopMacApproval()],
   runCreatedAt = "2026-11-27T01:00:00Z",
 }) {
   const outputs = {};
-  const headSha = "a".repeat(40);
+  const headSha = desktopMacHeadSha;
   const pull = {
     number: 42,
     state: "open",
@@ -431,10 +449,18 @@ async function runDesktopMacResolvePr({
   };
   await desktopMacResolvePr(
     {
-      paginate: async (fn) => fn(),
+      paginate: async (fn, params) => fn(params),
       rest: {
         actions: {
           listWorkflowRunArtifacts: async () => [{ id: 77, name: "js-bundle", expired: false }],
+          listWorkflowRuns: async ({ workflow_id, event, created }) => {
+            assert.equal(workflow_id, "desktop-macos-preview-publish.yml");
+            assert.equal(event, "pull_request_target");
+            const since = Date.parse(created.replace(/^>=/, ""));
+            return approvals.filter((run) => Date.parse(run.created_at) >= since);
+          },
+          listJobsForWorkflowRun: async ({ run_id }) =>
+            approvals.find((run) => run.id === run_id)?.jobs ?? [],
         },
         pulls: {
           list: async () => [pull],
@@ -508,20 +534,39 @@ test("macOS preview publish binds labeler write access to the run and commit wit
     ],
   });
   assert.deepEqual(newerApproval, { pr_number: "42", consume_label: "false", eligible: "false" });
-  // Commits or force-pushes after the label invalidate approval.
-  const mutatedAfterLabel = await runDesktopMacResolvePr({
+  // The label approves the head it was applied to. A later push leaves no approval naming
+  // the built commit, even when the timeline lists the push before the label.
+  const pushedAfterLabel = await runDesktopMacResolvePr({
     timeline: [
+      { event: "committed", sha: desktopMacHeadSha },
       {
         event: "labeled",
         created_at: "2026-11-27T00:59:00Z",
         label: { name: "preview:mac" },
         actor: { login: "labeler" },
       },
-      { event: "head_ref_force_pushed", created_at: "2026-11-27T00:59:30Z" },
+    ],
+    approvals: [desktopMacApproval({ sha: "b".repeat(40) })],
+  });
+  assert.equal(pushedAfterLabel.eligible, "false");
+  assert.equal(pushedAfterLabel.consume_label, "true");
+  // An approval from an earlier label does not carry over to the latest one.
+  const staleApproval = await runDesktopMacResolvePr({
+    approvals: [desktopMacApproval({ createdAt: "2026-11-20T00:00:00Z" })],
+  });
+  assert.equal(staleApproval.eligible, "false");
+  // A matching title from a run that never recorded the approval (a base branch whose
+  // definition predates it titles runs with the PR title) is not an approval.
+  const forgedTitle = await runDesktopMacResolvePr({
+    approvals: [
+      desktopMacApproval({ jobs: [{ name: "Delete preview download", conclusion: "success" }] }),
     ],
   });
-  assert.equal(mutatedAfterLabel.eligible, "false");
-  assert.equal(mutatedAfterLabel.consume_label, "true");
+  assert.equal(forgedTitle.eligible, "false");
+  const behindForged = await runDesktopMacResolvePr({
+    approvals: [desktopMacApproval({ jobs: [] }), desktopMacApproval()],
+  });
+  assert.equal(behindForged.eligible, "true");
   const noEvent = await runDesktopMacResolvePr({ timeline: [] });
   assert.equal(noEvent.eligible, "false");
   assert.equal(noEvent.consume_label, "true");
