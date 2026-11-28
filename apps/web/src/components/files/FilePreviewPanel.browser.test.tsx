@@ -1028,6 +1028,33 @@ describe("workspace image previews", () => {
   });
 });
 
+describe("workspace image preview refresh", () => {
+  it("reloads an open image when workspace files refresh", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    state.file = null;
+    const seenRevisions: Array<string | null | undefined> = [];
+    state.assetUrlForRevision = (revision) => {
+      seenRevisions.push(revision);
+      return {
+        _tag: "Success",
+        url: "/assets/diagram.png",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+    };
+    await using screen = await render(filePreview("diagram.png"));
+    await vi.waitFor(() => expect(seenRevisions).not.toHaveLength(0));
+    const loaded = seenRevisions.at(-1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+
+    await vi.waitFor(() => {
+      expect(seenRevisions.at(-1)).toEqual(expect.any(String));
+      expect(seenRevisions.at(-1)).not.toBe(loaded);
+    });
+  });
+});
+
 describe("rendered Markdown select all", () => {
   it("selects only the rendered file, including after a task toggle", async () => {
     using _settings = setup();
