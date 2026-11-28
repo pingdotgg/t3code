@@ -2,6 +2,7 @@ import type { AgentSafetyConfig, AgentSandboxProfile } from "@t3tools/contracts"
 
 export type ClaudeSandboxSettingsShape = {
   enabled: boolean;
+  failIfUnavailable: boolean;
   autoAllowBashIfSandboxed: boolean;
   allowUnsandboxedCommands: boolean;
   network?: {
@@ -57,6 +58,7 @@ export function buildClaudeGovernanceAdditions(input: {
       env,
       sandbox: {
         enabled: true,
+        failIfUnavailable: true,
         autoAllowBashIfSandboxed: autoAllowBash,
         allowUnsandboxedCommands: false,
         network: {
@@ -73,6 +75,7 @@ export function buildClaudeGovernanceAdditions(input: {
       env,
       sandbox: {
         enabled: true,
+        failIfUnavailable: true,
         autoAllowBashIfSandboxed: autoAllowBash,
         allowUnsandboxedCommands: false,
       },

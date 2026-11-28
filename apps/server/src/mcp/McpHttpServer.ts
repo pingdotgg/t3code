@@ -71,6 +71,7 @@ import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as ControlPlaneHandlers from "./toolkits/controlPlane/handlers.ts";
 import { ControlPlaneToolkit } from "./toolkits/controlPlane/tools.ts";
 import * as AgentProfileService from "../agentProfiles/AgentProfileService.ts";
+import * as McpApprovalExecutor from "../mcpGovernance/McpApprovalExecutor.ts";
 import * as McpApprovalService from "../mcpGovernance/McpApprovalService.ts";
 import * as McpAuditStore from "../mcpGovernance/McpAuditStore.ts";
 import * as McpPolicyService from "../mcpGovernance/McpPolicyService.ts";
@@ -1407,53 +1408,6 @@ const provideRegistrationServices = <Services>() =>
  * built with the server are provided here; `McpInvocationContext` is left to
  * the transport, whose auth middleware resolves it per request.
  */
-const toolGroupForMcpTool = (
-  toolName: string,
-):
-  | "orchestrator"
-  | "preview"
-  | "device"
-  | "memory"
-  | "pullRequests"
-  | "issues"
-  | "worktree"
-  | "project"
-  | "thread"
-  | "workflow"
-  | "training"
-  | "message"
-  | "attachment" => {
-  if (toolName.startsWith("memory_")) return "memory";
-  if (
-    toolName.startsWith("preview_") ||
-    toolName.startsWith("t3_preview_") ||
-    toolName === "html_preview" ||
-    toolName === HTML_RENDER_TOOL_NAME
-  ) {
-    return "preview";
-  }
-  if (toolName.startsWith("device_")) return "device";
-  if (toolName.startsWith("worktree_") || toolName.startsWith("t3_worktree_")) return "worktree";
-  if (toolName.startsWith("t3_project_") || toolName.startsWith("project_")) return "project";
-  if (toolName.startsWith("t3_thread_") || toolName.startsWith("thread_")) return "thread";
-  if (toolName.startsWith("t3_workflow") || toolName.startsWith("workflow_")) return "workflow";
-  if (toolName.startsWith("training_")) return "training";
-  if (toolName === "send_to_user" || toolName.startsWith("t3_message")) return "message";
-  if (toolName.includes("attachment")) return "attachment";
-  if (
-    toolName.startsWith("pr_") ||
-    toolName.startsWith("pull_request") ||
-    toolName.includes("pull_request") ||
-    toolName.startsWith("ci_")
-  ) {
-    return "pullRequests";
-  }
-  if (toolName.startsWith("issue_") || toolName.includes("_issue") || toolName.includes("issues")) {
-    return "issues";
-  }
-  return "orchestrator";
-};
-
 /** Enforces agent profile tool-group gates, fail-closed MCP policy, and awaited audit-before-act. */
 const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function* <A, E, R>(
   registration: Effect.Effect<A, E, R>,
@@ -1462,6 +1416,9 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
   const policyOption = yield* Effect.serviceOption(McpPolicyService.McpPolicyService);
   const auditOption = yield* Effect.serviceOption(McpAuditStore.McpAuditStore);
   const approvalOption = yield* Effect.serviceOption(McpApprovalService.McpApprovalService);
+  const approvalExecutorOption = yield* Effect.serviceOption(
+    McpApprovalExecutor.McpApprovalExecutor,
+  );
   const profileOption = yield* Effect.serviceOption(AgentProfileService.AgentProfileService);
   const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const randomOption = yield* Effect.serviceOption(SecureRandom.SecureRandom);
@@ -1473,9 +1430,32 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
   const settingsService = settingsOption.value;
   const governedServer = McpServer.McpServer.of({
     ...server,
-    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function* (options) {
       const toolName = options.tool.name;
-      return server.addTool({
+      if (Option.isSome(approvalExecutorOption)) {
+        yield* approvalExecutorOption.value.registerTool(toolName, (payload, replayScope) =>
+          options.handle(payload).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, replayScope),
+            Effect.provideService(
+              McpSchema.McpRequestContext,
+              McpSchema.McpRequestContext.of({
+                clientId: 0,
+                protocolVersion: "2025-06-18",
+                clientCapabilities: {},
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new McpApprovalExecutor.McpApprovalReplayError({
+                  approvalId: replayScope.requestNamespace.replace(/^approval-replay:/, ""),
+                  toolName,
+                  reason: cause instanceof Error ? cause.message : String(cause),
+                }),
+            ),
+          ),
+        );
+      }
+      return yield* server.addTool({
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const scopeOption = yield* Effect.serviceOption(
@@ -1493,7 +1473,7 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
                 ? "delegated"
                 : "user");
           const agentProfileId = thread?.agentProfileId ?? null;
-          const group = toolGroupForMcpTool(toolName);
+          const group = McpPolicyService.toolGroupForMcpTool(toolName);
           const attemptId = Option.isSome(randomOption)
             ? yield* randomOption.value.uuidV4().pipe(Effect.orElseSucceed(() => toolName))
             : `attempt:${toolName}`;
@@ -1528,8 +1508,11 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
               };
             }
             const profile = profileResult.success;
-            if (profile !== null && !profileOption.value.isToolGroupAllowed(profile, group)) {
-              const reason = `Agent profile @${profile.handle} does not permit tool group "${group}" (tool "${toolName}").`;
+            if (profile === null || !profileOption.value.isToolGroupAllowed(profile, group)) {
+              const reason =
+                profile === null
+                  ? `Agent profile "${agentProfileId}" not found; failing closed for tool "${toolName}".`
+                  : `Agent profile @${profile.handle} does not permit tool group "${group}" (tool "${toolName}").`;
               yield* auditStore
                 .recordAttempt({
                   attemptId,
@@ -1539,7 +1522,7 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
                   toolName,
                   externalServer: false,
                   decision: "deny",
-                  matchedRuleId: `profile:${profile.id}`,
+                  matchedRuleId: profile === null ? "profile:not_found" : `profile:${profile.id}`,
                   outcome: "denied",
                   redactedArgsPreview: McpAuditStore.redactArgsPreview(payload),
                   reason,

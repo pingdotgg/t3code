@@ -9,8 +9,41 @@ import {
   type RuntimeMode,
   type StretchInitiator,
 } from "@t3tools/contracts";
+import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
+
+export function toolGroupForMcpTool(toolName: string): AgentProfileToolGroup {
+  if (toolName.startsWith("memory_")) return "memory";
+  if (
+    toolName.startsWith("preview_") ||
+    toolName.startsWith("t3_preview_") ||
+    toolName === "html_preview" ||
+    toolName === HTML_RENDER_TOOL_NAME
+  ) {
+    return "preview";
+  }
+  if (toolName.startsWith("device_")) return "device";
+  if (toolName.startsWith("worktree_") || toolName.startsWith("t3_worktree_")) return "worktree";
+  if (toolName.startsWith("t3_project_") || toolName.startsWith("project_")) return "project";
+  if (toolName.startsWith("t3_thread_") || toolName.startsWith("thread_")) return "thread";
+  if (toolName.startsWith("t3_workflow") || toolName.startsWith("workflow_")) return "workflow";
+  if (toolName.startsWith("training_")) return "training";
+  if (toolName === "send_to_user" || toolName.startsWith("t3_message")) return "message";
+  if (toolName.includes("attachment")) return "attachment";
+  if (
+    toolName.startsWith("pr_") ||
+    toolName.startsWith("pull_request") ||
+    toolName.includes("pull_request") ||
+    toolName.startsWith("ci_")
+  ) {
+    return "pullRequests";
+  }
+  if (toolName.startsWith("issue_") || toolName.includes("_issue") || toolName.includes("issues")) {
+    return "issues";
+  }
+  return "orchestrator";
+}
 
 export interface McpPolicyContext {
   readonly toolName: string;

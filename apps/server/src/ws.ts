@@ -316,6 +316,7 @@ import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import * as TrainingService from "./training/TrainingService.ts";
 import * as AgentProfileService from "./agentProfiles/AgentProfileService.ts";
 import * as AttentionProjectionService from "./attention/AttentionProjectionService.ts";
+import * as McpApprovalExecutor from "./mcpGovernance/McpApprovalExecutor.ts";
 import * as McpApprovalService from "./mcpGovernance/McpApprovalService.ts";
 import * as McpAuditStore from "./mcpGovernance/McpAuditStore.ts";
 import * as AgentMemoryService from "./memory/AgentMemoryService.ts";
@@ -1631,6 +1632,9 @@ export const layerWsRpc = (
       const agentProfiles = yield* AgentProfileService.AgentProfileService;
       const stretchBudgets = yield* StretchBudgetService.StretchBudgetService;
       const mcpApprovals = yield* McpApprovalService.McpApprovalService;
+      const mcpApprovalExecutor = yield* Effect.serviceOption(
+        McpApprovalExecutor.McpApprovalExecutor,
+      );
       const mcpAuditStore = yield* McpAuditStore.McpAuditStore;
       const agentMemory = yield* AgentMemoryService.AgentMemoryService;
       const previewAutomationBroker = yield* Effect.serviceOption(
@@ -4012,14 +4016,36 @@ export const layerWsRpc = (
             Effect.map((approvals) => ({ approvals: [...approvals] })),
             Effect.mapError(toControlPlaneError),
           ),
-        [WS_METHODS.controlPlaneMcpApprovalDecide]: (input) =>
-          mcpApprovals
-            .decideApproval({
+        [WS_METHODS.controlPlaneMcpApprovalDecide]: Effect.fn("ws.controlPlane.mcpApprovalDecide")(
+          function* (input) {
+            const decided = yield* mcpApprovals.decideApproval({
               approvalId: input.approvalId,
               decision: input.decision,
               ...(input.note === undefined ? {} : { note: input.note }),
-            })
-            .pipe(Effect.mapError(toControlPlaneError)),
+            });
+            if (input.decision !== "approve" || Option.isNone(mcpApprovalExecutor)) {
+              return decided;
+            }
+            const canReplay = yield* mcpApprovalExecutor.value.hasTool(decided.toolName);
+            if (!canReplay) {
+              return decided;
+            }
+            const replayResult = yield* Effect.uninterruptible(
+              mcpApprovalExecutor.value.executeApproved(decided.approvalId),
+            ).pipe(Effect.result);
+            if (replayResult._tag === "Success") {
+              return replayResult.success.approval;
+            }
+            const latest = yield* mcpApprovals
+              .getApproval(decided.approvalId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (latest !== null && latest.status === "refused_at_execution") {
+              return latest;
+            }
+            return yield* replayResult.failure;
+          },
+          Effect.mapError(toControlPlaneError),
+        ),
         [WS_METHODS.controlPlaneMcpAuditList]: (input) =>
           mcpAuditStore
             .queryAudit({

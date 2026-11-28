@@ -16,6 +16,7 @@ describe("AdapterGovernance", () => {
     expect(out.env["PATH"]).toBe("/usr/bin");
     expect(out.sandbox).toEqual({
       enabled: true,
+      failIfUnavailable: true,
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
       network: { allowedDomains: [], strictAllowlist: true },

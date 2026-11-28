@@ -97,6 +97,7 @@ import {
 } from "@t3tools/shared/claudeCompaction";
 import {
   type AgentFeedbackMode,
+  type AgentProfileId,
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
@@ -199,6 +200,7 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import * as AgentProfileService from "../../agentProfiles/AgentProfileService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -2774,6 +2776,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.environment === undefined && Object.keys(governance.env).length === 0
       ? {}
       : { env: governance.env }),
+    // Fail closed: always forward required sandbox even if --settings is a path so the SDK rejects rather than running unsandboxed.
     ...(governance.sandbox === undefined ? {} : { sandbox: governance.sandbox }),
     ...(governance.disallowedTools === undefined
       ? {}
@@ -6245,6 +6248,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const agentProfiles = yield* Effect.serviceOption(AgentProfileService.AgentProfileService);
+  const readLiveAgentSafety = Option.isSome(serverSettings)
+    ? serverSettings.value.getSettings.pipe(
+        Effect.map((settings) => settings.agentSafety),
+        Effect.orElseSucceed(() => undefined),
+      )
+    : Effect.undefined;
+  const resolveLiveSandboxProfile = (agentProfileId: AgentProfileId | undefined) =>
+    agentProfileId === undefined || Option.isNone(agentProfiles)
+      ? Effect.undefined
+      : agentProfiles.value.resolveProfile(agentProfileId).pipe(
+          Effect.map((profile) => profile?.sandboxProfile ?? ("workspace-isolated" as const)),
+          Effect.orElseSucceed(() => "workspace-isolated" as const),
+        );
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -14260,6 +14277,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          const [liveAgentSafety, liveSandboxProfile] = yield* Effect.all(
+            [readLiveAgentSafety, resolveLiveSandboxProfile(mcpSession?.agentProfileId)],
+            { concurrency: "unbounded" },
+          );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -14309,6 +14330,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(liveAgentSafety === undefined ? {} : { agentSafety: liveAgentSafety }),
+            ...(liveSandboxProfile === undefined ? {} : { sandboxProfile: liveSandboxProfile }),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

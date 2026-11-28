@@ -551,13 +551,56 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
     const limit = clampSearchLimit(input.limit);
     if (limit === 0) return [] as ReadonlyArray<AgentMemoryEntry>;
 
-    const ftsQuery = sanitizeFts5Query(input.query);
-    if (ftsQuery === null) return [] as ReadonlyArray<AgentMemoryEntry>;
-
     const profileMode =
       input.agentProfileId === undefined ? "any" : input.agentProfileId === null ? "null" : "match";
     const projectMode =
       input.projectId === undefined ? "any" : input.projectId === null ? "null" : "match";
+
+    if (input.query.trim().length === 0) {
+      const includeRetracted = input.includeRetracted === true ? 1 : 0;
+      const rows = yield* sql<MemoryEntryRow>`
+        SELECT
+          e.entry_id,
+          e.agent_profile_id,
+          e.project_id,
+          e.kind,
+          e.trust,
+          e.title,
+          e.body,
+          e.source_thread_id,
+          e.source_run_id,
+          e.created_at,
+          e.retracted_at,
+          e.superseded_by
+        FROM agent_memory_entries AS e
+        WHERE e.superseded_by IS NULL
+          AND (${includeRetracted} = 1 OR e.retracted_at IS NULL)
+          AND (
+            (${profileMode} = 'any' AND (e.trust != 'untrusted' OR e.agent_profile_id IS NULL))
+            OR (${profileMode} = 'null' AND e.agent_profile_id IS NULL)
+            OR (${profileMode} = 'match' AND (e.agent_profile_id IS NULL OR e.agent_profile_id = ${input.agentProfileId ?? null}))
+          )
+          AND (
+            ${projectMode} = 'any'
+            OR (${projectMode} = 'null' AND e.project_id IS NULL)
+            OR (${projectMode} = 'match' AND (e.project_id IS NULL OR e.project_id = ${input.projectId ?? null}))
+          )
+        ORDER BY e.created_at DESC, e.entry_id ASC
+        LIMIT ${limit}
+      `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new AgentMemoryStorageError({
+              operation: "searchEntries",
+              cause,
+            }),
+        ),
+      );
+      return rows.map(rowToEntry);
+    }
+
+    const ftsQuery = sanitizeFts5Query(input.query);
+    if (ftsQuery === null) return [] as ReadonlyArray<AgentMemoryEntry>;
 
     if (input.includeRetracted === true) {
       const likePattern = `%${input.query

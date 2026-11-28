@@ -671,9 +671,14 @@ export const layerWithOptions = (
                   capabilities.add("background-wait");
                 }
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+                  Effect.map(
+                    (thread) =>
+                      thread.lineage.relationshipToParent === "subagent" ||
+                      thread.delegatedFrom != null,
+                  ),
                   Effect.orElseSucceed(() => false),
                 );
+                const initiator = subagent ? ("delegated" as const) : ("user" as const);
                 const inferenceServer = yield* linkedInferenceServer(providerInstanceId);
                 const existing = yield* mcpSessions.read(threadId);
                 const keepsRoute =
@@ -703,6 +708,8 @@ export const layerWithOptions = (
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent &&
+                    (resolved.thread.initiator ?? (subagent ? "delegated" : "user")) ===
+                      initiator &&
                     keepsRoute
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
@@ -716,6 +723,7 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  initiator,
                   ...(inferenceServer === undefined ? {} : { inferenceServer }),
                 });
                 yield* mcpSessions.set({

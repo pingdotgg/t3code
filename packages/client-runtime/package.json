@@ -686,6 +686,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./state/control-plane": {
+      "types": "./src/state/controlPlane.ts",
+      "default": "./src/state/controlPlane.ts"
     }
   },
   "scripts": {
