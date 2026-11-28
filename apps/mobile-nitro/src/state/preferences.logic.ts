@@ -1,3 +1,7 @@
+import {
+  PullRequestListControls,
+  PullRequestSavedView,
+} from "@t3tools/client-runtime/pull-request-list";
 import { SidebarProjectGroupingMode } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,6 +21,12 @@ export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
 export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
 
+/** The PR list's environment and, per environment scope (`""` for all), its filters, as in apps/mobile. */
+const PullRequestListPreferences = Schema.Struct({
+  environmentId: Schema.NullOr(Schema.String),
+  controls: Schema.Record(Schema.String, PullRequestListControls),
+});
+
 const Preferences = Schema.Struct({
   theme: ThemePreference,
   lightThemeId: ThemeId,
@@ -24,6 +34,8 @@ const Preferences = Schema.Struct({
   followUpBehavior: FollowUpBehavior,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
+  pullRequestListFilters: PullRequestListPreferences,
+  pullRequestSavedViews: Schema.Array(PullRequestSavedView),
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -35,6 +47,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUpBehavior: "steer",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
+  pullRequestListFilters: { environmentId: null, controls: {} },
+  pullRequestSavedViews: [],
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -69,6 +83,15 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.projectGroupingMode,
       DEFAULT_PREFERENCES.projectGroupingMode,
     ),
+    pullRequestListFilters: fieldOr(
+      PullRequestListPreferences,
+      record.pullRequestListFilters,
+      DEFAULT_PREFERENCES.pullRequestListFilters,
+    ),
+    // One unreadable view drops only itself, as apps/mobile's decoder does.
+    pullRequestSavedViews: Array.isArray(record.pullRequestSavedViews)
+      ? record.pullRequestSavedViews.filter(Schema.is(PullRequestSavedView))
+      : DEFAULT_PREFERENCES.pullRequestSavedViews,
   };
 }
 

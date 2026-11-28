@@ -16,6 +16,8 @@ import { IssueAssigneesScreen, IssueLabelsScreen } from "./features/issues/Issue
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
 import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
 import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
+import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen.tsx";
+import { PullRequestSavedViewScreen } from "./features/pull-requests/PullRequestSavedViews.tsx";
 import { PullRequestFilesScreen } from "./features/pull-requests/PullRequestFilesScreen.tsx";
 import { PullRequestScreen } from "./features/pull-requests/PullRequestScreen.tsx";
 import { PullRequestDiscussionScreen } from "./features/pull-requests/PullRequestDiscussionScreen.tsx";
@@ -136,6 +138,20 @@ function detailScreens() {
         component={IssueFilterSearchScreen}
         options={({ route }) => ({
           title: route.params.kind === "labels" ? "Filter by label" : "Filter by assignee",
+        })}
+      />
+      <TabStack.Screen
+        name="PullRequestFilterSearch"
+        component={PullRequestFilterSearchScreen}
+        options={({ route }) => ({
+          title: route.params.kind === "labels" ? "Filter by label" : "Filter by author",
+        })}
+      />
+      <TabStack.Screen
+        name="PullRequestSavedView"
+        component={PullRequestSavedViewScreen}
+        options={({ route }) => ({
+          title: route.params.viewId === undefined ? "Save PR view" : "Rename PR view",
         })}
       />
     </>

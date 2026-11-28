@@ -34,6 +34,19 @@ describe("decodePreferences", () => {
       followUpBehavior: "queue",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
+      pullRequestListFilters: {
+        environmentId: null,
+        controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },
+      },
+      pullRequestSavedViews: [
+        {
+          id: "view-1",
+          name: "Mine",
+          environmentId: null,
+          query: "label:bug",
+          controls: { state: "open", involvement: "authored", filters: {}, sort: "updated" },
+        },
+      ],
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

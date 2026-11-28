@@ -1,3 +1,4 @@
+import type { NavigationFilter } from "app-t3uikit";
 import { Text, View } from "react-nitro-renderer";
 
 import { Icon } from "./Icon.tsx";
@@ -6,11 +7,22 @@ import type { FilterGroup } from "./NavigationBar.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
 
-/** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
-function MenuChip(props: { readonly group: FilterGroup }) {
+/**
+ * apps/mobile's ListFilterMenu: a pill with its label and a chevron (or a leading filter icon),
+ * filled with the primary color while `active`, opening a native menu of `items`.
+ */
+export function FilterMenuChip(props: {
+  readonly label: string;
+  readonly accessibilityTitle: string;
+  readonly items: ReadonlyArray<NavigationFilter>;
+  readonly onSelect: (id: string) => void;
+  readonly active?: boolean;
+  readonly icon?: boolean;
+}) {
   const theme = useTheme();
-  const { group } = props;
-  const label = group.items.find((item) => item.on)?.title ?? group.items[0]?.title ?? "";
+  const active = props.active === true;
+  const tint = active ? theme.primaryForeground : theme.secondary;
+  const { onSelect } = props;
   return (
     <View
       layout={{
@@ -18,42 +30,42 @@ function MenuChip(props: { readonly group: FilterGroup }) {
         alignItems: "center",
         gap: 5,
         height: 34,
-        paddingLeft: 14,
-        paddingRight: 12,
+        paddingLeft: props.icon === true ? 12 : 14,
+        paddingRight: props.icon === true ? 14 : 12,
       }}
-      style={{ background: theme.groupedCard, cornerRadius: 17 }}
+      style={{ background: active ? theme.primary : theme.groupedCard, cornerRadius: 17 }}
     >
-      <Text fontSize={15} color={theme.foreground} numberOfLines={1}>
-        {label}
+      {props.icon === true ? (
+        <Icon name="line.3.horizontal.decrease" size={13} color={tint} />
+      ) : null}
+      <Text
+        fontSize={15}
+        color={active ? theme.primaryForeground : theme.foreground}
+        numberOfLines={1}
+      >
+        {props.label}
       </Text>
-      <Icon name="chevron.down" size={11} color={theme.secondary} />
+      {props.icon === true ? null : <Icon name="chevron.down" size={11} color={tint} />}
       <MenuOverlay
-        items={group.items}
-        onSelect={group.select}
-        accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
+        items={props.items}
+        accessibilityTitle={props.accessibilityTitle}
+        onSelect={onSelect}
       />
     </View>
   );
 }
 
-/**
- * A native menu over its parent's frame: a tap opens `items` (sections by `group`, checkmarks by
- * `on`). Render it as the last child of the view that opens the menu.
- */
-export function MenuOverlay(props: {
-  readonly items: ReadonlyArray<NavigationFilter>;
-  readonly accessibilityTitle: string;
-  readonly onSelect: (id: string) => void;
-}) {
+/** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
+function MenuChip(props: { readonly group: FilterGroup }) {
+  const { group } = props;
+  const label = group.items.find((item) => item.on)?.title ?? group.items[0]?.title ?? "";
   return (
-    <NativeMenuButton
-      items={[...props.items]}
-      accessibilityTitle={props.accessibilityTitle}
-      layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-      ref={(view) => {
-        if (view === null) return;
-        view.setOnSelect(props.onSelect);
-        return () => view.setOnSelect(undefined);
+    <FilterMenuChip
+      label={label}
+      accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
+      items={group.items}
+      onSelect={(id) => {
+        group.select(id);
       }}
     />
   );

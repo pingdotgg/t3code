@@ -1,4 +1,5 @@
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import type { PullRequestSavedViewScope } from "@t3tools/client-runtime/pull-request-list";
 import type { EnvironmentId, ProjectId, PullRequestActor, ThreadId } from "@t3tools/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
@@ -77,6 +78,21 @@ export type DetailRoutes = {
   IssueFilterSearch: {
     readonly kind: "labels" | "assignee";
     readonly scopes: ReadonlyArray<IssueCandidatesTarget>;
+  };
+  /** Picks a label or author for the PR list by searching the hosts its environments reach. */
+  PullRequestFilterSearch: {
+    readonly kind: "labels" | "authors";
+    /** The list controls' scope: the environment the list is narrowed to, or every one. */
+    readonly environmentId: string | null;
+    readonly environmentIds: readonly string[];
+    readonly suggestions: readonly string[];
+    readonly labelColors: Readonly<Record<string, string>>;
+  };
+  /** Names a new saved PR list view of `scope`, or renames `viewId`. */
+  PullRequestSavedView: {
+    readonly scope: PullRequestSavedViewScope;
+    readonly initialName: string;
+    readonly viewId?: string;
   };
 };
 

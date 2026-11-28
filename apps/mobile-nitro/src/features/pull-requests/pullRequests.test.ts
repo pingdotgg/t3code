@@ -61,7 +61,11 @@ function listResult(
 describe("pullRequestListInput", () => {
   it("moves search qualifiers into filters and keeps the free text", () => {
     expect(
-      pullRequestListInput({ state: "open", involvement: "all" }, "author:octo flaky test", 30),
+      pullRequestListInput(
+        { state: "open", involvement: "all", filters: {}, sort: "updated" },
+        "author:octo flaky test",
+        30,
+      ),
     ).toEqual({
       state: "open",
       involvement: "all",
@@ -101,7 +105,7 @@ describe("mergePullRequestLists", () => {
     ];
     expect(mergePullRequestLists(truncated, 30).hasMore).toBe(true);
     expect(mergePullRequestLists(cursored, 30).hasMore).toBe(true);
-    expect(mergePullRequestLists(truncated, 300).hasMore).toBe(false);
+    expect(mergePullRequestLists(truncated, 500).hasMore).toBe(false);
   });
 });
 
