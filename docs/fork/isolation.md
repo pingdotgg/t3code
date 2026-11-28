@@ -104,6 +104,7 @@ Merge `upstream/main` into `main` **weekly** so conflict cost stays small.
    - `pnpm-lock.yaml`: run `vp i`
    - `apps/web/src/routeTree.gen.ts`: run the web build (`vp run --filter @t3tools/web build`)
    - Mobile context-chip icons (if touched): `node apps/mobile/scripts/sync-context-chip-icons.mjs`
+   - i18n catalogs: take upstream's side, run `vp run i18n:generate` in each app, then `node scripts/fork/i18n-upstream-order.mjs`. Fork files shift `gt generate`'s key order; without the reorder every locale file churns and conflicts on the next sync.
 4. **Verify before merging:**
    - Run targeted package typechecks (`vp run typecheck`) and per-feature test suites for every fork feature.
    - Open a PR against `InM1nd/t3code-jcode` (`gh pr create --repo InM1nd/t3code-jcode`) and wait for CI to go green.
