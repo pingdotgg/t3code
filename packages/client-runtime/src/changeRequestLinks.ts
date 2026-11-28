@@ -105,19 +105,21 @@ export function resolvePullRequestPreviewTarget({
   projects,
   pullRequestsEnabled,
   url,
+  lendHostProject = false,
 }: {
   environmentId: EnvironmentId | null;
   projects: ReadonlyArray<ChangeRequestProject>;
   pullRequestsEnabled: boolean;
   url: string;
+  lendHostProject?: boolean;
 }): { environmentId: EnvironmentId; input: PullRequestRef } | null {
   if (!pullRequestsEnabled || environmentId === null) return null;
   const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
   if (parsed === undefined) return null;
-  const project = findProjectForChangeRequest(
-    projects.filter((candidate) => candidate.environmentId === environmentId),
-    parsed,
-  );
+  const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
+  const own = findProjectForChangeRequest(candidates, parsed);
+  const project =
+    own ?? (lendHostProject ? findProjectOnChangeRequestHost(candidates, parsed) : undefined);
   if (project === undefined) return null;
   return {
     environmentId,
@@ -125,7 +127,10 @@ export function resolvePullRequestPreviewTarget({
       projectId: project.id,
       host: parsed.authority ?? parsed.host,
       repository:
-        sourceControlClients.repositorySelector(project.repositoryIdentity) ?? parsed.repository,
+        own === undefined
+          ? parsed.repository
+          : (sourceControlClients.repositorySelector(project.repositoryIdentity) ??
+            parsed.repository),
       number: parsed.number,
     },
   };

@@ -188,6 +188,21 @@ describe("resolvePullRequestPreviewTarget", () => {
     });
     expect(target("https://github.com/acme/other/pull/7")).toBeNull();
   });
+
+  it("borrows a same-host project for a sibling repository when lendHostProject is enabled", () => {
+    expect(
+      resolvePullRequestPreviewTarget({
+        environmentId,
+        projects: [project],
+        pullRequestsEnabled: true,
+        url: "https://github.com/acme/other/pull/7",
+        lendHostProject: true,
+      }),
+    ).toEqual({
+      environmentId,
+      input: { projectId: project.id, host: "github.com", repository: "acme/other", number: 7 },
+    });
+  });
 });
 
 describe("projectChangeRequestUrl", () => {

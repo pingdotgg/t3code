@@ -808,6 +808,44 @@ Redact secrets before uploading.`);
     }),
   );
 
+  it.effect("reports not-found when GitHub returns NOT_FOUND for repository.issue", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                data: { repository: { issue: null } },
+                errors: [
+                  {
+                    type: "NOT_FOUND",
+                    path: ["repository", "issue"],
+                    message: "Could not resolve to an Issue with the number of 4804.",
+                  },
+                ],
+              }),
+              { headers: { "content-type": "application/json" } },
+            ),
+          ),
+        ),
+      );
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+      const error = yield* Effect.flip(
+        api.getIssue({
+          cwd: "/w",
+          host: "github.com",
+          scope: "acme/web",
+          key: "4804",
+        }),
+      );
+      expect(error).toMatchObject({
+        reason: "not-found",
+        detail: "GitHub could not find the requested issue.",
+      });
+    }),
+  );
+
   it.effect("maps a detail read to the neutral issue shape", () =>
     Effect.gen(function* () {
       const seen: unknown[] = [];

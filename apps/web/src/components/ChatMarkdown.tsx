@@ -1392,6 +1392,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
+            lendHostProject: confirmBeforeOpen,
           })
         : null;
       const issueTarget =
