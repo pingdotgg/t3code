@@ -1633,7 +1633,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               showBadge={providerInstance.showBadge}
               surfaceColor={rowAppearance.providerIconSurfaceColor}
             />
-            {providerNameLabel || props.repositoryLabel ? (
+            {providerNameLabel ? (
               <Text
                 className={cn(
                   "ml-1.5 text-xs",
@@ -1645,7 +1645,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 numberOfLines={1}
                 style={{ maxWidth: 140 }}
               >
-                {[props.repositoryLabel, providerNameLabel].filter(Boolean).join(" · ")}
+                {providerNameLabel}
               </Text>
             ) : null}
           </View>
