@@ -1,12 +1,23 @@
 import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
   ConnectionTransientError,
+  DpopConnectionCredential,
   PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
+import {
+  ConnectionCatalogDocument,
+  Persistence,
+  registerConnectionInCatalog,
+  removeConnectionFromCatalog,
+} from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -28,6 +39,166 @@ const encodeCatalog = Schema.encodeSync(Schema.fromJsonString(ConnectionCatalogD
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+const removedEnvironmentId = EnvironmentId.make("removed");
+const removedRegistration = new BearerConnectionRegistration({
+  target: new BearerConnectionTarget({
+    environmentId: removedEnvironmentId,
+    label: "Removed",
+    connectionId: "removed-connection",
+  }),
+  profile: new BearerConnectionProfile({
+    connectionId: "removed-connection",
+    environmentId: removedEnvironmentId,
+    label: "Removed",
+    httpBaseUrl: "https://removed.example/",
+    wsBaseUrl: "wss://removed.example/",
+  }),
+  credential: new DpopConnectionCredential({ accessToken: "issued", expiresAtEpochMs: 0 }),
+});
+
+/** One stored catalog that several store instances (tabs) read and write. */
+function sharedCatalog(initial: ConnectionCatalogDocument) {
+  let raw = encodeCatalog(initial);
+  return {
+    backend: {
+      read: Effect.sync(() => raw),
+      write: (next: string) =>
+        Effect.sync(() => {
+          raw = next;
+        }),
+    },
+    persisted: () => decodeCatalog(raw),
+  };
+}
+
+/** Delivers synchronously, so a test decides exactly when another tab hears of a write. */
+class TestBroadcastChannel {
+  static readonly open = new Set<TestBroadcastChannel>();
+  onmessage: (() => void) | null = null;
+  constructor(readonly name: string) {
+    TestBroadcastChannel.open.add(this);
+  }
+  postMessage() {
+    for (const channel of TestBroadcastChannel.open) {
+      if (channel !== this && channel.name === this.name) channel.onmessage?.();
+    }
+  }
+  close() {
+    TestBroadcastChannel.open.delete(this);
+  }
+}
+
+describe("ConnectionStorage.makeCatalogStore across tabs", () => {
+  it.effect("a stale tab's credential renewal does not bring back a removed environment", () =>
+    Effect.gen(function* () {
+      const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, removedRegistration));
+      const removing = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+      const renewing = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+      expect((yield* renewing.read).targets).toHaveLength(1);
+
+      yield* removing.update((document) =>
+        removeConnectionFromCatalog(document, removedEnvironmentId),
+      );
+      yield* renewing.update((document) =>
+        ConnectionStorage.putCredentialInCatalog(
+          document,
+          removedRegistration.target.connectionId,
+          new DpopConnectionCredential({ accessToken: "renewed", expiresAtEpochMs: 1 }),
+        ),
+      );
+
+      const persisted = shared.persisted();
+      expect(persisted.targets).toEqual([]);
+      expect(persisted.profiles).toEqual([]);
+      expect(persisted.credentials).toEqual([]);
+    }),
+  );
+
+  it.effect("stores a platform bearer credential that has no catalog target", () =>
+    Effect.gen(function* () {
+      const shared = sharedCatalog(emptyCatalog);
+      const store = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+      const credential = new BearerConnectionCredential({ token: "platform" });
+
+      yield* store.update((document) =>
+        ConnectionStorage.putCredentialInCatalog(document, "desktop-local:secondary", credential),
+      );
+
+      expect(shared.persisted().credentials).toEqual([
+        { connectionId: "desktop-local:secondary", credential },
+      ]);
+    }),
+  );
+
+  it.effect("an update waits for another tab's update before reading", () =>
+    Effect.gen(function* () {
+      const shared = sharedCatalog(emptyCatalog);
+      const releaseFirstRead = yield* Deferred.make<void>();
+      const first = yield* ConnectionStorage.makeCatalogStore({
+        ...shared.backend,
+        read: shared.backend.read.pipe(Effect.tap(() => Deferred.await(releaseFirstRead))),
+      });
+      const second = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+      const disable = (environmentId: string) => (document: ConnectionCatalogDocument) => ({
+        ...document,
+        disabledEnvironmentIds: [
+          ...document.disabledEnvironmentIds,
+          EnvironmentId.make(environmentId),
+        ],
+      });
+
+      const firstUpdate = yield* first
+        .update(disable("first"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const secondUpdate = yield* second
+        .update(disable("second"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(releaseFirstRead, undefined);
+      yield* Fiber.join(firstUpdate);
+      yield* Fiber.join(secondUpdate);
+
+      expect(shared.persisted().disabledEnvironmentIds).toEqual(["first", "second"]);
+    }),
+  );
+
+  it.effect("cached reads follow another tab's writes, even one that lands mid-read", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("BroadcastChannel", TestBroadcastChannel);
+      const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, removedRegistration));
+      const releaseRead = yield* Deferred.make<void>();
+      let gated = true;
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const writer = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+          const viewer = yield* ConnectionStorage.makeCatalogStore({
+            ...shared.backend,
+            read: shared.backend.read.pipe(
+              Effect.tap(() => (gated ? Deferred.await(releaseRead) : Effect.void)),
+            ),
+          });
+
+          const racedRead = yield* viewer.read.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* writer.update((document) =>
+            removeConnectionFromCatalog(document, removedEnvironmentId),
+          );
+          gated = false;
+          yield* Deferred.succeed(releaseRead, undefined);
+          yield* Fiber.join(racedRead);
+          expect((yield* viewer.read).targets).toEqual([]);
+
+          yield* writer.update((document) =>
+            registerConnectionInCatalog(document, removedRegistration),
+          );
+          expect((yield* viewer.read).targets).toHaveLength(1);
+        }),
+      );
+
+      expect(TestBroadcastChannel.open.size).toBe(0);
+    }),
+  );
 });
 
 describe("ConnectionStorage.makeCatalogStore", () => {

@@ -24,6 +24,7 @@ import { msg } from "gt-react";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
+  type ConnectionCredential,
   CredentialStore,
   ProfileStore,
   PullRequestRoutingPermissions,
@@ -38,7 +39,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -560,61 +560,143 @@ interface CatalogStore {
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
+export function putCredentialInCatalog(
+  document: ConnectionCatalogDocumentType,
+  connectionId: string,
+  credential: ConnectionCredential,
+): ConnectionCatalogDocumentType {
+  // A stale tab's renewal must not keep secret material for a removed connection. Platform
+  // bearer credentials have no catalog target, so only DPoP credentials need one.
+  if (
+    credential._tag === "DpopConnectionCredential" &&
+    !document.targets.some(
+      (target) => target._tag !== "RelayConnectionTarget" && target.connectionId === connectionId,
+    )
+  ) {
+    return document;
+  }
+  return {
+    ...document,
+    credentials: replaceCatalogValue(document.credentials, (value) => value.connectionId, {
+      connectionId,
+      credential,
+    }),
+  };
+}
+
+const CATALOG_COORDINATION_NAME = `${DATABASE_NAME}:${CATALOG_STORE_NAME}:${CATALOG_KEY}`;
+
+/** Holds the lock that orders catalog writes across tabs and windows until the scope closes. */
+const holdCatalogLock = (locks: LockManager) =>
+  Effect.acquireRelease(
+    Effect.callback<() => void, ConnectionTransientError>((resume, signal) => {
+      void locks
+        .request(CATALOG_COORDINATION_NAME, { mode: "exclusive", signal }, () =>
+          signal.aborted
+            ? undefined
+            : new Promise<void>((release) => resume(Effect.succeed(() => release()))),
+        )
+        .catch((cause: unknown) => {
+          if (!signal.aborted) resume(Effect.fail(catalogError("write", cause)));
+        });
+    }),
+    (release) => Effect.sync(release),
+    { interruptible: true },
+  );
+
 export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStore")(function* (
   backend: CatalogBackend,
 ) {
-  const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
+  let cached: ConnectionCatalogDocumentType | undefined;
+  // Counts other tabs' writes, so a read that overlapped one is returned but not cached.
+  let invalidations = 0;
   const lock = yield* Semaphore.make(1);
+  const locks: LockManager | undefined = globalThis.navigator?.locks;
+  const channel =
+    typeof BroadcastChannel === "undefined"
+      ? undefined
+      : yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const channel = new BroadcastChannel(CATALOG_COORDINATION_NAME);
+            channel.onmessage = () => {
+              invalidations++;
+              cached = undefined;
+            };
+            return channel;
+          }),
+          (channel) => Effect.sync(() => channel.close()),
+        );
 
-  const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* () {
-    const cached = yield* Ref.get(state);
-    if (Option.isSome(cached)) {
-      return cached.value;
-    }
+  const remember = (catalog: ConnectionCatalogDocumentType, since: number) => {
+    if (invalidations === since) cached = catalog;
+  };
+  const persist = (raw: string) =>
+    backend.write(raw).pipe(
+      Effect.andThen(
+        Effect.sync(() =>
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+          channel?.postMessage(null),
+        ),
+      ),
+    );
+
+  const readStored = Effect.fn("web.connectionStorage.readCatalog")(function* () {
     const raw = yield* backend.read;
-    let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
-    if (raw !== null && raw.trim() !== "") {
-      catalog = yield* decodeCatalog(raw).pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
-              error: error.message,
-            });
-            if (backend.quarantine !== undefined) {
-              yield* backend.quarantine(raw).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not quarantine the corrupt web connection catalog.", {
-                    error: cause.message,
-                  }),
-                ),
-              );
-            }
-            const encoded = yield* encodeCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT);
-            yield* backend.write(encoded).pipe(
+    if (raw === null || raw.trim() === "") {
+      return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+    }
+    return yield* decodeCatalog(raw).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
+            error: error.message,
+          });
+          if (backend.quarantine !== undefined) {
+            yield* backend.quarantine(raw).pipe(
               Effect.catch((cause) =>
-                Effect.logWarning("Could not persist the recovered web connection catalog.", {
+                Effect.logWarning("Could not quarantine the corrupt web connection catalog.", {
                   error: cause.message,
                 }),
               ),
             );
-            return EMPTY_CONNECTION_CATALOG_DOCUMENT;
-          }),
-        ),
-      );
+          }
+          const encoded = yield* encodeCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT);
+          yield* persist(encoded).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not persist the recovered web connection catalog.", {
+                error: cause.message,
+              }),
+            ),
+          );
+          return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+        }),
+      ),
+    );
+  });
+
+  const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* () {
+    if (cached !== undefined) {
+      return cached;
     }
-    yield* Ref.set(state, Option.some(catalog));
+    const since = invalidations;
+    const catalog = yield* readStored();
+    remember(catalog, since);
     return catalog;
   });
 
   const read = lock.withPermits(1)(loadUnlocked());
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform) {
+      const readModifyWrite = Effect.gen(function* () {
+        const since = invalidations;
+        const next = transform(yield* readStored());
+        yield* persist(yield* encodeCatalog(next));
+        remember(next, since);
+      });
       yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = transform(yield* loadUnlocked());
-          yield* backend.write(yield* encodeCatalog(next));
-          yield* Ref.set(state, Option.some(next));
-        }),
+        locks === undefined
+          ? readModifyWrite
+          : Effect.scoped(Effect.andThen(holdCatalogLock(locks), readModifyWrite)),
       );
     },
   );
@@ -833,13 +915,7 @@ export const layer = Layer.effectContext(
           ),
         ),
       put: (connectionId, credential) =>
-        catalog.update((document) => ({
-          ...document,
-          credentials: replaceCatalogValue(document.credentials, (value) => value.connectionId, {
-            connectionId,
-            credential,
-          }),
-        })),
+        catalog.update((document) => putCredentialInCatalog(document, connectionId, credential)),
       remove: (connectionId) =>
         catalog.update((document) => ({
           ...document,
