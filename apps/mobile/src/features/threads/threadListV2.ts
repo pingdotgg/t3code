@@ -13,7 +13,10 @@ import {
   hasUnseenRunFailure,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { resolveThreadConnectionStatus } from "@t3tools/client-runtime/state/models";
 import {
   threadSearchMatchKey,
@@ -33,12 +36,18 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  repositoryGroupingDisplayNameOf,
+  isListedThreadLineage,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadMoveAvailability } from "./threadOrder";
 
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -489,6 +498,37 @@ export type ThreadListV2ListItem =
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
+
+export function threadListV2RepositoryLabels(
+  projects: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">>,
+) {
+  const repositories = projects.flatMap((project) => {
+    const label = project.repositoryIdentity
+      ? repositoryGroupingDisplayNameOf(project.repositoryIdentity)
+      : undefined;
+    const separator = label?.lastIndexOf("/") ?? -1;
+    if (!label || separator < 1 || separator === label.length - 1) return [];
+    return [
+      {
+        key: scopedProjectKey(project.environmentId, project.id),
+        label,
+        owner: label.slice(0, separator).toLowerCase(),
+        name: label.slice(separator + 1).toLowerCase(),
+      },
+    ];
+  });
+  const ownersByName = new Map<string, Set<string>>();
+  for (const repository of repositories) {
+    const owners = ownersByName.get(repository.name) ?? new Set<string>();
+    owners.add(repository.owner);
+    ownersByName.set(repository.name, owners);
+  }
+  return new Map(
+    repositories
+      .filter((repository) => (ownersByName.get(repository.name)?.size ?? 0) > 1)
+      .map((repository) => [repository.key, repository.label]),
+  );
+}
 
 export function isThreadListV2ListItem(value: {
   readonly type: string;

@@ -44,6 +44,7 @@ import {
   resolveThreadListV2Status,
   resolveThreadListV2WokeAt,
   threadListV2ListItemsAreEqual,
+  threadListV2RepositoryLabels,
   threadListV2RowAccessibilityLabel,
   threadListV2ShowMoreAccessibilityLabel,
   threadHasUnseenCompletion,
@@ -1984,5 +1985,43 @@ describe("queued messages keep a settled thread active", () => {
       ["settled", "slim"],
     ]);
     expect(layout.settledCount).toBe(1);
+  });
+});
+
+describe("threadListV2RepositoryLabels", () => {
+  it("labels only listed repositories with the same name and different owners", () => {
+    const upstream = {
+      id: ProjectId.make("upstream"),
+      environmentId,
+      repositoryIdentity: {
+        canonicalKey: "github.com/pingdotgg/t3code",
+        displayName: "pingdotgg/t3code",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "upstream",
+          remoteUrl: "https://github.com/pingdotgg/t3code",
+        },
+      },
+    };
+    const fork = {
+      ...upstream,
+      id: ProjectId.make("fork"),
+      repositoryIdentity: {
+        ...upstream.repositoryIdentity,
+        origin: { canonicalKey: "github.com/maria/t3code", displayName: "maria/t3code" },
+      },
+    };
+    expect([...threadListV2RepositoryLabels([upstream, fork]).values()]).toEqual([
+      "pingdotgg/t3code",
+      "maria/t3code",
+    ]);
+    expect(threadListV2RepositoryLabels([upstream]).size).toBe(0);
+    expect(threadListV2RepositoryLabels([fork]).size).toBe(0);
+    expect(
+      threadListV2RepositoryLabels([upstream, { ...upstream, id: ProjectId.make("clone") }]).size,
+    ).toBe(0);
+    expect(
+      threadListV2RepositoryLabels([upstream, { ...fork, repositoryIdentity: undefined }]).size,
+    ).toBe(0);
   });
 });

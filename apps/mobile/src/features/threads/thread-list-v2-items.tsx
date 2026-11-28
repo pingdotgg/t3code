@@ -472,6 +472,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly pendingTask: PendingNewTask;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
+  readonly repositoryLabel: string | undefined;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
@@ -525,6 +526,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [deleteLabel, gt, handleDelete, isDraft, pendingTask.title],
   );
   const projectCwd = props.project?.workspaceRoot || null;
+  const scopeLabel = [props.repositoryLabel, props.environmentLabel].filter(Boolean).join(" · ");
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
   const draftDefaults = {
@@ -631,7 +633,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           </Text>
         </View>
       ) : null}
-      {branch || props.environmentLabel ? (
+      {branch || scopeLabel ? (
         <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: titleTextInset }}>
           {props.environmentLabel && props.environmentMachine ? (
             <EnvironmentMachineSymbol
@@ -665,8 +667,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                 {branch}
               </Text>
             ) : null}
-            {branch && props.environmentLabel ? "  ·  " : null}
-            {props.environmentLabel ? (
+            {branch && scopeLabel ? "  ·  " : null}
+            {scopeLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -675,7 +677,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                     : rowAppearance.tertiaryForegroundClassName,
                 )}
               >
-                {props.environmentLabel}
+                {scopeLabel}
               </Text>
             ) : null}
           </Text>
@@ -729,7 +731,9 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                       "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
                     )
               }
-              accessibilityLabel={pendingTask.title}
+              accessibilityLabel={[pendingTask.title, props.repositoryLabel]
+                .filter(Boolean)
+                .join(", ")}
               accessibilityRole="button"
               accessibilityState={{ selected: props.selected ?? false }}
               key={pendingTask.key}
@@ -768,6 +772,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly timeLabel: string;
   readonly snoozePresetMinute: string;
   readonly project: EnvironmentProject | null;
+  readonly repositoryLabel: string | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -923,10 +928,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const rowAccessibilityLabel = [baseAccessibilityLabel, props.repositoryLabel, hostPressure?.title]
+    .filter(Boolean)
+    .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1549,11 +1553,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             )}
             numberOfLines={1}
           >
-            {thread.runtime.lastError}
+            {[props.repositoryLabel, thread.runtime.lastError].filter(Boolean).join(" · ")}
           </Text>
-        ) : props.environmentLabel ? (
+        ) : props.environmentLabel || props.repositoryLabel ? (
           <View className="min-w-0 flex-1 flex-row items-center gap-1">
-            {props.environmentMachine ? (
+            {props.environmentLabel && props.environmentMachine ? (
               <EnvironmentMachineSymbol
                 kind={props.environmentMachine}
                 size={machineIconSize}
@@ -1573,7 +1577,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               )}
               numberOfLines={1}
             >
-              {props.environmentLabel}
+              {[props.repositoryLabel, props.environmentLabel].filter(Boolean).join(" · ")}
             </Text>
           </View>
         ) : (
@@ -1629,7 +1633,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               showBadge={providerInstance.showBadge}
               surfaceColor={rowAppearance.providerIconSurfaceColor}
             />
-            {providerNameLabel ? (
+            {providerNameLabel || props.repositoryLabel ? (
               <Text
                 className={cn(
                   "ml-1.5 text-xs",
@@ -1641,7 +1645,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 numberOfLines={1}
                 style={{ maxWidth: 140 }}
               >
-                {providerNameLabel}
+                {[props.repositoryLabel, providerNameLabel].filter(Boolean).join(" · ")}
               </Text>
             ) : null}
           </View>
@@ -1740,7 +1744,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
-            {providerNameLabel ? (
+            {providerNameLabel || props.repositoryLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1751,7 +1755,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ellipsizeMode="middle"
                 numberOfLines={1}
               >
-                {providerNameLabel}
+                {[props.repositoryLabel, providerNameLabel].filter(Boolean).join(" · ")}
               </Text>
             ) : null}
             {props.searchMatch ? (

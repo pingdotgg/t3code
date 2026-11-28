@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
@@ -12,6 +13,7 @@ import {
   getThreadListV2OrderedSection,
   threadListInboxReturns,
   threadListV2LayoutTime,
+  threadListV2RepositoryLabels,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
@@ -46,6 +48,7 @@ function observeInbox(
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
+  readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -244,7 +247,33 @@ export function useThreadListV2(input: {
       input.shelfPreferencesLoaded,
     ],
   );
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
+  const listedProjectKeys = useKeySet(
+    [
+      ...new Set(
+        items.flatMap((item) => {
+          const ref =
+            item.type === "v2-thread"
+              ? item.item.thread
+              : item.type === "v2-pending"
+                ? item.pendingTask
+                : null;
+          return ref ? [scopedProjectKey(ref.environmentId, ref.projectId)] : [];
+        }),
+      ),
+    ]
+      .sort()
+      .join("\n"),
+  );
+  const repositoryLabels = useMemo(
+    () =>
+      threadListV2RepositoryLabels(
+        input.projects.filter((project) =>
+          listedProjectKeys.has(scopedProjectKey(project.environmentId, project.id)),
+        ),
+      ),
+    [input.projects, listedProjectKeys],
+  );
+  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, repositoryLabels };
 }
 
 /** The list's scope per environment: its projects there, or every project. */
