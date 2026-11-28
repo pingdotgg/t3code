@@ -15,7 +15,7 @@ Needs Node 24, ffmpeg with libopus, a whisper.cpp build, a model such as `ggml-l
 
 ## Install and update
 
-Linux (systemd user service `t3-voice`; builds whisper.cpp for the CPU and downloads both models on the first run):
+Linux (systemd user service `t3-voice`; builds whisper.cpp and downloads both models on the first run; with an NVIDIA GPU and the CUDA toolkit (`nvcc`) it builds for CUDA, otherwise for the CPU):
 
 ```sh
 tools/voice-server/scripts/install.sh
