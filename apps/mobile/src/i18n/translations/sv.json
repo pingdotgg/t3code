@@ -720,6 +720,7 @@
   "53ea9b54f1f64945": "Pusha",
   "3aa2b202f93a00e7": "Visa {shortLabel}",
   "ba273b237ed0e6c8": "Skapa {shortLabel}",
+  "88afe2e27f0af149": "Skapa {shortLabel}-utkast",
   "f936de5702861228": "Git-åtgärd pågår.",
   "3c26d723568eb2bf": "Git-status är inte tillgänglig.",
   "5f0fe7f77c742927": "{kind, select, pr {Skapa och checka ut en gren innan du pushar eller öppnar en PR.} mr {Skapa och checka ut en gren innan du pushar eller öppnar en MR.} generic {Skapa och checka ut en gren innan du pushar eller öppnar en ändringsbegäran.} other {Skapa och checka ut en gren innan du pushar eller öppnar {changeRequest}.}}",

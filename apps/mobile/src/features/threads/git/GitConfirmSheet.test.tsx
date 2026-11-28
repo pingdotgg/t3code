@@ -111,6 +111,12 @@ it("describes the action it runs on the branch that is checked out", async () =>
   ]);
 });
 
+it("keeps a draft request through the confirmation", async () => {
+  using screen = setup("main", { confirmAction: "create_pr", draft: "true" });
+  await act(async () => screen.continueButton.onPress());
+  expect(state.ran).toEqual([{ action: "create_pr", draft: true }]);
+});
+
 it.each([
   ["an action it does not confirm", "main", "commit"],
   ["no checked out branch", null, "push"],

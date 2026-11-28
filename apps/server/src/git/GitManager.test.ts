@@ -632,7 +632,9 @@ function runStackedAction(
     actionId?: string;
     commitMessage?: string;
     featureBranch?: boolean;
+    draft?: boolean;
     filePaths?: readonly string[];
+    projectId?: ProjectId;
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
 ) {
@@ -4652,6 +4654,61 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         headBranch: "feature/lookup-after-create",
       });
       expect(result.pr.url).toBeUndefined();
+    }),
+  );
+
+  it.effect("create_pr asked for as a draft opens a draft on every host", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/draft-pr"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "draft.txt"), "draft\n");
+      yield* runGit(repoDir, ["add", "draft.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Draft change"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/draft-pr"]);
+      const opened = {
+        number: 9,
+        title: "Draft change",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/9",
+        baseRefName: "main",
+        headRefName: "feature/draft-pr",
+      };
+      const draftFlags = (calls: ReadonlyArray<{ readonly operation: string }>) =>
+        calls.flatMap((call) =>
+          call.operation === "createChangeRequest" && "draft" in call ? [call.draft] : [],
+        );
+
+      const native = yield* makeManager({ providerScenario: { prListSequence: [[], [opened]] } });
+      const nativeResult = yield* runStackedAction(native.manager, {
+        cwd: repoDir,
+        action: "create_pr",
+        draft: true,
+      });
+      expect(nativeResult.pr).toMatchObject({ status: "created", number: 9 });
+      expect(draftFlags(native.providerCalls)).toEqual([true]);
+
+      const actions: Array<PullRequestActionInput> = [];
+      const converted = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [opened]],
+          createsDraftChangeRequests: false,
+        },
+        pullRequests: {
+          summary: () => Effect.succeed({ isDraft: false } as never),
+          runAction: (action) => Effect.sync(() => void actions.push(action)),
+        },
+      });
+      yield* runStackedAction(converted.manager, {
+        cwd: repoDir,
+        action: "create_pr",
+        draft: true,
+        projectId: ProjectId.make("project-1"),
+      });
+      expect(actions).toMatchObject([
+        { repository: "pingdotgg/codething-mvp", number: 9, action: "draft" },
+      ]);
     }),
   );
 

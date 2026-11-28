@@ -720,6 +720,7 @@
   "53ea9b54f1f64945": "Fazer push",
   "3aa2b202f93a00e7": "Ver {shortLabel}",
   "ba273b237ed0e6c8": "Criar {shortLabel}",
+  "88afe2e27f0af149": "Criar {shortLabel} como rascunho",
   "f936de5702861228": "Ação do Git em andamento.",
   "3c26d723568eb2bf": "O status do Git não está disponível.",
   "5f0fe7f77c742927": "{kind, select, pr {Crie um branch e faça checkout dele antes de fazer push ou abrir um PR.} mr {Crie um branch e faça checkout dele antes de fazer push ou abrir um MR.} generic {Crie um branch e faça checkout dele antes de fazer push ou abrir uma solicitação de alteração.} other {Crie um branch e faça checkout dele antes de fazer push ou abrir {changeRequest}.}}",

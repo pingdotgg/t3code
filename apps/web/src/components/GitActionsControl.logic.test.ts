@@ -80,6 +80,22 @@ describe("when: ref is clean, up to date, and has no open PR", () => {
 
     const items = buildMenuItems(syncedFeature, false);
     assert.equal(items.find((item) => item.id === "pr")?.disabled, false);
+    assert.deepInclude(
+      items.find((item) => item.id === "draft_pr"),
+      { label: "Create draft PR", disabled: false, dialogAction: "create_pr", draft: true },
+    );
+    const withOpenPr = {
+      ...syncedFeature,
+      pr: {
+        number: 13,
+        title: "Open PR",
+        url: "https://example.com/pr/13",
+        baseRef: "main",
+        headRef: "feature/test",
+        state: "open" as const,
+      },
+    };
+    assert.isUndefined(buildMenuItems(withOpenPr, false).find((item) => item.id === "draft_pr"));
 
     const dirtyFeature = { ...syncedFeature, hasWorkingTreeChanges: true };
     assert.equal(
@@ -243,6 +259,10 @@ describe("when: the ref is on GitLab", () => {
       "Commit, push & MR",
     );
     assert.equal(buildMenuItems(ahead, false).find((item) => item.id === "pr")?.label, "Create MR");
+    assert.equal(
+      buildMenuItems(ahead, false).find((item) => item.id === "draft_pr")?.label,
+      "Create draft MR",
+    );
 
     const copy = resolveDefaultBranchActionDialogCopy({
       action: "create_pr",

@@ -12,12 +12,13 @@ export type GitActionIconName = "commit" | "push" | "pr";
 export type GitDialogAction = "commit" | "push" | "create_pr";
 
 export interface GitActionMenuItem {
-  id: "commit" | "push" | "pr";
+  id: "commit" | "push" | "pr" | "draft_pr";
   label: string;
   disabled: boolean;
   icon: GitActionIconName;
   kind: "open_dialog" | "open_pr";
   dialogAction?: GitDialogAction;
+  draft?: boolean;
 }
 
 export interface GitQuickAction {
@@ -42,7 +43,7 @@ export type DefaultBranchConfirmableAction =
 
 export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
-  "action" | "commitMessage" | "featureBranch" | "filePaths"
+  "action" | "commitMessage" | "featureBranch" | "draft" | "filePaths"
 >;
 
 export function changeRequestTerminologyFor(
@@ -99,22 +100,37 @@ export function buildMenuItems(
       kind: "open_dialog",
       dialogAction: "push",
     },
-    hasOpenPr
-      ? {
-          id: "pr",
-          label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
-          disabled: !canOpenPr,
-          icon: "pr",
-          kind: "open_pr",
-        }
-      : {
-          id: "pr",
-          label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
-          disabled: !canCreatePr,
-          icon: "pr",
-          kind: "open_dialog",
-          dialogAction: "create_pr",
-        },
+    ...(hasOpenPr
+      ? [
+          {
+            id: "pr",
+            label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
+            disabled: !canOpenPr,
+            icon: "pr",
+            kind: "open_pr",
+          } satisfies GitActionMenuItem,
+        ]
+      : [
+          {
+            id: "pr",
+            label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
+            disabled: !canCreatePr,
+            icon: "pr",
+            kind: "open_dialog",
+            dialogAction: "create_pr",
+          } satisfies GitActionMenuItem,
+          {
+            id: "draft_pr",
+            label: resolve(
+              msg("Create draft {shortLabel}", { shortLabel: terminology.shortLabel }),
+            ),
+            disabled: !canCreatePr,
+            icon: "pr",
+            kind: "open_dialog",
+            dialogAction: "create_pr",
+            draft: true,
+          } satisfies GitActionMenuItem,
+        ]),
   ];
 }
 

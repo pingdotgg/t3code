@@ -247,6 +247,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           threadId: String(threadId),
           ...repositoryParams,
           confirmAction: confirmableAction,
+          ...(input.draft ? { draft: "true" } : {}),
         }),
       );
       return;
@@ -280,7 +281,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       return;
     }
     if (item.dialogAction === "create_pr") {
-      await runActionWithPrompt({ action: "create_pr" });
+      await runActionWithPrompt({ action: "create_pr", draft: item.draft === true });
     }
   };
 
