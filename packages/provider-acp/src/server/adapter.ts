@@ -700,11 +700,6 @@ export interface AcpAdapterV2Flavor {
     toolCall: AcpToolCallState,
   ) => AcpAdapterV2SubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
-  /**
-   * The child session a tool call id names, for agents that stream a subagent's own tool calls on
-   * its parent's session. Ids naming no known subagent stay with the parent.
-   */
-  readonly toolCallChildSessionId?: (toolCallId: string) => string | undefined;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
@@ -2755,7 +2750,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
-        // Idle children by session id: a later turn's stream can route to one or show it at work again.
+        // Idle children by session id: a later turn's child-session updates still reach their thread.
         const idleSubagentsBySessionId = new Map<string, ActiveAcpSubagent>();
         // Calls an idle child ends under a later run, which takes the child's thread only at work.
         const heldIdleChildTools = new Map<ActiveAcpSubagent, Array<AcpToolCallState>>();
@@ -5068,7 +5063,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               result,
             },
           });
-          if (flavor.toolCallChildSessionId !== undefined && subagent.childSessionId !== null) {
+          if (subagent.childSessionId !== null) {
             if (taskStatus === "idle") {
               idleSubagentsBySessionId.set(subagent.childSessionId, subagent);
             } else {
@@ -5082,22 +5077,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
-        /** A child tool call streamed on the parent's session belongs to the child's thread. */
-        const projectStreamedChildTool = Effect.fnUntraced(function* (
+        /** A tool call on a child's own session, which may find the child idle under an earlier run. */
+        const projectChildSessionTool = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
+          subagent: ActiveAcpSubagent,
+          childSessionId: string,
           toolCall: AcpToolCallState,
         ) {
-          const childSessionId = flavor.toolCallChildSessionId?.(toolCall.toolCallId);
-          if (childSessionId === undefined) return false;
-          const subagent =
-            context.subagentsBySessionId.get(childSessionId) ??
-            idleSubagentsBySessionId.get(childSessionId);
-          if (subagent === undefined) return false;
           const status = toolCall.status === undefined ? undefined : toolStatus(toolCall.status);
           if (
             subagent.task.status === "idle" &&
             (status === "pending" || status === "running") &&
-            !context.finalized &&
+            // Only a turn that idles its children when it ends may show one at work again.
+            flavor.subagentsIdleOnTurnCompletion === true &&
             !context.interrupted
           ) {
             // A call it starts is new work; a late end of an old call is not.
@@ -5130,23 +5122,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           // The transcript already carries the child's calls; projecting both would show each twice.
-          if (flavor.readSubagentTranscript !== undefined) return true;
+          if (flavor.readSubagentTranscript !== undefined) return;
           const held = heldIdleChildTools.get(subagent) ?? [];
           if (subagent.task.status === "idle" && subagent.task.runId !== context.input.runId) {
             if (held.length < 256) heldIdleChildTools.set(subagent, [...held, toolCall]);
-            return true;
+            return;
           }
           heldIdleChildTools.delete(subagent);
           for (const tool of [...held, toolCall]) {
-            yield* projectSubagentTool(
-              subagent,
-              childSessionId,
-              flavor.normalizeToolCall?.(tool) ?? tool,
-              undefined,
-              context,
-            );
+            yield* projectSubagentTool(subagent, childSessionId, tool, undefined, context);
           }
-          return true;
         });
 
         const nativeChild = (sessionId: string) => {
@@ -5649,7 +5634,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           projectedStatus?: ProjectedToolStatus,
           rawPayload?: unknown,
         ) {
-          if (yield* projectStreamedChildTool(context, incoming)) return;
           const previous = context.tools.get(incoming.toolCallId);
           const merged = mergeToolCallState(previous, incoming);
           const normalized = flavor.normalizeToolCall?.(merged) ?? merged;
@@ -7229,9 +7213,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               update.sessionUpdate === "tool_call" ||
               update.sessionUpdate === "tool_call_update"
             ) {
-              if (subagent === undefined) return;
-              const nativeTaskId =
-                subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+              const target = subagent ?? idleSubagentsBySessionId.get(notification.sessionId);
+              if (target === undefined) return;
+              const nativeTaskId = target.task.nativeTaskRef?.nativeId ?? String(target.task.id);
               for (const event of parseSessionUpdateEvent(notification).events) {
                 if (event._tag !== "ToolCallUpdated") continue;
                 const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
@@ -7245,13 +7229,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   continue;
                 }
-                yield* projectSubagentTool(
-                  subagent,
-                  notification.sessionId,
-                  toolCall,
-                  undefined,
-                  context,
-                );
+                yield* projectChildSessionTool(context, target, notification.sessionId, toolCall);
               }
               return;
             }

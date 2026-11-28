@@ -11,6 +11,7 @@ import {
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
+  makeAntigravitySessionUpdateNormalizer,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
@@ -982,5 +983,28 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+});
+
+describe("Antigravity child conversations", () => {
+  it("addresses a launched child's tool calls to the child's session", () => {
+    const normalize = makeAntigravitySessionUpdateNormalizer();
+    const sessionOf = (toolCallId: string, rawOutput?: unknown) =>
+      normalize({
+        sessionId: "root",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          ...(rawOutput === undefined ? {} : { rawOutput }),
+        },
+      }).sessionId;
+
+    expect(sessionOf("worker-1:call_edit")).toBe("root");
+    expect(sessionOf("call_swarm_add", { conversation_id: "worker-1" })).toBe("root");
+    expect(sessionOf("worker-1:call_edit")).toBe("worker-1");
+    // Auto-approved calls are id'd by the root session and a step; other prefixes name no child.
+    expect(sessionOf("root:12")).toBe("root");
+    expect(sessionOf("worker-2:call_edit")).toBe("root");
+    expect(sessionOf("call_plain")).toBe("root");
   });
 });
