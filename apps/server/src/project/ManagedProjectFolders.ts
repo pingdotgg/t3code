@@ -514,14 +514,18 @@ const make = Effect.gen(function* () {
     };
   });
 
-  return ManagedProjectFolders.of({
-    scratchRoot,
-    assertInsideProjectRoots: (requested, field) =>
+  const assertInsideOwnProjectRoots = Effect.fn("ManagedProjectFolders.assertInsideProjectRoots")(
+    (requested: string, field: string) =>
       assertInsideProjectRoots(requested, field).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ServerConfig.ServerConfig, config),
       ),
+  );
+
+  return ManagedProjectFolders.of({
+    scratchRoot,
+    assertInsideProjectRoots: assertInsideOwnProjectRoots,
     ensureScratchProject,
     isScratchProject,
     folderForThread,
