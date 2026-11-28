@@ -217,6 +217,8 @@ const TANDEM_BOOT_PALETTES = `
           },`;
 
 export function injectTandemBootPalettes(html: string): string {
+  // The build also runs this on other HTML entries (e.g. the EPUB preview), which have no boot script.
+  if (!html.includes("BUILT_IN_THEME_PALETTES")) return html;
   const index = html.indexOf(ANCHOR);
   if (index === -1 || html.indexOf(ANCHOR, index + 1) !== -1) {
     throw new Error(
