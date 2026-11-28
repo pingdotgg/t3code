@@ -6,3 +6,4 @@ export {
   type NavigationFilter,
 } from "./NavigationBarItems.nitro";
 export { MenuButton } from "./MenuButton.nitro";
+export { QrScannerView } from "./QrScannerView.nitro";

@@ -13,6 +13,8 @@
 	<array>
 		<string>_reactnitro._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Allow T3 Code to access your camera so you can scan pairing QR codes.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find React Nitro dev servers on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>

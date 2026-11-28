@@ -1,87 +1,295 @@
+import { useAtomValue } from "@effect/atom-react";
+import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "react-nitro-renderer";
 
+import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { connectPairingUrl } from "../../state/environments.ts";
+import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
+import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { cameraPermission, QrScanner, requestCameraPermission } from "../../ui/QrScanner.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
+import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing.ts";
+import { openAccount } from "./T3ConnectProfilePage.tsx";
+
+const SCAN_CARD_HEIGHT = 250;
+const SCAN_RETICLE_SIZE = 150;
+const SCAN_RETICLE_TOP = 36;
+const SCAN_RETICLE_RADIUS = 28;
 
 function firstError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
 }
 
+/** apps/mobile's Add Environment page: scan a pairing QR code, or enter the address and code. */
 export function AddEnvironmentScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const [pairingUrl, setPairingUrl] = useState("");
-  const [state, setState] = useState<{ readonly pairing: boolean; readonly error: string | null }>({
-    pairing: false,
-    error: null,
-  });
-  const canPair = pairingUrl.trim() !== "" && !state.pairing;
+  const [host, setHost] = useState("");
+  const [code, setCode] = useState("");
+  // Remounts the uncontrolled fields when a scan or a pasted link fills them.
+  const [fieldsKey, setFieldsKey] = useState(0);
+  const [connecting, setConnecting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
+  // A good scan parks the camera so it can't re-read the code over later edits.
+  const [scanComplete, setScanComplete] = useState(false);
+  const connectDisabled = connecting || host.trim() === "";
 
-  const pair = () => {
-    if (!canPair) return;
-    dismissKeyboard();
-    setState({ pairing: true, error: null });
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl.trim()).then((result) => {
-      if (result._tag === "Success") navigation.goBack();
-      else setState({ pairing: false, error: firstError(result.cause) });
-    });
+  const fill = (next: { readonly host: string; readonly code: string }) => {
+    setHost(next.host);
+    setCode(next.code);
+    setFieldsKey((key) => key + 1);
   };
 
+  const onHostChange = (value: string) => {
+    const pairing = parsePairingUrl(value);
+    if (pairing.code) fill(pairing);
+    else setHost(value);
+    setError(null);
+  };
+
+  const scanPress = async () => {
+    if (await requestCameraPermission()) {
+      setCameraGranted(true);
+      setScanComplete(false);
+      return;
+    }
+    if (cameraPermission() === "undetermined") return;
+    const choice = await showAlert(
+      "Camera access needed",
+      "Camera access was denied for this app. Open Settings to enable it.",
+      [{ title: "Cancel", style: "cancel" }, { title: "Open Settings" }],
+    );
+    if (choice === 1) t3Platform().openAppSettings();
+  };
+
+  const onScan = (data: string) => {
+    if (scanComplete) return;
+    try {
+      fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
+      setScanComplete(true);
+      setError(null);
+    } catch (scanError) {
+      setScanComplete(true);
+      void showAlert(
+        "Invalid QR code",
+        scanError instanceof Error ? scanError.message : "Scanned QR code was not recognized.",
+      ).then(() => setScanComplete(false));
+    }
+  };
+
+  const submit = () => {
+    if (connectDisabled) return;
+    dismissKeyboard();
+    setConnecting(true);
+    setError(null);
+    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
+      (result) => {
+        setConnecting(false);
+        if (result._tag === "Success") navigation.goBack();
+        else setError(firstError(result.cause));
+      },
+    );
+  };
+
+  const cameraActive = cameraGranted && !scanComplete;
+  const light = theme.appearance === "light";
+  const overlay = light ? "rgba(0, 0, 0, 0.7)" : "rgba(255, 255, 255, 0.8)";
+
   return (
-    <ScrollView style={{ background: theme.screen }}>
-      <ScrollViewContent
-        layout={{
-          paddingTop: 24,
-          paddingBottom: 24,
-          paddingLeft: 20,
-          paddingRight: 20,
-          gap: 16,
+    <View layout={{ flex: 1 }}>
+      <NavigationBar
+        actions={{
+          items: [
+            {
+              id: "add",
+              title: connecting ? "Connecting" : "Add environment",
+              systemImage: "checkmark",
+            },
+          ],
+          onSelect: submit,
         }}
+      />
+      <ScrollPage
+        gap={26}
+        paddingTop={4}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        background={theme.screen}
       >
-        <Text fontSize={15} color={theme.secondary} numberOfLines={0}>
-          On the machine running T3 Code, run t3 pair or open Settings → Connections, then paste the
-          pairing link here.
-        </Text>
-        <View
-          style={{ background: theme.groupedCard, cornerRadius: 16 }}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
-        >
-          <TextInput
-            defaultValue=""
-            placeholder="https://…/pair#token=…"
-            onTextChanged={(change) => setPairingUrl(change.text)}
-            layout={{ height: 52 }}
-          />
-        </View>
         <Pressable
-          onPress={pair}
-          layout={{ height: 52, justifyContent: "center", alignItems: "center" }}
-          style={{ background: canPair ? theme.primary : theme.groupedCard, cornerRadius: 26 }}
+          key="scan"
+          onPress={cameraActive ? () => undefined : () => void scanPress()}
+          layout={{ height: SCAN_CARD_HEIGHT, overflow: "hidden" }}
+          style={{ background: light ? "#e4e4e7" : "#1a1a1a", cornerRadius: 26 }}
         >
-          <Text
-            fontSize={17}
-            fontWeight="semibold"
-            color={canPair ? theme.primaryForeground : theme.tertiary}
+          {cameraActive ? (
+            <QrScanner
+              active
+              onScan={onScan}
+              layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            />
+          ) : null}
+          <View
+            layout={{
+              position: "absolute",
+              top: SCAN_RETICLE_TOP,
+              left: 0,
+              right: 0,
+              alignItems: "center",
+              gap: 14,
+            }}
           >
-            {state.pairing ? "Pairing…" : "Pair"}
-          </Text>
+            <View
+              layout={{
+                width: SCAN_RETICLE_SIZE,
+                height: SCAN_RETICLE_SIZE,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                borderWidth: 3,
+              }}
+              style={{ borderColor: overlay, cornerRadius: SCAN_RETICLE_RADIUS }}
+            >
+              {cameraActive ? null : (
+                <>
+                  <Icon name="qrcode.viewfinder" size={44} color={overlay} />
+                  <Text fontSize={14} fontWeight="medium" color={overlay}>
+                    Tap to scan
+                  </Text>
+                </>
+              )}
+            </View>
+            <Text fontSize={14} color={overlay} numberOfLines={0}>
+              Scan the code from t3 pair or desktop Connections settings
+            </Text>
+          </View>
         </Pressable>
-        {state.error === null ? null : (
-          <Text fontSize={14} color={theme.danger} numberOfLines={0}>
-            {state.error}
+
+        <View key="enter" layout={{ gap: 8 }}>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.secondary}
+            layout={{ paddingLeft: 16 }}
+          >
+            Or enter it
           </Text>
-        )}
-      </ScrollViewContent>
-    </ScrollView>
+          <View
+            layout={{ overflow: "hidden", borderWidth: 1 }}
+            style={{
+              background: theme.groupedCard,
+              borderColor: error === null ? theme.screenClear : theme.danger,
+              cornerRadius: 26,
+            }}
+          >
+            <PairingInputRow
+              key={`host:${fieldsKey}`}
+              label="Address"
+              placeholder="192.168.1.100:3773"
+              defaultValue={host}
+              onChange={onHostChange}
+            />
+            <View layout={{ height: 1, marginLeft: 16 }} style={{ background: theme.separator }} />
+            <PairingInputRow
+              key={`code:${fieldsKey}`}
+              label="Code"
+              placeholder="Pairing code"
+              defaultValue={code}
+              onChange={(value) => {
+                setCode(value);
+                setError(null);
+              }}
+            />
+          </View>
+          <Text
+            fontSize={14}
+            lineHeight={20}
+            color={error === null ? theme.secondary : theme.danger}
+            numberOfLines={0}
+            layout={{ paddingLeft: 16, paddingRight: 16 }}
+          >
+            {error ??
+              "For machines on your local network or tailnet. The machine keeps its own provider credentials."}
+          </Text>
+        </View>
+
+        <T3ConnectSection key="connect" />
+      </ScrollPage>
+    </View>
+  );
+}
+
+function PairingInputRow(props: {
+  readonly label: string;
+  readonly placeholder: string;
+  readonly defaultValue: string;
+  readonly onChange: (value: string) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        minHeight: 48,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        paddingLeft: 16,
+        paddingRight: 16,
+      }}
+    >
+      <Text fontSize={16} color={theme.secondary} layout={{ width: 80 }}>
+        {props.label}
+      </Text>
+      <TextInput
+        defaultValue={props.defaultValue}
+        placeholder={props.placeholder}
+        onTextChanged={(change) => props.onChange(change.text)}
+        layout={{ flex: 1, height: 48 }}
+      />
+    </View>
+  );
+}
+
+/** "Or use the managed relay": the account's linked machines, or sign-in. */
+function T3ConnectSection() {
+  const theme = useTheme();
+  const signedIn = useAtomValue(cloudAccountAtom) !== null;
+  const loaded = useAtomValue(cloudAccountLoadedAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const cloud = [...presentations.values()].filter((presentation) =>
+    hasRelayRoute(presentation.entry),
+  );
+  return (
+    <View layout={{ gap: 8 }}>
+      <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ paddingLeft: 16 }}>
+        Or use the managed relay
+      </Text>
+      {signedIn ? (
+        <CloudEnvironmentRows connected={cloud} showHeader={false} />
+      ) : (
+        <GroupedSection>
+          <GroupedRow
+            title="Sign in to T3 Connect"
+            subtitle="Reach your machines from anywhere, no network setup."
+            {...(loaded ? { onPress: openAccount, chevron: true } : { tint: theme.tertiary })}
+          />
+        </GroupedSection>
+      )}
+    </View>
   );
 }
