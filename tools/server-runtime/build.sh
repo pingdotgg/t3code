@@ -80,10 +80,10 @@ cp -r "$RESOURCE_MONITOR/$RM_KEY" "$rm_stage/"
 restore() { git checkout -q -- $(git diff --name-only -- '*package.json') 2>/dev/null || true; rm -rf "$rm_stage"; }
 trap restore EXIT
 
-# vp's nested tasks start the global vp, which refuses a workspace of another vite-plus version;
-# on Windows (npm-installed vp) align it.
+# vp's nested tasks start the vp on PATH, which refuses a workspace of another vite-plus version;
+# install the workspace's into the npm prefix of the engines Node first on PATH.
 want=$(sed -n 's/^ *vite-plus: *"\{0,1\}\([0-9][^"]*\)"\{0,1\} *$/\1/p' pnpm-workspace.yaml | head -1)
-if [ "$PLATFORM" = win ] && [ -n "$want" ] && [ "$(vp --version 2>/dev/null | head -1)" != "vp v$want" ]; then
+if [ -n "$want" ] && [ "$(vp --version 2>/dev/null | head -1)" != "vp v$want" ]; then
   npm i -g "vite-plus@$want" >/dev/null
 fi
 vp i
