@@ -29,7 +29,8 @@ import {
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { MenuChips } from "../../ui/MenuChips.tsx";
+import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -47,6 +48,7 @@ import {
 import { pullRequestListBadges, pullRequestStatus, toneColor } from "./pullRequestPresentation.ts";
 
 type Rows = {
+  chips: { readonly groups: ReadonlyArray<FilterGroup> };
   pullRequest: { readonly entry: EnvironmentPullRequestListEntry; readonly nowMs: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
@@ -164,6 +166,7 @@ function MoreRow(props: Rows["more"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
+  chips: ({ item }) => <MenuChips groups={item.data.groups} />,
   pullRequest: ({ item }) => <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} />,
   notice: ({ item }) => <Notice message={item.data.message} />,
   message: ({ item }) => (
@@ -289,9 +292,25 @@ export function PullRequestsScreen() {
     });
   }, [model.entries, stats]);
 
+  const chipGroups = useMemo(
+    () => [
+      filterGroup("State", STATES, state, (value) => {
+        setState(value);
+        setLimit(PR_LIST_PAGE_SIZE);
+      }),
+      filterGroup("Involvement", INVOLVEMENT, involvement, (value) => {
+        setInvolvement(value);
+        setLimit(PR_LIST_PAGE_SIZE);
+      }),
+    ],
+    [involvement, state],
+  );
+  const chipsKey = `${state}:${involvement}`;
+
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
+        chips: (left, right) => left.key === right.key,
         pullRequest: (left, right) =>
           left.data.entry === right.data.entry &&
           Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
@@ -303,6 +322,7 @@ export function PullRequestsScreen() {
   useEffect(() => {
     const nowMs = Date.now();
     rows.replaceData([
+      { type: "chips" as const, key: `chips:${chipsKey}`, data: { groups: chipGroups } },
       ...model.notices.map((message) => ({
         type: "notice" as const,
         key: `notice:${message}`,
@@ -319,7 +339,7 @@ export function PullRequestsScreen() {
         ? [{ type: "more" as const, key: "more", data: { loading: model.loadingMore } }]
         : []),
     ]);
-  }, [entries, model, rows]);
+  }, [chipGroups, chipsKey, entries, model, rows]);
 
   const refresh = () => {
     if (refreshing) return;
@@ -351,16 +371,6 @@ export function PullRequestsScreen() {
               setLimit(PR_LIST_PAGE_SIZE);
             },
           }}
-          filters={filterMenu([
-            filterGroup("State", STATES, state, (value) => {
-              setState(value);
-              setLimit(PR_LIST_PAGE_SIZE);
-            }),
-            filterGroup("Involvement", INVOLVEMENT, involvement, (value) => {
-              setInvolvement(value);
-              setLimit(PR_LIST_PAGE_SIZE);
-            }),
-          ])}
         />
         <List
           dataSource={rows}

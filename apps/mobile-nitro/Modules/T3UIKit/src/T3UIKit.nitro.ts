@@ -51,6 +51,13 @@ export declare class T3UIKit extends HybridObject {
 
   dismissSheet(): void;
 
+  /**
+   * Replaces the app's UITabBar with apps/mobile's phone tab bar: a glass capsule of icon tabs
+   * (each labelled with its tab title for VoiceOver) and a glass compose circle beside it that
+   * calls `onPress`.
+   */
+  installComposeTab(title: string, systemImage: string, onPress: () => void): void;
+
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
 }

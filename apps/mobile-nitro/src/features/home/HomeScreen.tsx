@@ -18,17 +18,19 @@ import {
 
 import type { RootRoutes } from "../../routes.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { beginNewChat } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { MenuChips } from "../../ui/MenuChips.tsx";
+import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { projectChipColors, type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { relativeTime, threadRowStatus, type ThreadRowTone } from "./threadRowStatus.ts";
 
 type Rows = {
+  chips: { readonly groups: ReadonlyArray<FilterGroup> };
   thread: { readonly thread: EnvironmentThreadShell; readonly nowMs: number };
   empty: { readonly connected: boolean };
 };
@@ -188,6 +190,7 @@ function EmptyState(props: Rows["empty"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
+  chips: ({ item }) => <MenuChips groups={item.data.groups} />,
   thread: ({ item }) => <ThreadRow thread={item.data.thread} nowMs={item.data.nowMs} />,
   empty: ({ item }) => <EmptyState connected={item.data.connected} />,
 };
@@ -195,13 +198,57 @@ const renderers: ListRenderers<Rows> = {
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [query, setQuery] = useState("");
+  const targets = useAtomValue(settingsTargetsAtom);
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  // apps/mobile's list chips: one machine or all, one project (by title, across machines) or all.
+  const [environmentFilter, setEnvironmentFilter] = useState<string>("all");
+  const [projectFilter, setProjectFilter] = useState<string>("all");
+  const projectTitles = [
+    ...new Set(
+      projects
+        .filter(
+          (project) => environmentFilter === "all" || project.environmentId === environmentFilter,
+        )
+        .map((project) => project.title),
+    ),
+  ].toSorted((left, right) => left.localeCompare(right));
+  const projectTitleOf = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project.title]),
+  );
+  const chipGroups = [
+    filterGroup(
+      "Environments",
+      [
+        { value: "all", label: "All environments" },
+        ...targets.map((target) => ({
+          value: target.environmentId as string,
+          label: target.label,
+        })),
+      ],
+      environmentFilter,
+      (value) => {
+        setEnvironmentFilter(value);
+        setProjectFilter("all");
+      },
+    ),
+    filterGroup(
+      "Projects",
+      [
+        { value: "all", label: "All projects" },
+        ...projectTitles.map((title) => ({ value: title, label: title })),
+      ],
+      projectFilter,
+      setProjectFilter,
+    ),
+  ];
+  const chipsKey = `${environmentFilter}:${projectFilter}:${targets.length}:${projectTitles.join("|")}`;
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
+        chips: (left, right) => left.key === right.key,
         thread: (left, right) =>
           left.data.thread === right.data.thread &&
           Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
@@ -217,32 +264,33 @@ export function HomeScreen() {
       .filter(
         (thread) =>
           thread.archivedAt === null &&
+          (environmentFilter === "all" || thread.environmentId === environmentFilter) &&
+          (projectFilter === "all" ||
+            projectTitleOf.get(`${thread.environmentId}:${thread.projectId}`) === projectFilter) &&
           (needle === "" || thread.title.toLocaleLowerCase().includes(needle)),
       )
       .toSorted(byRecent);
-    rows.replaceData(
-      listed.length === 0
-        ? [{ type: "empty", key: "empty", data: { connected: catalog.entries.size > 0 } }]
+    const chips =
+      catalog.entries.size > 0
+        ? [{ type: "chips" as const, key: `chips:${chipsKey}`, data: { groups: chipGroups } }]
+        : [];
+    rows.replaceData([
+      ...chips,
+      ...(listed.length === 0
+        ? [{ type: "empty" as const, key: "empty", data: { connected: catalog.entries.size > 0 } }]
         : listed.map((thread) => ({
             type: "thread" as const,
             key: `${thread.environmentId}:${thread.id}`,
             data: { thread, nowMs },
-          })),
-    );
-  }, [catalog.entries.size, query, rows, threads]);
+          }))),
+    ]);
+  });
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: "T3 Code", brand: true }}
         search={{ placeholder: "Search chats", onChange: setQuery }}
-        actions={{
-          items: [{ id: "new", title: "New thread", systemImage: "square.and.pencil" }],
-          onSelect: () => {
-            beginNewChat();
-            navigation.push("NewChat");
-          },
-        }}
       />
       <List
         dataSource={rows}

@@ -4,6 +4,8 @@ import {
   createBottomTabNavigator,
   createStackNavigator,
   NavigationContainer,
+  type StackNavigationProp,
+  useNavigation,
 } from "react-nitro-navigation";
 
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -21,7 +23,9 @@ import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import type { RootRoutes, TabRoutes, UsageRoutes } from "./routes.ts";
 import { startCloudAccount } from "./state/cloud.ts";
 import { loadPreferences } from "./state/preferences.ts";
+import { beginNewChat } from "./state/newChat.ts";
 import { appAtomRegistry } from "./state/registry.ts";
+import { installComposeTab } from "./ui/uikit.ts";
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
@@ -117,6 +121,14 @@ export function App() {
 }
 
 function TabsScreen() {
+  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's.
+  useEffect(() => {
+    installComposeTab("New chat", "square.and.pencil", () => {
+      beginNewChat();
+      navigation.push("NewChat");
+    });
+  }, [navigation]);
   return (
     <Tabs.Navigator initialRouteName="Chats">
       <Tabs.Screen

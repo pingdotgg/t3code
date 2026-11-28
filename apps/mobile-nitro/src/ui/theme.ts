@@ -12,6 +12,9 @@ const light = {
   tertiary: "#a1a1aa",
   border: "#e4e4e7",
   separator: "rgba(228, 228, 231, 0.9)",
+  // apps/mobile shadow-adaptive-black-a15-a35 under the composer.
+  composerShadow: "rgba(0, 0, 0, 0.15)",
+  composerSendDisabled: "rgba(0, 0, 0, 0.09)",
   subtle: "#fafafa",
   warningBackground: "#fcf4e8",
   warningBorder: "rgba(254, 154, 0, 0.32)",
@@ -51,6 +54,8 @@ const dark: typeof light = {
   tertiary: "#5c5c5c",
   border: "#262626",
   separator: "rgba(38, 38, 38, 0.9)",
+  composerShadow: "rgba(0, 0, 0, 0.35)",
+  composerSendDisabled: "rgba(255, 255, 255, 0.14)",
   subtle: "#111111",
   warningBackground: "#312108",
   warningBorder: "rgba(254, 154, 0, 0.32)",

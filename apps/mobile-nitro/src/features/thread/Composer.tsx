@@ -12,8 +12,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useDictation } from "./dictation.ts";
 
-const MIN_HEIGHT = 52;
+// apps/mobile's composer: a 44 pt row in a pill, plain icons, and only send in a circle.
+const MIN_HEIGHT = 48;
 const BUTTON = 40;
+const SEND = 32;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
 
@@ -35,18 +37,24 @@ function RoundButton(props: {
         if (enabled) props.onPress();
       }}
       layout={{ width: BUTTON, height: BUTTON, justifyContent: "center", alignItems: "center" }}
-      style={{
-        background: props.filled && enabled ? theme.primary : theme.groupedCard,
-        cornerRadius: BUTTON / 2,
-      }}
     >
-      <Icon
-        name={props.icon}
-        size={17}
-        color={
-          !enabled ? theme.tertiary : props.filled ? theme.primaryForeground : theme.foreground
-        }
-      />
+      {props.filled ? (
+        <View
+          layout={{ width: SEND, height: SEND, justifyContent: "center", alignItems: "center" }}
+          style={{
+            background: enabled ? theme.primary : theme.composerSendDisabled,
+            cornerRadius: SEND / 2,
+          }}
+        >
+          <Icon
+            name={props.icon}
+            size={15}
+            color={enabled ? theme.primaryForeground : theme.tertiary}
+          />
+        </View>
+      ) : (
+        <Icon name={props.icon} size={18} color={enabled ? theme.foreground : theme.tertiary} />
+      )}
     </Pressable>
   );
 }
@@ -78,15 +86,14 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 5,
         height: BUTTON,
-        paddingLeft: 10,
-        paddingRight: 10,
+        paddingLeft: 6,
+        paddingRight: 6,
         maxWidth: props.compact ? undefined : 150,
       }}
-      style={{ background: theme.groupedCard, cornerRadius: BUTTON / 2 }}
     >
-      {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={15} />}
+      {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
       {props.compact ? null : (
         <Text
           fontSize={13}
@@ -98,7 +105,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
         </Text>
       )}
-      <Icon name="chevron.up.chevron.down" size={10} color={theme.secondary} />
+      <Icon name="chevron.down" size={10} color={theme.secondary} />
     </Pressable>
   );
 }
@@ -175,81 +182,111 @@ export function Composer(props: {
           {message}
         </Text>
       )}
-      <LiquidGlassView
-        style={{ cornerRadius: MIN_HEIGHT / 2 }}
-        layout={{
-          flexDirection: "row",
-          alignItems: "flex-end",
-          minHeight: MIN_HEIGHT,
-          paddingLeft: 14,
-          paddingRight: 6,
-          paddingTop: 6,
-          paddingBottom: 6,
-          gap: 8,
+      {/* apps/mobile's surface: untinted glass under a soft drop shadow. */}
+      <View
+        style={{
+          cornerRadius: MIN_HEIGHT / 2,
+          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }],
         }}
       >
-        {capturing ? (
-          <View
-            layout={{
-              flex: 1,
-              height: BUTTON,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
-            <View
-              layout={{ width: 8, height: 8 }}
-              style={{ background: theme.danger, cornerRadius: 4 }}
-            />
-            <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
-              {formatElapsed(dictation.elapsedSeconds)}
-            </Text>
-            <Waveform levels={dictation.levels} />
-          </View>
-        ) : (
-          <TextInput
-            ref={input}
-            multiline
-            defaultValue={draft}
-            placeholder={transcribing ? "Transcribing…" : (props.placeholder ?? "Ask anything")}
-            onTextChanged={(change) => {
-              draftRef.current = change.text;
-              setDraft(change.text);
-            }}
-            onSelectionChanged={(change) => {
-              selection.current = change.selectedTextRange ?? null;
-            }}
-            // Unset height sizes the input to its text; the cap scrolls longer drafts.
-            // Padding is the text inset: it centres one line on the 40 pt buttons.
-            layout={{
-              flex: 1,
-              height: undefined,
-              minHeight: BUTTON,
-              maxHeight: MAX_INPUT_HEIGHT,
-              paddingTop: 10,
-              paddingBottom: 9,
-            }}
+        <View
+          style={{ cornerRadius: MIN_HEIGHT / 2 }}
+          layout={{
+            overflow: "hidden",
+            flexDirection: "row",
+            alignItems: "flex-end",
+            minHeight: MIN_HEIGHT,
+            paddingLeft: 16,
+            paddingRight: 4,
+            paddingTop: 4,
+            paddingBottom: 4,
+            gap: 2,
+          }}
+        >
+          {/* Glass behind the row, 1 pt past the clip, which trims UIKit's edge highlight the
+              way apps/mobile's clipped GlassSurface does. */}
+          <LiquidGlassView
+            interactive={false}
+            isUserInteractionEnabled={false}
+            layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
           />
-        )}
-        {capturing || transcribing ? (
-          <>
-            <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
-            <RoundButton
-              icon="checkmark"
-              onPress={dictation.stop}
-              filled
-              enabled={phase === "recording"}
-            />
-          </>
-        ) : (
-          <>
-            <ModelChip threadRef={props.threadRef} compact />
-            <RoundButton icon="mic" onPress={dictation.start} filled={false} />
-            <RoundButton icon="arrow.up" onPress={send} filled enabled={canSend} />
-          </>
-        )}
-      </LiquidGlassView>
+          {capturing ? (
+            <View
+              layout={{
+                flex: 1,
+                height: BUTTON,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <View
+                layout={{ width: 8, height: 8 }}
+                style={{ background: theme.danger, cornerRadius: 4 }}
+              />
+              <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
+                {formatElapsed(dictation.elapsedSeconds)}
+              </Text>
+              <Waveform levels={dictation.levels} />
+            </View>
+          ) : (
+            <>
+              <TextInput
+                ref={input}
+                multiline
+                defaultValue={draft}
+                onTextChanged={(change) => {
+                  draftRef.current = change.text;
+                  setDraft(change.text);
+                }}
+                onSelectionChanged={(change) => {
+                  selection.current = change.selectedTextRange ?? null;
+                }}
+                // Unset height sizes the input to its text; the cap scrolls longer drafts.
+                // Padding is the text inset: it centres one line on the 40 pt buttons.
+                layout={{
+                  flex: 1,
+                  height: undefined,
+                  minHeight: BUTTON,
+                  maxHeight: MAX_INPUT_HEIGHT,
+                  paddingTop: 10,
+                  paddingBottom: 9,
+                }}
+              />
+              {draft === "" ? (
+                // Nitro's TextInput placeholder takes no color; this is apps/mobile's muted one,
+                // set on the text inset of the input.
+                <Text
+                  fontSize={17}
+                  color={theme.secondary}
+                  numberOfLines={1}
+                  isUserInteractionEnabled={false}
+                  layout={{ position: "absolute", left: 16, top: 13 }}
+                >
+                  {transcribing ? "Transcribing…" : (props.placeholder ?? "Ask anything")}
+                </Text>
+              ) : null}
+            </>
+          )}
+          {capturing || transcribing ? (
+            <>
+              <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
+              <RoundButton
+                icon="checkmark"
+                onPress={dictation.stop}
+                filled
+                enabled={phase === "recording"}
+              />
+            </>
+          ) : (
+            <>
+              <ModelChip threadRef={props.threadRef} compact />
+              <RoundButton icon="mic" onPress={dictation.start} filled={false} />
+              <RoundButton icon="arrow.up" onPress={send} filled enabled={canSend} />
+            </>
+          )}
+        </View>
+      </View>
     </View>
   );
 }

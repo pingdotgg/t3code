@@ -21,3 +21,9 @@ export function chooseOption(
   native ??= new T3UIKit();
   return native.chooseOption(title, [...options]);
 }
+
+/** See T3UIKit.installComposeTab: the compose button that floats beside the tab bar. */
+export function installComposeTab(title: string, systemImage: string, onPress: () => void): void {
+  native ??= new T3UIKit();
+  native.installComposeTab(title, systemImage, onPress);
+}

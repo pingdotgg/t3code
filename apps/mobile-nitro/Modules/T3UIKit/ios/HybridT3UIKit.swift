@@ -61,6 +61,16 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheet?.dismiss() } }
   }
 
+  func installComposeTab(
+    title: String, systemImage: String, onPress: any Callback<(), Void>
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        ComposeTab.install(title: title, systemImage: systemImage, onPress: onPress, attempts: 30)
+      }
+    }
+  }
+
   func chooseOption(title: String, options: [ChoiceOption]) throws -> any Promise<Double> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return -1 }
@@ -167,5 +177,197 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     onDismiss.callAndForget(())
+  }
+}
+
+
+/// apps/mobile's phone tab bar: a glass capsule of icon tabs with a separate glass compose
+/// circle beside it. It stands in for react-nitro-navigation's UITabBar, which is hidden;
+/// selection goes through the tab bar controller and its delegate, so JS sees it as usual.
+@MainActor
+private final class ComposeTab: UIView {
+  private static var current: ComposeTab?
+  private static let height: CGFloat = 62
+
+  private weak var controller: UITabBarController?
+  private let onPress: any Callback<(), Void>
+  private let capsule = UIVisualEffectView()
+  private let selection = UIView()
+  private let stack = UIStackView()
+  private var buttons: [UIButton] = []
+  private var observation: NSKeyValueObservation?
+
+  private init(controller: UITabBarController, title: String, systemImage: String,
+               onPress: any Callback<(), Void>) {
+    self.controller = controller
+    self.onPress = onPress
+    super.init(frame: .zero)
+    translatesAutoresizingMaskIntoConstraints = false
+
+    if #available(iOS 26.0, *) { capsule.effect = UIGlassEffect() }
+    else { capsule.effect = UIBlurEffect(style: .systemChromeMaterial) }
+    if #available(iOS 26.0, *) { capsule.cornerConfiguration = .capsule() }
+    else { capsule.layer.cornerRadius = Self.height / 2; capsule.clipsToBounds = true }
+    capsule.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(capsule)
+
+    selection.backgroundColor = .tertiarySystemFill
+    selection.layer.cornerCurve = .continuous
+    capsule.contentView.addSubview(selection)
+
+    stack.axis = .horizontal
+    stack.distribution = .fillEqually
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    capsule.contentView.addSubview(stack)
+
+    let compose = UIVisualEffectView()
+    if #available(iOS 26.0, *) {
+      let glass = UIGlassEffect()
+      glass.isInteractive = true
+      compose.effect = glass
+    } else {
+      compose.effect = UIBlurEffect(style: .systemChromeMaterial)
+    }
+    if #available(iOS 26.0, *) { compose.cornerConfiguration = .capsule() }
+    else { compose.layer.cornerRadius = Self.height / 2; compose.clipsToBounds = true }
+    compose.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(compose)
+    let composeButton = UIButton(type: .system)
+    composeButton.setImage(
+      UIImage(systemName: systemImage,
+              withConfiguration: UIImage.SymbolConfiguration(pointSize: 21, weight: .medium)),
+      for: .normal)
+    composeButton.tintColor = .label
+    composeButton.accessibilityLabel = title
+    composeButton.translatesAutoresizingMaskIntoConstraints = false
+    composeButton.addAction(UIAction { [weak self] _ in
+      self?.onPress.callAndForget(())
+    }, for: .primaryActionTriggered)
+    compose.contentView.addSubview(composeButton)
+
+    let height = Self.height
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(equalToConstant: height),
+      compose.trailingAnchor.constraint(equalTo: trailingAnchor),
+      compose.topAnchor.constraint(equalTo: topAnchor),
+      compose.widthAnchor.constraint(equalToConstant: height),
+      compose.heightAnchor.constraint(equalToConstant: height),
+      composeButton.leadingAnchor.constraint(equalTo: compose.contentView.leadingAnchor),
+      composeButton.trailingAnchor.constraint(equalTo: compose.contentView.trailingAnchor),
+      composeButton.topAnchor.constraint(equalTo: compose.contentView.topAnchor),
+      composeButton.bottomAnchor.constraint(equalTo: compose.contentView.bottomAnchor),
+      capsule.trailingAnchor.constraint(equalTo: compose.leadingAnchor, constant: -12),
+      capsule.leadingAnchor.constraint(equalTo: leadingAnchor),
+      capsule.topAnchor.constraint(equalTo: topAnchor),
+      capsule.heightAnchor.constraint(equalToConstant: height),
+      stack.leadingAnchor.constraint(equalTo: capsule.contentView.leadingAnchor, constant: 4),
+      stack.trailingAnchor.constraint(equalTo: capsule.contentView.trailingAnchor, constant: -4),
+      stack.topAnchor.constraint(equalTo: capsule.contentView.topAnchor, constant: 4),
+      stack.bottomAnchor.constraint(equalTo: capsule.contentView.bottomAnchor, constant: -4),
+    ])
+    rebuildButtons()
+    observation = controller.observe(\.selectedViewController) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.updateSelection(animated: true) }
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  static func install(
+    title: String, systemImage: String, onPress: any Callback<(), Void>, attempts: Int
+  ) {
+    guard let controller = findTabBarController(),
+      let children = controller.viewControllers, !children.isEmpty
+    else {
+      // The tab bar controller attaches after the first commit; try again shortly.
+      if attempts > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+          install(title: title, systemImage: systemImage, onPress: onPress, attempts: attempts - 1)
+        }
+      }
+      return
+    }
+    if current?.controller === controller { return }
+    current?.removeFromSuperview()
+    let bar = ComposeTab(
+      controller: controller, title: title, systemImage: systemImage, onPress: onPress)
+    current = bar
+    controller.tabBar.isHidden = true
+    // What the hidden UITabBar reserved, so tab content still clears the floating bar.
+    controller.additionalSafeAreaInsets.bottom = height - 12
+    controller.view.addSubview(bar)
+    NSLayoutConstraint.activate([
+      bar.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 28),
+      bar.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -16),
+      bar.bottomAnchor.constraint(
+        equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor, constant: height - 12 - 4),
+    ])
+  }
+
+  private func rebuildButtons() {
+    buttons.forEach { $0.removeFromSuperview() }
+    buttons = (controller?.viewControllers ?? []).enumerated().map { index, child in
+      let button = UIButton(type: .system)
+      button.setImage(
+        child.tabBarItem.image?.applyingSymbolConfiguration(
+          UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)),
+        for: .normal)
+      button.accessibilityLabel = child.tabBarItem.title
+      button.addAction(UIAction { [weak self] _ in self?.select(index) }, for: .primaryActionTriggered)
+      stack.addArrangedSubview(button)
+      return button
+    }
+    updateSelection(animated: false)
+  }
+
+  private func select(_ index: Int) {
+    guard let controller, let children = controller.viewControllers,
+      children.indices.contains(index)
+    else { return }
+    let child = children[index]
+    if controller.delegate?.tabBarController?(controller, shouldSelect: child) == false { return }
+    controller.selectedIndex = index
+    controller.delegate?.tabBarController?(controller, didSelect: child)
+    updateSelection(animated: true)
+  }
+
+  private func updateSelection(animated: Bool) {
+    guard let controller else { return }
+    let selected = controller.selectedIndex
+    for (index, button) in buttons.enumerated() {
+      button.tintColor = index == selected ? .tintColor : .label
+      button.accessibilityTraits = index == selected ? [.button, .selected] : .button
+    }
+    layoutIfNeeded()
+    guard buttons.indices.contains(selected) else { return }
+    let frame = buttons[selected].convert(buttons[selected].bounds, to: capsule.contentView)
+    let apply = {
+      self.selection.frame = frame
+      self.selection.layer.cornerRadius = frame.height / 2
+    }
+    if animated { UIView.animate(withDuration: 0.25, animations: apply) } else { apply() }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if buttons.count != (controller?.viewControllers?.count ?? 0) { rebuildButtons() }
+    updateSelection(animated: false)
+  }
+
+  private static func findTabBarController() -> UITabBarController? {
+    func search(_ controller: UIViewController?) -> UITabBarController? {
+      guard let controller else { return nil }
+      if let tabs = controller as? UITabBarController { return tabs }
+      for child in controller.children {
+        if let found = search(child) { return found }
+      }
+      return search(controller.presentedViewController)
+    }
+    for scene in UIApplication.shared.connectedScenes {
+      for window in (scene as? UIWindowScene)?.windows ?? [] {
+        if let found = search(window.rootViewController) { return found }
+      }
+    }
+    return nil
   }
 }

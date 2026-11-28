@@ -5,3 +5,4 @@ export {
   type NavigationAction,
   type NavigationFilter,
 } from "./NavigationBarItems.nitro";
+export { MenuButton } from "./MenuButton.nitro";

@@ -1,0 +1,19 @@
+import { Android, iOS } from "nitro-core";
+import type { View } from "react-nitro-renderer/hybrids";
+
+import type { NavigationFilter } from "./NavigationBarItems.nitro";
+
+export * from "#nitro/MenuButton";
+
+/**
+ * An invisible button over its frame that opens a native menu on tap: choices sharing a
+ * `group` read as one exclusive, checkmarked section. Lay it over a chip drawn in JS.
+ */
+@iOS({ language: "swift", implementation: { className: "HybridMenuButton" } })
+@Android({ language: "kotlin", implementation: { className: "HybridMenuButton" } })
+export declare class MenuButton extends View {
+  public constructor();
+  items: NavigationFilter[];
+  accessibilityTitle: string;
+  setOnSelect(listener: ((id: string) => void) | undefined): void;
+}

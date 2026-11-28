@@ -23,6 +23,7 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun setSheetFilters(filters: Array<SheetFilter>) = Unit
 
   override fun dismissSheet() = Unit
+  override fun installComposeTab(title: String, systemImage: String, onPress: Callback<() -> Unit>) = Unit
 
   override fun chooseOption(title: String, options: Array<ChoiceOption>): Promise<Double> =
     Promise.resolved(-1.0)

@@ -40,7 +40,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { MenuChips } from "../../ui/MenuChips.tsx";
+import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
@@ -49,6 +50,7 @@ import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueStatus } from "./issuePresentation.ts";
 
 type Rows = {
+  chips: { readonly groups: ReadonlyArray<FilterGroup> };
   issue: { readonly entry: EnvironmentIssueEntry; readonly nowMs: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
@@ -145,6 +147,7 @@ function MoreRow(props: Rows["more"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
+  chips: ({ item }) => <MenuChips groups={item.data.groups} />,
   issue: ({ item }) => <IssueRow entry={item.data.entry} nowMs={item.data.nowMs} />,
   notice: ({ item }) => <Notice message={item.data.message} />,
   message: ({ item }) => (
@@ -276,9 +279,29 @@ export function IssuesScreen() {
     [environments, held, list, projects, query, sort],
   );
 
+  const chipGroups = useMemo(
+    () => [
+      filterGroup("State", STATES, state, (value) => {
+        setState(value);
+        setPages(new Map());
+      }),
+      filterGroup("Involvement", INVOLVEMENT, involvement, (value) => {
+        setInvolvement(value);
+        setPages(new Map());
+      }),
+      filterGroup("Sort", SORTS, sort, (value) => {
+        setSort(value);
+        setPages(new Map());
+      }),
+    ],
+    [involvement, sort, state],
+  );
+  const chipsKey = `${state}:${involvement}:${sort}`;
+
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
+        chips: (left, right) => left.key === right.key,
         issue: (left, right) =>
           left.data.entry.url === right.data.entry.url &&
           left.data.entry.updatedAt === right.data.entry.updatedAt &&
@@ -292,6 +315,7 @@ export function IssuesScreen() {
   useEffect(() => {
     const nowMs = Date.now();
     rows.replaceData([
+      { type: "chips" as const, key: `chips:${chipsKey}`, data: { groups: chipGroups } },
       ...model.notices.map((message) => ({
         type: "notice" as const,
         key: `notice:${message}`,
@@ -308,7 +332,7 @@ export function IssuesScreen() {
         ? [{ type: "more" as const, key: "more", data: { loading: loadingMore } }]
         : []),
     ]);
-  }, [loadingMore, model, rows]);
+  }, [chipGroups, chipsKey, loadingMore, model, rows]);
 
   const resetPages = () => setPages(new Map());
   const refresh = () => {
@@ -332,20 +356,6 @@ export function IssuesScreen() {
               resetPages();
             },
           }}
-          filters={filterMenu([
-            filterGroup("State", STATES, state, (value) => {
-              setState(value);
-              resetPages();
-            }),
-            filterGroup("Involvement", INVOLVEMENT, involvement, (value) => {
-              setInvolvement(value);
-              resetPages();
-            }),
-            filterGroup("Sort", SORTS, sort, (value) => {
-              setSort(value);
-              resetPages();
-            }),
-          ])}
         />
         <List
           dataSource={rows}

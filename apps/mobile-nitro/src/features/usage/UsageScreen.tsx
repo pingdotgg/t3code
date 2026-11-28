@@ -30,6 +30,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { MenuChips } from "../../ui/MenuChips.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -152,8 +153,46 @@ export function UsageScreen() {
       id === null ? null : toggleUsageEnvironment(selected, environments, id),
     );
 
+  const environmentFilter = {
+    items: [
+      {
+        id: "all",
+        title: "All environments",
+        group: "Environments",
+        on: selectedEnvironmentIds === null,
+      },
+      ...environments.map((environment) => ({
+        id: environment.environmentId,
+        title: environment.label,
+        group: "Environments",
+        on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
+      })),
+    ],
+    onSelect: (id: string) =>
+      selectEnvironment(
+        environments.find((environment) => environment.environmentId === id)?.environmentId ?? null,
+      ),
+  };
+
   const blocks: { key: string; node: ReactNode }[] = [];
   const add = (key: string, node: ReactNode) => blocks.push({ key, node });
+  if (showEnvironmentFilter) {
+    add(
+      "environments",
+      <MenuChips
+        inset={false}
+        groups={[
+          {
+            items: environmentFilter.items,
+            select: (id) => {
+              environmentFilter.onSelect(id);
+              return true;
+            },
+          },
+        ]}
+      />,
+    );
+  }
   const muted = (key: string, text: string) =>
     add(
       key,
@@ -271,32 +310,9 @@ export function UsageScreen() {
     );
   });
 
-  const environmentFilter = {
-    items: [
-      {
-        id: "all",
-        title: "All environments",
-        group: "Environments",
-        on: selectedEnvironmentIds === null,
-      },
-      ...environments.map((environment) => ({
-        id: environment.environmentId,
-        title: environment.label,
-        group: "Environments",
-        on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
-      })),
-    ],
-    onSelect: (id: string) =>
-      selectEnvironment(
-        environments.find((environment) => environment.environmentId === id)?.environmentId ?? null,
-      ),
-  };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{ text: "Usage" }}
-        {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
-      />
+      <NavigationBar title={{ text: "Usage" }} />
       <List
         dataSource={rows}
         renderers={renderers}
