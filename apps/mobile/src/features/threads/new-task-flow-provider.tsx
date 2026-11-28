@@ -641,6 +641,7 @@ export function NewTaskFlowProvider(
   const retargetEnvironment = async (
     environmentId: EnvironmentId,
     patch: Partial<NewTaskFlowState>,
+    reportFailure = true,
   ): Promise<boolean> => {
     if (environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
@@ -668,7 +669,7 @@ export function NewTaskFlowProvider(
       });
       return true;
     }
-    if (!isAtomCommandInterrupted(result)) {
+    if (reportFailure && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         "Could not switch machine",
@@ -966,8 +967,8 @@ export function NewTaskFlowProvider(
             instanceId: draftModelSelection?.instanceId ?? null,
           }
         : null,
-      referencedEnvironmentIds: (selectedProjectDraft.context?.records ?? []).map(
-        (record) => record.environmentId,
+      referencedEnvironmentIds: (selectedProjectDraft.context?.records ?? []).flatMap((record) =>
+        record.kind === "thread" && "threadId" in record ? [record.environmentId] : [],
       ),
     }),
     loadBalancingWeights,
@@ -988,7 +989,7 @@ export function NewTaskFlowProvider(
       }
       if (kind !== "move") return;
       const current = selectedProject?.environmentId ?? null;
-      void retargetEnvironment(environmentId, { loadBalancedEnvironmentId: null }).then(
+      void retargetEnvironment(environmentId, { loadBalancedEnvironmentId: null }, false).then(
         (moved) => {
           // A machine that could not take the draft must not be retried on every render.
           if (!moved && current !== null) updateFlow({ loadBalancedEnvironmentId: current });
@@ -1000,7 +1001,10 @@ export function NewTaskFlowProvider(
     automaticStep.kind === "wait" ? null : automaticStep.environmentId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load samples arrive asynchronously from each machine; the draft follows the best one until they are all in
   useEffect(() => {
-    applyAutomaticStep(automaticStep.kind, automaticStepEnvironmentId);
+    if (automaticStepEnvironmentId === null) return;
+    // Applied after the commit, so a step that a newer sample replaces never runs.
+    const timer = setTimeout(() => applyAutomaticStep(automaticStep.kind, automaticStepEnvironmentId));
+    return () => clearTimeout(timer);
   }, [automaticStep.kind, automaticStepEnvironmentId]);
 
   const chooseAutomaticEnvironment = (): boolean => {
