@@ -12,7 +12,8 @@ export function TeamGitHubReconnectNotice() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delivers persisted reconnect status to the toast manager when the member next connects
   useEffect(() => {
-    for (const [environmentId, { team, currentMember, myGitHubIdentity: identity }] of states) {
+    for (const [environmentId, state] of states) {
+      const { team, currentMember, myGitHubIdentity: identity } = state;
       if (!team || !currentMember || !identity) continue;
       const key = `${team.id}:${currentMember.id}`;
       if (identity.needsReconnect !== true) {
