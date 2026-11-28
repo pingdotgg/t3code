@@ -238,7 +238,11 @@ const decodeStored = Schema.decodeEffect(Stored);
 const encodeStored = Schema.encodeEffect(Stored);
 const decodeAdded = Schema.decodeUnknownEffect(KinBillsAddResult);
 const decodeChatAdded = Schema.decodeUnknownEffect(
-  Schema.Struct({ ...KinBillsAddResult.fields, paidByRefusal: Schema.optional(Schema.String) }),
+  Schema.Struct({
+    ...KinBillsAddResult.fields,
+    handoverPaidBy: Schema.optional(Schema.String),
+    paidByRefusal: Schema.optional(Schema.String),
+  }),
 );
 const decodeKept = Schema.decodeUnknownEffect(KinBillsKeepReadResult);
 const decodeAnyway = Schema.decodeUnknownEffect(KinBillsAddAnywayResult);
@@ -1701,12 +1705,23 @@ export const addFromMessage = Effect.fn("KinBills.addFromMessage")(function* (in
   const eventKey = `event:${input.eventId}`;
   const batchId = batchIdFor(`${input.orgId}:${eventKey}`);
   const previous = Effect.gen(function* () {
-    const stored = yield* storedAnswer(input.orgId, personId, "chatAdd", batchId, input.messageId);
-    if (stored !== undefined) return stored;
-    return yield* storedAnswer(input.orgId, personId, "add", eventKey, input.messageId);
+    const stored =
+      (yield* storedAnswer(input.orgId, personId, "chatAdd", batchId, input.messageId)) ??
+      (yield* storedAnswer(input.orgId, personId, "add", eventKey, input.messageId));
+    if (stored === undefined) return undefined;
+    const { handoverPaidBy, ...made } = yield* decodeChatAdded(stored);
+    // A repeat adds no payer to bills already handed over; bill_set can, from these same words.
+    return input.payer === undefined ||
+      handoverPaidBy !== undefined ||
+      made.paidByRefusal !== undefined
+      ? made
+      : {
+          ...made,
+          paidByRefusal: "These bills were already added without paidBy: set it with bill_set.",
+        };
   });
   const stored = yield* previous;
-  if (stored !== undefined) return yield* decodeChatAdded(stored);
+  if (stored !== undefined) return stored;
   yield* countryFirst(input.orgId);
   const cardChatId =
     (yield* cardChat(input.orgId, personId, input.agentId)) ?? KinChatId.make(input.chatId);
@@ -1715,7 +1730,7 @@ export const addFromMessage = Effect.fn("KinBills.addFromMessage")(function* (in
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       const again = yield* previous;
-      if (again !== undefined) return yield* decodeChatAdded(again);
+      if (again !== undefined) return again;
       const current = yield* repo.getMessage({
         orgId: input.orgId,
         messageId: found.value.messageId,

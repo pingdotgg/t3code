@@ -690,6 +690,27 @@ describe("Fix bills by talking", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("says so when a repeated hand-over brings a payer the first one did not set", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const ask = yield* billAsk("bills to add. reimburse me", rhea, {
+        number: 1,
+        files: [yield* upload("cafe.jpg", "cafe")],
+      });
+      const first = yield* LeadBills.add(readerScope, { sourceEventId: ask.sourceEventId });
+      assert.isUndefined(first.paidByRefusal);
+      const again = yield* LeadBills.add(readerScope, {
+        sourceEventId: ask.sourceEventId,
+        paidBy: "me",
+      });
+      assert.strictEqual(again.added, first.added);
+      assert.strictEqual(
+        again.paidByRefusal,
+        "These bills were already added without paidBy: set it with bill_set.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect.each([false, true])(
     "reads a previously cut photo whole when the owner says it is one bill (kept: %s)",
     (kept) =>
