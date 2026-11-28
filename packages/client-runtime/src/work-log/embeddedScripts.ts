@@ -351,6 +351,7 @@ function commandScripts(
     }
     readsStdinScript =
       interpreter.stdin !== "never" && found.scripts.length === 0 && !found.scriptFromFile;
+    if (found.useStdin) readsStdinScript = true;
   }
 
   const stdinLanguage = readsStdinScript ? interpreter?.language : undefined;
@@ -385,7 +386,7 @@ function interpreterArgs(
   interpreter: Interpreter,
   args: ReadonlyArray<Word>,
   program: string,
-): { scripts: ScriptArgument[]; scriptFromFile: boolean } {
+): { scripts: ScriptArgument[]; scriptFromFile: boolean; useStdin?: boolean } {
   const positionals: Word[] = [];
   const scripts: ScriptArgument[] = [];
   const whole = (word: Word): ScriptArgument => ({ word, start: 0 });
@@ -410,6 +411,9 @@ function interpreterArgs(
       if (at && at < flag.length) [name, value] = [`-${flag[at]}`, flag.slice(at + 1) || undefined];
       if (interpreter.scriptFileOptions?.has(name)) {
         if (!interpreter.repeatable) return { scripts, scriptFromFile: true };
+        const file = value ?? args[index + 1]?.value;
+        if (file === undefined) return { scripts, scriptFromFile: true };
+        if (program === "psql" && file === "-") useStdin = true;
         // SQL shells run `-f` files and `-c` statements alike, in order.
         scriptFromFile = true;
         if (value === undefined) index += 1;
@@ -454,7 +458,7 @@ function interpreterArgs(
     scripts.push(...positionals.slice(interpreter.positionalScript).map(whole));
   }
   // SQL shells take databases as positional arguments, not script files.
-  if (interpreter.stdin === "always" || useStdin) return { scripts, scriptFromFile };
+  if (interpreter.stdin === "always" || useStdin) return { scripts, scriptFromFile, useStdin };
   const first = positionals[0];
   return { scripts, scriptFromFile: first !== undefined && first.value !== "-" };
 }
