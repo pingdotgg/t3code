@@ -181,7 +181,13 @@ it("blocks sidebar hover cards until scrolling settles", async () => {
   );
   using _timers = fakeTimers();
   await act(() => screen.getByTestId("viewport").element().dispatchEvent(new Event("scroll")));
-  await screen.getByRole("button", { name: "Second row" }).hover();
+  // A Playwright hover runs the fake clock on for as long as it really takes, so on a slow
+  // runner the window lapsed mid-hover; the pointer arrives in the page instead.
+  const secondRow = screen.getByRole("button", { name: "Second row" }).element();
+  await act(() => {
+    secondRow.dispatchEvent(new MouseEvent("mouseenter"));
+    secondRow.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  });
   await act(() => vi.advanceTimersByTime(50));
   await expect.element(page.getByText("Second details")).not.toBeInTheDocument();
   expect(onOpenChange.mock.calls.some(([open, details]) => open && !details.isCanceled)).toBe(
