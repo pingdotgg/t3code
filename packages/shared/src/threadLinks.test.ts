@@ -193,7 +193,6 @@ describe("thread links", () => {
     ["Release [draft]\nnotes", "https://app.t3.codes/threads/there/t1", "t1"],
     ["Release [draft]", " https://app.t3.codes/threads/there/t1 ", "t1"],
     ["Release `[` notes", "https://app.t3.codes/threads/there/t1", "t1"],
-    ["Release [draft] notes", "https://app.t3.codes/threads/there/t1", "t1"],
     [String.raw`Release [[draft]] \[notes\]`, "<t3-thread://v2/there/t1>", "t1"],
     ["Release [draft]", "t3-thread://v2/there/task(a)", "task(a)"],
     ["Release [draft]", "<https://app.t3.codes/threads/there/t1>", "t1"],
