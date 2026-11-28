@@ -8,7 +8,6 @@ import {
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
-import { jcodeProviderIdForSubProvider } from "@t3tools/shared/jcodeInnerProvider";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -362,11 +361,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (
-    instanceId: ProviderInstanceId,
-    model: string,
-    extras?: { readonly jcodeProvider?: string },
-  ) => void;
+  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
@@ -551,16 +546,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
-      const picked = options.find((model) => model.slug === resolvedModel);
-      const jcodeProvider =
-        entry.driverKind === "jcode"
-          ? jcodeProviderIdForSubProvider(picked?.subProvider)
-          : undefined;
-      onInstanceModelChange(
-        instanceId,
-        resolvedModel,
-        jcodeProvider ? { jcodeProvider } : undefined,
-      );
+      onInstanceModelChange(instanceId, resolvedModel);
     }
     return resolvedModel;
   };

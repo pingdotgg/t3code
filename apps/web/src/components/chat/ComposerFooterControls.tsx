@@ -11,6 +11,7 @@ import { focusRequestedPermission, useComposerMenuProps } from "./composerEventS
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { jcodePickOptions } from "./composerJcodeHarness";
 import { resolveRuntimeModeOption, runtimeModeConfig } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
@@ -336,13 +337,9 @@ export function ComposerModelPicker({
             onToggleModel: toggleModel,
           }
         : {})}
-      onInstanceModelChange={(instanceId, model, extras) => {
+      onInstanceModelChange={(instanceId, model) => {
         onMultipleModelSelectionsChange(null);
-        onProviderModelSelect(
-          instanceId,
-          model,
-          extras?.jcodeProvider ? { jcodeProvider: extras.jcodeProvider } : undefined,
-        );
+        onProviderModelSelect(instanceId, model, jcodePickOptions(instanceId, model, pickerProps));
       }}
     />
   );

@@ -1,6 +1,7 @@
 import type { WorkMode } from "@t3tools/contracts";
 import { memo } from "react";
 
+import { MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControlIcon, ComposerSelectControl } from "./ComposerControl";
@@ -61,3 +62,36 @@ export const WorkModeControl = memo(function WorkModeControl(props: {
     </Tooltip>
   );
 });
+
+export interface WorkModeMenuProps {
+  readonly workMode: WorkMode;
+  readonly onWorkModeChange: (mode: WorkMode) => void;
+}
+
+/** The work-mode radio group at the top of the composer overflow menu. */
+export function WorkModeMenuSection(props: {
+  readonly menu: WorkModeMenuProps | undefined;
+  readonly separated: boolean;
+}) {
+  const { menu } = props;
+  if (!menu) return null;
+  return (
+    <>
+      <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">Mode</div>
+      <MenuRadioGroup
+        value={menu.workMode}
+        onValueChange={(value) => {
+          if (!value || value === menu.workMode) return;
+          menu.onWorkModeChange(value as WorkMode);
+        }}
+      >
+        {composerWorkModes.map((option) => (
+          <MenuRadioItem key={option.mode} value={option.mode}>
+            {option.label}
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+      {props.separated ? <MenuSeparator /> : null}
+    </>
+  );
+}

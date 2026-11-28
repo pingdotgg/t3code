@@ -18,7 +18,6 @@ import {
   type ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
-  type WorkMode,
 } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { cn } from "~/lib/utils";
@@ -31,14 +30,8 @@ import {
   describeComposerEffort,
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
-import {
-  inferJcodeInnerProviderId,
-  jcodeProviderForDriverKind,
-  readJcodeProviderOption,
-  resolveJcodeInnerProvider,
-} from "@t3tools/shared/jcodeInnerProvider";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
-import { JcodeHarnessToggle } from "./JcodeHarnessToggle";
+import { resolveComposerJcodeHarness } from "./composerJcodeHarness";
 import { WorkModeControl } from "./WorkModeControl";
 
 /**
@@ -69,8 +62,8 @@ export function ComposerControlsBar(props: {
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
-  workMode: WorkMode;
-  onWorkModeChange: (mode: WorkMode) => void;
+  workMode: ChatComposerProps["workMode"];
+  onWorkModeChange: ChatComposerProps["onWorkModeChange"];
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
@@ -115,8 +108,6 @@ export function ComposerControlsBar(props: {
     compatibleRuntimeMode,
     defaultRuntimeMode,
     compatibleRuntimeModeOptions,
-    workMode,
-    onWorkModeChange,
     handleRuntimeModeChange,
     composerControlsCollapsed,
     composerControlsHidden,
@@ -196,84 +187,20 @@ export function ComposerControlsBar(props: {
         },
       ]
     : [];
-  const jcodeHarnessEntry =
-    providerInstanceEntries.find(
-      (entry) => entry.driverKind === "jcode" && entry.enabled && entry.isDefault,
-    ) ??
-    providerInstanceEntries.find((entry) => entry.driverKind === "jcode" && entry.enabled) ??
-    providerInstanceEntries.find((entry) => entry.driverKind === "jcode") ??
-    null;
-  const storedJcodeProvider = readJcodeProviderOption(composerModelOptions?.[selectedInstanceId]);
-  const jcodeHarnessSource =
-    selectedProvider === "jcode"
-      ? (resolveJcodeInnerProvider(storedJcodeProvider) ??
-        resolveJcodeInnerProvider(inferJcodeInnerProviderId(selectedModel)))
-      : jcodeProviderForDriverKind(selectedProvider);
-  const jcodeHarnessOn = selectedProvider === "jcode" && jcodeHarnessSource !== null;
-  const jcodeHarnessSourceEntry =
-    jcodeHarnessSource === null
-      ? null
-      : (providerInstanceEntries.find(
-          (entry) =>
-            entry.driverKind === jcodeHarnessSource.driverKind && entry.enabled && entry.isDefault,
-        ) ??
-        providerInstanceEntries.find(
-          (entry) => entry.driverKind === jcodeHarnessSource.driverKind && entry.enabled,
-        ) ??
-        null);
-  const pickerInstanceEntries =
-    selectedProvider === "jcode" && jcodeHarnessSource === null
-      ? providerInstanceEntries
-      : providerInstanceEntries.filter((entry) => entry.driverKind !== "jcode");
-  const pickerActiveInstanceId =
-    jcodeHarnessOn && jcodeHarnessSourceEntry && !providerCatalogPending
-      ? jcodeHarnessSourceEntry.instanceId
-      : providerCatalogPending
-        ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
-        : selectedInstanceId;
-  const pickerLockedProvider =
-    lockedProvider === "jcode" && jcodeHarnessSource
-      ? jcodeHarnessSource.driverKind
-      : lockedProvider;
-  const jcodeHarnessDetail = !jcodeHarnessEntry?.enabled
-    ? "Enable Jcode to run the selected model through it"
-    : jcodeHarnessSource === null
-      ? "Jcode cannot route this provider"
-      : jcodeHarnessOn
-        ? `${jcodeHarnessSource.label} through Jcode`
-        : `Run ${jcodeHarnessSource.label} through Jcode`;
-  const toggleJcodeHarness = () => {
-    if (!jcodeHarnessEntry?.enabled || !jcodeHarnessSource || multipleModelSelections !== null) {
-      return;
-    }
-    if (jcodeHarnessOn) {
-      if (!jcodeHarnessSourceEntry) return;
-      onProviderModelSelect(jcodeHarnessSourceEntry.instanceId, selectedModel, {
-        focusComposer: false,
-      });
-      return;
-    }
-    onProviderModelSelect(jcodeHarnessEntry.instanceId, selectedModel, {
-      focusComposer: false,
-      jcodeProvider: jcodeHarnessSource.id,
-    });
-  };
-  const handleModelPickerSelect: ChatComposerProps["onProviderModelSelect"] = (
-    instanceId,
-    model,
-    options,
-  ) => {
-    const entry = providerInstanceEntries.find((item) => item.instanceId === instanceId);
-    const routedProvider = jcodeProviderForDriverKind(entry?.driverKind);
-    if (jcodeHarnessOn && jcodeHarnessEntry?.enabled && routedProvider) {
-      onProviderModelSelect(jcodeHarnessEntry.instanceId, model, {
-        ...options,
-        jcodeProvider: routedProvider.id,
-      });
-      return;
-    }
-    onProviderModelSelect(instanceId, model, options);
-  };
+  const jcodeHarness = resolveComposerJcodeHarness({
+    providerInstanceEntries,
+    composerModelOptions,
+    selectedInstanceId,
+    selectedProvider,
+    selectedModel,
+    lockedProvider,
+    providerCatalogPending,
+    activeThreadModelSelection,
+    multipleModelSelections,
+    onProviderModelSelect,
+    isSendBusy,
+    controlSize,
+  });
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -288,17 +215,21 @@ export function ComposerControlsBar(props: {
       multipleModelSelections={multipleModelSelections}
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
       selectedModelSelection={selectedModelSelection}
-      onProviderModelSelect={handleModelPickerSelect}
-      activeInstanceId={pickerActiveInstanceId}
-      showJcodeHarness={jcodeHarnessOn}
+      onProviderModelSelect={onProviderModelSelect}
+      activeInstanceId={
+        providerCatalogPending
+          ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+          : selectedInstanceId
+      }
       model={
         providerCatalogPending
           ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
           : selectedModelForPickerWithCustomFallback
       }
-      lockedProvider={pickerLockedProvider}
+      lockedProvider={lockedProvider}
       lockedContinuationGroupKey={lockedContinuationGroupKey}
-      instanceEntries={pickerInstanceEntries}
+      instanceEntries={providerInstanceEntries}
+      {...jcodeHarness.pickerProps}
       keybindings={keybindings}
       modelOptionsByInstance={modelOptionsByInstance}
       size={controlSize}
@@ -354,26 +285,12 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
-      {jcodeHarnessEntry ? (
-        <JcodeHarnessToggle
-          pressed={jcodeHarnessOn}
-          disabled={
-            !jcodeHarnessEntry.enabled ||
-            jcodeHarnessSource === null ||
-            multipleModelSelections !== null ||
-            providerCatalogPending ||
-            isSendBusy
-          }
-          size={controlSize}
-          detail={jcodeHarnessDetail}
-          onToggle={toggleJcodeHarness}
-        />
-      ) : null}
+      {jcodeHarness.toggle}
       <WorkModeControl
-        workMode={workMode}
+        workMode={props.workMode}
         size={controlSize}
         hidden={composerControlsHidden}
-        onWorkModeChange={onWorkModeChange}
+        onWorkModeChange={props.onWorkModeChange}
       />
 
       <>
@@ -409,14 +326,13 @@ export function ComposerControlsBar(props: {
           )}
         >
           <CompactComposerControlsMenu
-            workMode={workMode}
             runtimeMode={compatibleRuntimeMode}
             runtimeModeOptions={compatibleRuntimeModeOptions}
             size={controlSize}
             hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions}
-            onWorkModeChange={onWorkModeChange}
+            workModeMenu={{ workMode: props.workMode, onWorkModeChange: props.onWorkModeChange }}
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>
