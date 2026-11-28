@@ -1,4 +1,8 @@
-import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts";
+import {
+  TERMINAL_BRACKETED_PASTE_END,
+  TERMINAL_BRACKETED_PASTE_START,
+  type ExecutionEnvironmentPlatformOs,
+} from "@t3tools/contracts";
 
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";
@@ -56,9 +60,16 @@ export function resolveModifiedTerminalInput(input: {
   };
 }
 
-/** No DECSET 2004 state, so omit bracket markers. Strip unsafe controls and use CR; raw-mode TUIs read LF as Ctrl+J. */
-export function encodeTerminalPaste(text: string): string {
-  return text.replace(UNSAFE_PASTE_BYTES, " ").replace(/\r\n|\n/g, "\r");
+/**
+ * Strips unsafe controls, like Ghostty's paste encoder. A program in bracketed paste mode gets the
+ * text framed; otherwise line breaks become CR, since raw-mode TUIs read LF as Ctrl+J.
+ */
+export function encodeTerminalPaste(text: string, bracketed: boolean): string {
+  if (text.length === 0) return "";
+  const safe = text.replace(UNSAFE_PASTE_BYTES, " ");
+  return bracketed
+    ? TERMINAL_BRACKETED_PASTE_START + safe + TERMINAL_BRACKETED_PASTE_END
+    : safe.replace(/\r\n|\n/g, "\r");
 }
 
 /** Returns null for unknown OSes so callers can try weaker signals. */

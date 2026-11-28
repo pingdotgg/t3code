@@ -1,5 +1,6 @@
 import {
   applyTerminalAttachStreamEvent,
+  EMPTY_TERMINAL_BUFFER_STATE,
   EMPTY_TERMINAL_SESSION_STATE,
 } from "@t3tools/client-runtime/state/terminal";
 import {
@@ -151,29 +152,32 @@ vi.mock("../state/terminalSessions", async () => {
     const current = appAtomRegistry.get(atom);
     appAtomRegistry.set(atom, {
       ...current,
-      ...applyTerminalAttachStreamEvent(current, {
-        threadId: thread.threadId,
-        terminalId: "term-1",
-        ...(type === "closed"
-          ? { type }
-          : {
-              type,
-              snapshot: {
-                threadId: thread.threadId,
-                terminalId: "term-1",
-                cwd: "/repo",
-                worktreePath: null,
-                status: "running",
-                pid,
-                supportsConditionalWrites: fixture.supportsConditionalWrites,
-                history: "",
-                exitCode: null,
-                exitSignal: null,
-                label: "Terminal 1",
-                updatedAt: "2026-11-15T00:00:00.000Z",
-              },
-            }),
-      }),
+      ...applyTerminalAttachStreamEvent(
+        { ...EMPTY_TERMINAL_BUFFER_STATE, ...current },
+        {
+          threadId: thread.threadId,
+          terminalId: "term-1",
+          ...(type === "closed"
+            ? { type }
+            : {
+                type,
+                snapshot: {
+                  threadId: thread.threadId,
+                  terminalId: "term-1",
+                  cwd: "/repo",
+                  worktreePath: null,
+                  status: "running",
+                  pid,
+                  supportsConditionalWrites: fixture.supportsConditionalWrites,
+                  history: "",
+                  exitCode: null,
+                  exitSignal: null,
+                  label: "Terminal 1",
+                  updatedAt: "2026-11-15T00:00:00.000Z",
+                },
+              }),
+        },
+      ),
     });
   };
   return {

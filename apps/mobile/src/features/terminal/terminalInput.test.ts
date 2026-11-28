@@ -62,14 +62,23 @@ describe("resolveModifiedTerminalInput", () => {
 
 describe("encodeTerminalPaste", () => {
   it("turns LF and CRLF line breaks into a single carriage return each", () => {
-    expect(encodeTerminalPaste("one\ntwo\r\nthree\n")).toBe("one\rtwo\rthree\r");
+    expect(encodeTerminalPaste("one\ntwo\r\nthree\n", false)).toBe("one\rtwo\rthree\r");
   });
 
   it("replaces unsafe control bytes with spaces but keeps tabs", () => {
-    expect(encodeTerminalPaste(`a${byte(0)}b${ESC}c${byte(0x7f)}d\te`)).toBe("a b c d\te");
+    expect(encodeTerminalPaste(`a${byte(0)}b${ESC}c${byte(0x7f)}d\te`, false)).toBe("a b c d\te");
+  });
+
+  it("frames text for bracketed paste mode, keeping line breaks but not escapes", () => {
+    expect(encodeTerminalPaste(`a\nb\r\n${ESC}[201~c`, true)).toBe(
+      `${ESC}[200~a\nb\r\n [201~c${ESC}[201~`,
+    );
+    expect(encodeTerminalPaste("", true)).toBe("");
   });
 
   it("never lets a bracketed-paste end marker reach the shell", () => {
-    expect(encodeTerminalPaste(`safe${ESC}[201~; rm -rf /\n`)).toBe("safe [201~; rm -rf /\r");
+    expect(encodeTerminalPaste(`safe${ESC}[201~; rm -rf /\n`, false)).toBe(
+      "safe [201~; rm -rf /\r",
+    );
   });
 });

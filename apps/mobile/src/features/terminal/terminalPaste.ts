@@ -1,15 +1,19 @@
 import {
   chunkTerminalWrite,
+  TERMINAL_BRACKETED_PASTE_END,
   terminalWritePhase,
   type TerminalWriteInput,
 } from "@t3tools/contracts";
 
 import { encodeTerminalPaste } from "./terminalInput";
 
-type WriteChunk = (data: string, phase?: TerminalWriteInput["plainWrite"]) => Promise<boolean>;
+type WriteFraming = Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
+type WriteChunk = (data: string, framing?: WriteFraming) => Promise<boolean>;
 
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
+  /** The program asked for bracketed paste (DECSET 2004). */
+  readonly bracketed: boolean;
   readonly write: WriteChunk;
   readonly onReadError: (cause: unknown) => void;
 }
@@ -32,6 +36,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     send: WriteChunk,
     isCurrent: () => boolean,
     queueSingle: boolean,
+    bracketed = false,
   ) => {
     const chunks = chunkTerminalWrite(data);
     const run = async () => {
@@ -41,11 +46,21 @@ export function createTerminalPasteSession(): TerminalPasteSession {
           if (!isCurrent()) return;
           const phase = terminalWritePhase(index, chunks.length);
           started ||= phase === "start";
-          if (!(await send(chunk, phase))) return;
+          const framing: WriteFraming | undefined =
+            phase === undefined
+              ? undefined
+              : bracketed
+                ? { bracketedPaste: phase }
+                : { plainWrite: phase };
+          if (!(await send(chunk, framing))) return;
         }
         started = false;
       } finally {
-        if (started) await send("", "abort");
+        if (started) {
+          await (bracketed
+            ? send(TERMINAL_BRACKETED_PASTE_END, { bracketedPaste: "abort" })
+            : send("", { plainWrite: "abort" }));
+        }
       }
     };
     if (writeTail === null && !queueSingle && chunks.length <= 1) return run();
@@ -74,7 +89,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       await writeChunks(data, send, () => liveTarget === target, false);
     },
 
-    async paste({ readText, write, onReadError }) {
+    async paste({ readText, bracketed, write, onReadError }) {
       const target = liveTarget;
       if (target === null) {
         return;
@@ -94,7 +109,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
         return;
       }
 
-      await writeChunks(encodeTerminalPaste(text), write, isCurrent, true);
+      await writeChunks(encodeTerminalPaste(text, bracketed), write, isCurrent, true, bracketed);
     },
   };
 }

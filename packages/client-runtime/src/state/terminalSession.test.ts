@@ -498,4 +498,43 @@ describe("terminal session reducers", () => {
       data: writes.slice(100).join(""),
     });
   });
+
+  it("follows the program's bracketed paste mode across output, clears and restarts", () => {
+    let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
+      type: "snapshot",
+      snapshot: { ...BASE_SNAPSHOT, history: "prompt\u001b[?2004h$ " },
+    });
+    const bracketed = () => combineTerminalSessionState(null, state).bracketedPaste;
+    const output = (data: string) => {
+      state = applyTerminalAttachStreamEvent(state, {
+        type: "output",
+        threadId: TARGET.threadId,
+        terminalId: TARGET.terminalId,
+        data,
+      });
+      return bracketed();
+    };
+    expect(bracketed()).toBe(true);
+    // The server's own input reset turns it off inside a list of modes.
+    expect(output("\u001b[?1;1006;2004l")).toBe(false);
+    expect(output("\u001b[?20")).toBe(false);
+    expect(output("04h")).toBe(true);
+    expect(output("\u001b[?12004l\u001b[?20045l\u001b[2004l")).toBe(true);
+    state = applyTerminalAttachStreamEvent(state, {
+      type: "cleared",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+    });
+    expect(bracketed()).toBe(true);
+    expect(output("\u001b")).toBe(true);
+    expect(output("c")).toBe(false);
+    expect(output("\u001b[?25;2004h")).toBe(true);
+    state = applyTerminalAttachStreamEvent(state, {
+      type: "restarted",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      snapshot: BASE_SNAPSHOT,
+    });
+    expect(bracketed()).toBe(false);
+  });
 });

@@ -37,6 +37,8 @@ export interface TerminalSessionState {
   readonly pid: number | null;
   readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
+  /** The program asked for bracketed paste (DECSET 2004), so a paste should arrive framed. */
+  readonly bracketedPaste: boolean;
   /** Null when the server predates shared terminal geometry. */
   readonly grid: TerminalGrid | null;
   readonly status: TerminalSessionSnapshot["status"] | "closed";
@@ -47,10 +49,17 @@ export interface TerminalSessionState {
   readonly lifecycleVersion: number;
 }
 
+interface PasteMode {
+  readonly bracketed: boolean;
+  /** An unfinished mode sequence at the end of the last output. */
+  readonly tail: string;
+}
+
 export interface TerminalBufferState {
   readonly pid: number | null;
   readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
+  readonly pasteMode: PasteMode;
   readonly grid: TerminalGrid | null;
   readonly status: TerminalSessionSnapshot["status"] | "closed";
   readonly error: string | null;
@@ -78,10 +87,13 @@ export function selectRunningSubprocessTerminalIds(
     .map((session) => session.target.terminalId);
 }
 
+const INITIAL_PASTE_MODE: PasteMode = Object.freeze({ bracketed: false, tail: "" });
+
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
   pid: null,
   supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
+  pasteMode: INITIAL_PASTE_MODE,
   grid: null,
   status: "closed",
   error: null,
@@ -95,6 +107,7 @@ export const EMPTY_TERMINAL_SESSION_STATE = Object.freeze<TerminalSessionState>(
   pid: null,
   supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
+  bracketedPaste: false,
   grid: null,
   status: "closed",
   error: null,
@@ -126,6 +139,7 @@ function terminalBufferStateFromSnapshot(
     pid: snapshot.pid,
     supportsConditionalWrites: snapshot.supportsConditionalWrites === true,
     output: resetOutput(current.output, snapshot, maxBufferBytes),
+    pasteMode: pasteModeAfter(INITIAL_PASTE_MODE, snapshot.history),
     grid: nextGrid(current.grid, snapshot),
     status: snapshot.status,
     error: snapshot.error ?? null,
@@ -133,6 +147,24 @@ function terminalBufferStateFromSnapshot(
     version: current.version + 1,
     lifecycleVersion: current.lifecycleVersion,
   };
+}
+
+// DECSET/DECRST lists (CSI ? Pm h/l) and RIS (ESC c), the sequences that set or reset mode 2004.
+const MODE_SEQUENCE = /\u001b(?:\[\?([\d;:]*)([hl])|c)/g;
+const UNFINISHED_MODE_SEQUENCE = /^\u001b(?:\[(?:\?[\d;:]{0,64})?)?$/;
+
+function pasteModeAfter(current: PasteMode, data: string): PasteMode {
+  const text = current.tail + data;
+  let bracketed = current.bracketed;
+  if (text.includes("\u001b[?") || text.includes("\u001bc")) {
+    for (const [, modes, action] of text.matchAll(MODE_SEQUENCE)) {
+      if (modes === undefined) bracketed = false;
+      else if (modes.split(/[;:]/).includes("2004")) bracketed = action === "h";
+    }
+  }
+  const last = text.lastIndexOf("\u001b");
+  const tail = last >= 0 && UNFINISHED_MODE_SEQUENCE.test(text.slice(last)) ? text.slice(last) : "";
+  return bracketed === current.bracketed && tail === current.tail ? current : { bracketed, tail };
 }
 
 function nextGrid(
@@ -160,6 +192,7 @@ export function combineTerminalSessionState(
     pid: buffer.pid,
     supportsConditionalWrites: buffer.supportsConditionalWrites,
     output: buffer.output,
+    bracketedPaste: buffer.pasteMode.bracketed,
     grid: buffer.grid,
     status: buffer.version > 0 ? buffer.status : (summary?.status ?? buffer.status),
     error: buffer.error,
@@ -200,6 +233,7 @@ export function applyTerminalAttachStreamEvent(
       return {
         ...current,
         output: appendOutput(current.output, event.data, maxBufferBytes),
+        pasteMode: pasteModeAfter(current.pasteMode, event.data),
         status: current.status === "closed" ? "running" : current.status,
         error: null,
         version: current.version + 1,
