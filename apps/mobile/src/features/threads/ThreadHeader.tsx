@@ -33,10 +33,13 @@ export function ThreadHeader(props: {
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
-  const serversMenu = useThreadServersMenu({
-    environmentId: EnvironmentId.make(props.gitControls.environmentId),
-    threadId: ThreadId.make(props.gitControls.threadId),
-  });
+  const serversMenu = useThreadServersMenu(
+    {
+      environmentId: EnvironmentId.make(props.gitControls.environmentId),
+      threadId: ThreadId.make(props.gitControls.threadId),
+    },
+    terminalMenu !== null,
+  );
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [

@@ -21,7 +21,10 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function useThreadServersMenu(target: ScopedThreadRef): AppBarMenuItem | null {
+export function useThreadServersMenu(
+  target: ScopedThreadRef,
+  enabled: boolean,
+): AppBarMenuItem | null {
   const gt = useGT();
   const messages = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
@@ -31,6 +34,7 @@ export function useThreadServersMenu(target: ScopedThreadRef): AppBarMenuItem | 
     previewEnvironment.stopLocalServer.permissionAtom(target.environmentId),
   );
   const available =
+    enabled &&
     config?.environment.capabilities.localServerStop === true &&
     presentation?.connection.phase === "connected";
   const query = useEnvironmentQuery(
