@@ -311,7 +311,7 @@ index a4e41f0aaab61e029088f4efbdf940b1d23357c1..20f4929b66dce1d7647eb0690b2c097b
 +declare const usePanResponder: ({ initialScale, initialTranslate, onZoom, doubleTapToZoomEnabled, onLongPress, delayLongPress, onTap, }: Props) => readonly [GestureResponderHandlers, Animated.Value, Animated.ValueXY];
  export default usePanResponder;
 diff --git a/dist/hooks/usePanResponder.js b/dist/hooks/usePanResponder.js
-index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..af10b433c5d99ab4d8755fa3fc7c4d22e753927d 100644
+index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6e5b2680a 100644
 --- a/dist/hooks/usePanResponder.js
 +++ b/dist/hooks/usePanResponder.js
 @@ -5,17 +5,17 @@
@@ -348,7 +348,7 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..af10b433c5d99ab4d8755fa3fc7c4d22
      const meaningfulShift = MIN_DIMENSION * 0.01;
      const scaleValue = new Animated.Value(initialScale);
      const translateValue = new Animated.ValueXY(initialTranslate);
-@@ -68,6 +71,7 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -68,21 +71,37 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
          });
          return () => scaleValue.removeAllListeners();
      });
@@ -356,7 +356,17 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..af10b433c5d99ab4d8755fa3fc7c4d22
      const cancelLongPressHandle = () => {
          longPressHandlerRef && clearTimeout(longPressHandlerRef);
      };
-@@ -76,11 +80,15 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
++    const cancelTap = (timer) => {
++        clearTimeout(timer);
++        pendingTaps.current.delete(timer);
++    };
++    // A pinch is never a tap: every toggle still waiting on its double-tap window is dropped.
++    const cancelPendingTaps = () => {
++        pendingTaps.current.forEach(clearTimeout);
++        pendingTaps.current.clear();
++    };
+     const handlers = {
+         onGrant: (_, gestureState) => {
              numberInitialTouches = gestureState.numberActiveTouches;
              if (gestureState.numberActiveTouches > 1)
                  return;
@@ -369,20 +379,25 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..af10b433c5d99ab4d8755fa3fc7c4d22
          onStart: (event, gestureState) => {
              initialTouches = event.nativeEvent.touches;
              numberInitialTouches = gestureState.numberActiveTouches;
+-            if (gestureState.numberActiveTouches > 1)
 +            tapCandidate = gestureState.numberActiveTouches === 1;
-             if (gestureState.numberActiveTouches > 1)
++            if (gestureState.numberActiveTouches > 1) {
++                cancelPendingTaps();
                  return;
++            }
              const tapTS = Date.now();
-@@ -99,6 +107,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+             // Handle double tap event by calculating diff between first and second taps timestamps
+             isDoubleTapPerformed = Boolean(lastTapTS && tapTS - lastTapTS < DOUBLE_TAP_DELAY);
+@@ -99,6 +118,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
                          y: initialTranslate.y +
                              (SCREEN_HEIGHT / 2 - touchY) * (targetScale / currentScale),
                      }, targetScale);
 +                tapCandidate = false;
-+                clearTimeout(tapTimer.current);
++                cancelTap(tapTimer.current);
                  onZoom(!isScaled);
                  Animated.parallel([
                      Animated.timing(translateValue.x, {
-@@ -130,6 +140,7 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -130,6 +151,7 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
              const { dx, dy } = gestureState;
              if (Math.abs(dx) >= meaningfulShift || Math.abs(dy) >= meaningfulShift) {
                  cancelLongPressHandle();
@@ -390,17 +405,16 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..af10b433c5d99ab4d8755fa3fc7c4d22
              }
              // Don't need to handle move because double tap in progress (was handled in onStart)
              if (doubleTapToZoomEnabled && isDoubleTapPerformed) {
-@@ -140,6 +151,9 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -140,6 +162,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
                  gestureState.numberActiveTouches === 2) {
                  numberInitialTouches = 2;
                  initialTouches = event.nativeEvent.touches;
 +                tapCandidate = false;
-+                // A pinch that starts inside a pending tap's window must not let that tap flip the bars mid-pinch.
-+                clearTimeout(tapTimer.current);
++                cancelPendingTaps();
              }
              const isTapGesture = numberInitialTouches == 1 && gestureState.numberActiveTouches === 1;
              const isPinchGesture = numberInitialTouches === 2 && gestureState.numberActiveTouches === 2;
-@@ -214,6 +228,16 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -214,6 +238,16 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
          },
          onRelease: () => {
              cancelLongPressHandle();
@@ -417,7 +431,7 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..af10b433c5d99ab4d8755fa3fc7c4d22
              if (isDoubleTapPerformed) {
                  isDoubleTapPerformed = false;
              }
-@@ -266,6 +290,12 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -266,6 +300,12 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
                  tmpTranslate = null;
              }
          },
