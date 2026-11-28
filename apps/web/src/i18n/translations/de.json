@@ -13164,5 +13164,11 @@
   "236911500e5aff7c": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
   "81aafe06d7fede9a": "Wo T3 Code seine Daten und Worktrees speichert",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam."
+  "79a21371b8db96da": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
+  "46c6a639328c1db1": "Eine Datei oder ein Ordner mit diesem Namen existiert bereits.",
+  "c3a40aa1ee176b82": "Pfade im Windows-Stil werden auf diesem Host nicht unterstützt.",
+  "060688b3a7e3af88": "Wähle ein aktuelles Projekt, um einen Ordner unter einem relativen Pfad zu erstellen.",
+  "9d9dbf8bd22ee4fb": "Gib einen gültigen Ordnernamen ein.",
+  "9e52f7ba1a93d86b": "Der übergeordnete Ordner existiert nicht oder ist kein Verzeichnis.",
+  "a799a0126e08a8cf": "Der Ordner konnte nicht erstellt werden."
 }

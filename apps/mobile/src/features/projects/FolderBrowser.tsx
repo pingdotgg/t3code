@@ -82,8 +82,8 @@ import {
  * portrait (~500pt) show the sidebar; phones in portrait stay below it.
  */
 export const SPLIT_LAYOUT_MIN_WIDTH = 430;
-/** Keep in step with the sidebar's `w-[164px]`. */
-const SIDEBAR_WIDTH = 164;
+/** Keep in step with the sidebar's `w-[152px]`. */
+const SIDEBAR_WIDTH = 152;
 /** Below this the folder pane names New folder with its icon alone, leaving the title its room. */
 const LABELED_NEW_FOLDER_MIN_PANE_WIDTH = 400;
 const FOLDER_SEARCH_DEBOUNCE_MS = 250;
@@ -780,7 +780,7 @@ export function FolderBrowser(props: {
   const pane = (
     <>
       {showsTitleRow ? (
-        <View className="min-h-10 flex-row items-center gap-2">
+        <View className="min-h-8 flex-row items-center gap-2">
           {split ? (
             <ToolbarIconButton
               icon="sidebar.left"
@@ -793,7 +793,7 @@ export function FolderBrowser(props: {
             accessibilityRole="header"
             className={
               finderMode
-                ? "min-w-0 flex-1 text-lg leading-snug font-t3-bold"
+                ? "min-w-0 flex-1 text-base leading-snug font-t3-bold"
                 : "min-w-0 flex-1 px-1 text-sm font-t3-medium text-foreground-muted android:px-4"
             }
             numberOfLines={1}
@@ -840,7 +840,7 @@ export function FolderBrowser(props: {
         </>
       ) : null}
       {crumbs.length > 0 || (!showsTitleRow && newFolderAction !== null) ? (
-        <View className="min-h-10 flex-row items-center gap-1.5">
+        <View className="min-h-8 flex-row items-center gap-1.5">
           {parentPath !== null ? (
             <ToolbarIconButton
               icon="chevron.left"
@@ -1012,11 +1012,11 @@ export function FolderBrowser(props: {
       {split ? (
         <View className="flex-row overflow-hidden rounded-[24px] bg-grouped-card">
           {sidebarOpen ? (
-            <View className="w-[164px] border-r border-border bg-subtle-strong px-1.5 py-3">
+            <View className="w-[152px] border-r border-border bg-subtle-strong px-2 py-3">
               <PlaceList sections={placeSections} activeId={activePlaceId} onSelect={openPlace} />
             </View>
           ) : null}
-          <View className="min-w-0 flex-1 gap-2.5 p-3">{pane}</View>
+          <View className="min-w-0 flex-1 gap-2.5 p-3.5">{pane}</View>
         </View>
       ) : (
         pane

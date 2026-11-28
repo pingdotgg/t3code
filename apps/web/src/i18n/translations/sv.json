@@ -13171,5 +13171,11 @@
   "236911500e5aff7c": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "81aafe06d7fede9a": "Där T3 Code sparar sina data och worktrees",
   "9429f8ff8866edac": "Processor",
-  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt."
+  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
+  "46c6a639328c1db1": "Det finns redan en fil eller mapp med det namnet.",
+  "c3a40aa1ee176b82": "Sökvägar i Windows-format stöds inte på den här värden.",
+  "060688b3a7e3af88": "Välj ett aktuellt projekt för att skapa en mapp på en relativ sökväg.",
+  "9d9dbf8bd22ee4fb": "Ange ett giltigt mappnamn.",
+  "9e52f7ba1a93d86b": "Den överordnade mappen finns inte eller är inte en katalog.",
+  "a799a0126e08a8cf": "Det gick inte att skapa mappen."
 }

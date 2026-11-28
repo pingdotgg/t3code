@@ -13172,5 +13172,11 @@
   "236911500e5aff7c": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "81aafe06d7fede9a": "Miejsce, w którym T3 Code trzyma dane i worktree",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno."
+  "79a21371b8db96da": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
+  "46c6a639328c1db1": "Plik lub folder o tej nazwie już istnieje.",
+  "c3a40aa1ee176b82": "Ścieżki w stylu Windows nie są obsługiwane na tym hoście.",
+  "060688b3a7e3af88": "Wybierz bieżący projekt, aby utworzyć folder w ścieżce względnej.",
+  "9d9dbf8bd22ee4fb": "Podaj prawidłową nazwę folderu.",
+  "9e52f7ba1a93d86b": "Folder nadrzędny nie istnieje lub nie jest katalogiem.",
+  "a799a0126e08a8cf": "Nie udało się utworzyć folderu."
 }

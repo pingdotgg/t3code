@@ -68,7 +68,7 @@ export function ToolbarIconButton(props: {
       hitSlop={ICON_BUTTON_HIT_SLOP}
       onPress={props.onPress}
       className={cn(
-        "size-8 items-center justify-center rounded-full border active:opacity-70 android:size-9",
+        "size-8 items-center justify-center rounded-full border active:opacity-70",
         props.selected ? "border-primary/40 bg-primary/12" : "border-border bg-subtle-strong",
         disabled && !props.loading && "opacity-[0.45]",
       )}
@@ -78,7 +78,7 @@ export function ToolbarIconButton(props: {
       ) : (
         <SymbolView
           name={props.icon}
-          size={15}
+          size={14}
           tintColorClassName={props.selected ? "accent-primary" : "accent-icon"}
           type="monochrome"
         />
@@ -91,7 +91,7 @@ export function CrumbSeparator() {
   return (
     <SymbolView
       name="chevron.right"
-      size={10}
+      size={9}
       tintColorClassName="accent-chevron"
       type="monochrome"
     />
@@ -115,19 +115,19 @@ export function Crumb(props: {
       disabled={props.disabled}
       hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
       onPress={props.onPress}
-      className="min-h-8 flex-row items-center gap-1 rounded-full px-1 py-1 active:opacity-70"
+      className="min-h-7 flex-row items-center gap-1 rounded-full px-1 py-0.5 active:opacity-70"
     >
       {props.icon ? (
         <SymbolView
           name={props.icon}
-          size={13}
+          size={12}
           tintColorClassName={props.tone === "current" ? "accent-icon" : "accent-icon-muted"}
           type="monochrome"
         />
       ) : null}
       <Text
         className={cn(
-          "max-w-[140px] text-[13px]",
+          "max-w-[136px] text-xs",
           props.tone === "current" && "font-t3-bold text-foreground",
           props.tone === "ancestor" && "font-t3-medium text-foreground-muted",
           props.tone === "pending" && "text-foreground-tertiary",
@@ -149,15 +149,15 @@ export function FolderSearchBar(props: {
   return (
     // The input's own surface and border, as the path field has: several themes paint subtle
     // and grouped surfaces the same, which would leave the bar without an edge inside the card.
-    <View className="min-h-[44px] flex-row items-center gap-2 rounded-full border border-input-border bg-input px-3 android:min-h-12">
+    <View className="min-h-[38px] flex-row items-center gap-2 rounded-full border border-input-border bg-input px-3 android:min-h-[40px]">
       <SymbolView
         name="magnifyingglass"
-        size={15}
+        size={14}
         tintColorClassName="accent-foreground-muted"
         type="monochrome"
       />
       <TextInput
-        className="min-h-10 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-base"
+        className="min-h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-sm"
         accessibilityLabel={gt("Search folders")}
         placeholder={gt("Search folders")}
         value={props.value}
@@ -179,7 +179,7 @@ export function FolderSearchBar(props: {
         >
           <SymbolView
             name="xmark.circle.fill"
-            size={16}
+            size={15}
             tintColorClassName="accent-foreground-muted"
             type="monochrome"
           />
@@ -260,12 +260,12 @@ export function PlaceList(props: {
   readonly onSelect: (place: PlaceItem) => void;
 }) {
   return (
-    <View className="gap-4">
+    <View className="gap-3">
       {props.sections.map((section) => (
         <View key={section.id} className="gap-0.5">
           <Text
             accessibilityRole="header"
-            className="px-2.5 pb-1 text-xs font-t3-bold text-foreground-muted"
+            className="px-2 pb-0.5 text-[11px] font-t3-bold text-foreground-muted"
           >
             {section.title}
           </Text>
@@ -280,19 +280,19 @@ export function PlaceList(props: {
                 accessibilityState={{ selected: active }}
                 onPress={() => props.onSelect(place)}
                 className={cn(
-                  "min-h-[44px] flex-row items-center gap-2.5 rounded-[10px] px-2.5 active:opacity-70 android:min-h-[48px]",
+                  "min-h-[34px] flex-row items-center gap-2 rounded-lg px-2 py-1 active:opacity-70 android:min-h-[36px]",
                   active && "bg-primary",
                 )}
               >
                 <SymbolView
                   name={place.icon}
-                  size={16}
+                  size={14}
                   tintColorClassName={active ? "accent-primary-foreground" : "accent-primary"}
                   type="monochrome"
                 />
                 <Text
                   className={cn(
-                    "min-w-0 flex-1 text-sm",
+                    "min-w-0 flex-1 text-[13px]",
                     active ? "font-t3-medium text-primary-foreground" : "text-foreground",
                   )}
                   numberOfLines={1}
@@ -321,23 +321,23 @@ export function FolderRow(props: {
       accessibilityLabel={props.name}
       accessibilityHint={props.subtitle}
       onPress={props.onPress}
-      className="flex-row items-center gap-3 pl-3.5 active:opacity-70"
+      className="flex-row items-center gap-2.5 pl-3 active:opacity-70"
     >
       <SymbolView
         name="folder.fill"
-        size={20}
+        size={17}
         tintColorClassName="accent-primary"
         type="monochrome"
       />
       {/* The separator starts at the name, as in Finder and Files lists. */}
       <View
         className={cn(
-          "min-h-[44px] min-w-0 flex-1 flex-row items-center gap-2 py-2 pr-3.5 android:min-h-[52px]",
+          "min-h-[38px] min-w-0 flex-1 flex-row items-center gap-2 py-1.5 pr-3 android:min-h-[42px]",
           !props.isFirst && "border-t border-border-subtle",
         )}
       >
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-base leading-snug" numberOfLines={1}>
+          <Text className="text-sm leading-snug" numberOfLines={1}>
             {props.name}
           </Text>
           {props.subtitle ? (
@@ -348,7 +348,7 @@ export function FolderRow(props: {
         </View>
         <SymbolView
           name="chevron.right"
-          size={13}
+          size={11}
           tintColorClassName="accent-chevron"
           type="monochrome"
         />
@@ -362,11 +362,11 @@ export function FolderNote(props: { readonly children: string; readonly isFirst:
   return (
     <View
       className={cn(
-        "min-h-11 justify-center px-3.5 py-3",
+        "min-h-10 justify-center px-3 py-2.5",
         !props.isFirst && "border-t border-border-subtle",
       )}
     >
-      <Text className="text-sm leading-snug text-foreground-muted">{props.children}</Text>
+      <Text className="text-xs leading-snug text-foreground-muted">{props.children}</Text>
     </View>
   );
 }
