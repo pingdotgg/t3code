@@ -277,19 +277,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
   const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
+  const initialOptionIdRef = useRef<string | undefined>(undefined);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
     onPresent: () => {
       if (settingsRoutePresentedRef.current) return;
       settingsRoutePresentedRef.current = true;
+      const initialOptionId = initialOptionIdRef.current;
+      initialOptionIdRef.current = undefined;
       // The draft composer edits the new-task flow, which owns its own settings route.
       navigation.dispatch(
         props.isDraft
-          ? StackActions.push("NewTaskThreadSettings")
+          ? StackActions.push("NewTaskThreadSettings", { initialOptionId })
           : StackActions.push("ThreadSettingsSheet", {
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
               draftKey: composerDraftKey,
+              initialOptionId,
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -717,6 +721,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
         onPress={openSettings}
+        onPressReasoning={(optionId) => {
+          initialOptionIdRef.current = optionId;
+          settingsSheetPresentation.open();
+        }}
       />
     </View>
   );

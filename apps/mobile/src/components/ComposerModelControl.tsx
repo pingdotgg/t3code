@@ -3,7 +3,10 @@ import { useGT, useMessages } from "gt-react-native";
 import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
+  isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
+import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
+import { View } from "react-native";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
@@ -21,6 +24,7 @@ export function ComposerModelControl(props: {
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
   readonly onPress: () => void;
+  readonly onPressReasoning: (optionId: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -29,6 +33,7 @@ export function ComposerModelControl(props: {
     selections: props.selection?.options,
   });
   const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
+  const reasoning = descriptors.find(isReasoningSelect);
   const summary = props.provider
     ? buildTraitsTriggerDisplay(
         {
@@ -52,70 +57,102 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const modelSummary = reasoning
+    ? buildTraitsTriggerDisplay(
+        {
+          descriptors: descriptors.filter((descriptor) => descriptor.id !== reasoning.id),
+          primarySelectDescriptorId: promptTraits.primarySelectDescriptor?.id ?? null,
+          ultrathinkPromptControlled: promptTraits.ultrathinkPromptControlled,
+          modelSelection: props.selection,
+          reportedModelSelection: props.reportedSelection,
+        },
+        m,
+      ).label
+    : summary;
+  const reasoningLabel = reasoning
+    ? promptTraits.ultrathinkPromptControlled &&
+      reasoning.id === promptTraits.primarySelectDescriptor?.id
+      ? "Ultrathink"
+      : getProviderOptionCurrentLabel(reasoning, props.selection, props.reportedSelection)
+    : "";
   return (
-    <ComposerInlineControl
-      accessibilityLabel={[
-        gt("Model and reasoning settings"),
-        label,
-        badge?.showBadge ? badge.displayName : null,
-        summary,
-      ]
-        .filter(Boolean)
-        .join(", ")}
-      size={props.size}
-      disabled={props.disabled}
-      emphasized
-      renderIcon={(size) =>
-        badge?.showBadge ? (
-          <ProviderInstanceIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            displayName={badge.displayName}
-            accentColor={badge.accentColor}
-            showBadge
-            surfaceColor={props.surfaceColor}
-            size={size}
-          />
-        ) : (
-          <ProviderIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            size={size}
-          />
-        )
-      }
-      label={providerNameLabel ?? shortLabel}
-      labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
-      iconOnly={props.iconOnly}
-      suffixWidth={providerNameLabel ? 96 : undefined}
-      suffix={
-        providerNameLabel ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {shortLabel}
-            {summary ? ` · ${summary}` : ""}
-          </Text>
-        ) : summary ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {summary}
-          </Text>
-        ) : undefined
-      }
-      maxWidth="100%"
-      onPress={props.onPress}
-    />
+    <View className="min-w-0 shrink flex-row items-center">
+      <View className="min-w-0 shrink">
+        <ComposerInlineControl
+          accessibilityLabel={[
+            gt("Model and reasoning settings"),
+            label,
+            badge?.showBadge ? badge.displayName : null,
+            summary,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+          size={props.size}
+          disabled={props.disabled}
+          emphasized
+          renderIcon={(size) =>
+            badge?.showBadge ? (
+              <ProviderInstanceIcon
+                iconUrl={props.modelOption?.providerIconUrl}
+                provider={props.modelOption?.providerDriver}
+                displayName={badge.displayName}
+                accentColor={badge.accentColor}
+                showBadge
+                surfaceColor={props.surfaceColor}
+                size={size}
+              />
+            ) : (
+              <ProviderIcon
+                iconUrl={props.modelOption?.providerIconUrl}
+                provider={props.modelOption?.providerDriver}
+                size={size}
+              />
+            )
+          }
+          label={providerNameLabel ?? shortLabel}
+          labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+          iconOnly={props.iconOnly}
+          suffixWidth={providerNameLabel ? 96 : undefined}
+          suffix={
+            providerNameLabel ? (
+              <Text
+                className={
+                  props.size === "large"
+                    ? "text-sm text-foreground-muted"
+                    : "text-xs text-foreground-muted"
+                }
+                numberOfLines={1}
+              >
+                {shortLabel}
+                {modelSummary ? ` · ${modelSummary}` : ""}
+              </Text>
+            ) : modelSummary ? (
+              <Text
+                className={
+                  props.size === "large"
+                    ? "text-sm text-foreground-muted"
+                    : "text-xs text-foreground-muted"
+                }
+                numberOfLines={1}
+              >
+                {modelSummary}
+              </Text>
+            ) : undefined
+          }
+          maxWidth="100%"
+          onPress={props.onPress}
+        />
+      </View>
+      {reasoning && !props.iconOnly ? (
+        <ComposerInlineControl
+          size={props.size}
+          disabled={props.disabled}
+          icon="gauge.with.dots.needle.67percent"
+          label={reasoningLabel || reasoning.label}
+          accessibilityLabel={[reasoning.label, reasoningLabel].filter(Boolean).join(", ")}
+          onPress={() => props.onPressReasoning(reasoning.id)}
+        />
+      ) : null}
+    </View>
   );
 }
