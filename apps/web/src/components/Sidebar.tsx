@@ -259,6 +259,9 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
+// BEGIN LILBOT-HOOK: bots-sidebar
+import { BotsSidebarSection } from "./bots/BotsSidebarSection";
+// END LILBOT-HOOK
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
@@ -3355,6 +3358,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {/* BEGIN LILBOT-HOOK: bots-sidebar */}
+        {primaryEnvironmentId ? <BotsSidebarSection environmentId={primaryEnvironmentId} /> : null}
+        {/* END LILBOT-HOOK */}
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

@@ -11,6 +11,8 @@ import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
+  BrainIcon,
+  PlugIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -116,6 +118,10 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
+  // BEGIN LILBOT-HOOK: bot-settings
+  "/settings/memory": BrainIcon,
+  "/settings/bot-services": PlugIcon,
+  // END LILBOT-HOOK
 };
 
 // Detail pages without a nav entry highlight the page that links to them.

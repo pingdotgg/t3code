@@ -40,7 +40,11 @@ export type SettingsPath =
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
-  | "/settings/archived";
+  | "/settings/archived"
+  // BEGIN LILBOT-HOOK: bot-settings
+  | "/settings/memory"
+  | "/settings/bot-services";
+// END LILBOT-HOOK
 
 export type SettingsSearchScope =
   | "environment"
@@ -120,6 +124,10 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg("Archive"),
+  // BEGIN LILBOT-HOOK: bot-settings
+  "/settings/memory": msg("Memory"),
+  "/settings/bot-services": msg("Bot services"),
+  // END LILBOT-HOOK
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
@@ -162,6 +170,9 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/scheduled-tasks",
     ],
   },
+  // BEGIN LILBOT-HOOK: bot-settings
+  { heading: msg("Bots"), paths: ["/settings/memory", "/settings/bot-services"] },
+  // END LILBOT-HOOK
   {
     heading: msg("Code"),
     paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
@@ -1133,6 +1144,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
   },
+  // BEGIN LILBOT-HOOK: bot-settings
+  { id: "bot-memory", title: msg("Bot memory"), to: "/settings/memory" },
+  { id: "bot-services", title: msg("Bot services"), to: "/settings/bot-services" },
+  // END LILBOT-HOOK
   {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
@@ -1558,6 +1573,10 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/labs": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
+  // BEGIN LILBOT-HOOK: bot-settings
+  "/settings/memory": null,
+  "/settings/bot-services": null,
+  // END LILBOT-HOOK
 };
 
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
