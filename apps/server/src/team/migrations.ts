@@ -796,6 +796,37 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 15,
+    name: "runner_schedule_authority",
+    up: Effect.fn("TeamMigrations.runnerScheduleAuthority")(function* (sql) {
+      yield* sql`ALTER TABLE team_environments ADD COLUMN runner_secret_hash TEXT`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))`;
+      yield* sql`
+        UPDATE team_scheduled_task_meta AS meta SET enabled = task.enabled
+        FROM scheduled_tasks AS task WHERE task.task_id = meta.task_id
+      `;
+      yield* sql`DROP TRIGGER team_member_schedule_revoke_lease_on_pause`;
+      yield* sql`
+        CREATE TRIGGER team_schedule_sync_enabled
+        AFTER UPDATE OF enabled ON scheduled_tasks
+        WHEN NEW.enabled <> OLD.enabled
+        BEGIN
+          UPDATE team_scheduled_task_meta
+          SET enabled = NEW.enabled, lease_generation = lease_generation + (NEW.enabled = 0)
+          WHERE task_id = NEW.task_id;
+        END
+      `;
+      yield* sql`
+        CREATE TRIGGER team_schedule_disable_on_delete
+        AFTER DELETE ON scheduled_tasks
+        BEGIN
+          UPDATE team_scheduled_task_meta SET enabled = 0, lease_generation = lease_generation + 1
+          WHERE task_id = OLD.task_id;
+        END
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

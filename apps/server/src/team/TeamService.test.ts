@@ -716,6 +716,26 @@ describe("TeamService", () => {
         sessionId: alice.session.sessionId,
         cloudUserId: "alice",
       });
+      const reconnectTarget = { teamId: alice.member.teamId, memberId: alice.member.id };
+      expect(
+        yield* team.shouldPublishGitHubReconnectNotification!({
+          ...reconnectTarget,
+          cloudUserId: "alice",
+        }),
+      ).toBe(true);
+      expect(
+        yield* team.shouldPublishGitHubReconnectNotification!({
+          ...reconnectTarget,
+          cloudUserId: "bob",
+        }),
+      ).toBe(false);
+      expect(
+        yield* team.shouldPublishGitHubReconnectNotification!({
+          ...reconnectTarget,
+          memberId: bob.member.id,
+          cloudUserId: "alice",
+        }),
+      ).toBe(false);
       expect(
         yield* team.shouldPublishRelayNotificationForThread({ threadId, cloudUserId: "alice" }),
       ).toBe(false);

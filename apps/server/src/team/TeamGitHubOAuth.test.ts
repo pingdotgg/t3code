@@ -1445,10 +1445,26 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
           expiresAt: pastIso,
         });
 
+        const reconnectNotice = yield* team.subscribeNotificationEvents!().pipe(
+          Stream.filter((event) => event.type === "githubReconnectRequired"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
         const offlineRunFailure = yield* Effect.flip(
-          team.authorizeMemberScheduledRun({ taskId: offlineTaskId, threadId: null }),
+          team.authorizeMemberScheduledRun({
+            taskId: offlineTaskId,
+            taskTitle: "Offline check",
+            threadId: null,
+          }),
         );
         expect(offlineRunFailure.message).toBe("GitHub reconnect required");
+        expect(Option.getOrThrow(yield* Fiber.join(reconnectNotice))).toMatchObject({
+          type: "githubReconnectRequired",
+          memberId: init.owner.id,
+          taskId: offlineTaskId,
+          taskTitle: "Offline check",
+        });
 
         const failedResolve = yield* broker.resolveRemoteTurnLease({
           leaseId: issued.leaseId!,

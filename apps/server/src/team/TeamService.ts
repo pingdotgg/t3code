@@ -316,6 +316,15 @@ export type TeamNotificationTriggerEvent =
   | { readonly type: "thread"; readonly threadId: ThreadId }
   | { readonly type: "relayBinding" }
   | {
+      readonly type: "githubReconnectRequired";
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly taskId: ScheduledTaskId;
+      readonly taskTitle: string;
+      readonly message: string;
+      readonly credentialUpdatedAt: string;
+    }
+  | {
       readonly type: "queuedMessage";
       readonly threadId: ThreadId;
       readonly queuedRunId: string;
@@ -603,6 +612,7 @@ export class TeamService extends Context.Service<
     >;
     readonly authorizeMemberScheduledRun: (input: {
       readonly taskId: ScheduledTaskId;
+      readonly taskTitle?: string;
       readonly threadId: ThreadId | null;
       readonly providerInstanceId?: ProviderInstanceId;
       readonly requireEnabled?: boolean;
@@ -735,6 +745,11 @@ export class TeamService extends Context.Service<
       readonly turnId?: string;
       readonly threadCreatedAt?: string;
       readonly cloudUserId?: string | null;
+    }) => Effect.Effect<boolean>;
+    readonly shouldPublishGitHubReconnectNotification?: (input: {
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly cloudUserId: string | null;
     }) => Effect.Effect<boolean>;
     readonly shouldPublishRelayQueuedMessageNotification?: (input: {
       readonly threadId: ThreadId;
@@ -7163,6 +7178,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const shouldPublishGitHubReconnectNotification = Effect.fn(
+    "TeamService.shouldPublishGitHubReconnectNotification",
+  )(
+    function* (input: { teamId: TeamId; memberId: TeamMemberId; cloudUserId: string | null }) {
+      if (!input.cloudUserId) return false;
+      const [binding, member] = yield* Effect.all([
+        repository.getRelayRecipientBinding(),
+        repository.getMemberById(input.memberId),
+      ]);
+      return (
+        Option.isSome(binding) &&
+        Option.isSome(member) &&
+        binding.value.cloudUserId === input.cloudUserId &&
+        binding.value.teamId === input.teamId &&
+        binding.value.memberId === input.memberId &&
+        member.value.teamId === input.teamId &&
+        member.value.status === "active"
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const subscribeNotificationEvents = () =>
     Stream.unwrap(
       PubSub.subscribe(notificationTriggersPubSub).pipe(
@@ -7569,6 +7606,7 @@ const make = Effect.gen(function* () {
   const authorizeMemberScheduledRun = Effect.fn("TeamService.authorizeMemberScheduledRun")(
     function* (input: {
       readonly taskId: ScheduledTaskId;
+      readonly taskTitle?: string;
       readonly threadId: ThreadId | null;
       readonly providerInstanceId?: ProviderInstanceId;
       readonly requireEnabled?: boolean;
@@ -7673,7 +7711,35 @@ const make = Effect.gen(function* () {
       )
         return yield* teamPostAuthError("Member-owned scheduled task is paused or deleted.");
       if (input.skipGitHubVerification) return creator.value.id;
-      yield* requireScheduledMemberGitHub(teamId, creator.value.id);
+      yield* requireScheduledMemberGitHub(teamId, creator.value.id).pipe(
+        Effect.tapError((error) => {
+          if (
+            error.message !== "GitHub reconnect required" ||
+            Option.isNone(githubRepositoryOption)
+          )
+            return Effect.void;
+          return githubRepositoryOption.value.getMemberCredential(creator.value.id).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (credential) =>
+                  credential.teamId === teamId && credential.needsReconnect === true
+                    ? PubSub.publish(notificationTriggersPubSub, {
+                        type: "githubReconnectRequired",
+                        teamId,
+                        memberId: creator.value.id,
+                        taskId: input.taskId,
+                        taskTitle: input.taskTitle ?? "Scheduled task",
+                        message: error.message,
+                        credentialUpdatedAt: credential.updatedAt,
+                      })
+                    : Effect.void,
+              }),
+            ),
+            Effect.ignore,
+          );
+        }),
+      );
       return yield* authorizeMemberScheduledRun({
         ...input,
         expectedMemberId: creator.value.id,
@@ -12481,6 +12547,7 @@ const make = Effect.gen(function* () {
     shouldNotifyMemberForThread,
     listNotificationRecipientsForThread,
     shouldPublishRelayNotificationForThread,
+    shouldPublishGitHubReconnectNotification,
     shouldPublishRelayQueuedMessageNotification,
     bindRelayRecipientForSession,
     clearRelayRecipientBinding,

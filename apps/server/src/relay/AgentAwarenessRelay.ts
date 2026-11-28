@@ -1079,6 +1079,68 @@ export const make = Effect.gen(function* () {
     }),
   );
 
+  const publishGitHubReconnectNotification = Effect.fn(
+    "AgentAwarenessRelay.publishGitHubReconnectNotification",
+  )(
+    function* (
+      trigger: Extract<
+        TeamService.TeamNotificationTriggerEvent,
+        { type: "githubReconnectRequired" }
+      >,
+    ) {
+      yield* withPublishLock(
+        Effect.gen(function* () {
+          if (Option.isNone(teamService) || !(yield* readPublishAgentActivityEnabled)) return;
+          const relay = yield* readRelayConfig;
+          const shouldPublish = teamService.value.shouldPublishGitHubReconnectNotification;
+          if (
+            !relay ||
+            !shouldPublish ||
+            !(yield* shouldPublish({
+              teamId: trigger.teamId,
+              memberId: trigger.memberId,
+              cloudUserId: relay.cloudUserId,
+            }))
+          )
+            return;
+          const key = `github-reconnect:${trigger.teamId}:${trigger.memberId}:${trigger.credentialUpdatedAt}`;
+          if (publishedQueuedRunIds.has(key)) return;
+          const environmentId = yield* serverEnvironment.getEnvironmentId;
+          const threadId = ThreadId.make(key);
+          const state: RelayAgentActivityState = {
+            environmentId,
+            threadId,
+            projectTitle: "Scheduled tasks",
+            threadTitle: trigger.taskTitle,
+            phase: "failed",
+            headline: trigger.message,
+            modelTitle: "GitHub",
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
+            deepLink: `/settings/teams?environmentId=${encodeURIComponent(environmentId)}#teams-github`,
+          };
+          const client = yield* makeRelayClient(relay);
+          const proof = yield* makePublishProof({
+            relayIssuer: relay.issuer,
+            environmentId,
+            threadId,
+            state,
+            jti: yield* random.uuidV4(),
+          }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
+          const response = yield* client.server
+            .publishAgentActivity({
+              params: { environmentId, threadId },
+              payload: { state, proof },
+            })
+            .pipe(Effect.timeout("10 seconds"), withRelayClientTracing);
+          if (response.ok) rememberPublishedQueuedRunId(key);
+        }),
+      );
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not publish GitHub reconnect notification", { cause }),
+    ),
+  );
+
   const publishQueuedMessageNotification = Effect.fn("publishQueuedMessageNotification")(function* (
     trigger: Extract<TeamService.TeamNotificationTriggerEvent, { readonly type: "queuedMessage" }>,
   ) {
@@ -1266,6 +1328,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const githubReconnectWorker = yield* makeDrainableWorker(publishGitHubReconnectNotification);
   const queuedMessageWorker = yield* makeDrainableWorker(
     (
       trigger: Extract<
@@ -1573,7 +1636,9 @@ export const make = Effect.gen(function* () {
                 ? enqueueThreadPublish(trigger.threadId)
                 : trigger.type === "queuedMessage"
                   ? queuedMessageWorker.enqueue(trigger)
-                  : Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid),
+                  : trigger.type === "githubReconnectRequired"
+                    ? githubReconnectWorker.enqueue(trigger)
+                    : Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid),
             ),
           );
         }
@@ -1585,6 +1650,7 @@ export const make = Effect.gen(function* () {
     publishThread,
     drain: worker.drain.pipe(
       Effect.andThen(queuedMessageWorker.drain),
+      Effect.andThen(githubReconnectWorker.drain),
       Effect.andThen(queuedMessageCleanupWorker.drain),
     ),
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {

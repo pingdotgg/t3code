@@ -1147,6 +1147,7 @@ export const layer = Layer.effect(
             : teamServiceForRun
                 .authorizeMemberScheduledRun({
                   taskId: active.id,
+                  taskTitle: active.title,
                   threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
                   providerInstanceId: active.modelSelection.instanceId,
                   requireEnabled: true,

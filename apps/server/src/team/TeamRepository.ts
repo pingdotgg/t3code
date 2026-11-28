@@ -4107,7 +4107,7 @@ const make = Effect.gen(function* () {
         "upsertScheduledTaskMeta",
         sql`
           INSERT INTO team_scheduled_task_meta (
-            task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id,
+            task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id, enabled,
             created_by_member_id, updated_by_member_id, created_at, updated_at
           )
           VALUES (
@@ -4119,6 +4119,7 @@ const make = Effect.gen(function* () {
             ${meta.mcpAccessLevel},
             ${meta.ownerKind},
             ${meta.ownerMemberId},
+            COALESCE((SELECT enabled FROM scheduled_tasks WHERE task_id = ${meta.taskId}), 1),
             ${meta.createdByMemberId},
             ${meta.updatedByMemberId},
             ${meta.createdAt},
@@ -4171,10 +4172,9 @@ const make = Effect.gen(function* () {
         const rows = yield* runSql(
           "getScheduledMemberLeaseVersion",
           sql<{ readonly version: string }>`
-        SELECT tasks.created_at || ':' || meta.lease_generation AS version
+        SELECT meta.created_at || ':' || meta.lease_generation AS version
         FROM team_scheduled_task_meta meta
-        JOIN scheduled_tasks tasks ON tasks.task_id = meta.task_id
-        WHERE meta.task_id = ${taskId} AND meta.owner_kind = 'member' AND tasks.enabled = 1
+        WHERE meta.task_id = ${taskId} AND meta.owner_kind = 'member' AND meta.enabled = 1
       `,
         );
         return rows[0]?.version ?? null;
