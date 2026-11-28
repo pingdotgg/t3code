@@ -134,7 +134,7 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
   }).pipe(
     Effect.provideService(HostProcess.HomeDirectory, temp),
     Effect.provideService(HostProcess.Environment, {
-      PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,
+      PATH: `${bin}:/usr/bin:/bin`,
       FAKE_DP_DIR: temp,
       DISPATCH_INITIATIVES_ROOT: initiativesRoot,
     }),
@@ -925,8 +925,9 @@ it.layer(services)("runs source", (it) => {
         ],
         nextBeforeIncarnation: 2,
       };
-      const pages = yield* Effect.all(
-        [0, -1, -Infinity, 1.9].map((limit) => source.sessions({ ...input, limit })),
+      const pages = yield* Effect.forEach(
+        [0, -1, -Infinity, 1.9],
+        (limit) => source.sessions({ ...input, limit }),
         { concurrency: 3 },
       );
       expect(pages).toEqual([first, first, first, first]);
