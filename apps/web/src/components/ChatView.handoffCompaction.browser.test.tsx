@@ -16,6 +16,7 @@ import { AppRoot } from "~/AppRoot";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useLayoutStore } from "~/layout/layoutStore";
 import { getRouter } from "~/router";
 import {
   CLAUDE_PROVIDER,
@@ -139,6 +140,9 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  // Test files share localStorage, so the store may have loaded another file's draft tabs.
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
