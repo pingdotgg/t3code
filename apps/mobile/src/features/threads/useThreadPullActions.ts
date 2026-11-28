@@ -19,11 +19,12 @@ export function useThreadPullActions(input: {
   readonly canSnooze: boolean;
   readonly now: string;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly onReturnToList: (() => void) | undefined;
 }): ReadonlyArray<PullAction> {
   const gt = useGT();
   const { startNewTaskInThreadProject } = useAdaptiveWorkspaceLayout();
   const { settleThread, snoozeThread } = useThreadListActions();
-  const { environmentId, threadId, snoozePresets } = input;
+  const { environmentId, threadId, snoozePresets, onReturnToList } = input;
   const firstSnoozePreset = (now: Date) =>
     resolveSnoozePresets(now, snoozePresets ? { presets: snoozePresets } : {}, m)[0];
   // Read when the pull lets go, so the actions don't change while a reply streams into the shell.
@@ -38,7 +39,9 @@ export function useThreadPullActions(input: {
       enabled: input.canSettle,
       run: () => {
         const thread = liveThread();
-        if (thread) void settleThread(thread);
+        if (!thread) return;
+        void settleThread(thread);
+        onReturnToList?.();
       },
     },
     {
@@ -58,7 +61,9 @@ export function useThreadPullActions(input: {
       run: () => {
         const thread = liveThread();
         const preset = firstSnoozePreset(new Date());
-        if (thread && preset) void snoozeThread(thread, preset.snoozedUntil);
+        if (!thread || !preset) return;
+        void snoozeThread(thread, preset.snoozedUntil);
+        onReturnToList?.();
       },
     },
   ];
