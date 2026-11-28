@@ -631,6 +631,23 @@ const claudeUsageLimit = (message: string | undefined) =>
     ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
     : undefined;
 
+// OpenCode Go states its reset only as a duration: "... limit reached (5-hour, resets in 4h 48m)".
+const GO_RESET = /\bOpenCode Go usage limit reached \([^)]*\bresets in ((?:\d+[dhms]\s*)+)\)/;
+const GO_RESET_UNIT_MS: Record<string, number> = {
+  d: 86_400_000,
+  h: 3_600_000,
+  m: 60_000,
+  s: 1_000,
+};
+const goUsageLimitResetAt = (message: string, now: DateTime.Utc) => {
+  const duration = GO_RESET.exec(message)?.[1];
+  if (duration === undefined) return null;
+  let ms = 0;
+  for (const [, amount, unit] of duration.matchAll(/(\d+)([dhms])/g))
+    ms += Number(amount) * (GO_RESET_UNIT_MS[unit ?? ""] ?? 0);
+  return DateTime.formatIso(DateTime.add(now, { milliseconds: ms }));
+};
+
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
 const isUsageLimit = (error: {
@@ -640,6 +657,7 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   error.type === "provider.rate-limit" ||
+  GO_RESET.test(error.message) ||
   claudeUsageLimit(error.message) !== undefined;
 
 const INTERRUPT_TIMEOUT = 10_000;
@@ -3089,7 +3107,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? null,
+              resetAt:
+                claudeUsageLimit(message)?.resetAt ??
+                goUsageLimitResetAt(message, yield* DateTime.now),
             }),
           });
         }

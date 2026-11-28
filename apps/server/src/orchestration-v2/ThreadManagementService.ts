@@ -883,6 +883,7 @@ const make = Effect.gen(function* () {
           const modelSelection = yield* routeAccount({
             projectId: thread.projectId,
             selection: command.modelSelection,
+            fallback: thread.modelSelection,
           });
           return { ...command, modelSelection };
         }

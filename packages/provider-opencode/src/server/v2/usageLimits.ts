@@ -184,7 +184,13 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
         });
       }
     }
-    return { ...makeUsageLimits({ checkedAt, windows }), ...externalUsage };
+    // A Console sign-in names no email, so the workspace, which owns the Go plan and budgets,
+    // identifies the account; every environment signed into it then reads as one account.
+    return {
+      ...makeUsageLimits({ checkedAt, windows }),
+      ...externalUsage,
+      credentialFingerprint: `console-workspace:${workspace.id}`,
+    };
   }).pipe(
     Effect.timeout("5 seconds"),
     Effect.orElseSucceed(() =>

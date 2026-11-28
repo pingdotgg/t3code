@@ -711,6 +711,33 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // OpenCode Go states its 5-hour reset only as a duration, so routing could not tell when it lifts.
+  it.effect("reads the reset of an OpenCode Go usage limit from its message", () =>
+    Effect.gen(function* () {
+      const message =
+        "OpenCode Go usage limit reached (5-hour, resets in 4h 48m). To keep going now, turn on Extra Usage at https://opencode.ai/console/org_1/go.";
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.failed", {
+          sessionID: SESSION,
+          error: { type: "provider.unknown", message },
+        }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const ended = yield* Fiber.join(terminal);
+      const startedAt = yield* DateTime.now;
+      assert.deepEqual(ended?.failure, {
+        class: "usage_limit",
+        code: "provider.unknown",
+        message,
+        retryable: null,
+        resetAt: DateTime.formatIso(DateTime.add(startedAt, { hours: 4, minutes: 48 })),
+      });
+    }),
+  );
+
   // OpenCode types an empty balance as provider.quota too, but answers it with
   // HTTP 402 and it never resets. Usage windows and budgets arrive as 429.
   it.effect.each([

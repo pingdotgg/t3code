@@ -8,7 +8,7 @@ import {
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { routeSelection, staleRoutedDriver } from "./accountRouting.ts";
+import { routeSelection, staleRoutedDriver, staleSelectionDriver } from "./accountRouting.ts";
 
 const projectId = ProjectId.make("project-1");
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -72,12 +72,14 @@ const route = (
     settings?: ServerSettings;
     load?: Record<string, number>;
     spentUntil?: Record<string, number>;
+    fallback?: string;
   } = {},
 ) =>
   routeSelection({
     projectId,
     selection: selection(selected),
     ...(extra.current === undefined ? {} : { current: ProviderInstanceId.make(extra.current) }),
+    ...(extra.fallback === undefined ? {} : { fallback: selection(extra.fallback) }),
     settings: extra.settings ?? settings(),
     providers,
     now,
@@ -220,6 +222,102 @@ describe("routeSelection", () => {
         settings: settings({ autoPickProviderAccounts: false }),
       }),
     ).toBe("claudeAgent");
+  });
+});
+
+describe("routeSelection with a fallback", () => {
+  const opencode = (usedPercent: number | null) =>
+    provider("opencode", usedPercent, { driver: ProviderDriverKind.make("opencode") });
+  const antigravity = provider("antigravity", null, {
+    driver: ProviderDriverKind.make("antigravity"),
+  });
+
+  it("runs a delegated task on its parent's account when the target has no usage left", () => {
+    expect(
+      route("opencode", [opencode(100), provider("claudeAgent", 10)], { fallback: "claudeAgent" }),
+    ).toBe("claudeAgent");
+  });
+
+  it("routes the fallback among its driver's accounts", () => {
+    expect(
+      route("opencode", [opencode(100), provider("claudeAgent", 90), provider("claude_work", 10)], {
+        fallback: "claudeAgent",
+      }),
+    ).toBe("claude_work");
+  });
+
+  it("falls back from a provider a usage limit stopped until its reset", () => {
+    const providers = [antigravity, provider("claudeAgent", 10)];
+    expect(
+      route("antigravity", providers, {
+        fallback: "claudeAgent",
+        spentUntil: { antigravity: now + 60_000 },
+      }),
+    ).toBe("claudeAgent");
+    expect(
+      route("antigravity", providers, {
+        fallback: "claudeAgent",
+        spentUntil: { antigravity: now },
+      }),
+    ).toBe("antigravity");
+  });
+
+  it("keeps the target while it has usage left or its usage is unknown", () => {
+    expect(
+      route("opencode", [opencode(40), provider("claudeAgent", 10)], { fallback: "claudeAgent" }),
+    ).toBe("opencode");
+    expect(
+      route("antigravity", [antigravity, provider("claudeAgent", 10)], { fallback: "claudeAgent" }),
+    ).toBe("antigravity");
+  });
+
+  it("keeps the target when the fallback has no usage left either", () => {
+    expect(
+      route("opencode", [opencode(100), provider("claudeAgent", 100)], { fallback: "claudeAgent" }),
+    ).toBe("opencode");
+  });
+});
+
+describe("staleSelectionDriver", () => {
+  const opencode = (checkedAt: string, overrides: Partial<ServerProvider> = {}) =>
+    provider("opencode", 10, {
+      driver: ProviderDriverKind.make("opencode"),
+      usageLimits: { checkedAt, windows: [] },
+      ...overrides,
+    });
+
+  it("names the driver of a selection whose reading is older than fifteen minutes", () => {
+    expect(
+      staleSelectionDriver([opencode("2026-09-03T11:40:00.000Z")], selection("opencode"), now),
+    ).toBe("opencode");
+    expect(
+      staleSelectionDriver([opencode("2026-09-03T11:55:00.000Z")], selection("opencode"), now),
+    ).toBe(undefined);
+  });
+
+  it("is undefined for a selection that reports no usage to refresh", () => {
+    expect(
+      staleSelectionDriver(
+        [provider("antigravity", null, { driver: ProviderDriverKind.make("antigravity") })],
+        selection("antigravity"),
+        now,
+      ),
+    ).toBe(undefined);
+    expect(
+      staleSelectionDriver(
+        [
+          opencode("2026-09-03T11:00:00.000Z", {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:00:00.000Z",
+              windows: [],
+              unavailable: { reason: "unsupported" },
+            },
+          }),
+        ],
+        selection("opencode"),
+        now,
+      ),
+    ).toBe(undefined);
   });
 });
 
