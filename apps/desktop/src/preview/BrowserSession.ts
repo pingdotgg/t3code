@@ -228,6 +228,8 @@ const ensureSystemMediaAccess = async (
 /** The camera and microphone answers given in one preview Session. */
 interface MediaConsent {
   readonly decisions: Map<string, boolean>;
+  /** Clipboard and location answers, forgotten with the camera ones. */
+  readonly originDecisions: ReadonlyArray<Map<string, boolean>>;
   /** Bumped by each reset, so an answer to an older prompt cannot restore a decision. */
   resets: number;
 }
@@ -680,6 +682,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     if (consent === undefined) return;
     consent.resets += 1;
     consent.decisions.clear();
+    for (const decisions of consent.originDecisions) decisions.clear();
   };
 
   const sessionsRef = yield* SynchronizedRef.make<ReadonlyMap<string, Session>>(new Map());
@@ -728,6 +731,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             "clipboard-read": new Map<string, boolean>(),
             geolocation: new Map<string, boolean>(),
           };
+          // Camera and microphone ask once per origin and device, like clipboard reads.
+          const mediaConsent: MediaConsent = {
+            decisions: new Map(),
+            originDecisions: Object.values(permissionDecisions),
+            resets: 0,
+          };
+          mediaConsentBySession.set(browserSession, mediaConsent);
           const confirmOriginPermission = (
             requester: WebContents,
             permission: keyof typeof permissionDecisions,
@@ -746,6 +756,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               callback(remembered);
               return;
             }
+            const resets = mediaConsent.resets;
             promptPermission(
               requester,
               {
@@ -763,14 +774,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                       }),
               },
               (answer) => {
-                if (answer !== undefined) decisions.set(origin, answer);
+                if (answer !== undefined && mediaConsent.resets === resets) {
+                  decisions.set(origin, answer);
+                }
                 callback(answer === true);
               },
             );
           };
-          // Camera and microphone ask once per origin and device, like clipboard reads.
-          const mediaConsent: MediaConsent = { decisions: new Map(), resets: 0 };
-          mediaConsentBySession.set(browserSession, mediaConsent);
           const mediaDecisions = mediaConsent.decisions;
           const mediaKey = (origin: string, device: MediaDevice) => `${device} ${origin}`;
           const confirmMedia = (
