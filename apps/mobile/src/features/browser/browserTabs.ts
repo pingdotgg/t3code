@@ -39,6 +39,12 @@ export function loopbackUrlForDevice(value: string): string | null {
   }
 }
 
+// Another app or page can open this link, so it reaches only loopback pages; others need the address bar.
+export const localPreviewLinking = {
+  path: "environments/:environmentId/local-preview",
+  parse: { url: (value: string) => loopbackUrlForDevice(value) ?? "" },
+};
+
 /** The address a local preview loads for `value`: an http(s) URL, or null when it is anything else. */
 export function localPreviewUrlForDevice(value: string): string | null {
   const loopback = loopbackUrlForDevice(value);

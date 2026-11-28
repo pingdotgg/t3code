@@ -63,6 +63,7 @@ import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRou
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
+import { localPreviewLinking } from "./features/browser/browserTabs";
 import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
 import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
@@ -753,7 +754,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadLocalPreview: createNativeStackScreen({
       screen: LocalPreviewRouteScreen,
-      linking: "environments/:environmentId/local-preview",
+      linking: localPreviewLinking,
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({

@@ -1,6 +1,13 @@
+import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 
-import { localPreviewUrlForDevice, loopbackUrlForDevice } from "./browserTabs";
+import { localPreviewLinking, localPreviewUrlForDevice, loopbackUrlForDevice } from "./browserTabs";
+
+const { getStateFromPath } = NodeModule.createRequire(
+  NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+)("@react-navigation/core") as {
+  readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+};
 
 describe("loopbackUrlForDevice", () => {
   it("opens only the environment's loopback pages on this device", () => {
@@ -27,5 +34,24 @@ describe("localPreviewUrlForDevice", () => {
     expect(localPreviewUrlForDevice("file:///tmp/a.html")).toBeNull();
     expect(localPreviewUrlForDevice("data:text/html,hello")).toBeNull();
     expect(localPreviewUrlForDevice("")).toBeNull();
+  });
+});
+
+describe("localPreviewLinking", () => {
+  const linkedUrl = (url: string) =>
+    getStateFromPath(`environments/env-1/local-preview?url=${encodeURIComponent(url)}`, {
+      screens: { ThreadLocalPreview: localPreviewLinking },
+    })?.routes[0]?.params;
+
+  it("opens only the environment's loopback pages from a link", () => {
+    expect(linkedUrl("http://localhost:5173/app")).toEqual({
+      environmentId: "env-1",
+      url: "http://localhost:5173/app",
+    });
+    expect(linkedUrl("https://attacker.example/page")).toEqual({
+      environmentId: "env-1",
+      url: "",
+    });
+    expect(linkedUrl("http://192.168.1.5:3000/")).toEqual({ environmentId: "env-1", url: "" });
   });
 });
