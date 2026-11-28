@@ -756,6 +756,26 @@ Third}`;
     expect(result.cells[0]!.outputs).toEqual([{ kind: "text", text: "ready" }]);
   });
 
+  it.each([
+    {
+      name: "clears the intended row beyond the live terminal window",
+      chunks: ["stale\n", "working\n".repeat(70), "\u001b[71A\r\u001b[2Kdone"],
+      expected: `done\n${"working\n".repeat(70)}`,
+    },
+    {
+      name: "keeps visible text when a color spans grouped output",
+      chunks: ["\u001b[31mstart\n", ...Array.from({ length: 8 }, () => "x\n".repeat(100_000))],
+      expected: `start\n${"x\n".repeat(800_000)}`,
+    },
+  ])("$name", ({ chunks, expected }) => {
+    const outputs = chunks.map((text) => ({ output_type: "stream", name: "stdout", text }));
+    const result = openNotebook(
+      bytes(JSON.stringify({ nbformat: 4, cells: [{ cell_type: "code", outputs }] })),
+    );
+    if (result.type !== "notebook") throw new Error("Expected notebook");
+    expect(result.cells[0]!.outputs).toEqual([{ kind: "text", text: expected }]);
+  });
+
   it("counts a run of saved stream records as one notebook output", () => {
     // nbclient (papermill, nbconvert --execute) saves each kernel flush as its own record.
     const records = Array.from({ length: 150 }, (_, index) => ({

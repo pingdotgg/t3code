@@ -1,7 +1,7 @@
-import { normalizeTerminalOutput, terminalOutputPlainText } from "./terminalOutput.ts";
+import { replayPlainTerminalOutput } from "./terminalOutput.ts";
 
 export function notebookStreamText(text: string, maxChars: number): string {
-  return terminalOutputPlainText(normalizeTerminalOutput(text, maxChars).text);
+  return replayPlainTerminalOutput(text, maxChars);
 }
 
 function notebookStream(output: unknown) {

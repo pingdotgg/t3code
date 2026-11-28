@@ -16,6 +16,12 @@ it.each([
     remainder: "\n\n[Extracted text truncated at document extraction limits.]",
   },
   {
+    name: "clears the intended row beyond the live terminal window",
+    source: "run()",
+    outputs: [`stale\n${"working\n".repeat(70)}\u001b[71A\r\u001b[2Kdone`],
+    remainder: `\nOutput:\ndone\n${"working\n".repeat(70)}\n## Cell 2 (markdown)\nLater cell`,
+  },
+  {
     name: "keeps reading after a high surrogate in an output below the limit",
     source: "run()",
     outputs: ["\uD83D", "\uDE00"],

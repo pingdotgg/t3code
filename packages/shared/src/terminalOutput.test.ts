@@ -4,6 +4,7 @@ import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
+  replayPlainTerminalOutput,
   TERMINAL_OUTPUT_TAIL_CHARS,
   TERMINAL_PALETTES,
   terminalOutputPlainText,
@@ -37,13 +38,16 @@ describe("plain terminal redraws", () => {
     ["界界\rX\rY", "Y 界"],
     ["abc\r\uD83D", "\uD83Dbc"],
   ])("applies saved cursor movement and erasure: %j", (input, expected) => {
-    expect(terminalOutputPlainText(normalizeTerminalOutput(input).text)).toBe(expected);
+    expect(replayPlainTerminalOutput(input, 256_000)).toBe(expected);
   });
 
-  it("clears a long Unicode line after many short redraws", () => {
-    const input = `${"界".repeat(16_000)}${"\rX".repeat(16_000)}\r\u001b[2KDone`;
-    expect(normalizeTerminalOutput(input, 256_000).text).toBe("Done");
-  });
+  it.each(["\rX", "\r进", "\r\u001b[31mX", "\rX\rYZ"])(
+    "clears a long Unicode line after many %j redraws",
+    (frame) => {
+      const input = `${"界".repeat(16_000)}${frame.repeat(16_000)}\r\u001b[2KDone`;
+      expect(replayPlainTerminalOutput(input, 256_000)).toBe("Done");
+    },
+  );
 });
 
 describe("appendTerminalOutput", () => {

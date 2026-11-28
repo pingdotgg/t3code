@@ -65,7 +65,6 @@ function lineLength(line: Line): number {
 const lineWidths = new WeakMap<Line, number>();
 const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
-const PRINTABLE_ASCII = /^[\x20-\x7e]+$/u;
 
 const DETACHED_MARK = /[\p{Mark}\p{Default_Ignorable_Code_Point}\uDC00-\uDFFF]/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
@@ -488,6 +487,7 @@ class Terminal {
   /** Output was discarded on purpose (scrollback cleared or window over budget). */
   dropped = false;
   readonly maxChars: number;
+  protected stopped = false;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
 
@@ -568,8 +568,12 @@ class Terminal {
     }
   }
 
+  protected get rowCount(): number {
+    return this.lines.length;
+  }
+
   moveTo(row: number, col: number): void {
-    this.row = Math.max(0, Math.min(this.lines.length - 1, row));
+    this.row = Math.max(0, Math.min(this.rowCount - 1, row));
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
     this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
   }
@@ -611,27 +615,9 @@ class Terminal {
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
       case "K":
-        this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
-        return;
-      case "J": {
-        const mode = numbers[0] ?? 0;
-        if (mode === 0) {
-          this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, 0);
-          this.lines.length = this.row + 1;
-        } else if (mode === 1) {
-          for (let row = 0; row < this.row; row += 1) this.lines[row] = [];
-          this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, 1);
-        } else if (mode === 3) {
-          if (this.settledHead !== "" || this.settledTail !== "") this.dropped = true;
-          this.settledHead = "";
-          this.settledTail = "";
-        } else if (mode === 2) {
-          this.lines = [[]];
-          this.row = 0;
-          this.col = 0;
-        }
-        return;
-      }
+        return this.eraseInLine(numbers[0] ?? 0);
+      case "J":
+        return this.eraseInDisplay(numbers[0] ?? 0);
       case "s":
         this.saved = { row: this.row, col: this.col };
         return;
@@ -639,6 +625,28 @@ class Terminal {
         if (this.saved !== null) this.moveTo(this.saved.row, this.saved.col);
         return;
       default:
+    }
+  }
+
+  protected eraseInLine(mode: number): void {
+    this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, mode);
+  }
+
+  protected eraseInDisplay(mode: number): void {
+    if (mode === 0) {
+      this.eraseInLine(0);
+      this.lines.length = this.row + 1;
+    } else if (mode === 1) {
+      for (let row = 0; row < this.row; row += 1) this.lines[row] = [];
+      this.eraseInLine(1);
+    } else if (mode === 2) {
+      this.lines = [[]];
+      this.row = 0;
+      this.col = 0;
+    } else if (mode === 3) {
+      if (this.settledHead !== "" || this.settledTail !== "") this.dropped = true;
+      this.settledHead = "";
+      this.settledTail = "";
     }
   }
 
@@ -671,26 +679,13 @@ class Terminal {
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
     };
-    for (let index = 0; index < input.length; index += 1) {
+    for (let index = 0; index < input.length && !this.stopped; index += 1) {
       const code = input.charCodeAt(index);
       if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
         continue;
       }
-      const width = index - printable;
-      // The next CR frame supersedes this ASCII prefix. Skip the write so each
-      // redraw does not rescan the untouched suffix of a long Unicode row.
-      const overwritten =
-        code === 0x0d &&
-        this.col === 0 &&
-        width > 0 &&
-        input.charCodeAt(printable - 1) === 0x0d &&
-        index + 1 + width <= input.length &&
-        PRINTABLE_ASCII.test(input.slice(printable, index)) &&
-        PRINTABLE_ASCII.test(input.slice(index + 1, index + 1 + width)) &&
-        // Preserve the terminal's style and output budget handling on intermediate writes.
-        this.lines[this.row]!.length < MAX_LINE_RUNS &&
-        lineLength(this.lines[this.row]!) + width <= this.maxChars;
-      if (!overwritten) flush(index);
+      flush(index);
+      if (this.stopped) return "";
       printable = index + 1;
       if (code === 0x1b) {
         let start = index + 1;
@@ -720,6 +715,7 @@ class Terminal {
         this.control(code);
       }
     }
+    if (this.stopped) return "";
     // Only a live chunk can receive the other half of a surrogate pair.
     const last = input.charCodeAt(input.length - 1);
     if (!complete && last >= 0xd800 && last <= 0xdbff) {
@@ -729,6 +725,200 @@ class Terminal {
     flush(input.length);
     return "";
   }
+}
+
+/** An edited plain row indexed by display column. The empty cell marks the second half of a wide glyph. */
+class PlainRow {
+  private readonly cells: string[] = [];
+  private leading = "";
+  units = 0;
+
+  constructor(text: string) {
+    this.write(0, text);
+  }
+
+  private set(col: number, value: string): void {
+    this.units += value.length - (this.cells[col]?.length ?? 0);
+    this.cells[col] = value;
+  }
+
+  write(col: number, text: string): number {
+    if (col < this.cells.length && this.leading) {
+      this.units -= this.leading.length;
+      this.leading = "";
+    }
+    while (this.cells.length < col) this.set(this.cells.length, " ");
+    if (this.cells[col] === "") {
+      this.set(col - 1, " ");
+      this.set(col, " ");
+    }
+    for (const character of text) {
+      const width = characterWidth(character);
+      if (width === 0) {
+        if (col === 0) {
+          this.leading += character;
+          this.units += character.length;
+        } else {
+          const base = this.cells[col - 1] === "" ? col - 2 : col - 1;
+          this.set(base, this.cells[base]! + character);
+        }
+        continue;
+      }
+      if (this.cells[col + width] === "") this.set(col + width, " ");
+      this.set(col, character);
+      if (width === 2) this.set(col + 1, "");
+      col += width;
+    }
+    return col;
+  }
+
+  erase(col: number, mode: 0 | 1): void {
+    this.units -= this.leading.length;
+    this.leading = "";
+    if (mode === 0) {
+      if (this.cells[col] === "") this.set(col - 1, " ");
+      while (this.cells.length > col) this.units -= this.cells.pop()!.length;
+    } else {
+      const end = Math.min(col + 1, this.cells.length);
+      if (this.cells[end] === "") this.set(end, " ");
+      for (let index = 0; index < end; index += 1) this.set(index, " ");
+    }
+  }
+
+  text(): string {
+    return this.leading + this.cells.join("");
+  }
+}
+
+function plainRowUnits(row: string | PlainRow): number {
+  return typeof row === "string" ? row.length : row.units;
+}
+
+const SAVED_ROW_PAGE_SIZE = 1_024;
+
+// Blank rows occupy no cells. A row written only once keeps its original string.
+class SavedTerminal extends Terminal {
+  private readonly pages = new Map<number, Array<string | PlainRow | undefined>>();
+  private savedRowCount = 1;
+  private units = 0;
+
+  constructor(maxChars: number) {
+    super(EMPTY_TERMINAL_OUTPUT.screen, maxChars);
+  }
+
+  protected override get rowCount(): number {
+    return this.savedRowCount;
+  }
+
+  private getRow(row: number): string | PlainRow {
+    return this.pages.get(Math.floor(row / SAVED_ROW_PAGE_SIZE))?.[row % SAVED_ROW_PAGE_SIZE] ?? "";
+  }
+
+  private setRow(row: number, value: string | PlainRow): void {
+    const pageIndex = Math.floor(row / SAVED_ROW_PAGE_SIZE);
+    let page = this.pages.get(pageIndex);
+    if (page === undefined) {
+      if (value === "") return;
+      page = [];
+      this.pages.set(pageIndex, page);
+    }
+    page[row % SAVED_ROW_PAGE_SIZE] = value === "" ? undefined : value;
+  }
+
+  override write(text: string): void {
+    const previous = this.getRow(this.row);
+    this.units -= plainRowUnits(previous);
+    if (previous === "" && this.col === 0) {
+      this.setRow(this.row, text);
+      this.col = textWidth(text);
+    } else {
+      const line = typeof previous === "string" ? new PlainRow(previous) : previous;
+      this.col = line.write(this.col, text);
+      this.setRow(this.row, line);
+    }
+    this.units += plainRowUnits(this.getRow(this.row));
+    this.stopped = this.units > this.maxChars;
+  }
+
+  override newline(): void {
+    if (this.stopped) return;
+    this.row += 1;
+    this.col = 0;
+    if (this.row === this.savedRowCount) {
+      this.savedRowCount += 1;
+      this.units += 1;
+      this.stopped = this.units > this.maxChars;
+    }
+  }
+
+  override csi(params: string, final: string): void {
+    if (final !== "m" && !this.stopped) super.csi(params, final);
+  }
+
+  protected override eraseInLine(mode: number): void {
+    const previous = this.getRow(this.row);
+    if (mode === 2) {
+      this.units -= plainRowUnits(previous);
+      this.setRow(this.row, "");
+    } else if ((mode === 0 || mode === 1) && previous !== "") {
+      this.units -= plainRowUnits(previous);
+      const line = typeof previous === "string" ? new PlainRow(previous) : previous;
+      line.erase(this.col, mode);
+      this.setRow(this.row, line);
+      this.units += line.units;
+    }
+    this.stopped = this.units > this.maxChars;
+  }
+
+  protected override eraseInDisplay(mode: number): void {
+    if (mode === 0) {
+      this.eraseInLine(0);
+      while (this.savedRowCount > this.row + 1) {
+        const row = --this.savedRowCount;
+        this.units -= plainRowUnits(this.getRow(row)) + 1;
+        this.setRow(row, "");
+      }
+      this.stopped = this.units > this.maxChars;
+    } else if (mode === 1) {
+      for (let row = 0; row < this.row; row += 1) {
+        this.units -= plainRowUnits(this.getRow(row));
+        this.setRow(row, "");
+      }
+      this.eraseInLine(1);
+    } else if (mode === 2) {
+      this.pages.clear();
+      this.savedRowCount = 1;
+      this.units = 0;
+      this.row = 0;
+      this.col = 0;
+    }
+  }
+
+  text(): string {
+    const pages: string[] = [];
+    for (let row = 0; row < this.savedRowCount; row += SAVED_ROW_PAGE_SIZE) {
+      const page = this.pages.get(row / SAVED_ROW_PAGE_SIZE);
+      const count = Math.min(SAVED_ROW_PAGE_SIZE, this.savedRowCount - row);
+      if (page === undefined) {
+        pages.push("\n".repeat(count - 1));
+        continue;
+      }
+      const lines: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const line = page[index] ?? "";
+        lines.push(typeof line === "string" ? line : line.text());
+      }
+      pages.push(lines.join("\n"));
+    }
+    return terminalOutputTail(pages.join("\n"), this.maxChars).text;
+  }
+}
+
+/** Replay a complete, plain-text transcript with a visible UTF-16 budget. */
+export function replayPlainTerminalOutput(text: string, maxChars: number): string {
+  const terminal = new SavedTerminal(maxChars);
+  terminal.feed(text, true);
+  return terminal.text();
 }
 
 /** The active style at `index` of `text` and where a cut there may safely start. */
