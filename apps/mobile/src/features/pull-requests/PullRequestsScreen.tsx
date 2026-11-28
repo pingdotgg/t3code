@@ -30,10 +30,10 @@ import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
   usePullRequestListFilters,
-  usePullRequestProjectGroups,
   type PullRequestFilterMenu,
 } from "./PullRequestListFilters";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
+import { useSidebarProjectGroups } from "../home/projects-in-sidebar-order";
 import { pullRequestViewMatches } from "./pullRequestSavedViews";
 import { usePullRequestList } from "./usePullRequestList";
 import { usePullRequestListControls } from "./usePullRequestListControls";
@@ -153,7 +153,7 @@ export function PullRequestsScreen(
     () => withoutScratchProjectScope(savedControls, allProjects),
     [allProjects, savedControls],
   );
-  const projectGroups = usePullRequestProjectGroups();
+  const projectGroups = useSidebarProjectGroups();
   const projects = pullRequestProjectChoices(allProjects, {
     environmentId,
     controls,

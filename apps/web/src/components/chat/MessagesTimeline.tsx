@@ -175,7 +175,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
-import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupRows } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -1896,7 +1896,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
 
   return (
-    <>
+    <TooltipProvider>
       {activityAnnouncer}
       {TimelineGapRecorder ? (
         <Suspense fallback={null}>
@@ -1989,7 +1989,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </TimelineRowActivityCtx>
         </TimelineWakeUpsRailInteractionCtx>
       </MarkdownFindContext>
-    </>
+    </TooltipProvider>
   );
 });
 

@@ -1,17 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
-import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
-import type { ScopedProjectRef, SidebarProjectGroupingMode } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { THREAD_LIST_V2_SIDEBAR_ROW_STYLE } from "../threads/thread-list-v2-row-appearance";
-import { environmentProjects } from "../../state/projects";
-import { environmentThreadShells } from "../../state/threads";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { buildHomeProjectScopes, sortHomeProjectScopes } from "../home/homeThreadList";
+import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   distinctIgnoringCase,
@@ -70,56 +63,6 @@ function choices(field: string, options: Readonly<Record<string, string>>, selec
   }));
 }
 
-type ProjectOrder = readonly {
-  readonly label: string;
-  readonly memberProjectRefs: readonly ScopedProjectRef[];
-  readonly pinned: boolean;
-  readonly archived: boolean;
-}[];
-const sameProjectOrder = (previous: ProjectOrder, next: ProjectOrder) =>
-  previous.length === next.length &&
-  previous.every((group, index) => {
-    const members = next[index]!.memberProjectRefs;
-    return (
-      group.label === next[index]!.label &&
-      group.pinned === next[index]!.pinned &&
-      group.archived === next[index]!.archived &&
-      group.memberProjectRefs.length === members.length &&
-      group.memberProjectRefs.every(
-        (ref, member) =>
-          ref.environmentId === members[member]!.environmentId &&
-          ref.projectId === members[member]!.projectId,
-      )
-    );
-  });
-
-// Thread shells change on every agent tick, but the sidebar order they decide rarely does. The
-// equality check keeps the list screen, which builds these filters, from re-rendering on each tick.
-const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode) =>
-  Atom.make((get) =>
-    sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes({
-        projects: get(environmentProjects.projectsAtom),
-        environmentId: null,
-        projectGroupingMode: mode,
-      }),
-      threads: get(environmentThreadShells.threadShellsAtom),
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }).map((scope) => ({
-      label: scope.title,
-      memberProjectRefs: scope.projectRefs,
-      pinned: scope.pinned,
-      archived: scope.archived,
-    })),
-  ).pipe(Atom.withEquality(sameProjectOrder)),
-);
-
-export function usePullRequestProjectGroups() {
-  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
-  return useAtomValue(sidebarProjectOrderFamily(sidebarProjectGroupingMode));
-}
-
 export interface PullRequestFilterMenu {
   readonly actions: MenuProps["actions"];
   readonly onSelect: (id: string) => void;
@@ -147,7 +90,7 @@ export function usePullRequestListFilters(props: {
 }) {
   const { value } = props;
   const m = useMessages();
-  const projects = sortProjectsByGroupOrder(props.projects, usePullRequestProjectGroups());
+  const projects = useProjectsInSidebarOrder(props.projects);
   const selectedLabels = distinctIgnoringCase(value.filters.labels?.flat() ?? []);
   const author = value.filters.author;
   const select = (event: string) => {

@@ -2762,6 +2762,7 @@ export function ChatComposer(props: ChatComposerProps) {
       keybindings,
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
+      composerRichTextEnabled: settings.composerRichTextEnabled,
       routeKind,
       phase,
       canSteer,
