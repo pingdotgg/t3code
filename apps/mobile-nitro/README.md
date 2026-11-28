@@ -11,7 +11,10 @@ markdown, collapsed work and a keyboard-following composer; send a message. Layo
 
 Native modules in `Modules/`:
 
-- `T3Platform`: random bytes, digests, P-256 DPoP keys and Keychain storage.
+- `T3Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, and cache files.
+  `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
+  under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
+  paints from its cached snapshot during the push. Android stubs the files as empty.
 - `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard frames and scroll edge effects, neither of which alpha.17 exposes.

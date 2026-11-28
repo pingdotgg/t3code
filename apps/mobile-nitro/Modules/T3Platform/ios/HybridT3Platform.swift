@@ -82,6 +82,43 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return try ArrayBuffer.copy(data: signature.rawRepresentation)
   }
 
+  func readCacheFile(path: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return try String(contentsOf: url, encoding: .utf8)
+    }
+  }
+
+  func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(contents.utf8).write(to: url, options: .atomic)
+    }
+  }
+
+  func removeCacheFiles(path: String) throws -> any Promise<Void> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return }
+      try FileManager.default.removeItem(at: url)
+    }
+  }
+
+  /// Caches/t3code/<path>. The system may purge it, which only costs a refetch.
+  private static func cacheURL(_ path: String) throws -> URL {
+    let components = path.split(separator: "/")
+    guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else {
+      throw RuntimeError("Invalid cache path \(path)")
+    }
+    let base = try FileManager.default
+      .url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent("t3code", isDirectory: true)
+    return components.reduce(base) { $0.appendingPathComponent(String($1)) }
+  }
+
   private static func query(_ key: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,

@@ -86,3 +86,14 @@ export function visitThread(input: {
     { reportFailure: false },
   );
 }
+
+/**
+ * Starts a thread's subscription before its screen mounts, so the first page is on its way while
+ * the push animates. Returns the release; the screen's own readers keep it alive once mounted.
+ */
+export function warmThread(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): () => void {
+  return appAtomRegistry.mount(environmentThreads.stateAtom(input.environmentId, input.threadId));
+}

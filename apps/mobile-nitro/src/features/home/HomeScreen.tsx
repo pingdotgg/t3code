@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
 import {
@@ -14,7 +14,7 @@ import {
 
 import type { RootRoutes } from "../../routes.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useChipColors, useTheme } from "../../ui/theme.ts";
@@ -76,16 +76,31 @@ function ThreadRow(props: Rows["thread"]) {
   );
   const status = threadRowStatus(thread);
   const projectTitle = project?.title ?? "Project";
+  const releaseWarm = useRef<(() => void) | null>(null);
+  const release = () => {
+    releaseWarm.current?.();
+    releaseWarm.current = null;
+  };
   return (
     <Pressable
-      onPress={() =>
+      onPressStart={() => {
+        release();
+        releaseWarm.current = warmThread({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }}
+      onPressCancel={release}
+      onPress={() => {
         navigation.push("Thread", {
           environmentId: thread.environmentId,
           threadId: thread.id,
           title: thread.title,
           subtitle: projectTitle,
-        })
-      }
+        });
+        // The thread screen's readers hold the subscription by then.
+        setTimeout(release, 1000);
+      }}
       layout={{ paddingLeft: 16, paddingRight: 16 }}
       style={{ background: theme.screen }}
     >

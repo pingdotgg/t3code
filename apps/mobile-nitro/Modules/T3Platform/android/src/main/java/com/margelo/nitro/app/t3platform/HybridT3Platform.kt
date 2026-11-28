@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3platform
 
 import com.margelo.nitro.core.ArrayBuffer
+import com.margelo.nitro.core.Promise
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.AlgorithmParameters
@@ -76,6 +77,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     signer.update(signingInput.toByteArray())
     return ArrayBuffer.copy(ByteBuffer.wrap(derToRaw(signer.sign())))
   }
+
+  // The cache is iOS-only for now; Android reads nothing, so every open loads from the server.
+  override fun readCacheFile(path: String): Promise<String?> = Promise.resolved(null)
+
+  override fun writeCacheFile(path: String, contents: String): Promise<Unit> = Promise.resolved(Unit)
+
+  override fun removeCacheFiles(path: String): Promise<Unit> = Promise.resolved(Unit)
 
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
