@@ -3,8 +3,8 @@ import type {
   SetThreadInteractionModeInput,
   SetThreadRuntimeModeInput,
   StartThreadTurnInput,
-} from "@t3tools/client-runtime/operations";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+} from "../operations/index.ts";
+import type { AtomCommandResult } from "./runtime.ts";
 import type {
   EnvironmentId,
   MessageId,

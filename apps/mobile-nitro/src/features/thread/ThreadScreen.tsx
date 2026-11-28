@@ -16,6 +16,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentThreadDetails,
+  composerSettingsAtom,
   environmentThreadShells,
   visitThread,
 } from "../../state/threads.ts";
@@ -30,6 +31,9 @@ import { Markdown } from "../markdown/Markdown.tsx";
 import { Composer } from "./Composer.tsx";
 import { buildFeedRows, type FeedRow } from "./feed.ts";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { QueuedPill } from "./QueueSheet.tsx";
+import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 
 type Rows = {
   [Type in FeedRow["type"]]: Omit<Extract<FeedRow, { type: Type }>, "key"> & {
@@ -180,6 +184,17 @@ export function ThreadScreen() {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
+  const runControls = useThreadRunControls(threadRef);
+  const stop = () => {
+    if (runControls.interruptibleRunId !== null)
+      void stopThread(threadRef, runControls.interruptibleRunId);
+  };
+  const resume = async () => {
+    await resumeThreadRun(
+      threadRef,
+      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+    );
+  };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [rows] = useState(() =>
@@ -269,23 +284,32 @@ export function ThreadScreen() {
         <Composer
           threadRef={threadRef}
           bottomInset={insets.bottom}
+          run={{
+            controls: runControls,
+            approvals: userInput === null ? (requests?.approvals ?? []) : [],
+            onStop: stop,
+            onResume: resume,
+          }}
           accessory={
-            approval ? (
-              <PendingApprovalCard
-                key={approval.requestId}
-                threadRef={threadRef}
-                approval={approval}
-                canOperate={canOperate}
-              />
-            ) : userInput ? (
-              <PendingUserInputCard
-                key={userInput.requestId}
-                threadRef={threadRef}
-                request={userInput}
-                canOperate={canOperate}
-                onStop={null}
-              />
-            ) : null
+            <>
+              <QueuedPill target={threadRef} count={runControls.queuedCount} />
+              {approval ? (
+                <PendingApprovalCard
+                  key={approval.requestId}
+                  threadRef={threadRef}
+                  approval={approval}
+                  canOperate={canOperate}
+                />
+              ) : userInput ? (
+                <PendingUserInputCard
+                  key={userInput.requestId}
+                  threadRef={threadRef}
+                  request={userInput}
+                  canOperate={canOperate}
+                  onStop={runControls.interruptibleRunId === null ? null : stop}
+                />
+              ) : null}
+            </>
           }
         />
       </KeyboardInset>

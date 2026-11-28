@@ -179,6 +179,10 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./state/resume-thread": {
+      "types": "./src/state/resumeThread.ts",
+      "default": "./src/state/resumeThread.ts"
+    },
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"

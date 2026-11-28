@@ -1,4 +1,7 @@
-import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  type ActiveTurnComposerAction,
+  resolveComposerDispatchMode,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -113,18 +116,30 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
-export function sendMessage(input: ThreadRef & { readonly text: string }) {
+export function sendMessage(
+  input: ThreadRef & {
+    readonly text: string;
+    /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
+    readonly followUp?: ActiveTurnComposerAction;
+    readonly canSteer?: boolean;
+  },
+) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const dispatchMode = resolveComposerDispatchMode({
-    running: thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)),
-    alternateModifier: false,
-    activeTurnDefault: readPreferences().followUpBehavior,
-  });
+  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  const dispatchMode =
+    running && input.followUp !== undefined
+      ? input.followUp
+      : resolveComposerDispatchMode({
+          running,
+          alternateModifier: false,
+          activeTurnDefault: readPreferences().followUpBehavior,
+          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
+        });
   return runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
     environmentId: input.environmentId,
     input: {
