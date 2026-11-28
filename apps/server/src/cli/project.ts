@@ -157,7 +157,7 @@ export class ProjectTooManyTrackedFoldersError extends Schema.TaggedError<Projec
 
 export class ProjectTrackedFolderEmptyError extends Schema.TaggedError<ProjectTrackedFolderEmptyError>()(
   "ProjectTrackedFolderEmptyError",
-  {},
+  { operation: Schema.Literal("addProject") },
 ) {
   override get message(): string {
     return "--track folder path cannot be empty.";
@@ -401,7 +401,7 @@ const projectAddCommand = Command.make("add", {
   Command.withDescription("Add a project."),
   Command.withHandler((flags) => {
     if (flags.track.some((folder) => folder.trim().length === 0)) {
-      return Effect.fail(new ProjectTrackedFolderEmptyError());
+      return Effect.fail(new ProjectTrackedFolderEmptyError({ operation: "addProject" }));
     }
     return runProjectMutation(
       flags,

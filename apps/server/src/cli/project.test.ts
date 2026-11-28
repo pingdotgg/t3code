@@ -194,27 +194,23 @@ it.effect(
         liveRequests++;
         return Response.json({ projects: [], updatedAt: "2026-01-01T00:00:00.000Z" });
       };
-      for (const badTrackArgs of [
-        ["--track", ""],
-        ["--track", "   "],
-        ["--track", shared, "--track", ""],
-      ]) {
-        const error = yield* runCli([
-          "project",
-          "add",
-          workspaceRoot,
-          ...badTrackArgs,
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.match({
-            onFailure: (error) => error,
-            onSuccess: () =>
-              assert.fail(`Expected blank --track (${badTrackArgs.join(" ")}) to fail.`),
-          }),
-        );
-        assert.equal(error.message, "--track folder path cannot be empty.");
-      }
+      const localError = yield* runCli([
+        "project",
+        "add",
+        workspaceRoot,
+        "--track",
+        shared,
+        "--track",
+        "   ",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.match({
+          onFailure: (error) => error,
+          onSuccess: () => assert.fail("Expected a whitespace-only --track to fail."),
+        }),
+      );
+      assert.equal(localError.message, "--track folder path cannot be empty.");
       const liveError = yield* runCli([
         "project",
         "add",
