@@ -2051,7 +2051,14 @@ export default function ChatView(props: ChatViewProps) {
     if (!composer) return;
     const draft = composer.getSendContext().prompt;
     const next = appendT3FeedbackPrompt(draft);
-    if (next !== draft && !composer.insertTextAtEnd(next.slice(draft.length))) return;
+    if (next !== draft && !composer.insertTextAtEnd(next.slice(draft.length))) {
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to add to chat"),
+        description: gt("The composer is busy; try again once it is ready."),
+      });
+      return;
+    }
     scheduleComposerFocusStable();
   };
   const prepareFeedbackStable = useStableCallback(prepareFeedback);
