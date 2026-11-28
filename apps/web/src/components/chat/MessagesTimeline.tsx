@@ -1144,6 +1144,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     citationRequest: readyCitationRequest,
     onReplyToResponse,
     onPrepareFeedback,
+    feedbackRunId: latestRun?.status === "completed" ? latestRun.runId : null,
     listRef,
     timestampFormat,
     routeThreadKey,

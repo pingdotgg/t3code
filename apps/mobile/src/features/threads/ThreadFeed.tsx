@@ -2011,6 +2011,7 @@ function renderFeedEntry(
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "onPrepareFeedback"
+    | "latestRun"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -2769,7 +2770,7 @@ function renderFeedEntry(
                 sourceTitle={props.threadTitle}
               />
             ) : null}
-            {props.onPrepareFeedback ? (
+            {props.onPrepareFeedback && message.runId === props.latestRun?.runId ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={m(msg("Prepare T3 feedback"))}
@@ -4317,6 +4318,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
             onPrepareFeedback: props.onPrepareFeedback,
+            latestRun: props.latestRun,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,

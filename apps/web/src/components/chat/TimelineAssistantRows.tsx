@@ -237,7 +237,10 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
-      {showCopyButton && !copyStreaming && ctx.onPrepareFeedback ? (
+      {showCopyButton &&
+      !copyStreaming &&
+      message.runId === ctx.feedbackRunId &&
+      ctx.onPrepareFeedback ? (
         <AssistantFeedbackButton onPrepareFeedback={ctx.onPrepareFeedback} />
       ) : null}
       {!message.streaming && (
