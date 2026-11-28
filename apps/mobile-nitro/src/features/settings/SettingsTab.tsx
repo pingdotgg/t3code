@@ -1,0 +1,110 @@
+import { createStackNavigator } from "react-nitro-navigation";
+
+import type { SettingsRoutes } from "../../routes.ts";
+import { AboutScreen, ClientStorageScreen, LegalScreen, LicensesScreen } from "./AboutScreens.tsx";
+import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
+import { ConnectScreen } from "./ConnectScreen.tsx";
+import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
+import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
+import { AppearanceScreen, ChatScreen, GeneralScreen } from "./PreferencePages.tsx";
+import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
+import { ProvidersScreen } from "./ProvidersScreen.tsx";
+import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
+import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
+import { SettingsScreen } from "./SettingsScreen.tsx";
+import { VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
+
+const SettingsStack = createStackNavigator<SettingsRoutes>();
+
+export function SettingsTab() {
+  return (
+    <SettingsStack.Navigator initialRouteName="Settings">
+      <SettingsStack.Screen
+        name="Settings"
+        component={SettingsScreen}
+        options={{ headerShown: false }}
+      />
+      <SettingsStack.Screen
+        name="Environments"
+        component={EnvironmentsScreen}
+        options={{ title: "Environments" }}
+      />
+      <SettingsStack.Screen
+        name="Environment"
+        component={EnvironmentScreen}
+        options={{ title: "Environment" }}
+      />
+      <SettingsStack.Screen
+        name="AddEnvironment"
+        component={AddEnvironmentScreen}
+        options={{ title: "Pair with a link" }}
+      />
+      <SettingsStack.Screen
+        name="Connect"
+        component={ConnectScreen}
+        options={{ title: "T3 Connect" }}
+      />
+      <SettingsStack.Screen
+        name="General"
+        component={GeneralScreen}
+        options={{ title: "General" }}
+      />
+      <SettingsStack.Screen
+        name="Appearance"
+        component={AppearanceScreen}
+        options={{ title: "Appearance" }}
+      />
+      <SettingsStack.Screen name="Chat" component={ChatScreen} options={{ title: "Chat" }} />
+      <SettingsStack.Screen name="Voice" component={VoiceScreen} options={{ title: "Voice" }} />
+      <SettingsStack.Screen
+        name="VoiceModels"
+        component={VoiceModelsScreen}
+        options={{ title: "Transcription models" }}
+      />
+      <SettingsStack.Screen
+        name="Providers"
+        component={ProvidersScreen}
+        options={{ title: "Providers" }}
+      />
+      <SettingsStack.Screen
+        name="ServerSettings"
+        component={ServerSettingsScreen}
+        options={({ route }) => ({ title: SERVER_SETTINGS_TITLES[route.params.page] })}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTasks"
+        component={ScheduledTasksScreen}
+        options={{ title: "Scheduled tasks" }}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTask"
+        component={ScheduledTaskScreen}
+        options={({ route }) => ({
+          title: route.params.taskId === null ? "New scheduled task" : "Scheduled task",
+        })}
+      />
+      <SettingsStack.Screen
+        name="Projects"
+        component={ProjectsScreen}
+        options={{ title: "Projects" }}
+      />
+      <SettingsStack.Screen
+        name="Project"
+        component={ProjectScreen}
+        options={{ title: "Project" }}
+      />
+      <SettingsStack.Screen name="About" component={AboutScreen} options={{ title: "About" }} />
+      <SettingsStack.Screen
+        name="ClientStorage"
+        component={ClientStorageScreen}
+        options={{ title: "Client storage" }}
+      />
+      <SettingsStack.Screen
+        name="Licenses"
+        component={LicensesScreen}
+        options={{ title: "Open source licenses" }}
+      />
+      <SettingsStack.Screen name="Legal" component={LegalScreen} options={{ title: "Legal" }} />
+    </SettingsStack.Navigator>
+  );
+}

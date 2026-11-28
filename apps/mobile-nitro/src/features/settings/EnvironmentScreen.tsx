@@ -11,6 +11,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { phaseColor, phaseLabel } from "./environmentStatus.ts";
+import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { StatusDot } from "./EnvironmentsScreen.tsx";
 
 export function EnvironmentScreen() {
@@ -78,6 +79,13 @@ export function EnvironmentScreen() {
             }
           />
         </GroupedSection>
+        <RoutesSection environmentId={environmentId} />
+        <ServerUpdateSection
+          environmentId={environmentId}
+          connected={phase === "connected"}
+          outdated={entry.serverUpdateRequired === true}
+        />
+        {phase === "connected" ? <ProvidersSection environmentId={environmentId} /> : null}
         <GroupedSection footer="Removing forgets this environment and its saved credential on this device.">
           <GroupedRow
             icon="trash"
