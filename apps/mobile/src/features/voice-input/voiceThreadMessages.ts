@@ -1,5 +1,7 @@
 import type { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { msg } from "gt-react-native";
 
+import { m, type MessageResolver } from "../../i18n/messages";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { isInFlight, needsPhone, type VoiceOutboxItem } from "./voiceOutbox";
 
@@ -17,21 +19,38 @@ export const voiceItemText = (item: VoiceOutboxItem) =>
   [item.prefixText, voicePreviewText(item.previewText)].filter(Boolean).join("\n\n") ||
   VOICE_MESSAGE_LABEL;
 
-/** "Uploaded" tells the user the recording no longer depends on this phone being on. */
-function voiceProgressLabel(item: VoiceOutboxItem): string {
-  if (item.phase === "uploading") return "Uploading recording";
-  if (item.remoteStatus === "transcribing") return "Uploaded, transcribing";
-  return item.queuePosition
-    ? `Uploaded, ${item.queuePosition} ahead`
-    : "Uploaded, waiting to transcribe";
+/**
+ * "Uploaded" tells the user the recording no longer depends on this phone being on. A steering
+ * recording adds that it sends itself, as one sentence per state.
+ */
+function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): string {
+  const steers = voiceItemSteers(item);
+  if (item.phase === "uploading") {
+    return steers
+      ? resolve(msg("Uploading recording, then sends"))
+      : resolve(msg("Uploading recording"));
+  }
+  if (item.remoteStatus === "transcribing") {
+    return steers
+      ? resolve(msg("Uploaded, transcribing, then sends"))
+      : resolve(msg("Uploaded, transcribing"));
+  }
+  if (item.queuePosition) {
+    const count = item.queuePosition;
+    return steers
+      ? resolve(msg("Uploaded, {count} ahead, then sends", { count }))
+      : resolve(msg("Uploaded, {count} ahead", { count }));
+  }
+  return steers
+    ? resolve(msg("Uploaded, waiting to transcribe, then sends"))
+    : resolve(msg("Uploaded, waiting to transcribe"));
 }
 
-export function voiceItemLabel(item: VoiceOutboxItem): string {
-  if (item.phase === "no-speech") return "No speech found in the recording";
-  if (item.phase === "failed") return item.error ?? "Transcription failed";
-  if (item.remoteStatus === "sending") return "Sending message";
-  const progress = voiceProgressLabel(item);
-  return voiceItemSteers(item) ? `${progress}, then sends` : progress;
+export function voiceItemLabel(item: VoiceOutboxItem, resolve: MessageResolver = m): string {
+  if (item.phase === "no-speech") return resolve(msg("No speech found in the recording"));
+  if (item.phase === "failed") return item.error ?? resolve(msg("Transcription failed"));
+  if (item.remoteStatus === "sending") return resolve(msg("Sending message"));
+  return voiceProgressLabel(item, resolve);
 }
 
 export type ThreadVoiceStatus = "uploading" | "transcribing" | "failed";
@@ -50,15 +69,19 @@ export function threadVoiceStatus(
 /** The notification that keeps the app alive while a sent recording still needs this phone. */
 export function voiceDeliveryNotice(
   items: ReadonlyArray<VoiceOutboxItem>,
+  resolve: MessageResolver = m,
 ): { readonly title: string; readonly text: string } | null {
   const pending = items.filter(needsPhone);
   if (pending.length === 0) return null;
   return {
-    title:
-      pending.length === 1 ? "Sending voice message" : `Sending ${pending.length} voice messages`,
+    title: resolve(
+      msg("{count, plural, =1 {Sending voice message} other {Sending {count} voice messages}}", {
+        count: pending.length,
+      }),
+    ),
     text: pending.some((item) => item.phase === "uploading")
-      ? "Uploading the recording"
-      : "Transcribing on your computer, then this phone sends it",
+      ? resolve(msg("Uploading the recording"))
+      : resolve(msg("Transcribing on your computer, then this phone sends it")),
   };
 }
 

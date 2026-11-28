@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
 import { AppState, View } from "react-native";
 
@@ -15,6 +16,7 @@ import {
 
 /** Replaces the whole app with a lock screen while the device's person is in an evening lock. */
 export function EveningLockGate(props: { readonly children: ReactNode }) {
+  const gt = useGT();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const applies =
     AsyncResult.isSuccess(preferences) &&
@@ -28,8 +30,11 @@ export function EveningLockGate(props: { readonly children: ReactNode }) {
     <View className="flex-1 items-center justify-center bg-screen">
       <EmptyState
         variant="plain"
-        title="Off for the evening"
-        detail={`T3 Code is locked on weekday evenings. It opens again at ${EVENING_LOCK_UNTIL_LABEL}.`}
+        title={gt("Off for the evening")}
+        detail={gt("{product} is locked on weekday evenings. It opens again at {time}.", {
+          product: "T3 Code",
+          time: EVENING_LOCK_UNTIL_LABEL,
+        })}
       />
     </View>
   );

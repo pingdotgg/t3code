@@ -1,11 +1,13 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { normalizeMessageAuthor } from "@t3tools/client-runtime/user-message";
 import { AsyncResult } from "effect/reactivity";
+import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
+import { useAtomCommand } from "../../../state/use-atom-command";
 import { parseTeamMemberNames } from "../../threads/messageAuthors";
 import { SettingsSection } from "./SettingsSection";
 
@@ -22,50 +24,57 @@ export function MessageAuthorSection() {
 }
 
 function MessageAuthorFields(props: { readonly name: string; readonly others: string }) {
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const gt = useGT();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const [name, setName] = useState(props.name);
   const [others, setOthers] = useState(props.others);
 
   const saveName = () => {
     const normalized = normalizeMessageAuthor(name) ?? "";
     if (normalized === props.name) return;
-    savePreferences(
+    void savePreferences(
       normalized === "" ? { messageAuthorName: undefined } : { messageAuthorName: normalized },
     );
   };
   const saveOthers = () => {
     const names = parseTeamMemberNames(others);
     if (names.join(", ") === props.others) return;
-    savePreferences({ teamMemberNames: names });
+    void savePreferences({ teamMemberNames: names });
   };
 
   return (
     <>
-      <SettingsSection title="Messages">
+      <SettingsSection title={gt("Messages")}>
         <View className="gap-3 p-4">
           <View className="gap-1.5">
-            <Text className="text-sm font-medium text-foreground">Your name</Text>
+            <Text className="text-sm font-medium text-foreground">
+              <T>Your name</T>
+            </Text>
             <AppTextInput
-              accessibilityLabel="Your name"
+              accessibilityLabel={gt("Your name")}
               autoCorrect={false}
               className={INPUT_CLASS_NAME}
               onBlur={saveName}
               onChangeText={setName}
               onSubmitEditing={saveName}
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- an example person name
               placeholder="Gerrit"
               returnKeyType="done"
               value={name}
             />
           </View>
           <View className="gap-1.5">
-            <Text className="text-sm font-medium text-foreground">Others on the team</Text>
+            <Text className="text-sm font-medium text-foreground">
+              <T>Others on the team</T>
+            </Text>
             <AppTextInput
-              accessibilityLabel="Others on the team"
+              accessibilityLabel={gt("Others on the team")}
               autoCorrect={false}
               className={INPUT_CLASS_NAME}
               onBlur={saveOthers}
               onChangeText={setOthers}
               onSubmitEditing={saveOthers}
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- an example person name
               placeholder="Nils"
               returnKeyType="done"
               value={others}
@@ -74,9 +83,11 @@ function MessageAuthorFields(props: { readonly name: string; readonly others: st
         </View>
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-        Messages and recordings you send from this device carry your name, so agents know who is
-        talking and everyone sees it under the message. The thread list groups threads by who wrote
-        in them. Separate several names with commas.
+        <T>
+          Messages and recordings you send from this device carry your name, so agents know who is
+          talking and everyone sees it under the message. The thread list groups threads by who
+          wrote in them. Separate several names with commas.
+        </T>
       </Text>
     </>
   );

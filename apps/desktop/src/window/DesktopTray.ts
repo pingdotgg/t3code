@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
@@ -13,6 +14,15 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+
+class DesktopTrayGpuReleaseError extends Schema.TaggedError<DesktopTrayGpuReleaseError>()(
+  "DesktopTrayGpuReleaseError",
+  { pid: Schema.Number, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Could not end the GPU process ${this.pid}.`;
+  }
+}
 
 /**
  * On Windows the local server keeps running after the last window closes, so remote
@@ -53,7 +63,10 @@ export const make = Effect.gen(function* () {
     if (yield* Ref.get(state.quitting)) return;
     const gpu = (yield* electronApp.getAppMetrics).find((metric) => metric.type === "GPU");
     if (gpu === undefined) return;
-    yield* Effect.try(() => process.kill(gpu.pid));
+    yield* Effect.try({
+      try: () => process.kill(gpu.pid),
+      catch: (cause) => new DesktopTrayGpuReleaseError({ pid: gpu.pid, cause }),
+    });
     yield* logInfo("ended the GPU process while only the tray is left", { pid: gpu.pid });
   }).pipe(
     Effect.catchCause((cause) => logWarning("failed to end the GPU process", { cause })),

@@ -1,7 +1,8 @@
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -11,7 +12,8 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
 import { loadBalancingWeight } from "../../lib/loadBalancingWeights";
 import { useServerConfigs } from "../../state/entities";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -19,10 +21,10 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 // The same steps as the web setting.
 const PREFERENCES = [
-  { value: 100, label: "Prefer" },
-  { value: 50, label: "Normal" },
-  { value: 25, label: "Less" },
-  { value: 0, label: "Never" },
+  { value: 100, label: msg("Prefer", { $context: "load balancing preference for a machine" }) },
+  { value: 50, label: msg("Normal", { $context: "load balancing preference for a machine" }) },
+  { value: 25, label: msg("Less", { $context: "load balancing preference for a machine" }) },
+  { value: 0, label: msg("Never", { $context: "load balancing preference for a machine" }) },
 ] as const;
 
 type LoadPreference = (typeof PREFERENCES)[number]["value"];
@@ -34,9 +36,11 @@ function loadPreferenceForWeight(weight: number): LoadPreference {
 }
 
 export function SettingsLoadBalancingRouteScreen() {
+  const gt = useGT();
+  const messages = useMessages();
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const environments = useWorkspaceEnvironments();
   const serverConfigs = useServerConfigs();
   const preferences = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null;
@@ -44,7 +48,7 @@ export function SettingsLoadBalancingRouteScreen() {
   const weights = preferences?.loadBalancingWeights ?? {};
 
   return (
-    <SettingsScreen title="Load balancing">
+    <SettingsScreen title={gt("Load balancing")}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -52,17 +56,21 @@ export function SettingsLoadBalancingRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection footer="New tasks in projects on several machines start on the one with the most free CPU and memory, weighted by each machine's preference. Choosing a machine for a task turns this off for that task.">
+        <SettingsSection
+          footer={gt(
+            "New tasks in projects on several machines start on the one with the most free CPU and memory, weighted by each machine's preference. Choosing a machine for a task turns this off for that task.",
+          )}
+        >
           <SettingsSwitchRow
             icon="arrow.left.arrow.right"
-            label="Pick the machine automatically"
+            label={gt("Pick the machine automatically")}
             disabled={preferences === null}
             value={enabled}
-            onValueChange={(loadBalancingEnabled) => savePreferences({ loadBalancingEnabled })}
+            onValueChange={(loadBalancingEnabled) => void savePreferences({ loadBalancingEnabled })}
           />
         </SettingsSection>
         {environments.length > 0 ? (
-          <SettingsSection title="Machines">
+          <SettingsSection title={gt("Machines")}>
             {environments.map((environment, index) => (
               <View
                 key={environment.environmentId}
@@ -88,14 +96,14 @@ export function SettingsLoadBalancingRouteScreen() {
                   variant="card"
                   options={PREFERENCES.map((preference) => ({
                     value: preference.value,
-                    label: preference.label,
-                    accessibilityLabel: `${environment.environmentLabel}: ${preference.label}`,
+                    label: messages(preference.label),
+                    accessibilityLabel: `${environment.environmentLabel}: ${messages(preference.label)}`,
                   }))}
                   selected={loadPreferenceForWeight(
                     loadBalancingWeight(weights, environment.environmentId),
                   )}
                   onSelect={(value) =>
-                    savePreferences({
+                    void savePreferences({
                       transform: (current) => ({
                         loadBalancingWeights: {
                           ...current.loadBalancingWeights,

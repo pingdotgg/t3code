@@ -6,7 +6,9 @@ import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -86,10 +88,16 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const home = NodeOS.homedir();
   const fleetHome = path.join(home, ".fleet");
-  const cli = process.env.T3CODE_FLEET_CLI ?? path.join(fleetHome, "app", "src", "cli.ts");
+  const cli =
+    Option.getOrUndefined(yield* Config.String("T3CODE_FLEET_CLI").pipe(Config.option)) ??
+    path.join(fleetHome, "app", "src", "cli.ts");
+
+  const nodeFromEnv = Option.getOrUndefined(
+    yield* Config.String("T3CODE_FLEET_NODE").pipe(Config.option),
+  )?.trim();
 
   const nodeName = Effect.gen(function* () {
-    const fromEnv = process.env.T3CODE_FLEET_NODE?.trim();
+    const fromEnv = nodeFromEnv;
     if (fromEnv) return fromEnv;
     const config = yield* fs
       .readFileString(path.join(fleetHome, "config.json"))

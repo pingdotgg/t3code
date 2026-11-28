@@ -3,6 +3,9 @@ import type {
   VoiceRecordingHandoff,
 } from "@t3tools/client-runtime/voice-input";
 import { voiceMessagePrefix } from "@t3tools/client-runtime/user-message";
+import { msg } from "gt-react-native";
+
+import { m } from "../../i18n/messages";
 
 export const VOICE_SERVER_RECORDING_LIMIT_SECONDS = 30 * 60;
 const POLL_INTERVAL_MS = 1_000;
@@ -534,7 +537,7 @@ export class VoiceOutbox {
       await this.persist({
         ...item,
         phase: "failed",
-        error: "The recording could not be saved.",
+        error: m(msg("The recording could not be saved.")),
       });
       return;
     }

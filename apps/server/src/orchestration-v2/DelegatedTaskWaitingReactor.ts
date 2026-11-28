@@ -96,12 +96,16 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
-    const result = yield* projections.getThreadRecords(childThreadId, ["messages", "turnItems"], {
-      messageRoles: ["assistant"],
-      messageRunIds: [run.id],
-      turnItemRunIds: [run.id],
-      turnItemTypes: ["assistant_message", "error"],
-    });
+    const result = yield* projections.getThreadRecords(
+      childThreadId,
+      ["messages", "turnItems", "providerTurns"],
+      {
+        messageRoles: ["assistant"],
+        messageRunIds: [run.id],
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["assistant_message", "error"],
+      },
+    );
     const finalMessage = subagentResultForRun(result, run).text;
     const shown =
       finalMessage.length > FINAL_MESSAGE_MAX_LENGTH
