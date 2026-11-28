@@ -631,6 +631,10 @@
       "types": "./src/pullRequestReactions.ts",
       "default": "./src/pullRequestReactions.ts"
     },
+    "./pull-request-activity-filter": {
+      "types": "./src/pullRequestActivityFilter.ts",
+      "default": "./src/pullRequestActivityFilter.ts"
+    },
     "./pull-request-reply": {
       "types": "./src/pullRequestReply.ts",
       "default": "./src/pullRequestReply.ts"
