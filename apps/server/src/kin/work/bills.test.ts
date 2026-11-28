@@ -2657,6 +2657,10 @@ describe("bills in bulk", () => {
         assert.include(bills[1], { state: "unreadable", readClean: true });
         assert.deepStrictEqual(bills[1]?.read, { ...printed, amount });
         assert.isUndefined(bills[0]?.readClean);
+        // The card and Review's batch line count it as the row shows it: read, with one check.
+        assert.include((yield* card(added.batchId)).counts, { unreadable: 2, check: 1 });
+        const { batches } = yield* Bills.list(as(rhea), { orgId });
+        assert.include(batches[0]?.states, { unreadable: 2, check: 1 });
         const sql = yield* SqlClient.SqlClient;
         const [unclear] = yield* sql<{ sha256: string }>`SELECT sha256 FROM kin_bill_reads
           WHERE problem = 'Couldn''t read: currency.'`;

@@ -200,6 +200,19 @@ const printedOf = (row: Row): KinBillRead => {
   } = Option.getOrUndefined(decodeRead(row.readJson)) ?? {};
   return printed;
 };
+/** Held only for its currency mark, every other figure read: reading it again reads the same. */
+const onlyCurrencyUnclear = (row: Row) => {
+  if (row.problem !== UNCLEAR_CURRENCY) return false;
+  const read = printedOf(row);
+  return (
+    read.vendor !== undefined &&
+    !notAVendor(read.vendor) &&
+    read.date !== undefined &&
+    plainNumber(read.amount, undefined) !== undefined &&
+    (read.tax === undefined || plainNumber(read.tax, undefined) !== undefined)
+  );
+};
+const needsCheck = (row: Row) => READ_CLEAN.has(row.problem ?? "") || onlyCurrencyUnclear(row);
 // A cut source is terminal, with a list of pages cut instead of a bill_read object.
 const CutPages = Schema.fromJsonString(Schema.Array(Schema.Int));
 const decodeCutPages = Schema.decodeUnknownOption(CutPages);
@@ -1014,8 +1027,7 @@ const refreshCard = Effect.fn("KinBills.refreshCard")(function* (
     read: rows.filter((row) => row.state === "read").length,
     duplicate: rows.filter((row) => row.state === "duplicate").length,
     unreadable: rows.filter((row) => row.state === "unreadable").length,
-    check: rows.filter((row) => row.state === "unreadable" && READ_CLEAN.has(row.problem ?? ""))
-      .length,
+    check: rows.filter((row) => row.state === "unreadable" && needsCheck(row)).length,
     already: stored.counts.already + newlyAlready,
   };
   const total = rows.length + counts.already;
@@ -3253,13 +3265,6 @@ const rowView = Effect.fn("KinBills.rowView")(function* (
   const twin = row.duplicateOf === null ? undefined : records.get(row.duplicateOf);
   const read = printedOf(row);
   const said = saidOf(row);
-  const onlyCurrency =
-    row.problem === UNCLEAR_CURRENCY &&
-    read.vendor !== undefined &&
-    !notAVendor(read.vendor) &&
-    read.date !== undefined &&
-    plainNumber(read.amount, undefined) !== undefined &&
-    (read.tax === undefined || plainNumber(read.tax, undefined) !== undefined);
   const attachment = rowAttachment(row);
   const photo = photoNeedsPreparation(attachment)
     ? yield* billPhotoForModel(attachmentsDir, attachment, { cachedOnly: true })
@@ -3287,7 +3292,7 @@ const rowView = Effect.fn("KinBills.rowView")(function* (
     ...(row.problem === null
       ? {}
       : { problem: row.problem === UNCLEAR_CURRENCY ? "The currency isn't clear." : row.problem }),
-    ...(row.state === "unreadable" ? checkOf(row.problem, onlyCurrency) : {}),
+    ...(row.state === "unreadable" ? checkOf(row.problem, onlyCurrencyUnclear(row)) : {}),
     ...(row.state === "unreadable" && row.problem === UNSHOWN_PHOTO ? { wrongKind: true } : {}),
     ...(record === undefined ? {} : { expense: expenseView(record, zone) }),
     ...(twin === undefined ? {} : { duplicateOf: { key: twin.key, title: twin.title } }),
@@ -3381,8 +3386,7 @@ export const list = Effect.fn("KinBills.list")(function* (
           unreadable: count("unreadable"),
           check: mine.filter(
             (row) =>
-              shownState(row, records.get(row.recordId ?? "")) === "unreadable" &&
-              READ_CLEAN.has(row.problem ?? ""),
+              shownState(row, records.get(row.recordId ?? "")) === "unreadable" && needsCheck(row),
           ).length,
         },
       };
