@@ -2827,6 +2827,205 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // A worker parked on swarm_wait is idle when its launch turn ends; post_message wakes it later.
+  it.effect("shows an idle swarm worker at work again when a later turn wakes it", () =>
+    Effect.gen(function* () {
+      const worker = "6f7a1cc7-31cf-4220-b2bb-e0644d38e44b";
+      const coordinator = ThreadId.make("thread-antigravity-wake");
+      const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        initialToolCalls: [
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "integrator", brief: "Apply the fixes" },
+            rawOutput: { conversation_id: worker },
+          },
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: `${worker}:call_wait`,
+            kind: "other",
+            title: "Run swarm_wait",
+            status: "in_progress",
+          },
+        ],
+      });
+      const { send, startTurn, until, throughTerminal } = opened;
+      yield* startTurn(1, false);
+      const launchTurn = yield* throughTerminal;
+      const parked = launchTurn.findLast((event) => event.type === "subagent.updated");
+      assert.equal(parked?.type === "subagent.updated" && parked.subagent.status, "idle");
+      const workerThread =
+        parked?.type === "subagent.updated" ? parked.subagent.childThreadId : undefined;
+
+      yield* startTurn(2, false);
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: `${worker}:call_wait`,
+        status: "completed",
+      });
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: `${worker}:call_edit`,
+        kind: "edit",
+        title: "b.txt",
+        status: "in_progress",
+        rawInput: { TargetFile: "b.txt" },
+      });
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "@integrator is on it." },
+      });
+      const woken = yield* until((event) =>
+        JSON.stringify(event).includes("@integrator is on it."),
+      );
+      const workerItems = woken.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId?.includes(`${worker}:`) === true
+          ? [event.turnItem]
+          : [],
+      );
+      assert.deepEqual(
+        workerItems.map((item) => [item.threadId, item.status]),
+        [
+          [workerThread, "completed"],
+          [workerThread, "running"],
+        ],
+        "the woken worker's calls belong to its own thread, the wait it ended included",
+      );
+      assert.notEqual(workerThread, coordinator);
+      assert.deepEqual(
+        woken.flatMap((event) =>
+          event.type === "subagent.updated" ? [event.subagent.status] : [],
+        ),
+        ["running"],
+        "only the call the worker starts shows it at work again",
+      );
+      yield* opened.releaseSteer;
+      const wakeTurn = yield* throughTerminal;
+      const settled = wakeTurn.findLast((event) => event.type === "subagent.updated");
+      assert.equal(settled?.type === "subagent.updated" && settled.subagent.status, "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // With a profile the worker's thread is read from its transcript, which already holds its calls.
+  it.effect("follows a woken swarm worker's transcript again", () =>
+    Effect.gen(function* () {
+      const worker = "6f7a1cc7-31cf-4220-b2bb-e0644d38e44b";
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-swarm-",
+      });
+      const logs = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        worker,
+        ".system_generated",
+        "logs",
+      );
+      yield* fileSystem.makeDirectory(logs, { recursive: true });
+      const parkedSteps = [
+        { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Apply the fixes" },
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          tool_calls: [{ name: "swarm_wait", args: {} }],
+        },
+      ];
+      const wokenSteps = [
+        ...parkedSteps,
+        { step_index: 2, type: "GENERIC", status: "DONE", content: "gamma" },
+        {
+          step_index: 3,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          tool_calls: [{ name: "edit_file", args: { Path: '"b.txt"', Replacement: '"gamma"' } }],
+        },
+      ];
+      const writeTranscript = (steps: ReadonlyArray<unknown>) =>
+        fileSystem.writeFileString(
+          path.join(logs, "transcript.jsonl"),
+          `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+        );
+      yield* writeTranscript(parkedSteps);
+      const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        profileDirectory: profile,
+        initialToolCalls: [
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "integrator", brief: "Apply the fixes" },
+            rawOutput: { conversation_id: worker },
+          },
+        ],
+      });
+      const { send, startTurn, until, throughTerminal } = opened;
+      const workerTools = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId?.includes(`${worker}:step:`) === true
+            ? [
+                [
+                  event.turnItem.nativeItemRef.nativeId?.split(":transcript:")[1],
+                  event.turnItem.status,
+                ],
+              ]
+            : [],
+        );
+      yield* startTurn(1, false);
+      const launchTurn = yield* throughTerminal;
+      assert.deepEqual(workerTools(launchTurn).at(-1), [`${worker}:step:1:tool:0`, "interrupted"]);
+
+      yield* startTurn(2, false);
+      yield* writeTranscript(wokenSteps);
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: `${worker}:call_wait`,
+        status: "completed",
+      });
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: `${worker}:call_edit`,
+        kind: "edit",
+        title: "b.txt",
+        status: "in_progress",
+        rawInput: { TargetFile: "b.txt" },
+      });
+      const woken = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId?.endsWith(`${worker}:step:3:tool:0`) === true &&
+          event.turnItem.status === "running",
+      );
+      assert.deepEqual(workerTools(woken), [
+        [`${worker}:step:1:tool:0`, "completed"],
+        [`${worker}:step:3:tool:0`, "interrupted"],
+        [`${worker}:step:3:tool:0`, "running"],
+      ]);
+      assert.isFalse(
+        JSON.stringify(woken).includes(`${worker}:call_`),
+        "the streamed copies of the worker's calls are shown nowhere",
+      );
+      // The launch turn's trailing transcript read may still report the worker idle first.
+      assert.equal(
+        woken
+          .flatMap((event) => (event.type === "subagent.updated" ? [event.subagent.status] : []))
+          .at(-1),
+        "running",
+      );
+      yield* opened.releaseSteer;
+      yield* throughTerminal;
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy answers a steered prompt only when the next one arrives, so a steered turn can stay open
   // for hours; a child that reported meanwhile must not keep showing as running.
   it.effect("idles a detached subagent that reports while a steered prompt is still open", () =>

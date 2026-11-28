@@ -43,6 +43,7 @@ import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTur
 import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
+  antigravityToolCallChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
@@ -310,6 +311,7 @@ export function makeAntigravityAcpAdapterFlavor(
     extractElicitationForm: extractAntigravityElicitationForm,
     normalizeToolCall: normalizeAntigravityToolCall,
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
+    toolCallChildSessionId: antigravityToolCallChildSessionId,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,

@@ -1017,6 +1017,12 @@ export function antigravitySwarmAddChildSessionId(toolCall: AcpToolCallState): s
   return id.length > 0 ? id : null;
 }
 
+/** agy streams a child's own tool calls on its parent's session, id'd `<child conversation>:<call>`. */
+export function antigravityToolCallChildSessionId(toolCallId: string): string | undefined {
+  const separator = toolCallId.indexOf(":");
+  return separator > 0 ? toolCallId.slice(0, separator) : undefined;
+}
+
 export function antigravitySwarmAddModel(toolCall: AcpToolCallState): string | null {
   const output = toolCall.data.rawOutput;
   if (Predicate.isObject(output) && typeof output.model === "string" && output.model.trim()) {
