@@ -24,18 +24,10 @@ import {
   type ShortcutEventLike,
   type ShortcutMatchContext,
 } from "./keybindings";
+import type { WorkModeSlashCommand } from "./components/chat/workModes";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand =
-  | "model"
-  | "side"
-  | "btw"
-  | "clear"
-  | "plan"
-  | "default"
-  | "build"
-  | "debug"
-  | "swarm";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | WorkModeSlashCommand;
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {
@@ -335,20 +327,6 @@ export function composerStateAtPromptEnd(
  * A replacement ending in a space swallows one space already after the range, so inserting
  * `@file ` before existing text does not leave a double space.
  */
-export function parseStandaloneComposerSlashCommand(
-  text: string,
-): "plan" | "default" | "build" | "debug" | "swarm" | null {
-  const match = /^\/(plan|default|build|debug|swarm)\s*$/i.exec(text.trim());
-  if (!match) {
-    return null;
-  }
-  const command = match[1]?.toLowerCase();
-  if (command === "plan" || command === "build" || command === "debug" || command === "swarm") {
-    return command;
-  }
-  return "default";
-}
-
 export function extendReplacementRangeForTrailingSpace(
   text: string,
   rangeEnd: number,

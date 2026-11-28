@@ -49,6 +49,7 @@ import {
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
+import { workModeSlashCommandItems } from "./workModes";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -262,41 +263,7 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt("Switch response model for this thread"),
         },
-        {
-          id: "slash:build",
-          type: "slash-command",
-          command: "build",
-          label: "/build",
-          description: gt("Switch this thread to Build"),
-        },
-        {
-          id: "slash:plan",
-          type: "slash-command",
-          command: "plan",
-          label: "/plan",
-          description: gt("Switch this thread into plan mode"),
-        },
-        {
-          id: "slash:debug",
-          type: "slash-command",
-          command: "debug",
-          label: "/debug",
-          description: gt("Switch this thread to Debug"),
-        },
-        {
-          id: "slash:swarm",
-          type: "slash-command",
-          command: "swarm",
-          label: "/swarm",
-          description: gt("Switch this thread to Megathread"),
-        },
-        {
-          id: "slash:default",
-          type: "slash-command",
-          command: "default",
-          label: "/default",
-          description: gt("Return this thread to normal chat mode"),
-        },
+        ...workModeSlashCommandItems,
         ...(sideChatAvailable
           ? ([
               {

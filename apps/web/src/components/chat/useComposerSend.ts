@@ -64,10 +64,10 @@ import {
 import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
-  parseStandaloneComposerSlashCommand,
 } from "../../composer-logic";
-import { type ChatMessage } from "../../types";
+import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
+import { parseStandaloneWorkModeCommand } from "./workModes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
@@ -971,12 +971,10 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    const standaloneSlashCommand =
-      !directAnnotation && composerHoldsOnlyText
-        ? parseStandaloneComposerSlashCommand(trimmed)
-        : null;
-    if (standaloneSlashCommand && multipleModelSelections === null && onWorkModeChange) {
-      onWorkModeChange(standaloneSlashCommand === "default" ? "build" : standaloneSlashCommand);
+    const standaloneWorkMode =
+      !directAnnotation && composerHoldsOnlyText ? parseStandaloneWorkModeCommand(trimmed) : null;
+    if (standaloneWorkMode && multipleModelSelections === null && onWorkModeChange) {
+      onWorkModeChange(standaloneWorkMode);
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
@@ -1512,7 +1510,8 @@ export function useComposerSend(input: ComposerSendInput) {
     );
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
-    const effectiveInteractionMode = nativeInteractionMode(workMode);
+    const effectiveInteractionMode =
+      workMode === "build" ? DEFAULT_INTERACTION_MODE : nativeInteractionMode(workMode);
 
     if (failure === null && (isServerThread || workMode !== "build")) {
       const settingsResult = await persistThreadSettingsForNextTurn({

@@ -67,12 +67,9 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
-import {
-  readJcodeProviderOption,
-  withJcodeProviderOption,
-} from "@t3tools/shared/jcodeInnerProvider";
+import { withStoredJcodeProvider } from "./composerJcodeHarness";
+import { applyWorkModeShortcut, applyWorkModeSlashCommand } from "./workModes";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
-import { workModeFromSlashCommand } from "@t3tools/shared/workMode";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   memo,
@@ -637,8 +634,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onProviderModelSelect,
     onOpenProviderSetup,
     getModelDisabledReason,
-    workMode,
-    onWorkModeChange,
     handleRuntimeModeChange,
     focusComposer,
     scheduleComposerFocus,
@@ -1105,9 +1100,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const selectedPromptEffort = composerProviderState.promptEffort;
   const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
-  const selectedModelSelection: ModelSelection = withJcodeProviderOption(
+  const selectedModelSelection: ModelSelection = withStoredJcodeProvider(
     createModelSelection(selectedInstanceId, selectedModel, selectedModelOptionsForDispatch),
-    readJcodeProviderOption(composerModelOptions?.[selectedInstanceId]),
+    composerModelOptions?.[selectedInstanceId],
   );
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
@@ -2185,9 +2180,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) setComposerHighlightedItemId(null);
         return;
       }
-      const selectedWorkMode = workModeFromSlashCommand(item.command);
-      if (selectedWorkMode !== null) {
-        onWorkModeChange(selectedWorkMode);
+      if (applyWorkModeSlashCommand(item.command, props.onWorkModeChange)) {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
         });
@@ -2645,17 +2638,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
-    if (
-      key === "Tab" &&
-      event.shiftKey &&
-      !event.isComposing &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey
-    ) {
-      onWorkModeChange(workMode === "plan" ? "build" : "plan");
-      return true;
-    }
+    if (applyWorkModeShortcut(key, event, props.workMode, props.onWorkModeChange)) return true;
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
@@ -2801,8 +2784,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         compatibleRuntimeMode={compatibleRuntimeMode}
         defaultRuntimeMode={props.defaultRuntimeMode}
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
-        workMode={workMode}
-        onWorkModeChange={onWorkModeChange}
+        workMode={props.workMode}
+        onWorkModeChange={props.onWorkModeChange}
         handleRuntimeModeChange={handleRuntimeModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}

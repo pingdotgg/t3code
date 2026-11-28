@@ -1,10 +1,16 @@
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderOptionSelection,
+} from "@t3tools/contracts";
 import {
   inferJcodeInnerProviderId,
   jcodeProviderForDriverKind,
   jcodeProviderIdForSubProvider,
   readJcodeProviderOption,
   resolveJcodeInnerProvider,
+  withJcodeProviderOption,
 } from "@t3tools/shared/jcodeInnerProvider";
 import type { ComponentProps } from "react";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -162,6 +168,14 @@ export function resolveComposerJcodeHarness(input: {
       />
     ) : null,
   };
+}
+
+/** Keeps the Jcode backend stored in the composer's options on the selection it dispatches. */
+export function withStoredJcodeProvider(
+  selection: ModelSelection,
+  storedOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+): ModelSelection {
+  return withJcodeProviderOption(selection, readJcodeProviderOption(storedOptions));
 }
 
 /** A pick of a Jcode model from the list also picks the backend its sub-provider names. */
