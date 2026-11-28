@@ -561,11 +561,14 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
 
 it("shares the hover delay between adjacent lineage rows", async () => {
   setup();
+  // The redesigned lineage rows read each thread's model.
+  const modelSelection = makeThreadProjectionFixture().thread.modelSelection;
   state.relatedShells = [
-    { id: "source", title: "First agent", lineage: { parentThreadId: null } },
+    { id: "source", title: "First agent", modelSelection, lineage: { parentThreadId: null } },
     {
       id: "child",
       title: "Second agent",
+      modelSelection,
       lineage: { parentThreadId: threadId, relationshipToParent: "fork", sideChat: false },
     },
   ];

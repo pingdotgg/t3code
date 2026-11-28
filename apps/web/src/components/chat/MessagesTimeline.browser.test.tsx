@@ -697,7 +697,8 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => {
       const text = openPopup()?.textContent ?? "";
       expect(text).toContain("Verified remote checkout");
-      expect(text).toContain("GPT-5.4 · Work Codex");
+      // The redesigned tooltip puts the model and the instance name on their own lines.
+      expect(text).toContain("GPT-5.4Work Codex");
       expect(text).toContain("Remote Repo");
       expect(text).toContain("feat/remote-branch");
       expect(text).not.toContain("Wrong Model");

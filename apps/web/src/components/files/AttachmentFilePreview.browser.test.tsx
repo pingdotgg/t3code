@@ -759,8 +759,15 @@ describe("bounded binary previews", () => {
         await vi.waitFor(() => {
           expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
           expect(screen.container.textContent).toContain("1–50 von 1.050");
-          expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
+          expect(screen.container.querySelector('[role="status"]')?.textContent ?? "").toContain(
+            "1.050 Zeilen",
+          );
         }, 10_000);
+        // The column count is in the row count's tooltip.
+        await userEvent.hover(
+          screen.container.querySelector<HTMLElement>('[role="status"] [tabindex="0"]')!,
+        );
+        await expect.element(page.getByText("1 Spalte", { exact: true })).toBeVisible();
       }
     } finally {
       URL.revokeObjectURL(archiveSrc);
