@@ -82,9 +82,8 @@ export function parseDelimitedPreview(
 }
 
 export function csvPreviewDelimiter(text: string, stripBom = true) {
-  // Semicolons win only when they are consistent across the first two records and commas are not.
-  const commas = [0, 0];
-  const semicolons = [0, 0];
+  const commas = [0, 0, 0];
+  const semicolons = [0, 0, 0];
   let record = 0;
   let second = false;
   let quoted = false;
@@ -98,9 +97,9 @@ export function csvPreviewDelimiter(text: string, stripBom = true) {
       else quoted = false;
     } else if (char === '"' && fieldStart) quoted = true;
     else if (char === "\n" || char === "\r") {
-      if (record === 1) break;
+      if (record === 2) break;
       if (char === "\r" && text[index + 1] === "\n") index++;
-      record = 1;
+      record++;
       fieldStart = true;
       continue;
     } else if (char === ",") commas[record]!++;
@@ -109,7 +108,9 @@ export function csvPreviewDelimiter(text: string, stripBom = true) {
     fieldStart = char === "," || char === ";";
   }
   if (!second) return semicolons[0]! > commas[0]! ? ";" : ",";
-  if (semicolons[0] === 0) return ",";
+  if (semicolons[0] === 0 || semicolons[1] !== semicolons[0]) return ",";
   const consistentCommas = commas[0]! > 0 && commas[1] === commas[0];
-  return semicolons[1] === semicolons[0] && !consistentCommas ? ";" : ",";
+  if (!consistentCommas) return ";";
+  // Use the third record only to break a tie between the first two.
+  return !quoted && semicolons[2] === semicolons[0] && commas[2] !== commas[0] ? ";" : ",";
 }
