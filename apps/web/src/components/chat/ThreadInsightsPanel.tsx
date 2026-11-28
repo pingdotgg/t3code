@@ -244,6 +244,7 @@ export function ThreadInsightsPanel({
                     instanceId}
                 </p>
                 <ThreadDetailsUsage
+                  environmentId={environmentId}
                   providerInstanceId={instanceId}
                   model={null}
                   providers={providersByEnvironment.get(environmentId) ?? []}

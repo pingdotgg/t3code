@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -31,7 +32,10 @@ const now = DateTime.makeUnsafe("2026-11-13T12:00:00Z");
 const instance = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const selection = { instanceId: instance, model: "gpt-6.1-sol" };
-const layerStore = ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const layerStore = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
 const layer = ThreadInsightsQuery.layer.pipe(
   Layer.provideMerge(layerStore),
   Layer.provide(

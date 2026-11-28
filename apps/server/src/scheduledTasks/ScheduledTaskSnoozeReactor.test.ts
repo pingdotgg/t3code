@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -77,7 +78,9 @@ const layerTest = (
     Layer.provideMerge(
       Layer.mergeAll(
         layerDatabase,
-        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(Layer.merge(layerDatabase, NodeCrypto.layerDigest)),
+        ),
         settingsLayer,
         Layer.unwrap(
           SqlClient.SqlClient.pipe(

@@ -45,6 +45,7 @@ function Fixture() {
     isConnected: true,
     isPending: false,
     canReadDiagnostics: true,
+    accessRequests: [],
     error: null,
     summary,
   };
