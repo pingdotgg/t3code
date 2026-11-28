@@ -201,6 +201,11 @@ describe("embeddedScripts", () => {
     ["the file `tee` writes", `tee -a config.json <<EOF\n{}\nEOF`, "json"],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
     ["the shell reading it", `bash <<'EOF'\necho hi\nEOF`, "shellscript"],
+    [
+      "a shell reading stdin with -s and operands",
+      `bash -euxs -- prod <<'EOF'\necho "$1"\nEOF`,
+      "shellscript",
+    ],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
@@ -254,6 +259,9 @@ describe("embeddedScripts", () => {
       "a shell with a GNU long option after -c",
       `bash -c --rcfile /dev/null "python3 -c 'print(1)'"`,
     ],
+    ["a shell with a GNU long option after -s", `bash -s --norc prod <<'EOF'\necho hi\nEOF`],
+    ["a zsh -o option name containing s", `zsh -oshwordsplit run.sh <<'EOF'\necho hi\nEOF`],
+    ["a shell clearing -s with +s", `dash -s +s run.sh <<'EOF'\necho hi\nEOF`],
     ["a heredoc `cat` sends to stdout while stderr goes to a file", `cat 2>log.ts <<'EOF'\nx\nEOF`],
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
