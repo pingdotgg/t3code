@@ -618,7 +618,7 @@ function SubagentTimelineTooltip(
   const parent = useThreadShell(props.parentRef)?.source;
   const childRef = props.threadId
     ? scopeThreadRef(environmentId, props.threadId)
-    : props.remote
+    : props.remote?.threadId !== undefined
       ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
       : null;
   const child = useThreadShell(childRef)?.source;

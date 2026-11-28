@@ -430,15 +430,12 @@ it.effect.each([
       })
       .pipe(Effect.flip);
     expect(PeerMcpClient.isUncertainCall(empty)).toBe(answer.uncertain);
-    expect(outcomes).toEqual([
-      null,
-      null,
-      answer.name === "tool refusal"
-        ? null
-        : answer.name === "lost response"
-          ? "Transport error (POST https://peer.example/mcp)"
-          : empty.message,
-    ]);
+    // Transport failures are checked live instead of being stored on the link.
+    expect(outcomes).toEqual(
+      answer.name === "lost response"
+        ? [null, null]
+        : [null, null, answer.name === "tool refusal" ? null : empty.message],
+    );
     // Only the handshake answered with an expiry, and it is kept.
     expect(expiries).toEqual(["1970-01-02T00:00:00.000Z"]);
     expect(sessionHeaders).toEqual([
