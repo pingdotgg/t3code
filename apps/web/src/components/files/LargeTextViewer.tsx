@@ -72,6 +72,7 @@ export default function LargeTextViewer(props: {
   readonly name: string;
   readonly src?: string;
   readonly text?: string;
+  readonly truncated?: boolean;
   readonly sizeBytes?: number;
   readonly onRetry?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
@@ -175,6 +176,7 @@ export default function LargeTextViewer(props: {
           type: "open",
           src: props.src,
           text: props.text,
+          truncated: props.truncated,
           sizeBytes: props.sizeBytes,
           delimiter: props.delimiter,
         },
@@ -196,7 +198,7 @@ export default function LargeTextViewer(props: {
     } else if (props.text !== undefined) {
       paintFirstScreen(
         props.text.slice(0, FIRST_SCREEN_BYTES),
-        props.text.length <= FIRST_SCREEN_BYTES,
+        !props.truncated && props.text.length <= FIRST_SCREEN_BYTES,
       );
       scheduleWorker();
     } else if (props.src) {
@@ -233,7 +235,7 @@ export default function LargeTextViewer(props: {
       worker.current = null;
       pending.current.clear();
     };
-  }, [props.src, props.text, props.delimiter, props.sizeBytes]);
+  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes]);
   useImperativeHandle(
     props.copyContents,
     () => () =>

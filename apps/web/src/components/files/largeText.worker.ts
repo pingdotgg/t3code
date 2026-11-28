@@ -1,4 +1,4 @@
-import { csvPreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -8,6 +8,8 @@ import {
   type TextPreviewResult,
 } from "./largeTextProtocol";
 import { PreviewError, previewFailure } from "./previewFailure";
+
+const MAX_RECORD_BYTES = 1024 * 1024;
 
 const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Uint32Array[] = [new Uint32Array(65536)];
@@ -106,30 +108,25 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
     if (delimiter === ",") {
       const parts: Uint8Array<ArrayBuffer>[] = [];
-      let length = 0;
-      let quoted = false;
-      let breaks = 0;
-      let previous = 0;
-      let atEnd = false;
-      while (length <= 1024 * 1024 && breaks < 3) {
+      const detector = createCsvPreviewDetector({ stripBom: false });
+      const decoder = new TextDecoder();
+      // Up to three records, allowing for CRLF and the file BOM.
+      let remaining = 3 * (MAX_RECORD_BYTES + 2) + 3;
+      let detected: "," | ";" | undefined;
+      while (remaining > 0 && detected === undefined) {
         const next = await reader.read();
         if (next.done) {
-          atEnd = true;
+          detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
           break;
         }
         parts.push(next.value);
-        length += next.value.length;
-        for (const byte of next.value) {
-          if (byte === 34) quoted = !quoted;
-          else if (!quoted && (byte === 13 || (byte === 10 && previous !== 13))) breaks++;
-          previous = byte;
-        }
+        detected = detector.push(
+          decoder.decode(next.value.subarray(0, remaining), { stream: true }),
+        );
+        remaining -= next.value.length;
       }
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
-      delimiter = csvPreviewDelimiter(new TextDecoder().decode(prefix), {
-        stripBom: false,
-        inputComplete: atEnd,
-      });
+      delimiter = detected ?? detector.finish(false);
     }
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
@@ -148,7 +145,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         )
           continue;
         if (byte === 0) throw new PreviewError({ code: "text-binary" });
-        if (pos - at(entries - 1) > 1024 * 1024)
+        if (pos - at(entries - 1) > MAX_RECORD_BYTES)
           throw new PreviewError({ code: "text-line-too-long" });
         if (cr) {
           cr = false;

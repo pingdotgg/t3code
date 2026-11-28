@@ -30,7 +30,8 @@ export function parseDelimitedPreview(
   } = {},
 ) {
   if (delimiter === "," && detectCsv) {
-    delimiter = csvPreviewDelimiter(text, { stripBom, inputComplete });
+    const detector = createCsvPreviewDetector({ stripBom });
+    delimiter = detector.push(text) ?? detector.finish(inputComplete);
   }
   const rows: string[][] = [];
   let row: string[] = [];
@@ -85,45 +86,68 @@ export function parseDelimitedPreview(
   return { rows, truncated: truncated || quoted };
 }
 
-export function csvPreviewDelimiter(
-  text: string,
-  { stripBom = true, inputComplete = true }: { stripBom?: boolean; inputComplete?: boolean } = {},
-) {
+// Push text until a delimiter is returned, or finish at the end of the sample.
+export function createCsvPreviewDetector({ stripBom = true } = {}) {
   const commas = [0, 0, 0];
   const semicolons = [0, 0, 0];
   let record = 0;
   let second = false;
-  let thirdComplete = inputComplete;
-  let quoted = false;
+  let quote: "plain" | "quoted" | "closed" = "plain";
   let fieldStart = true;
-  const start = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
-  for (let index = start; index < text.length; index++) {
-    const char = text[index];
-    if (quoted) {
-      if (char !== '"') continue;
-      if (text[index + 1] === '"') index++;
-      else quoted = false;
-    } else if (char === '"' && fieldStart) quoted = true;
-    else if (char === "\n" || char === "\r") {
-      if (record === 2) {
-        thirdComplete = true;
-        break;
-      }
-      if (char === "\r" && text[index + 1] === "\n") index++;
-      record++;
-      fieldStart = true;
-      continue;
-    } else if (char === ",") commas[record]!++;
-    else if (char === ";") semicolons[record]!++;
-    second ||= record === 1;
-    fieldStart = char === "," || char === ";";
+  let afterCr = false;
+  let first = true;
+
+  function firstTwo(): "," | ";" | undefined {
+    if (!second) return semicolons[0]! > commas[0]! ? ";" : ",";
+    if (semicolons[0] === 0 || semicolons[1] !== semicolons[0]) return ",";
+    if (commas[0] === 0 || commas[1] !== commas[0]) return ";";
   }
-  if (!second) return semicolons[0]! > commas[0]! ? ";" : ",";
-  if (semicolons[0] === 0 || semicolons[1] !== semicolons[0]) return ",";
-  const consistentCommas = commas[0]! > 0 && commas[1] === commas[0];
-  if (!consistentCommas) return ";";
-  // Use the third record only to break a tie between the first two.
-  return thirdComplete && !quoted && semicolons[2] === semicolons[0] && commas[2] !== commas[0]
-    ? ";"
-    : ",";
+
+  function third(): "," | ";" {
+    return semicolons[2] === semicolons[0] && commas[2] !== commas[0] ? ";" : ",";
+  }
+
+  return {
+    push(text: string): "," | ";" | undefined {
+      if (text.length === 0) return;
+      const start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+      first = false;
+      for (let index = start; index < text.length; index++) {
+        const char = text[index];
+        if (afterCr) {
+          afterCr = false;
+          if (char === "\n") continue;
+        }
+        if (quote === "quoted") {
+          if (char === '"') quote = "closed";
+          continue;
+        }
+        if (quote === "closed") {
+          if (char === '"') {
+            quote = "quoted";
+            continue;
+          }
+          quote = "plain";
+        }
+        if (char === '"' && fieldStart) quote = "quoted";
+        else if (char === "\n" || char === "\r") {
+          if (record === 2) return third();
+          record++;
+          if (record === 2) {
+            const delimiter = firstTwo();
+            if (delimiter !== undefined) return delimiter;
+          }
+          afterCr = char === "\r";
+          fieldStart = true;
+          continue;
+        } else if (char === ",") commas[record]!++;
+        else if (char === ";") semicolons[record]!++;
+        second ||= record === 1;
+        fieldStart = char === "," || char === ";";
+      }
+    },
+    finish(inputComplete: boolean): "," | ";" {
+      return firstTwo() ?? (record === 2 && inputComplete && quote !== "quoted" ? third() : ",");
+    },
+  };
 }
