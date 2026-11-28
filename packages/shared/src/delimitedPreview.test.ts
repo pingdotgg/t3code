@@ -70,12 +70,24 @@ describe("delimited file previews", () => {
   ])("detects the delimiter when a CSV prefix ends %s", (_label, text, header) => {
     expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
   });
-  it.each([
-    ["incomplete", "", ["Name", " full;Role"]],
-    ["complete", "\n", ["Name, full", "Role"]],
-  ])("uses only a complete third record in a CSV prefix (%s)", (_label, ending, header) => {
-    const text = `Name, full;Role\nDoe, Jane;Engineer\nPrince;Artist${ending}`;
-    expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
+  it("keeps reading CSV records until one tells commas and semicolons apart", () => {
+    expect(
+      parseDelimitedPreview(
+        "Name, full;Role\nDoe, Jane;Engineer\nRoe, Rick;Designer\nPrince;Artist\n",
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Name, full", "Role"],
+      ["Doe, Jane", "Engineer"],
+      ["Roe, Rick", "Designer"],
+      ["Prince", "Artist"],
+    ]);
+    expect(parseDelimitedPreview("a,b;c\n1,2;3\n4,5;6\n7,8", ",").rows.at(-1)).toEqual(["7", "8"]);
+    expect(
+      parseDelimitedPreview("Name, full;Role\nDoe, Jane;Engineer\nPrince;Artist", ",", {
+        inputComplete: false,
+      }).rows[0],
+    ).toEqual(["Name", " full;Role"]);
   });
   describe.each([",", "\t"] as const)("with delimiter %j", (delimiter) => {
     it("preserves a final quoted empty record without requiring a line ending", () => {

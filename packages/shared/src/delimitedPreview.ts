@@ -86,25 +86,38 @@ export function parseDelimitedPreview(
   return { rows, truncated: truncated || quoted };
 }
 
-// Push text until a delimiter is returned, or finish at the end of the sample.
+// Push text until a delimiter is returned, or finish at the end of the sample. Records are
+// compared with the header until one tells the two delimiters apart; a lasting tie keeps commas.
 export function createCsvPreviewDetector({ stripBom = true } = {}) {
-  const commas = [0, 0, 0];
-  const semicolons = [0, 0, 0];
-  let record = 0;
-  let second = false;
+  let headerCommas = 0;
+  let headerSemicolons = 0;
+  let commas = 0;
+  let semicolons = 0;
+  let inHeader = true;
+  let dataRecords = 0;
+  let hasContent = false;
   let quote: "plain" | "quoted" | "closed" = "plain";
   let fieldStart = true;
   let afterCr = false;
   let first = true;
 
-  function firstTwo(): "," | ";" | undefined {
-    if (!second) return semicolons[0]! > commas[0]! ? ";" : ",";
-    if (semicolons[0] === 0 || semicolons[1] !== semicolons[0]) return ",";
-    if (commas[0] === 0 || commas[1] !== commas[0]) return ";";
-  }
-
-  function third(): "," | ";" {
-    return semicolons[2] === semicolons[0] && commas[2] !== commas[0] ? ";" : ",";
+  function endRecord(): "," | ";" | undefined {
+    const content = hasContent;
+    const recordCommas = commas;
+    const recordSemicolons = semicolons;
+    hasContent = false;
+    commas = 0;
+    semicolons = 0;
+    if (inHeader) {
+      inHeader = false;
+      headerCommas = recordCommas;
+      headerSemicolons = recordSemicolons;
+      return headerSemicolons === 0 ? "," : undefined;
+    }
+    if (!content) return;
+    dataRecords++;
+    if (recordSemicolons !== headerSemicolons) return ",";
+    if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
   return {
@@ -119,6 +132,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           if (char === "\n") continue;
         }
         if (quote === "quoted") {
+          hasContent = true;
           if (char === '"') quote = "closed";
           continue;
         }
@@ -129,34 +143,29 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           }
           quote = "plain";
         }
-        if (char === '"' && fieldStart) quote = "quoted";
-        else if (char === "\n" || char === "\r") {
-          if (record === 2) return third();
-          record++;
-          if (record === 2) {
-            const delimiter = firstTwo();
-            if (delimiter !== undefined) return delimiter;
-          }
+        if (char === "\n" || char === "\r") {
+          const delimiter = endRecord();
+          if (delimiter !== undefined) return delimiter;
           afterCr = char === "\r";
           fieldStart = true;
           continue;
-        } else if (char === ",") commas[record]!++;
-        else if (char === ";") semicolons[record]!++;
-        second ||= record === 1;
+        }
+        hasContent = true;
+        if (char === '"' && fieldStart) quote = "quoted";
+        else if (char === ",") commas++;
+        else if (char === ";") semicolons++;
         fieldStart = char === "," || char === ";";
       }
     },
     finish(inputComplete: boolean): "," | ";" {
-      if (!inputComplete && record < 2) {
-        // Trust an unambiguous header unless the partial row already rules it out.
-        return record === 1 &&
-          commas[0] === 0 &&
-          semicolons[0]! > 0 &&
-          semicolons[1]! <= semicolons[0]!
-          ? ";"
-          : ",";
+      if (inputComplete && (inHeader || hasContent) && quote !== "quoted") {
+        const delimiter = endRecord();
+        if (delimiter !== undefined) return delimiter;
       }
-      return firstTwo() ?? (record === 2 && inputComplete && quote !== "quoted" ? third() : ",");
+      if (dataRecords > 0 || inHeader) return ",";
+      if (inputComplete) return headerSemicolons > headerCommas ? ";" : ",";
+      // Trust a comma-free header unless the partial record already rules it out.
+      return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
     },
   };
 }

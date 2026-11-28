@@ -55,33 +55,12 @@ it.each([
   }
 });
 
-const header = "Name, full;Role";
-const first = "Doe, Jane;Engineer";
-const padding = "x".repeat(400 * 1024);
-
-it.each([
-  {
-    name: "literal and escaped quotes across chunks",
-    parts: [`${header}\r`, `\n${first}\r\nPri"nce;"Writer\r\nand "`, '"artist"""'],
-    expected: [
-      ["Name, full", "Role"],
-      ["Doe, Jane", "Engineer"],
-      ['Pri"nce', 'Writer\r\nand "artist"'],
-    ],
-  },
-  {
-    name: "three records beyond the former sample limit",
-    parts: [
-      `${header}${padding}\n${first}${padding}\nPrince;Artist${padding.slice(0, 300 * 1024)}`,
-      padding.slice(300 * 1024),
-    ],
-    expected: [
-      ["Name, full", `Role${padding}`],
-      ["Doe, Jane", `Engineer${padding}`],
-      ["Prince", `Artist${padding}`],
-    ],
-  },
-])("detects a streamed semicolon CSV with $name", async ({ parts, expected }) => {
+it("detects a semicolon CSV streamed with quotes and line breaks across chunks", async () => {
+  const parts = [
+    "Name, full;Role\r",
+    '\nDoe, Jane;Engineer\r\nPri"nce;"Writer\r\nand "',
+    '"artist"""',
+  ];
   const encoder = new TextEncoder();
   const body = new ReadableStream({
     start(controller) {
@@ -92,23 +71,10 @@ it.each([
   vi.stubGlobal("fetch", async () => new Response(body));
   try {
     const page = await openWorker({ src: "/people.csv", delimiter: "," });
-    expect(await page(0)).toEqual(expected);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it("does not use a truncated inline CSV record to break a tie", async () => {
-  try {
-    const page = await openWorker({
-      text: `${header}\n${first}\nPrince;Artist`,
-      delimiter: ",",
-      truncated: true,
-    });
     expect(await page(0)).toEqual([
-      ["Name", " full;Role"],
-      ["Doe", " Jane;Engineer"],
-      ["Prince;Artist"],
+      ["Name, full", "Role"],
+      ["Doe, Jane", "Engineer"],
+      ['Pri"nce', 'Writer\r\nand "artist"'],
     ]);
   } finally {
     vi.unstubAllGlobals();

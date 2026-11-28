@@ -9,8 +9,6 @@ import {
 } from "./largeTextProtocol";
 import { PreviewError, previewFailure } from "./previewFailure";
 
-const MAX_RECORD_BYTES = 1024 * 1024;
-
 const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Uint32Array[] = [new Uint32Array(65536)];
 let entries = 1;
@@ -110,20 +108,17 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       const parts: Uint8Array<ArrayBuffer>[] = [];
       const detector = createCsvPreviewDetector({ stripBom: false });
       const decoder = new TextDecoder();
-      // Up to three records, allowing for CRLF and the file BOM.
-      let remaining = 3 * (MAX_RECORD_BYTES + 2) + 3;
+      let length = 0;
       let detected: "," | ";" | undefined;
-      while (remaining > 0 && detected === undefined) {
+      while (length <= 1024 * 1024 && detected === undefined) {
         const next = await reader.read();
         if (next.done) {
           detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
           break;
         }
         parts.push(next.value);
-        detected = detector.push(
-          decoder.decode(next.value.subarray(0, remaining), { stream: true }),
-        );
-        remaining -= next.value.length;
+        length += next.value.length;
+        detected = detector.push(decoder.decode(next.value, { stream: true }));
       }
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = detected ?? detector.finish(false);
@@ -145,7 +140,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         )
           continue;
         if (byte === 0) throw new PreviewError({ code: "text-binary" });
-        if (pos - at(entries - 1) > MAX_RECORD_BYTES)
+        if (pos - at(entries - 1) > 1024 * 1024)
           throw new PreviewError({ code: "text-line-too-long" });
         if (cr) {
           cr = false;
