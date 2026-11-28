@@ -72,7 +72,8 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
+import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -612,13 +613,18 @@ export function useComposerCommandMenu({
       if (appAtomRegistry.get(composerContextImportsAtom)[ownerKey]) return;
       const operation = startComposerDraftOperation(ownerKey);
       setComposerContextImporting(ownerKey, true);
-      void executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.readFile({
-          environmentId,
-          input: { cwd: projectCwd, relativePath: item.skill.path },
-        }),
-        { refresh: true, signal: operation.signal },
+      void settleAsyncResult(() =>
+        Effect.runPromiseExit(
+          awaitAtomResult(
+            appAtomRegistry,
+            projectEnvironment.readFile({
+              environmentId,
+              input: { cwd: projectCwd, relativePath: item.skill.path },
+            }),
+            { refresh: true },
+          ).pipe(Effect.timeout("15 seconds")),
+          { signal: operation.signal },
+        ),
       )
         .then((result) => {
           if (operation.signal.aborted) return;

@@ -40,7 +40,7 @@ import {
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 
-it.each([":", "$", ":range"])(
+it.each([":", "$", ":range", ":timeout"])(
   "%s selects a skill without replacing a later selection",
   async (variant) => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,18 +92,29 @@ it.each([":", "$", ":range"])(
     await act(async () => root.render(<Probe />));
     const skill = menu?.items.find((item) => item.id === "skill:verify");
     if (!skill) throw new Error("Expected verify in the skill picker");
+    if (variant === ":timeout") vi.useFakeTimers();
     await act(async () => menu?.onSelect(skill));
     expect(appAtomRegistry.get(composerContextImportsAtom).draft === true).toBe(prefix === ":");
     if (variant === ":range") {
       await act(async () => menu?.onSelectionChange({ start: 0, end: draftMessage.length }));
     }
-    await act(async () => {
-      file.resolve();
-      await vi.waitFor(() =>
-        expect(appAtomRegistry.get(composerContextImportsAtom).draft).not.toBe(true),
-      );
-    });
-    if (variant === ":range") expect(onChangeDraftMessage).not.toHaveBeenCalled();
+    if (variant === ":timeout") {
+      try {
+        await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(appAtomRegistry.get(composerContextImportsAtom).draft).not.toBe(true);
+    } else {
+      await act(async () => {
+        file.resolve();
+        await vi.waitFor(() =>
+          expect(appAtomRegistry.get(composerContextImportsAtom).draft).not.toBe(true),
+        );
+      });
+    }
+    if (variant === ":range" || variant === ":timeout")
+      expect(onChangeDraftMessage).not.toHaveBeenCalled();
     else {
       await vi.waitFor(() =>
         expect(onChangeDraftMessage).toHaveBeenCalledWith(

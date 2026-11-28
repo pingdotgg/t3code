@@ -2135,12 +2135,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (
         !composerEditorRef.current ||
         input.sessionKey !== `${environmentId}:${gitCwd}:${composerSessionKey}` ||
-        input.targetKey !== composerDraftTargetKey ||
+        input.targetKey !== attachmentTargetKey ||
         promptRef.current !== input.prompt
       )
         return;
-      const current = readComposerSnapshot();
-      if (current.expandedCursor !== input.trigger.rangeEnd) return;
+      const selection = composerEditorRef.current.readSelectionRange();
+      if (selection.start !== input.trigger.rangeEnd || selection.end !== input.trigger.rangeEnd)
+        return;
       if (input.instructions === null) {
         toastManager.add({
           type: "error",
@@ -2252,6 +2253,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (snapshot.value[trigger.rangeStart] === ":") {
         if (!environmentId || !gitCwd) return;
         const workKey = attachmentTargetKey;
+        if (pendingDraftWork.has(workKey)) return;
         pendingDraftWork.begin(workKey);
         void executeAtomQuery(
           appAtomRegistry,
@@ -2259,12 +2261,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             environmentId,
             input: { cwd: gitCwd, relativePath: item.skill.path },
           }),
-          { refresh: true },
+          { refresh: true, signal: AbortSignal.timeout(15_000) },
         )
           .then((result) =>
             insertSkillText({
               sessionKey: `${environmentId}:${gitCwd}:${composerSessionKey}`,
-              targetKey: composerDraftTargetKey,
+              targetKey: workKey,
               prompt: snapshot.value,
               trigger,
               instructions:
