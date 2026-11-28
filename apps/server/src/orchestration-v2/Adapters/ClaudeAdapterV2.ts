@@ -782,7 +782,7 @@ export type ClaudeAgentSdkQueryOpenInput = {
   readonly leadingCacheBlock?: {
     readonly type: "text";
     readonly text: string;
-    readonly cache_control: { readonly type: "ephemeral"; readonly ttl: "5m" | "1h" };
+    readonly cache_control: { readonly type: "ephemeral"; readonly ttl?: "5m" | "1h" };
   };
 } & (
   | {

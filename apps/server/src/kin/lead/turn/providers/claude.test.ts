@@ -245,7 +245,10 @@ it.effect("every seat's options match Kin byte for byte", () =>
         assert.deepStrictEqual(leadingCacheBlock, {
           type: "text",
           text: kinInstructions(instructionSeat, "claudeAgent").text,
-          cache_control: { type: "ephemeral", ttl: "1h" },
+          cache_control: {
+            type: "ephemeral",
+            ...(instructionSeat === "owner" ? { ttl: "1h" } : {}),
+          },
         });
         assert.deepStrictEqual(leadingCacheBlock?.text.match(/^# .+$/gm)?.slice(0, 5), [
           "# You",
@@ -529,13 +532,11 @@ it.effect.each([
           ENABLE_TOOL_SEARCH: "true",
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
           MCP_CONNECTION_NONBLOCKING: "0",
-          CLAUDE_CODE_PROMPT_CACHE_TTL: "1h",
         },
       } satisfies typeof leadRest;
       assert.deepStrictEqual(leadRest, confinedBaseline);
       const { hooks: sharedHooks, ...sharedRest } = sharedOpened ?? lead;
       assert.deepStrictEqual(sharedRest, confinedBaseline);
-      const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...singleUseEnv } = confinedBaseline.env;
       for (const [seat, expectedPrompt] of [
         [reviewOpened, REVIEW_SEAT_INSTRUCTIONS],
         [billsOpened, BILLS_SEAT_INSTRUCTIONS],
@@ -544,7 +545,6 @@ it.effect.each([
         assert.deepStrictEqual(rest, {
           ...confinedBaseline,
           systemPrompt: { type: "custom", prompt: expectedPrompt, snapshot: false },
-          env: singleUseEnv,
           tools: ["ToolSearch"],
           disallowedTools: [...(lead.disallowedTools ?? []), ...builtinTools],
         });

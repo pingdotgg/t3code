@@ -281,8 +281,7 @@ const apply = (
           }),
       ENABLE_TOOL_SEARCH: loading.search,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      ...((owner || session.leadingInstructions !== undefined) &&
-      environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
+      ...(owner && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
         ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
         : {}),
       // Wait for Kin's tools before the first request; a different tool block misses the cache.
@@ -400,6 +399,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                 }),
               ),
           });
+          const ttl = options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL;
           return yield* runner.open({
             ...input,
             options,
@@ -411,7 +411,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                     text: leadingInstructions,
                     cache_control: {
                       type: "ephemeral",
-                      ttl: options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL === "5m" ? "5m" : "1h",
+                      ...(ttl === "5m" || ttl === "1h" ? { ttl } : {}),
                     },
                   },
                 }),
