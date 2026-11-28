@@ -26,6 +26,9 @@ vi.mock("../state/assets", () => ({
   refreshAssetUrl: async () => "https://signed.test/image.png",
   useRefreshAssetUrl: () => async () => "https://signed.test/image.png",
 }));
+vi.mock("../state/server", () => ({ serverEnvironment: {} }));
+vi.mock("../state/projectKnowledge", () => ({ projectKnowledge: {} }));
+vi.mock("../state/query", () => ({ useEnvironmentQuery: vi.fn() }));
 vi.mock("../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("../lib/attachmentDownload", () => ({
   downloadAndShareAttachment: vi.fn(),
