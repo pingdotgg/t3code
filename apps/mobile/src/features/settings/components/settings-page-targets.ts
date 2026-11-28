@@ -24,6 +24,10 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsDiagnostics",
   "SettingsOpenSourceLicenses",
   "SettingsUsage",
+  // BEGIN LILBOT-HOOK: bot-settings
+  "SettingsMemory",
+  "SettingsBotServices",
+  // END LILBOT-HOOK
 ] as const;
 
 export type SettingsPageTarget = (typeof SETTINGS_PAGE_TARGETS)[number];

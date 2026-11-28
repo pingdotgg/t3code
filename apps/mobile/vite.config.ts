@@ -72,6 +72,9 @@ const reactTests = [
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/voice-input/useVoiceInputController.test.tsx",
+  // BEGIN LILBOT-HOOK: bot-mobile-tests
+  "src/features/bots/BotSignInCard.test.tsx",
+  // END LILBOT-HOOK
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

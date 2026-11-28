@@ -344,6 +344,9 @@ import {
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
+// BEGIN LILBOT-HOOK: bot-thread
+import { BotSessionBanner, BotThreadSignInCards } from "../bots/BotSessionBanner";
+// END LILBOT-HOOK
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
@@ -4389,6 +4392,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ListHeaderComponent={
               <>
                 {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {/* LILBOT-HOOK: bot-thread */}
+                <BotSessionBanner environmentId={props.environmentId} threadId={props.threadId} />
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}
@@ -4407,6 +4412,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ListFooterComponent={
               props.pendingHandoff || props.statusLines?.length ? (
                 <>
+                  {/* LILBOT-HOOK: bot-thread */}
+                  <BotThreadSignInCards
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
                   {props.pendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}
@@ -4420,7 +4430,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                   ))}
                 </>
-              ) : null
+              ) : (
+                // LILBOT-HOOK: bot-thread
+                <BotThreadSignInCards
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              )
             }
             contentContainerStyle={{
               ...(props.fitShortFeedToViewport ? { minHeight: "100%" } : {}),

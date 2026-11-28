@@ -23,6 +23,8 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  // LILBOT-HOOK: bot-thread
+  readonly extraMenus?: ReadonlyArray<AppBarMenu>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -44,7 +46,10 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  // LILBOT-HOOK: bot-thread
+  const menus = [...(props.extraMenus ?? []), gitMenu, terminalMenu].filter(
+    (menu): menu is AppBarMenu => menu !== null,
+  );
 
   return (
     <AppBar
