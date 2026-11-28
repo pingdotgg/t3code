@@ -85,6 +85,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun removeCacheFiles(path: String): Promise<Unit> = Promise.resolved(Unit)
 
+  override fun openURL(url: String): Promise<Boolean> = Promise.resolved(false)
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 

@@ -2,6 +2,7 @@ internal import CryptoKit
 internal import Foundation
 internal import NitroModules
 internal import Security
+internal import UIKit
 
 final class HybridT3Platform: HybridT3PlatformSpec {
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"
@@ -104,6 +105,13 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return }
       try FileManager.default.removeItem(at: url)
+    }
+  }
+
+  func openURL(url: String) throws -> any Promise<Bool> {
+    return .async { @MainActor in
+      guard let target = URL(string: url), UIApplication.shared.canOpenURL(target) else { return false }
+      return await UIApplication.shared.open(target)
     }
   }
 

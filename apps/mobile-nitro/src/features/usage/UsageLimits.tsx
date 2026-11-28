@@ -29,6 +29,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
   accountHue,
@@ -488,13 +489,7 @@ export function UsageLimitsSection(props: {
   );
 }
 
-/** Nitro has no URL opener yet, so this names where to manage usage instead of linking there. */
 export function ManageUsage(props: { readonly url: string }) {
-  const theme = useTheme();
-  const host = props.url.replace(/^https?:\/\//, "").split("/")[0] ?? props.url;
-  return (
-    <Text fontSize={14} fontWeight="medium" color={theme.primary}>
-      {`Manage usage at ${host}`}
-    </Text>
-  );
+  const host = URL.canParse(props.url) ? new URL(props.url).host : props.url;
+  return <OpenLink url={props.url} label={`Manage usage at ${host}`} />;
 }

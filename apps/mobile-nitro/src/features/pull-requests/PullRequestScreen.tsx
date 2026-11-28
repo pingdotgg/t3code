@@ -36,6 +36,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import {
@@ -146,6 +147,7 @@ function Header(props: { readonly pr: PullRequestDetail }) {
         </Text>
       </View>
       <LabelPills labels={pr.labels} />
+      <OpenLink url={pr.url} />
     </View>
   );
 }

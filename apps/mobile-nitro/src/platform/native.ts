@@ -24,3 +24,8 @@ export function randomUUID(): `${string}-${string}-${string}-${string}-${string}
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** Opens a web link in Safari (or the app that claims it). */
+export function openUrl(url: string): void {
+  void t3Platform().openURL(url);
+}

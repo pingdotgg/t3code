@@ -39,4 +39,7 @@ export declare class T3Platform extends HybridObject {
 
   /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
   removeCacheFiles(path: string): Promise<void>;
+
+  /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
+  openURL(url: string): Promise<boolean>;
 }

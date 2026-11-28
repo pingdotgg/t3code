@@ -31,6 +31,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import {
@@ -182,6 +183,7 @@ function Overview(props: Rows["overview"]) {
         {`${detail.scope} ${detail.displayKey} · opened by ${detail.author?.login ?? "someone"}${detail.assignees.length ? ` · assigned to ${detail.assignees.map((actor) => actor.login).join(", ")}` : ""}`}
       </Text>
       <LabelPills labels={detail.labels} />
+      <OpenLink url={detail.url} />
       {detail.body.trim() === "" ? (
         <Text fontSize={15} color={theme.tertiary}>
           No description provided.
