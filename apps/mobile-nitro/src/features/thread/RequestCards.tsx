@@ -294,7 +294,7 @@ export function PendingUserInputCard(props: {
                         borderWidth: 1,
                       }}
                       style={{
-                        background: selected ? `${theme.primary}1a` : theme.input,
+                        background: selected ? `${theme.primary}1a` : theme.inputBackground,
                         cornerRadius: 16,
                         borderColor: selected ? theme.primary : theme.border,
                       }}
@@ -340,7 +340,7 @@ export function PendingUserInputCard(props: {
                   borderWidth: 1,
                 }}
                 style={{
-                  background: theme.input,
+                  background: theme.inputBackground,
                   cornerRadius: 16,
                   borderColor: theme.inputBorder,
                 }}
