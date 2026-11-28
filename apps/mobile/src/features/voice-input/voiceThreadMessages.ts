@@ -15,6 +15,33 @@ export const isSentVoiceItem = (item: VoiceOutboxItem) =>
 export const voicePreviewText = (previewText: string | undefined) =>
   previewText ? `${previewText.trimEnd()} […]` : "";
 
+/**
+ * A recording sent from a new chat whose chat has not started yet. Until the chat holds it, the
+ * new-chat screen stands in for it, so it must not look like an empty draft.
+ */
+export function newChatVoiceItem(
+  items: ReadonlyArray<VoiceOutboxItem>,
+  ownerKey: string | null,
+): VoiceOutboxItem | null {
+  if (ownerKey === null) return null;
+  return (
+    items.findLast(
+      (item) =>
+        item.ownerKey === ownerKey &&
+        item.phase !== "recording" &&
+        item.mode === "draft" &&
+        item.submitDraft &&
+        item.heldMessage === undefined,
+    ) ?? null
+  );
+}
+
+/** What a chat started from a recording shows until the transcript replaces it. */
+export const voiceThreadStartOf = (item: Pick<VoiceOutboxItem, "id" | "previewText">) => ({
+  id: item.id,
+  placeholder: voicePreviewText(item.previewText) || VOICE_MESSAGE_LABEL,
+});
+
 export const voiceItemText = (item: VoiceOutboxItem) =>
   [item.prefixText, voicePreviewText(item.previewText)].filter(Boolean).join("\n\n") ||
   VOICE_MESSAGE_LABEL;

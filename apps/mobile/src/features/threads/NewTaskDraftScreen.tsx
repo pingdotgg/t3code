@@ -30,7 +30,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
@@ -80,9 +80,12 @@ import {
 import {
   enqueueWithPendingVoice,
   holdVoiceThreadMessage,
-  useVoiceThreadStart,
+  useVoiceOutboxItems,
   type VoiceThreadStart,
 } from "../voice-input/voiceOutboxRuntime";
+import { isInFlight } from "../voice-input/voiceOutbox";
+import { newChatVoiceItem, voiceThreadStartOf } from "../voice-input/voiceThreadMessages";
+import { NewChatVoiceMessage } from "../voice-input/NewChatVoiceMessage";
 import {
   useRemoteConnections,
   useRemoteEnvironmentRuntime,
@@ -781,12 +784,6 @@ export function NewTaskDraftScreen(props: {
     return startTask();
   }
 
-  useVoiceThreadStart(flow.draftKey, (voice) => void startTask(voice));
-
-  // Keep the current surface until the local draft selection is ready. Publishing
-  // an empty loading surface here flashes between two already-cached threads.
-  if (!selectedProject) return null;
-
   const setupBlockReason =
     isIncomingShareReady && !isImportingShare
       ? cloneBlocksStart
@@ -800,6 +797,46 @@ export function NewTaskDraftScreen(props: {
             ? gt("Choose a base branch before creating a worktree.")
             : null
       : gt("Wait for shared content to finish importing.");
+  // A recording sent here stands in for its chat until the chat holds it (see newChatVoiceItem).
+  const sentVoice = newChatVoiceItem(useVoiceOutboxItems(), flow.draftKey);
+  const [stalledVoiceStart, setStalledVoiceStart] = useState<string | null>(null);
+  // Each change that may lift a block is worth another try while the recording is on its way.
+  const voiceStartKey =
+    sentVoice !== null && isInFlight(sentVoice)
+      ? [
+          sentVoice.id,
+          setupBlockReason ?? "",
+          String(environmentConnected),
+          flow.selectedProject?.environmentId ?? "",
+          flow.selectedModel ? "model" : "",
+          attachmentBlockReason ?? "",
+        ].join("\n")
+      : null;
+  const startVoiceThread = useEffectEvent((key: string) => {
+    if (sentVoice === null || setupBlockReason !== null) return;
+    void startTask(voiceThreadStartOf(sentVoice)).then((messageId) =>
+      setStalledVoiceStart(messageId === null ? key : null),
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the recording lives in the voice outbox outside React; its chat starts as soon as nothing blocks it
+  useEffect(() => {
+    if (voiceStartKey === null) return;
+    // After the commit, so the attempt sees the state this key was computed from.
+    const timer = setTimeout(() => startVoiceThread(voiceStartKey));
+    return () => clearTimeout(timer);
+  }, [voiceStartKey]);
+  // While it starts the note stays "Opening the chat…", which says the same.
+  const voiceWaitNote =
+    setupBlockReason !== null && !flow.submitting
+      ? gt("The chat opens once this is done: {reason}", { reason: setupBlockReason })
+      : stalledVoiceStart !== null && stalledVoiceStart === voiceStartKey
+        ? gt("The chat opens once the words are in.")
+        : null;
+
+  // Keep the current surface until the local draft selection is ready. Publishing
+  // an empty loading surface here flashes between two already-cached threads.
+  if (!selectedProject) return null;
+
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
       return;
@@ -897,7 +934,7 @@ export function NewTaskDraftScreen(props: {
   );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
+    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT && sentVoice === null ? null : (
       <NativeScrollEdgeEffectsContext
         value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
       >
@@ -925,7 +962,7 @@ export function NewTaskDraftScreen(props: {
             testID="new-task-hero-scroll"
           >
             <View style={{ flexGrow: 1 }} />
-            {hero}
+            {sentVoice ? <NewChatVoiceMessage item={sentVoice} waitNote={voiceWaitNote} /> : hero}
             <View style={{ flexGrow: 2 }} />
           </ScrollView>
         </View>
