@@ -105,6 +105,8 @@ node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch x64 --version "$
 
 ext=$([ "$PLATFORM" = win ] && echo zip || echo tar.gz)
 archive=$OUT/t3-$VERSION-$PLATFORM-x64.$ext
-node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$VERSION"
+# The smoke test unpacks with `tar`; on Windows that must be the system bsdtar (zip), not Git Bash's.
+if [ "$PLATFORM" = win ]; then smoke_path="/c/Windows/System32:$PATH"; else smoke_path=$PATH; fi
+PATH=$smoke_path node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$VERSION"
 printf '{"version":"%s","commit":"%s"}\n' "$VERSION" "$COMMIT" >"$OUT/t3-$VERSION-$PLATFORM-x64.json"
 echo "ARCHIVE $archive"
