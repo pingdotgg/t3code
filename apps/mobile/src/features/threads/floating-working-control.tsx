@@ -8,6 +8,7 @@ import Animated, {
   FadeIn,
   FadeOut,
   ReduceMotion,
+  runOnJS,
   type SharedValue,
   useAnimatedStyle,
   useReducedMotion,
@@ -111,10 +112,18 @@ export function FloatingWorkingControl(props: {
     availableLabelWidth - (extensionStatus === null ? 0 : extensionWidth),
   );
   const separationProgress = useSharedValue(props.showScrollToEnd ? 1 : 0);
+  const [arrowMounted, setArrowMounted] = useState(props.showScrollToEnd);
+  if (props.showScrollToEnd && !arrowMounted) setArrowMounted(true);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated separation value when scroll-to-end visibility changes
   useEffect(() => {
-    separationProgress.set(withTiming(props.showScrollToEnd ? 1 : 0, CONTROL_TIMING));
+    const show = props.showScrollToEnd;
+    separationProgress.set(
+      withTiming(show ? 1 : 0, CONTROL_TIMING, (finished) => {
+        "worklet";
+        if (finished && !show) runOnJS(setArrowMounted)(false);
+      }),
+    );
   }, [props.showScrollToEnd, separationProgress]);
 
   const lift = props.lift;
@@ -156,7 +165,7 @@ export function FloatingWorkingControl(props: {
     width: capsuleWidth.value ?? 0,
   }));
 
-  if (!hasCapsule && !props.showScrollToEnd) {
+  if (!hasCapsule && !arrowMounted) {
     return null;
   }
 
@@ -368,20 +377,33 @@ export function FloatingWorkingControl(props: {
       ) : NATIVE_LIQUID_GLASS_SUPPORTED ? (
         <UniwindGlassView
           colorScheme={props.colorScheme}
-          glassEffectStyle="regular"
+          glassEffectStyle={{ style: props.showScrollToEnd ? "regular" : "none", animate: true }}
           isInteractive
+          pointerEvents={props.showScrollToEnd ? "auto" : "none"}
+          accessibilityElementsHidden={!props.showScrollToEnd}
+          importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
           className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
         >
-          <ScrollToEndButton onPress={props.onScrollToEnd} />
+          <Animated.View style={arrowContentStyle}>
+            <ScrollToEndButton disabled={!props.showScrollToEnd} onPress={props.onScrollToEnd} />
+          </Animated.View>
         </UniwindGlassView>
       ) : (
-        <ControlPill
-          accessibilityLabel={gt("Scroll to end")}
-          activateOnPressIn
-          className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
-          icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
-          onPress={props.onScrollToEnd}
-        />
+        <Animated.View
+          pointerEvents={props.showScrollToEnd ? "auto" : "none"}
+          accessibilityElementsHidden={!props.showScrollToEnd}
+          importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+          style={arrowContentStyle}
+        >
+          <ControlPill
+            accessibilityLabel={gt("Scroll to end")}
+            activateOnPressIn
+            className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+            disabled={!props.showScrollToEnd}
+            icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
+            onPress={props.onScrollToEnd}
+          />
+        </Animated.View>
       )}
     </Animated.View>
   );
