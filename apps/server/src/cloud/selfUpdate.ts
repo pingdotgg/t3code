@@ -156,10 +156,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   const capability: ServerSelfUpdateCapability | null =
     serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
-  const failWith = (reason: string, cause?: unknown) =>
-    cause === undefined
-      ? new ServerSelfUpdateError({ reason })
-      : new ServerSelfUpdateError({ reason, cause });
+  const failWith = (reason: string) => new ServerSelfUpdateError({ reason });
+  // Clients get only the reason; the cause goes to the server log.
+  const failLogged = (reason: string, cause: unknown) =>
+    Effect.logWarning(`Server update failed: ${reason}`, { cause }).pipe(
+      Effect.andThen(Effect.fail(failWith(reason))),
+    );
 
   const crossesTrackUnsafely = (input: ServerSelfUpdateInput) =>
     trackSwitchBlockReason({
@@ -234,14 +236,24 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
             launcherProtocol,
           }),
       }).pipe(
-        Effect.mapError((error) => {
+        Effect.catch((error) => {
           if (error._tag === "PinnedRuntimePreflightBlockedError") {
-            return failWith(error.reason, error);
+            return failLogged(error.reason, error);
           }
+          // A download failure's cause names the request URL, and the server log reaches the
+          // OTLP logs receiver a settings:write client chooses.
+          const logged =
+            error.downloadHost === undefined
+              ? error
+              : {
+                  step: error.step,
+                  httpStatus: error.httpStatus,
+                  downloadHost: error.downloadHost,
+                };
           if (mirror !== undefined && isUnpublishedRelease(error)) {
-            return failWith(
+            return failLogged(
               `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
-              error,
+              logged,
             );
           }
           const downloadFailure = [
@@ -250,9 +262,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           ]
             .filter((part) => part !== undefined)
             .join(" ");
-          return failWith(
+          return failLogged(
             `Could not prepare t3@${targetVersion} while ${error.step}${downloadFailure ? ` (${downloadFailure})` : ""}.`,
-            error,
+            logged,
           );
         }),
       );
@@ -264,8 +276,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       yield* reportProgress("installing");
       const updateId = yield* Effect.uninterruptible(
         launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
-          Effect.mapError((error) =>
-            failWith(
+          Effect.catch((error) =>
+            failLogged(
               error._tag === "ServiceLauncherRejectedError"
                 ? error.reason
                 : "Could not ask the service launcher to activate the prepared update.",

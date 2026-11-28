@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeUtil from "node:util";
 import { expect, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -8,7 +9,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -38,6 +41,7 @@ interface HarnessOptions {
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
+const encodeSelfUpdateError = Schema.encodeEffect(ServerSelfUpdateError);
 const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Effect.Effect<void>) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
@@ -312,6 +316,34 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\/v1\.[12]\.0\//);
     }),
   );
+
+  it.effect("keeps a mirror's feed URL out of the client error and the server log", () => {
+    const logs: Array<string> = [];
+    const logger = Logger.make(({ message }) => {
+      logs.push(NodeUtil.inspect(message, { depth: 20 }));
+    });
+    return Effect.gen(function* () {
+      const { selfUpdate } = yield* makeHarness({
+        policy: {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            updates: { mode: "auto", feedUrl: "https://updates.example.com/t3code/tok-SECRET/" },
+          },
+        },
+        httpClient: HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 404 }))),
+        ),
+      });
+      const error = yield* selfUpdate.update({ targetVersion: "1.2.0" }).pipe(Effect.flip);
+      expect(error.reason).toBe("Example Corp's update mirror has no t3@1.2.0 for this machine.");
+      const encoded = yield* encodeSelfUpdateError(error);
+      expect(JSON.stringify(encoded)).not.toContain("tok-SECRET");
+      // Server logs reach the OTLP logs receiver, which a settings:write client chooses.
+      expect(logs.join("\n")).toContain("updates.example.com");
+      expect(logs.join("\n")).not.toContain("tok-SECRET");
+    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+  });
 
   it.effect("delegates desktop-managed updates to the desktop app when available", () =>
     Effect.gen(function* () {

@@ -1138,7 +1138,6 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
         savedChannel: DesktopUpdateChannelSchema,
       }),
     ),
-    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
