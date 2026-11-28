@@ -42,6 +42,27 @@ describe("markdownProseDirection", () => {
       "rtl",
     ],
     ["Hebrew around inline code", "לערוך את `apps/web/src/chat.tsx` או להשאיר `useMemo`?", "rtl"],
+    ["Hebrew between escaped backticks", "Go \\`שלום עולם יפה\\`", "rtl"],
+    ["Hebrew after an escaped backtick run", "Go \\```שלום עולם יפה", "rtl"],
+    ["Hebrew after an escaped tilde run", "Go \\~~~שלום עולם יפה", "rtl"],
+    [
+      "Hebrew between unmatched backticks across paragraphs",
+      "Start `שלום עולם\n\nשלום יפה`",
+      "rtl",
+    ],
+    ["Hebrew across CR-only paragraphs", "Start `שלום עולם\r\rשלום יפה`", "rtl"],
+    ["Hebrew across quoted paragraphs", "> Start `שלום עולם\n>\n> שלום יפה`", "rtl"],
+    ["Hebrew around inline code with one CRLF", "שלום `one two\r\nthree four`", "rtl"],
+    [
+      "Hebrew after inline code that follows an escaped backtick",
+      "Go \\```one two`` שלום עולם יפה",
+      "rtl",
+    ],
+    [
+      "Hebrew around two code spans separated by an escaped backslash",
+      "שלום `x`\\\\`one two\nthree four`",
+      "rtl",
+    ],
     ["tildes inside Arabic prose", "API ~~~ هذا نص عربي واضح", "rtl"],
     ["an escaped tilde run opening a line", "API\n\\~~~ هذا نص عربي واضح", "rtl"],
     [

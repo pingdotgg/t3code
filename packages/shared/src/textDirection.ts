@@ -72,8 +72,14 @@ export function textDirectionIsolate(text: string): string {
 const TILDE_FENCE =
   /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<tildes>~{3,})[\s\S]*?(?:[\n\r][ \t>]*\k<tildes>|$)/
     .source;
+const BACKTICK_FENCE = /(?<!\\)(?:\\\\)*(?<!`)(?<fence>`{3,})[\s\S]*?(?:\k<fence>|$)/.source;
+// A backslash pair is literal. An odd one escapes only the first backtick of a run.
+// A span can cross a soft break, but not a blank line, including one inside a quote.
+const INLINE_CODE =
+  /(?<!\\)(?:\\\\)*(?:\\`|(?<!`))(?<span>`+)(?!`)(?:(?!(?:\r(?!\n)|\n)(?:[ \t]*>)*[ \t]*[\r\n])[\s\S])*?(?<!`)\k<span>(?!`)/
+    .source;
 const MARKDOWN_CODE_OR_URL = new RegExp(
-  `${TILDE_FENCE}|${/(?<fence>`{3,})[\s\S]*?(?:\k<fence>|$)|(?<span>`{1,2})(?!`)[\s\S]*?(?<!`)\k<span>(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
+  `${TILDE_FENCE}|${BACKTICK_FENCE}|${INLINE_CODE}|${/<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
   "gi",
 );
 
