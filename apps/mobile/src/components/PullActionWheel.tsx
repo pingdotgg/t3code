@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
+  cancelAnimation,
   interpolate,
   runOnJS,
   useAnimatedProps,
@@ -122,6 +123,8 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
   const aimDy = useSharedValue(0);
   const fingerX = useSharedValue(0);
   const fingerY = useSharedValue(0);
+  const downX = useSharedValue(0);
+  const downY = useSharedValue(0);
   const pullStartX = useSharedValue<number | null>(null);
   const pullStartY = useSharedValue(0);
   const { progress: keyboard } = useReanimatedKeyboardAnimation();
@@ -151,26 +154,28 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     aimDx.set(dx);
     aimDy.set(dy);
   };
-  const begin = () => {
+  const aimFrom = (x: number, y: number) => {
+    "worklet";
+    pullStartX.set(x);
+    pullStartY.set(y);
+    aim(fingerX.get() - x, y - fingerY.get());
+  };
+  const reset = () => {
     "worklet";
     armedAt.set(null);
     pullStartX.set(null);
     aim(0, 0);
-    drag.set(keyboard.get() < 0.01 ? "pulling" : "keyboard");
     pointed.set(-1);
     selected.set(-1);
     steer(false);
   };
-  const update = (next: number) => {
+  const pullTo = (next: number) => {
     "worklet";
-    if (drag.get() !== "pulling" || next === distance.get()) return;
     if (next === 0) {
       pullStartX.set(null);
       aim(0, 0);
     } else if (SCROLL_PULL_SWING_FROM_FEED_TOUCHES && pullStartX.get() === null) {
-      pullStartX.set(fingerX.get());
-      pullStartY.set(fingerY.get());
-      aim(0, 0);
+      aimFrom(fingerX.get(), fingerY.get());
     }
     distance.set(next);
     const nextArmedAt = trackPull(armedAt.get(), next, THRESHOLD, Date.now());
@@ -178,6 +183,22 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     armedAt.set(nextArmedAt);
     steer(!arming);
     if (arming && selected.get() >= 0) runOnJS(armedHaptic)();
+  };
+  // A drag can start while the feed still bounces back from the last pull, already past the end.
+  // That pull starts where the finger came down, from the bounce's distance.
+  const begin = (overscroll: number) => {
+    "worklet";
+    reset();
+    drag.set(keyboard.get() < 0.01 ? "pulling" : "keyboard");
+    if (drag.get() !== "pulling" || overscroll <= 0) return;
+    cancelAnimation(distance);
+    if (SCROLL_PULL_SWING_FROM_FEED_TOUCHES) aimFrom(downX.get(), downY.get());
+    pullTo(overscroll);
+  };
+  const update = (next: number) => {
+    "worklet";
+    if (drag.get() !== "pulling" || next === distance.get()) return;
+    pullTo(next);
   };
   const swing = (dx: number, dy: number) => {
     "worklet";
@@ -195,14 +216,19 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     drag.set("idle");
     armedAt.set(null);
     pullStartX.set(null);
-    distance.set(withTiming(0, SETTLE));
+    distance.set(
+      withTiming(0, SETTLE, (finished) => {
+        "worklet";
+        if (finished) reset();
+      }),
+    );
     if (lift.get() !== 0) lift.set(withSpring(0, BOUNCE_BACK));
     if (run) runOnJS(runAction)(index);
   };
 
   const scrollEvents = useEvent<ScrollEvent>((event) => {
     "worklet";
-    if (event.eventName.endsWith("onScrollBeginDrag")) begin();
+    if (event.eventName.endsWith("onScrollBeginDrag")) begin(overscrollPastEnd(event));
     else {
       update(overscrollPastEnd(event));
       if (event.eventName.endsWith("onScrollEndDrag")) release(true, event.velocity?.y ?? 0);
@@ -216,7 +242,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
         return;
       }
       lift.set(pullFromStretch(event.distance));
-      if (drag.get() === "idle") begin();
+      if (drag.get() === "idle") begin(0);
       aim(event.dx, event.dy);
       update(pullFromStretch(event.distance));
       swing(event.dx, event.dy);
@@ -228,6 +254,11 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
       "worklet";
       fingerX.set(event.x);
       fingerY.set(event.y);
+      if (event.down) {
+        downX.set(event.x);
+        downY.set(event.y);
+        return;
+      }
       const startX = pullStartX.get();
       if (startX !== null) swing(event.x - startX, pullStartY.get() - event.y);
     },
