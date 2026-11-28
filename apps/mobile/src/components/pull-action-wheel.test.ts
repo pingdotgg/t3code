@@ -1,30 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  overscrollPastEnd,
   pointPullAction,
   selectedPullAction,
   shouldRunPullAction,
   trackPull,
 } from "./pull-action-wheel";
-
-function scroll(offsetY: number, contentHeight: number, inset = { top: 0, bottom: 0 }) {
-  return {
-    contentOffset: { y: offsetY },
-    contentSize: { height: contentHeight },
-    layoutMeasurement: { height: 800 },
-    contentInset: inset,
-  };
-}
-
-describe("overscrollPastEnd", () => {
-  it("counts only the bounce past the end, from the bottom inset or a short feed's top inset", () => {
-    const inset = { top: 0, bottom: 120 };
-    expect(overscrollPastEnd(scroll(1060, 1700, inset))).toBe(40);
-    expect(overscrollPastEnd(scroll(-60, 300, { top: 100, bottom: 0 }))).toBe(40);
-    expect(overscrollPastEnd(scroll(-80, 3000))).toBe(0);
-  });
-});
 
 describe("pull release", () => {
   function pull(moves: ReadonlyArray<readonly [time: number, distance: number]>) {

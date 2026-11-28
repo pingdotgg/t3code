@@ -197,7 +197,6 @@ import {
   usePullActionWheel,
   type PullAction,
 } from "../../components/PullActionWheel";
-import { overscrollPastEnd } from "../../components/pull-action-wheel";
 import { PullActionComposeWheel } from "../../components/PullActionComposeWheel";
 import { PullActionGlassWheel } from "../../components/PullActionGlassWheel";
 import { PullActionOneUiWheel } from "../../components/PullActionOneUiWheel";
@@ -3259,8 +3258,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
   const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
   const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
-  // The header resizes as the feed scrolls, and UIKit stops a bounce when the inset changes, so
-  // the top inset holds while the feed is pulled past its end.
+  // The header resizes as the feed scrolls, and UIKit snaps a moving scroll view when its inset
+  // changes, so the top inset holds from a drag until the scroll comes to rest.
   const [heldTopInset, setHeldTopInset] = useState<number | null>(null);
 
   const theme = useUniwindTheme();
@@ -3832,14 +3831,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (usesNativeAutomaticInsets) {
-      const pastEnd = overscrollPastEnd(event.nativeEvent) > 0;
-      if (pastEnd !== (heldTopInset !== null)) setHeldTopInset(pastEnd ? anchorTopInset : null);
-    }
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+  };
+  const holdTopInset = () => {
+    if (usesNativeAutomaticInsets) setHeldTopInset((held) => held ?? anchorTopInset);
+  };
+  const releaseTopInset = () => setHeldTopInset(null);
+  const handleScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, targetContentOffset } = event.nativeEvent;
+    if (!targetContentOffset || Math.abs(targetContentOffset.y - contentOffset.y) < 0.5) {
+      releaseTopInset();
+    }
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -4428,6 +4433,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onScrollBeginDrag={holdTopInset}
+            onScrollEndDrag={handleScrollEndDrag}
+            onMomentumScrollEnd={releaseTopInset}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
