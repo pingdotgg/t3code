@@ -861,7 +861,7 @@ impl ConnApp {
                 default_device_name(),
                 preview_ui_tx,
             ),
-            preview_window: None,
+            preview_window: Some(window.window_handle()),
             #[cfg(test)]
             preview_test_envs: None,
             primary_environment: None,
@@ -4300,6 +4300,7 @@ impl ConnApp {
         owner: &PanelOwner,
         request: &conn_contract::AgentPanelRequest,
         not_on_thread: &str,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<String> {
         use conn_contract::AgentPanelKind;
@@ -4312,10 +4313,17 @@ impl ConnApp {
         if request.panel == AgentPanelKind::Database
             && let Some(sql) = request.sql.clone()
         {
-            if let Err(refused) = self
-                .right_panel
-                .update(cx, |panel, cx| panel.set_database_sql(owner, sql, cx))
-            {
+            let outcome = self.right_panel.update(cx, |panel, cx| {
+                panel.dispatch_agent_action(
+                    crate::panels::AgentPanelAction::DatabaseQueueSql {
+                        owner: owner.clone(),
+                        sql,
+                    },
+                    window,
+                    cx,
+                )
+            });
+            if let crate::panels::AgentPanelDispatch::Immediate(Err(refused)) = outcome {
                 return Some(refused);
             }
             if request.run == Some(true) {
@@ -4539,10 +4547,11 @@ impl ConnApp {
     pub(crate) fn prepare_background_panel_for_test(
         &mut self,
         request: &conn_contract::AgentPanelRequest,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<String> {
         let owner = self.panel_owner_of_thread(&request.thread_id);
-        self.prepare_background_panel(&owner, request, "not on thread", cx)
+        self.prepare_background_panel(&owner, request, "not on thread", window, cx)
     }
 
     /// The panel owner of thread `thread`, as requests and the Database panel key it.
@@ -7092,14 +7101,32 @@ impl ConnApp {
         };
 
         // The shown panel is this environment's thread, not one with the same id elsewhere.
-        let on_thread = this
-            .read_with(cx, |app, _| app.thread_panels.owner() == Some(&owner))
-            .unwrap_or(false);
+        let Some((on_thread, window_handle)) = this
+            .read_with(cx, |app, _| {
+                (
+                    app.thread_panels.owner() == Some(&owner),
+                    app.preview_window,
+                )
+            })
+            .ok()
+        else {
+            resp.ok = false;
+            resp.error = Some("Conn window closed.".to_owned());
+            return resp;
+        };
 
         if !on_thread {
-            if let Ok(Some(error)) = this.update(cx, |app, cx| {
-                app.prepare_background_panel(&owner, &request, not_on_thread, cx)
-            }) {
+            let Some(window_handle) = window_handle else {
+                resp.ok = false;
+                resp.error = Some("Conn window closed.".to_owned());
+                return resp;
+            };
+            let result = window_handle.update(cx, |_, window, cx| {
+                this.update(cx, |app, cx| {
+                    app.prepare_background_panel(&owner, &request, not_on_thread, window, cx)
+                })
+            });
+            if let Ok(Ok(Some(error))) = result {
                 resp.ok = false;
                 resp.error = Some(error);
             }
@@ -7125,88 +7152,27 @@ impl ConnApp {
             return resp;
         }
 
-        match request.panel {
-            AgentPanelKind::Database => {
-                if let Some(sql) = request.sql {
-                    if request.run == Some(true) {
-                        let rx = this.update(cx, |app, cx| {
-                            app.right_panel.update(cx, |panel, cx| {
-                                panel.run_agent_database_query(sql, request.connection, cx)
-                            })
-                        });
-                        match rx {
-                            Ok(rx) => match rx.await {
-                                Ok(Ok(db_res)) => resp.database = Some(db_res),
-                                Ok(Err(err)) => {
-                                    resp.ok = false;
-                                    resp.error = Some(err);
-                                }
-                                Err(_) => {
-                                    resp.ok = false;
-                                    resp.error = Some("Database query cancelled.".to_owned());
-                                }
-                            },
-                            Err(_) => {
-                                resp.ok = false;
-                                resp.error = Some("Conn window closed.".to_owned());
-                            }
-                        }
-                    } else {
-                        if let Ok(Err(refused)) = this.update(cx, |app, cx| {
-                            app.right_panel
-                                .update(cx, |panel, cx| panel.set_database_sql(&owner, sql, cx))
-                        }) {
-                            resp.ok = false;
-                            resp.error = Some(refused);
-                        }
+        let action = match request.panel {
+            AgentPanelKind::Database => request.sql.map(|sql| {
+                if request.run == Some(true) {
+                    crate::panels::AgentPanelAction::DatabaseQuery {
+                        sql,
+                        connection: request.connection,
+                    }
+                } else {
+                    crate::panels::AgentPanelAction::DatabaseQueueSql {
+                        owner: owner.clone(),
+                        sql,
                     }
                 }
-            }
+            }),
             AgentPanelKind::Mcp => {
                 if let Some(call) = request.mcp_call {
-                    let rx = this.update(cx, |app, cx| {
-                        app.right_panel
-                            .update(cx, |panel, cx| panel.run_agent_mcp_call(call, cx))
-                    });
-                    match rx {
-                        Ok(rx) => match rx.await {
-                            Ok(Ok(call_res)) => resp.mcp_call = Some(call_res),
-                            Ok(Err(err)) => {
-                                resp.ok = false;
-                                resp.error = Some(err);
-                            }
-                            Err(_) => {
-                                resp.ok = false;
-                                resp.error = Some("MCP tool call cancelled.".to_owned());
-                            }
-                        },
-                        Err(_) => {
-                            resp.ok = false;
-                            resp.error = Some("Conn window closed.".to_owned());
-                        }
-                    }
-                } else if let Some(spec) = request.mcp_server {
-                    let rx = this.update(cx, |app, cx| {
-                        app.right_panel
-                            .update(cx, |panel, cx| panel.run_agent_mcp_connect(spec, cx))
-                    });
-                    match rx {
-                        Ok(rx) => match rx.await {
-                            Ok(Ok(mcp_res)) => resp.mcp = Some(mcp_res),
-                            Ok(Err(err)) => {
-                                resp.ok = false;
-                                resp.error = Some(err);
-                            }
-                            Err(_) => {
-                                resp.ok = false;
-                                resp.error = Some("MCP connect cancelled.".to_owned());
-                            }
-                        },
-                        Err(_) => {
-                            resp.ok = false;
-                            resp.error = Some("Conn window closed.".to_owned());
-                        }
-                    }
+                    Some(crate::panels::AgentPanelAction::McpCall(call))
+                } else {
+                    request
+                        .mcp_server
+                        .map(crate::panels::AgentPanelAction::McpConnect)
                 }
             }
             // A named tab is one of this thread's desktop tabs (the server checked it is hosted):
@@ -7220,8 +7186,68 @@ impl ConnApp {
                     resp.ok = false;
                     resp.error = Some(error);
                 }
+                None
             }
-            AgentPanelKind::Diff | AgentPanelKind::Files | AgentPanelKind::Terminal => {}
+            AgentPanelKind::Diff | AgentPanelKind::Files | AgentPanelKind::Terminal => None,
+        };
+
+        if let Some(action) = action {
+            let Some(window_handle) = window_handle else {
+                resp.ok = false;
+                resp.error = Some("Conn window closed.".to_owned());
+                return resp;
+            };
+            let dispatched = window_handle.update(cx, |_, window, cx| {
+                this.update(cx, |app, cx| {
+                    app.right_panel.update(cx, |panel, cx| {
+                        panel.dispatch_agent_action(action, window, cx)
+                    })
+                })
+            });
+            match dispatched {
+                Ok(Ok(crate::panels::AgentPanelDispatch::Immediate(Ok(())))) => {}
+                Ok(Ok(crate::panels::AgentPanelDispatch::Immediate(Err(refused)))) => {
+                    resp.ok = false;
+                    resp.error = Some(refused);
+                }
+                Ok(Ok(crate::panels::AgentPanelDispatch::Database(rx))) => match rx.await {
+                    Ok(Ok(db_res)) => resp.database = Some(db_res),
+                    Ok(Err(err)) => {
+                        resp.ok = false;
+                        resp.error = Some(err);
+                    }
+                    Err(_) => {
+                        resp.ok = false;
+                        resp.error = Some("Database query cancelled.".to_owned());
+                    }
+                },
+                Ok(Ok(crate::panels::AgentPanelDispatch::McpCall(rx))) => match rx.await {
+                    Ok(Ok(call_res)) => resp.mcp_call = Some(call_res),
+                    Ok(Err(err)) => {
+                        resp.ok = false;
+                        resp.error = Some(err);
+                    }
+                    Err(_) => {
+                        resp.ok = false;
+                        resp.error = Some("MCP tool call cancelled.".to_owned());
+                    }
+                },
+                Ok(Ok(crate::panels::AgentPanelDispatch::McpConnect(rx))) => match rx.await {
+                    Ok(Ok(mcp_res)) => resp.mcp = Some(mcp_res),
+                    Ok(Err(err)) => {
+                        resp.ok = false;
+                        resp.error = Some(err);
+                    }
+                    Err(_) => {
+                        resp.ok = false;
+                        resp.error = Some("MCP connect cancelled.".to_owned());
+                    }
+                },
+                _ => {
+                    resp.ok = false;
+                    resp.error = Some("Conn window closed.".to_owned());
+                }
+            }
         }
 
         resp

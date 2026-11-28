@@ -206,6 +206,31 @@ pub(crate) type BrowserPanelHandle = BrowserPanel;
 #[cfg(feature = "automation")]
 const NO_BROWSER_TAB: &str = "No browser tab is open.";
 
+/// Uniform dispatch boundary for agent-initiated panel actions targeting optional
+/// right-panel surfaces. Mounts the target panel on demand with `&mut Window`.
+pub(crate) enum AgentPanelAction {
+    DatabaseQuery {
+        sql: String,
+        connection: Option<String>,
+    },
+    DatabaseQueueSql {
+        owner: conn_state::PanelOwner,
+        sql: String,
+    },
+    McpConnect(conn_contract::AgentPanelMcpServer),
+    McpCall(conn_contract::AgentPanelMcpCall),
+}
+
+/// Outcome of [`RightPanel::dispatch_agent_action`].
+pub(crate) enum AgentPanelDispatch {
+    Immediate(Result<(), String>),
+    Database(
+        tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelDatabaseResult, String>>,
+    ),
+    McpConnect(tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpResult, String>>),
+    McpCall(tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpCallResult, String>>),
+}
+
 /// Right-panel GPUI entity mounted inside Conn's right-panel card.
 #[expect(
     unreachable_pub,
@@ -241,20 +266,22 @@ pub struct RightPanel {
     /// What a new browser tab starts with.
     connection: Option<Connection>,
     environment_id: Option<String>,
+    owner: Option<conn_state::PanelOwner>,
+    linked_environment: Option<String>,
     /// The browser history's project key, and the host its environment runs on. Every browser tab
     /// reads and feeds the history under them.
     history_project: Option<String>,
     history_hostname: Option<String>,
     annotations: Option<(Vec<AnnotationRecord>, bool, bool)>,
     #[cfg(feature = "panel-api")]
-    api: Entity<ApiPanel>,
+    api: Option<Entity<ApiPanel>>,
     #[cfg(feature = "panel-database")]
-    database: Entity<DatabasePanel>,
+    database: Option<Entity<DatabasePanel>>,
     #[cfg(feature = "panel-mcp")]
-    mcp: Entity<McpPanel>,
+    mcp: Option<Entity<McpPanel>>,
     tasks: Entity<TasksPanel>,
     pull_request: Entity<PullRequestPanel>,
-    pull_requests: Entity<pull_request::inbox::PullRequestInbox>,
+    pull_requests: Option<Entity<pull_request::inbox::PullRequestInbox>>,
     linked_items: Entity<LinkedItemsPanel>,
     device: Entity<DevicePanel>,
     /// True while the right panel is open and nothing covers it (see `set_surface_visible`).
@@ -322,25 +349,6 @@ impl RightPanel {
         .detach();
         let diff = cx.new(|_| DiffPanel::new(tokens.clone(), connection.clone()));
         let terminal = cx.new(|cx| TerminalPanel::new(tokens.clone(), cx));
-        #[cfg(feature = "panel-api")]
-        let api = cx.new(|cx| ApiPanel::new(tokens.clone(), window, cx));
-        #[cfg(all(feature = "panel-api", feature = "panel-laravel-toolbar"))]
-        {
-            let api_toolbar = api.read(cx).laravel_toolbar();
-            cx.subscribe(
-                &api_toolbar,
-                |this, _, event: &LaravelToolbarEvent, cx| match event {
-                    LaravelToolbarEvent::OpenQuery(sql) => {
-                        this.open_database_query(sql.clone(), cx);
-                    }
-                },
-            )
-            .detach();
-        }
-        #[cfg(feature = "panel-database")]
-        let database = cx.new(|cx| DatabasePanel::new(tokens.clone(), window, cx));
-        #[cfg(feature = "panel-mcp")]
-        let mcp = cx.new(|cx| McpPanel::new(tokens.clone(), window, cx));
         let tasks = cx.new(|cx| TasksPanel::new(tokens.clone(), window, cx));
         let pull_request =
             cx.new(|cx| PullRequestPanel::new(tokens.clone(), connection.clone(), window, cx));
@@ -354,33 +362,6 @@ impl RightPanel {
                 pull_request::PullRequestEvent::SendPrompt(prompt) => {
                     cx.emit(RightPanelEvent::SendPrompt(prompt.clone()));
                 }
-            },
-        )
-        .detach();
-        let pull_requests = cx.new(|cx| {
-            pull_request::inbox::PullRequestInbox::new(
-                tokens.clone(),
-                connection.clone(),
-                window,
-                cx,
-            )
-        });
-        cx.subscribe(
-            &pull_requests,
-            |this, _, target: &pull_request::inbox::OpenRequest, cx| {
-                let entry = &target.0;
-                this.pull_request.update(cx, |panel, cx| {
-                    panel.open_pull_request(
-                        entry.project_id.clone(),
-                        Some(entry.host.clone()),
-                        entry.repository.clone(),
-                        entry.number,
-                        Some(entry.url.clone()),
-                        cx,
-                    )
-                });
-                this.set_tab(RightPanelTab::PullRequest, cx);
-                cx.emit(RightPanelEvent::OpenTab(RightPanelTab::PullRequest));
             },
         )
         .detach();
@@ -422,18 +403,20 @@ impl RightPanel {
             preview_handles: None,
             connection,
             environment_id: None,
+            owner: None,
+            linked_environment: None,
             history_project: None,
             history_hostname: None,
             annotations: None,
             #[cfg(feature = "panel-api")]
-            api,
+            api: None,
             #[cfg(feature = "panel-database")]
-            database,
+            database: None,
             #[cfg(feature = "panel-mcp")]
-            mcp,
+            mcp: None,
             tasks,
             pull_request,
-            pull_requests,
+            pull_requests: None,
             linked_items,
             device,
             chrome: true,
@@ -556,11 +539,12 @@ impl RightPanel {
         #[cfg(feature = "panel-laravel-toolbar")]
         {
             let toolbar = browser.read(cx).laravel_toolbar();
-            cx.subscribe(
+            cx.subscribe_in(
                 &toolbar,
-                |this, _, event: &LaravelToolbarEvent, cx| match event {
+                window,
+                |this, _, event: &LaravelToolbarEvent, window, cx| match event {
                     LaravelToolbarEvent::OpenQuery(sql) => {
-                        this.open_database_query(sql.clone(), cx);
+                        this.open_database_query(sql.clone(), window, cx);
                     }
                 },
             )
@@ -819,37 +803,216 @@ impl RightPanel {
         self.sync_surface_visibility(cx);
     }
 
+    /// Mounts the API panel on first use with the latest theme tokens and project/environment context.
+    #[cfg(feature = "panel-api")]
+    fn ensure_api(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Entity<ApiPanel> {
+        if let Some(api) = &self.api {
+            return api.clone();
+        }
+        let tokens = self.tokens.clone();
+        let api = cx.new(|cx| ApiPanel::new(tokens, window, cx));
+        #[cfg(feature = "panel-laravel-toolbar")]
+        {
+            let api_toolbar = api.read(cx).laravel_toolbar();
+            cx.subscribe_in(
+                &api_toolbar,
+                window,
+                |this, _, event: &LaravelToolbarEvent, window, cx| match event {
+                    LaravelToolbarEvent::OpenQuery(sql) => {
+                        this.open_database_query(sql.clone(), window, cx);
+                    }
+                },
+            )
+            .detach();
+        }
+        let environment = self.environment_id.clone();
+        let project = self.project_id.clone();
+        let root = self.workspace_root.clone();
+        api.update(cx, |p, cx| {
+            if let Some(environment) = environment {
+                p.set_environment(environment, cx);
+            }
+            p.set_project(project, cx);
+            p.set_workspace_root(root, cx);
+        });
+        self.api = Some(api.clone());
+        api
+    }
+
+    /// Mounts the Database panel on first use with the latest theme tokens, owner, linked
+    /// environment, and project context.
+    #[cfg(feature = "panel-database")]
+    fn ensure_database(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<DatabasePanel> {
+        if let Some(database) = &self.database {
+            return database.clone();
+        }
+        let tokens = self.tokens.clone();
+        let database = cx.new(|cx| DatabasePanel::new(tokens, window, cx));
+        let owner = self.owner.clone();
+        let linked = self.linked_environment.clone();
+        let project = self.project_id.clone();
+        let root = self.workspace_root.clone();
+        database.update(cx, |p, cx| {
+            p.set_owner(owner);
+            p.set_linked_environment(linked);
+            p.set_project(project, root, cx);
+            p.deliver_pending(cx);
+        });
+        self.database = Some(database.clone());
+        database
+    }
+
+    /// Mounts the MCP panel on first use with the latest theme tokens and project context.
+    #[cfg(feature = "panel-mcp")]
+    fn ensure_mcp(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Entity<McpPanel> {
+        if let Some(mcp) = &self.mcp {
+            return mcp.clone();
+        }
+        let tokens = self.tokens.clone();
+        let mcp = cx.new(|cx| McpPanel::new(tokens, window, cx));
+        let project = self.project_id.clone();
+        let root = self.workspace_root.clone();
+        mcp.update(cx, |p, cx| p.set_project(project, root, cx));
+        self.mcp = Some(mcp.clone());
+        mcp
+    }
+
+    /// Mounts the Pull Requests inbox on first use with the latest theme tokens and connection.
+    fn ensure_pull_requests(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<pull_request::inbox::PullRequestInbox> {
+        if let Some(pull_requests) = &self.pull_requests {
+            return pull_requests.clone();
+        }
+        let tokens = self.tokens.clone();
+        let connection = self.connection.clone();
+        let pull_requests =
+            cx.new(|cx| pull_request::inbox::PullRequestInbox::new(tokens, connection, window, cx));
+        cx.subscribe(
+            &pull_requests,
+            |this, _, target: &pull_request::inbox::OpenRequest, cx| {
+                let entry = &target.0;
+                this.pull_request.update(cx, |panel, cx| {
+                    panel.open_pull_request(
+                        entry.project_id.clone(),
+                        Some(entry.host.clone()),
+                        entry.repository.clone(),
+                        entry.number,
+                        Some(entry.url.clone()),
+                        cx,
+                    )
+                });
+                this.set_tab(RightPanelTab::PullRequest, cx);
+                cx.emit(RightPanelEvent::OpenTab(RightPanelTab::PullRequest));
+            },
+        )
+        .detach();
+        let active = self.surface_visible && self.tab == RightPanelTab::PullRequests;
+        pull_requests.update(cx, |p, cx| p.set_active(active, cx));
+        self.pull_requests = Some(pull_requests.clone());
+        pull_requests
+    }
+
     /// Opens a SQL query handed over from another surface (e.g. the Laravel toolbar) in the
     /// Database panel when that feature is enabled.
     #[cfg(feature = "panel-laravel-toolbar")]
-    fn open_database_query(&mut self, sql: String, cx: &mut Context<'_, Self>) {
+    fn open_database_query(
+        &mut self,
+        sql: String,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         #[cfg(feature = "panel-database")]
         {
-            self.database
-                .update(cx, |panel, cx| panel.set_agent_sql(sql, cx));
+            let database = self.ensure_database(window, cx);
+            database.update(cx, |panel, cx| panel.set_agent_sql(sql, cx));
             cx.emit(RightPanelEvent::OpenTab(RightPanelTab::Database));
         }
         #[cfg(not(feature = "panel-database"))]
-        let _ = (sql, cx);
+        let _ = (sql, window, cx);
     }
 
-    /// Hands `sql` to `owner`'s Database editor. It waits there until that thread shows with
-    /// its project's connections loaded (`openDatabaseQuery`). `Err` says why it was refused.
-    pub fn set_database_sql(
+    /// Dispatches an agent-initiated action targeting an optional panel, mounting that panel
+    /// on demand with `window`.
+    pub(crate) fn dispatch_agent_action(
         &mut self,
-        owner: &conn_state::PanelOwner,
-        sql: String,
+        action: AgentPanelAction,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Result<(), String> {
-        #[cfg(feature = "panel-database")]
-        {
-            self.database
-                .update(cx, |panel, cx| panel.queue_sql(owner, sql, cx))
-        }
-        #[cfg(not(feature = "panel-database"))]
-        {
-            let _ = (owner, sql, cx);
-            Err("The Database panel is not enabled in this build.".to_owned())
+    ) -> AgentPanelDispatch {
+        match action {
+            AgentPanelAction::DatabaseQuery { sql, connection } => {
+                #[cfg(feature = "panel-database")]
+                {
+                    let database = self.ensure_database(window, cx);
+                    AgentPanelDispatch::Database(
+                        database.update(cx, |panel, cx| panel.run_agent_query(sql, connection, cx)),
+                    )
+                }
+                #[cfg(not(feature = "panel-database"))]
+                {
+                    let _ = (sql, connection, window, cx);
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let _ = tx.send(Err(
+                        "The Database panel is not enabled in this build.".to_owned()
+                    ));
+                    AgentPanelDispatch::Database(rx)
+                }
+            }
+            AgentPanelAction::DatabaseQueueSql { owner, sql } => {
+                #[cfg(feature = "panel-database")]
+                {
+                    let database = self.ensure_database(window, cx);
+                    AgentPanelDispatch::Immediate(
+                        database.update(cx, |panel, cx| panel.queue_sql(&owner, sql, cx)),
+                    )
+                }
+                #[cfg(not(feature = "panel-database"))]
+                {
+                    let _ = (owner, sql, window, cx);
+                    AgentPanelDispatch::Immediate(Err(
+                        "The Database panel is not enabled in this build.".to_owned(),
+                    ))
+                }
+            }
+            AgentPanelAction::McpConnect(spec) => {
+                #[cfg(feature = "panel-mcp")]
+                {
+                    let mcp = self.ensure_mcp(window, cx);
+                    AgentPanelDispatch::McpConnect(
+                        mcp.update(cx, |panel, cx| panel.run_agent_connect(spec, cx)),
+                    )
+                }
+                #[cfg(not(feature = "panel-mcp"))]
+                {
+                    let _ = (spec, window, cx);
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let _ = tx.send(Err("The MCP panel is not enabled in this build.".to_owned()));
+                    AgentPanelDispatch::McpConnect(rx)
+                }
+            }
+            AgentPanelAction::McpCall(call) => {
+                #[cfg(feature = "panel-mcp")]
+                {
+                    let mcp = self.ensure_mcp(window, cx);
+                    AgentPanelDispatch::McpCall(
+                        mcp.update(cx, |panel, cx| panel.run_agent_call(call, cx)),
+                    )
+                }
+                #[cfg(not(feature = "panel-mcp"))]
+                {
+                    let _ = (call, window, cx);
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let _ = tx.send(Err("The MCP panel is not enabled in this build.".to_owned()));
+                    AgentPanelDispatch::McpCall(rx)
+                }
+            }
         }
     }
 
@@ -873,8 +1036,11 @@ impl RightPanel {
     /// The shown thread's panel owner, for what waits per thread (the Database query). Set it
     /// before [`Self::set_context`], so a waiting query never lands in another project.
     pub fn set_owner(&mut self, owner: Option<conn_state::PanelOwner>, cx: &mut Context<'_, Self>) {
+        self.owner = owner.clone();
         #[cfg(feature = "panel-database")]
-        self.database.update(cx, |p, _| p.set_owner(owner));
+        if let Some(database) = &self.database {
+            database.update(cx, |p, _| p.set_owner(owner));
+        }
         #[cfg(not(feature = "panel-database"))]
         let _ = (owner, cx);
     }
@@ -886,9 +1052,11 @@ impl RightPanel {
         environment: Option<String>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.linked_environment = environment.clone();
         #[cfg(feature = "panel-database")]
-        self.database
-            .update(cx, |p, _| p.set_linked_environment(environment));
+        if let Some(database) = &self.database {
+            database.update(cx, |p, _| p.set_linked_environment(environment));
+        }
         #[cfg(not(feature = "panel-database"))]
         let _ = (environment, cx);
     }
@@ -896,8 +1064,9 @@ impl RightPanel {
     /// A deleted thread's waiting Database query goes with it.
     pub fn forget_owner(&mut self, owner: &conn_state::PanelOwner, cx: &mut Context<'_, Self>) {
         #[cfg(feature = "panel-database")]
-        self.database
-            .update(cx, |panel, _| panel.forget_owner(owner));
+        if let Some(database) = &self.database {
+            database.update(cx, |panel, _| panel.forget_owner(owner));
+        }
         #[cfg(not(feature = "panel-database"))]
         let _ = (owner, cx);
     }
@@ -920,74 +1089,24 @@ impl RightPanel {
         self.files.clone()
     }
 
+    #[cfg(all(test, feature = "panel-api"))]
+    pub(crate) fn api_for_test(&self) -> Option<Entity<ApiPanel>> {
+        self.api.clone()
+    }
+
     #[cfg(all(test, feature = "panel-database"))]
-    pub(crate) fn database_for_test(&self) -> Entity<DatabasePanel> {
+    pub(crate) fn database_for_test(&self) -> Option<Entity<DatabasePanel>> {
         self.database.clone()
     }
 
-    /// Runs an agent's read-only SQL query in the Database panel and resolves with its result.
-    pub fn run_agent_database_query(
-        &mut self,
-        sql: String,
-        connection: Option<String>,
-        cx: &mut Context<'_, Self>,
-    ) -> tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelDatabaseResult, String>>
-    {
-        #[cfg(feature = "panel-database")]
-        {
-            self.database
-                .update(cx, |panel, cx| panel.run_agent_query(sql, connection, cx))
-        }
-        #[cfg(not(feature = "panel-database"))]
-        {
-            let _ = (sql, connection, cx);
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let _ = tx.send(Err(
-                "The Database panel is not enabled in this build.".to_owned()
-            ));
-            rx
-        }
+    #[cfg(all(test, feature = "panel-mcp"))]
+    pub(crate) fn mcp_for_test(&self) -> Option<Entity<McpPanel>> {
+        self.mcp.clone()
     }
 
-    /// Connects an MCP server in the MCP panel for an agent and resolves with its tools list.
-    pub fn run_agent_mcp_connect(
-        &mut self,
-        spec: conn_contract::AgentPanelMcpServer,
-        cx: &mut Context<'_, Self>,
-    ) -> tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpResult, String>> {
-        #[cfg(feature = "panel-mcp")]
-        {
-            self.mcp
-                .update(cx, |panel, cx| panel.run_agent_connect(spec, cx))
-        }
-        #[cfg(not(feature = "panel-mcp"))]
-        {
-            let _ = (spec, cx);
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let _ = tx.send(Err("The MCP panel is not enabled in this build.".to_owned()));
-            rx
-        }
-    }
-
-    /// Calls an MCP tool in the MCP panel for an agent and resolves with its output.
-    pub fn run_agent_mcp_call(
-        &mut self,
-        call: conn_contract::AgentPanelMcpCall,
-        cx: &mut Context<'_, Self>,
-    ) -> tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpCallResult, String>>
-    {
-        #[cfg(feature = "panel-mcp")]
-        {
-            self.mcp
-                .update(cx, |panel, cx| panel.run_agent_call(call, cx))
-        }
-        #[cfg(not(feature = "panel-mcp"))]
-        {
-            let _ = (call, cx);
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let _ = tx.send(Err("The MCP panel is not enabled in this build.".to_owned()));
-            rx
-        }
+    #[cfg(test)]
+    pub(crate) fn pull_requests_mounted_for_test(&self) -> bool {
+        self.pull_requests.is_some()
     }
 
     /// Subscribes to app-wide Orbit Gateway Reverb events from the shared Tasks WebSocket.
@@ -1021,8 +1140,9 @@ impl RightPanel {
             .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
         self.pull_request
             .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
-        self.pull_requests
-            .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        if let Some(pull_requests) = &self.pull_requests {
+            pull_requests.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        }
         self.linked_items
             .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
         for (_, browser) in &self.browsers {
@@ -1059,20 +1179,24 @@ impl RightPanel {
         self.terminal
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         #[cfg(feature = "panel-api")]
-        self.api
-            .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        if let Some(api) = &self.api {
+            api.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         #[cfg(feature = "panel-database")]
-        self.database
-            .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        if let Some(database) = &self.database {
+            database.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         #[cfg(feature = "panel-mcp")]
-        self.mcp
-            .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        if let Some(mcp) = &self.mcp {
+            mcp.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         self.tasks
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         self.pull_request
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
-        self.pull_requests
-            .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        if let Some(pull_requests) = &self.pull_requests {
+            pull_requests.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         self.linked_items
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         self.device
@@ -1086,9 +1210,11 @@ impl RightPanel {
     /// The Conn server (Orbit environment) the thread runs on.
     pub fn set_environment(&mut self, environment_id: String, cx: &mut Context<'_, Self>) {
         #[cfg(feature = "panel-api")]
-        self.api.update(cx, |api, cx| {
-            api.set_environment(environment_id.clone(), cx)
-        });
+        if let Some(api) = &self.api {
+            api.update(cx, |api, cx| {
+                api.set_environment(environment_id.clone(), cx)
+            });
+        }
         for (_, browser) in &self.browsers {
             browser.update(cx, |b, cx| b.set_environment(environment_id.clone(), cx));
         }
@@ -1132,7 +1258,9 @@ impl RightPanel {
         if self.project_id != project_id || self.workspace_root != workspace_root {
             let key = project_id.clone();
             #[cfg(feature = "panel-api")]
-            self.api.update(cx, |p, cx| p.set_project(key.clone(), cx));
+            if let Some(api) = &self.api {
+                api.update(cx, |p, cx| p.set_project(key.clone(), cx));
+            }
             for_each_project_panel(self, key, workspace_root.clone(), cx);
         }
         self.project_id = project_id;
@@ -1155,7 +1283,9 @@ impl RightPanel {
         let root = self.workspace_root.clone();
         for_each_thread_panel(self, root, thread_id, thread_shell, cx);
         #[cfg(feature = "panel-database")]
-        self.database.update(cx, |p, cx| p.deliver_pending(cx));
+        if let Some(database) = &self.database {
+            database.update(cx, |p, cx| p.deliver_pending(cx));
+        }
         cx.notify();
     }
 
@@ -1268,8 +1398,9 @@ impl RightPanel {
         self.diff.update(cx, |p, cx| p.set_active(show_diff, cx));
         self.pull_request
             .update(cx, |p, cx| p.set_active(show_pr, cx));
-        self.pull_requests
-            .update(cx, |p, cx| p.set_active(show_pr_inbox, cx));
+        if let Some(pull_requests) = &self.pull_requests {
+            pull_requests.update(cx, |p, cx| p.set_active(show_pr_inbox, cx));
+        }
         self.linked_items
             .update(cx, |p, cx| p.set_active(show_linked, cx));
     }
@@ -1571,14 +1702,14 @@ impl Render for RightPanel {
                 None => div().into_any_element(),
             },
             #[cfg(feature = "panel-api")]
-            RightPanelTab::Api => self.api.clone().into_any_element(),
+            RightPanelTab::Api => self.ensure_api(window, cx).into_any_element(),
             #[cfg(not(feature = "panel-api"))]
             RightPanelTab::Api => {
                 chrome::empty_state(&self.tokens, "The API panel is not enabled in this build.")
                     .into_any_element()
             }
             #[cfg(feature = "panel-database")]
-            RightPanelTab::Database => self.database.clone().into_any_element(),
+            RightPanelTab::Database => self.ensure_database(window, cx).into_any_element(),
             #[cfg(not(feature = "panel-database"))]
             RightPanelTab::Database => chrome::empty_state(
                 &self.tokens,
@@ -1586,14 +1717,14 @@ impl Render for RightPanel {
             )
             .into_any_element(),
             #[cfg(feature = "panel-mcp")]
-            RightPanelTab::Mcp => self.mcp.clone().into_any_element(),
+            RightPanelTab::Mcp => self.ensure_mcp(window, cx).into_any_element(),
             #[cfg(not(feature = "panel-mcp"))]
             RightPanelTab::Mcp => {
                 chrome::empty_state(&self.tokens, "The MCP panel is not enabled in this build.")
                     .into_any_element()
             }
             RightPanelTab::Tasks => self.tasks.clone().into_any_element(),
-            RightPanelTab::PullRequests => self.pull_requests.clone().into_any_element(),
+            RightPanelTab::PullRequests => self.ensure_pull_requests(window, cx).into_any_element(),
             RightPanelTab::PullRequest => self.pull_request.clone().into_any_element(),
             RightPanelTab::LinkedItems => self.linked_items.clone().into_any_element(),
             RightPanelTab::Device => self.device.clone().into_any_element(),
@@ -1696,17 +1827,21 @@ fn for_each_project_panel(
     cx: &mut Context<'_, RightPanel>,
 ) {
     #[cfg(feature = "panel-database")]
-    panel.database.update(cx, |p, cx| {
-        p.set_project(project_key.clone(), workspace_root.clone(), cx);
-    });
+    if let Some(database) = &panel.database {
+        database.update(cx, |p, cx| {
+            p.set_project(project_key.clone(), workspace_root.clone(), cx);
+        });
+    }
     #[cfg(feature = "panel-mcp")]
-    panel.mcp.update(cx, |p, cx| {
-        p.set_project(project_key.clone(), workspace_root.clone(), cx);
-    });
+    if let Some(mcp) = &panel.mcp {
+        mcp.update(cx, |p, cx| {
+            p.set_project(project_key.clone(), workspace_root.clone(), cx);
+        });
+    }
     #[cfg(feature = "panel-api")]
-    panel
-        .api
-        .update(cx, |p, cx| p.set_workspace_root(workspace_root.clone(), cx));
+    if let Some(api) = &panel.api {
+        api.update(cx, |p, cx| p.set_workspace_root(workspace_root.clone(), cx));
+    }
     panel.tasks.update(cx, |p, cx| {
         p.set_project(project_key, workspace_root, cx);
     });

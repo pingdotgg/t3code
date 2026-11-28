@@ -5240,17 +5240,21 @@ fn a_background_database_query_waits_for_its_thread_and_connections(cx: &mut Tes
             "focusWindow": true,
         }))
     };
-    let shown = cx.update(|cx| {
-        app.update(cx, |app, cx| {
-            app.prepare_background_panel_for_test(&ask(false), cx)
+    let shown = cx
+        .update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.prepare_background_panel_for_test(&ask(false), window, cx)
+            })
         })
-    });
+        .expect("window");
     assert_eq!(shown, None);
-    let ran = cx.update(|cx| {
-        app.update(cx, |app, cx| {
-            app.prepare_background_panel_for_test(&ask(true), cx)
+    let ran = cx
+        .update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.prepare_background_panel_for_test(&ask(true), window, cx)
+            })
         })
-    });
+        .expect("window");
     assert_eq!(
         ran.as_deref(),
         Some("not on thread The query is in its Database panel.")
@@ -5260,6 +5264,7 @@ fn a_background_database_query_waits_for_its_thread_and_connections(cx: &mut Tes
             .right_panel_for_test()
             .read(cx)
             .database_for_test()
+            .expect("database panel mounted by background sql")
     });
     let other = cx.update(|cx| app.read(cx).panel_owner_for_test("thread-other"));
     cx.update(|cx| {
@@ -5990,12 +5995,6 @@ fn a_linked_agent_never_drives_the_primary_thread_with_the_same_id(cx: &mut Test
     });
     let linked = conn_state::PanelOwner::new("mini", "thread-selected");
     assert_ne!(primary, linked);
-    let database = cx.update(|cx| {
-        app.read(cx)
-            .right_panel_for_test()
-            .read(cx)
-            .database_for_test()
-    });
     let ask = |id: &str| {
         panel_request(json!({
             "requestId": id,
@@ -6030,6 +6029,11 @@ fn a_linked_agent_never_drives_the_primary_thread_with_the_same_id(cx: &mut Test
             app.right_panel_tabs().tabs().is_empty() && !app.layout().right_panel_open,
             "the primary T's panel is untouched"
         );
+        let database = app
+            .right_panel_for_test()
+            .read(cx)
+            .database_for_test()
+            .expect("database panel mounted by background sql");
         let db = database.read(cx);
         assert_eq!(db.pending_sql_for_test(&primary), None);
         assert_eq!(
@@ -6117,7 +6121,8 @@ fn the_thirty_third_waiting_query_is_refused_and_the_first_kept(cx: &mut TestApp
             .read(cx)
             .right_panel_for_test()
             .read(cx)
-            .database_for_test();
+            .database_for_test()
+            .expect("database panel mounted");
         let db = database.read(cx);
         assert_eq!(
             db.pending_sql_for_test(&first).as_deref(),
@@ -6303,17 +6308,20 @@ fn the_primarys_agent_requests_wait_for_the_server_to_say_who_it_is(cx: &mut Tes
         render_frames(cx, window);
         rx.try_recv().expect("answered").panel
     };
-    let database = cx.update(|cx| {
-        app.read(cx)
-            .right_panel_for_test()
-            .read(cx)
-            .database_for_test()
-    });
     let waiting = |cx: &mut TestAppContext, environment: &str| {
         cx.update(|cx| {
-            database
+            app.read(cx)
+                .right_panel_for_test()
                 .read(cx)
-                .pending_sql_for_test(&conn_state::PanelOwner::new(environment, "thread-other"))
+                .database_for_test()
+                .and_then(|database| {
+                    database
+                        .read(cx)
+                        .pending_sql_for_test(&conn_state::PanelOwner::new(
+                            environment,
+                            "thread-other",
+                        ))
+                })
         })
     };
 
@@ -6451,16 +6459,6 @@ fn a_linked_threads_sql_never_uses_this_macs_env(cx: &mut TestAppContext) {
         })
     });
     render_frames(cx, window);
-    let database = cx.update(|cx| {
-        app.read(cx)
-            .right_panel_for_test()
-            .read(cx)
-            .database_for_test()
-    });
-    assert!(
-        !cx.update(|cx| database.read(cx).offers_env_connection_for_test()),
-        "no connection from this Mac's .env"
-    );
     let mut answer = cx.update(|cx| {
         app.update(cx, |app, cx| {
             app.dispatch_agent_panel_request_for_test(
@@ -6479,6 +6477,17 @@ fn a_linked_threads_sql_never_uses_this_macs_env(cx: &mut TestAppContext) {
     });
     render_frames(cx, window);
     let response = answer.try_recv().expect("answered").panel;
+    let database = cx.update(|cx| {
+        app.read(cx)
+            .right_panel_for_test()
+            .read(cx)
+            .database_for_test()
+            .expect("database panel mounted by agent query")
+    });
+    assert!(
+        !cx.update(|cx| database.read(cx).offers_env_connection_for_test()),
+        "no connection from this Mac's .env"
+    );
     assert!(!response.ok);
     assert!(response.database.is_none(), "nothing ran");
     assert_eq!(
@@ -8149,4 +8158,163 @@ async fn a_file_link_in_a_linked_thread_reads_on_its_own_environment(cx: &mut Te
         error,
         Some((file.to_owned(), "This file does not exist.".to_owned()))
     );
+}
+
+#[gpui_kit::test]
+fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut TestAppContext) {
+    use conn_state::RightPanelTab;
+
+    let (window, app) = mount_two_thread_app(cx);
+    render_frames(cx, window);
+
+    // Optional and inbox panels start unmounted.
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        #[cfg(feature = "panel-api")]
+        assert!(panel.api_for_test().is_none(), "api starts unmounted");
+        #[cfg(feature = "panel-database")]
+        assert!(
+            panel.database_for_test().is_none(),
+            "database starts unmounted"
+        );
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none(), "mcp starts unmounted");
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests inbox starts unmounted"
+        );
+    });
+
+    // Opening the API tab mounts only API.
+    #[cfg(feature = "panel-api")]
+    {
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.select_right_panel_tab(RightPanelTab::Api, cx);
+            })
+        });
+        render_frames(cx, window);
+        cx.read(|cx| {
+            let panel = app.read(cx).right_panel_for_test().read(cx);
+            assert!(panel.api_for_test().is_some(), "api mounted on tab open");
+            #[cfg(feature = "panel-database")]
+            assert!(
+                panel.database_for_test().is_none(),
+                "database stays unmounted"
+            );
+            #[cfg(feature = "panel-mcp")]
+            assert!(panel.mcp_for_test().is_none(), "mcp stays unmounted");
+            assert!(
+                !panel.pull_requests_mounted_for_test(),
+                "pull requests inbox stays unmounted"
+            );
+        });
+    }
+
+    // Opening PullRequests mounts only PullRequests.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::PullRequests, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            panel.pull_requests_mounted_for_test(),
+            "pull requests inbox mounted on tab open"
+        );
+        #[cfg(feature = "panel-database")]
+        assert!(
+            panel.database_for_test().is_none(),
+            "database stays unmounted"
+        );
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none(), "mcp stays unmounted");
+    });
+
+    // Opening MCP mounts only MCP.
+    #[cfg(feature = "panel-mcp")]
+    {
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.select_right_panel_tab(RightPanelTab::Mcp, cx);
+            })
+        });
+        render_frames(cx, window);
+        cx.read(|cx| {
+            let panel = app.read(cx).right_panel_for_test().read(cx);
+            assert!(panel.mcp_for_test().is_some(), "mcp mounted on tab open");
+            #[cfg(feature = "panel-database")]
+            assert!(
+                panel.database_for_test().is_none(),
+                "database stays unmounted"
+            );
+        });
+    }
+}
+
+#[cfg(feature = "panel-database")]
+#[gpui_kit::test]
+fn agent_panel_dispatch_mounts_only_target_lazy_panel_with_context(cx: &mut TestAppContext) {
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        })
+    });
+    render_frames(cx, window);
+
+    // All lazy panels start unmounted.
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        #[cfg(feature = "panel-api")]
+        assert!(panel.api_for_test().is_none());
+        assert!(panel.database_for_test().is_none());
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none());
+        assert!(!panel.pull_requests_mounted_for_test());
+    });
+
+    // Dispatch an agent database request for a background thread: mounts only Database with
+    // the queued SQL, leaving other lazy panels unmounted.
+    let mut answer = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "lazy-db-req",
+                    "threadId": "thread-other",
+                    "panel": "database",
+                    "sql": "select 42",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let response = answer.try_recv().expect("dispatch answered").panel;
+    assert!(response.ok, "{:?}", response.error);
+
+    let other_owner = cx.read(|cx| app.read(cx).panel_owner_for_test("thread-other"));
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        #[cfg(feature = "panel-api")]
+        assert!(panel.api_for_test().is_none(), "api stays unmounted");
+        #[cfg(feature = "panel-mcp")]
+        assert!(panel.mcp_for_test().is_none(), "mcp stays unmounted");
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests stays unmounted"
+        );
+        let db = panel
+            .database_for_test()
+            .expect("database mounted by agent dispatch");
+        assert_eq!(
+            db.read(cx).pending_sql_for_test(&other_owner).as_deref(),
+            Some("select 42")
+        );
+    });
 }
