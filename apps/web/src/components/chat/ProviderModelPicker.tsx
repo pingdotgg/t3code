@@ -437,7 +437,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             <span {...triggerTextProps}>
               {triggerText}
               {props.environmentId !== null && !selectedEntries ? (
-                <ComposerUsageMeter environmentId={props.environmentId} instanceId={props.activeInstanceId} model={props.model} />
+                <ComposerUsageMeter
+                  environmentId={props.environmentId}
+                  instanceId={props.activeInstanceId}
+                  model={props.model}
+                />
               ) : null}
             </span>
           ) : (

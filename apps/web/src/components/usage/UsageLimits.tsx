@@ -44,12 +44,21 @@ import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsC
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function LimitBarFill({ remaining, color, className }: {
+export function LimitBarFill({
+  remaining,
+  color,
+  className,
+}: {
   readonly remaining: number;
   readonly color: string;
   readonly className: string;
 }) {
-  return <div className={`rounded-full ${className}`} style={{ width: `${remaining}%`, backgroundColor: color }} />;
+  return (
+    <span
+      className={`block rounded-full ${className}`}
+      style={{ width: `${remaining}%`, backgroundColor: color }}
+    />
+  );
 }
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
@@ -205,7 +214,11 @@ function WindowBar({
       <div className="absolute inset-0" style={paceMark?.gap}>
         <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
         {remaining > 0 ? (
-          <LimitBarFill remaining={remaining} color={color} className="absolute inset-y-1.5 left-0" />
+          <LimitBarFill
+            remaining={remaining}
+            color={color}
+            className="absolute inset-y-1.5 left-0"
+          />
         ) : null}
       </div>
       {paceMark ? (

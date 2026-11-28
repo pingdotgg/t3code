@@ -60,19 +60,61 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 
 describe("composer usage meter", () => {
   it("uses the selected account's five-hour window instead of a weekly allowance", () => {
-    expect(composerUsageRemaining(provider({ usageLimits: { checkedAt: new Date(now).toISOString(), windows: [
-      { ...window, id: "weekly", windowDurationMins: 10080, usedPercent: 90 }, window,
-    ] } }), "gpt-6.1-sol")).toBe(60);
-    expect(composerUsageRemaining(provider({ usageLimits: { checkedAt: new Date(now).toISOString(), windows: [{ ...window, usedPercent: 100 }] } }), "gpt-6.1-sol")).toBe(0);
+    expect(
+      composerUsageRemaining(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00.000Z",
+            windows: [
+              { ...window, id: "weekly", windowDurationMins: 10080, usedPercent: 90 },
+              window,
+            ],
+          },
+        }),
+        "gpt-6.1-sol",
+      ),
+    ).toBe(60);
+    expect(
+      composerUsageRemaining(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00.000Z",
+            windows: [{ ...window, usedPercent: 100 }],
+          },
+        }),
+        "gpt-6.1-sol",
+      ),
+    ).toBe(0);
   });
 
   it("hides missing, unavailable and model-specific windows for another model", () => {
     expect(composerUsageRemaining(undefined, "model")).toBeNull();
     expect(composerUsageRemaining(provider({}), "model")).toBeNull();
-    for (const windows of [[], [{ ...window, windowDurationMins: 10080 }], [{ ...window, modelIds: ["other"] }], [{ ...window, providerIds: ["other"] }]]) {
-      expect(composerUsageRemaining(provider({ usageLimits: { checkedAt: new Date(now).toISOString(), windows } }), "model")).toBeNull();
+    for (const windows of [
+      [],
+      [{ ...window, windowDurationMins: 10080 }],
+      [{ ...window, modelIds: ["other"] }],
+      [{ ...window, providerIds: ["other"] }],
+    ]) {
+      expect(
+        composerUsageRemaining(
+          provider({ usageLimits: { checkedAt: "2026-09-03T12:00:00.000Z", windows } }),
+          "model",
+        ),
+      ).toBeNull();
     }
-    expect(composerUsageRemaining(provider({ usageLimits: { checkedAt: new Date(now).toISOString(), windows: [window], unavailable: { reason: "probeFailed" } } }), "model")).toBeNull();
+    expect(
+      composerUsageRemaining(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00.000Z",
+            windows: [window],
+            unavailable: { reason: "probeFailed" },
+          },
+        }),
+        "model",
+      ),
+    ).toBeNull();
   });
 });
 

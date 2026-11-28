@@ -59,7 +59,13 @@ describe("filterSettingsSections", () => {
       query: "accounts",
       expected: [["Server settings", ["Provider accounts"]]],
     },
-    { query: "usage", expected: [[null, ["Usage"]], ["Interface", ["Appearance"]]] },
+    {
+      query: "usage",
+      expected: [
+        [null, ["Usage"]],
+        ["Interface", ["Appearance"]],
+      ],
+    },
     { query: "usage limits", expected: [["Interface", ["Appearance"]]] },
     { query: "pin", expected: [["Code", ["Projects"]]] },
     { query: "pin project", expected: [["Code", ["Projects"]]] },

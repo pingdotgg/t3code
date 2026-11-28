@@ -720,7 +720,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         onPress={openSettings}
       />
       {compactEditor.isExpanded ? (
-        <ComposerUsageMeter environmentId={props.environmentId} instanceId={currentModelSelection.instanceId} model={currentModelSelection.model} />
+        <ComposerUsageMeter
+          environmentId={props.environmentId}
+          instanceId={currentModelSelection.instanceId}
+          model={currentModelSelection.model}
+        />
       ) : null}
     </View>
   );

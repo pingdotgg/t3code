@@ -3238,7 +3238,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3250,7 +3253,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -11543,7 +11549,6 @@
   "ca8b75a7d7d7ce7e": "Duplikuj motyw",
   "f2043e87a10cb831": "Edytuj motyw",
   "595bdeefcdc9bf31": "Eksportuj plik motywu",
-  "b480281b3791b685": "Wybierz, co pokazuje karta szczegółów wątku. Możesz też kliknąć kartę prawym przyciskiem.",
   "662288b90e19635f": "Zresetuj szczegóły wątku do domyślnych",
   "871d059d88548434": "Szczegóły wątku: włączone {enabled} z {total}",
   "cec1fbb8b4c9180d": [
@@ -13170,5 +13175,6 @@
   "236911500e5aff7c": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "81aafe06d7fede9a": "Miejsce, w którym T3 Code trzyma dane i worktree",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno."
+  "79a21371b8db96da": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
+  "a39700e6ac0b969b": "Wybierz zawartość karty szczegółów wątku. Limity użycia pokazują też pięciogodzinny wskaźnik pod modelem w polu wiadomości. Możesz również kliknąć kartę prawym przyciskiem myszy."
 }

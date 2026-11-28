@@ -55,15 +55,36 @@ export function useBarColor(driver: Driver | undefined): string | null {
   return kind ? colors[kind] : null;
 }
 
-export function UsageLimitBar({ remaining, color, thin = false, width }: {
+export function UsageLimitBar({
+  remaining,
+  color,
+  thin = false,
+  width,
+}: {
   readonly remaining: number;
   readonly color: string | null;
   readonly thin?: boolean;
   readonly width?: number;
 }) {
   return (
-    <View className={thin ? "h-0.5 flex-row overflow-hidden rounded-full bg-subtle" : "h-1.5 flex-row overflow-hidden rounded-full bg-subtle"} style={width ? { width } : undefined}>
-      <View className={remaining <= 10 ? "h-full rounded-full bg-red-500" : remaining <= 30 ? "h-full rounded-full bg-amber-500" : "h-full rounded-full bg-foreground"} style={[{ flex: remaining }, remaining > 30 && color ? { backgroundColor: color } : null]} />
+    <View
+      className={
+        thin
+          ? "h-0.5 flex-row overflow-hidden rounded-full bg-subtle"
+          : "h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
+      }
+      style={width ? { width } : undefined}
+    >
+      <View
+        className={
+          remaining <= 10
+            ? "h-full rounded-full bg-red-500"
+            : remaining <= 30
+              ? "h-full rounded-full bg-amber-500"
+              : "h-full rounded-full bg-foreground"
+        }
+        style={[{ flex: remaining }, remaining > 30 && color ? { backgroundColor: color } : null]}
+      />
       <View style={{ flex: 100 - remaining }} />
     </View>
   );
