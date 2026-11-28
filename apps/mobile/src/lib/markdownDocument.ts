@@ -11,7 +11,43 @@ import {
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkKeepWindowsProsePaths);
+
+const AUTOLINK_LITERAL_NAMES = new Set(["wwwAutolink", "protocolAutolink", "emailAutolink"]);
+
+// Disable GFM autolink literals so findAndReplace never strips source offsets from paragraph nodes.
+function remarkWithoutAutolinkLiterals(this: Processor) {
+  const data = this.data();
+  data.micromarkExtensions = data.micromarkExtensions?.map((extension) => {
+    if (!extension.text) return extension;
+    const text: typeof extension.text = {};
+    for (const [code, value] of Object.entries(extension.text)) {
+      if (Array.isArray(value)) {
+        const filtered = value.filter(
+          (item) => !item.name || !AUTOLINK_LITERAL_NAMES.has(item.name),
+        );
+        if (filtered.length > 0) text[Number(code)] = filtered;
+      } else if (value && (!value.name || !AUTOLINK_LITERAL_NAMES.has(value.name))) {
+        text[Number(code)] = value;
+      }
+    }
+    return { ...extension, text };
+  });
+  data.fromMarkdownExtensions = data.fromMarkdownExtensions?.flatMap((extension) => {
+    const keep = (item: { enter?: object | null | undefined }) =>
+      !(item.enter && "literalAutolink" in item.enter);
+    if (Array.isArray(extension)) return [extension.filter(keep)];
+    return keep(extension) ? [extension] : [];
+  });
+}
+
+const literalTildeParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkWithoutAutolinkLiterals);
 export type MarkdownNode = Root | RootContent;
 
 interface MarkdownEdit {
@@ -498,7 +534,7 @@ function markdownWithWindowsPathDestinations(markdown: string): string {
   }
   unified()
     .use(remarkParse)
-    .use(remarkGfm)
+    .use(remarkGfm, { singleTilde: false })
     .use(function (this: Processor) {
       (this.data().fromMarkdownExtensions ??= []).push({
         exit: { resourceDestinationString: record, definitionDestinationString: record },
@@ -570,8 +606,437 @@ export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
 }
 
-export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
+export function markdownForNativeRendering(
+  markdown: string,
+  fileLink: RegExp,
+  latexMath = false,
+): string {
+  return markdownWithLiteralTildes(
+    transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true),
+    latexMath,
+  );
+}
+
+interface MathRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+function nativeMathContains(source: string, scope: MarkdownNode): (offset: number) => boolean {
+  const marks: Array<MathRange & { value: string }> = [];
+  const collect = (node: MarkdownNode) => {
+    const { position } = node;
+    if (position?.start.offset === undefined) return;
+    const offset = position.start.offset;
+    // md4c resolves explicit links before math and bare autolinks after it.
+    if (
+      node !== scope &&
+      (node.type === "linkReference" ||
+        (node.type === "link" && (source[offset] === "[" || source[offset] === "<")))
+    )
+      return;
+    if ("children" in node) node.children.forEach(collect);
+    if (node.type !== "text") return;
+    const raw = source.slice(offset, position.end.offset);
+    for (const match of raw.matchAll(/\\[\\$()[\]]|\$+/g)) {
+      const value = match[0];
+      if (value === "\\\\" || value === "\\$" || value.length > 2) continue;
+      const start = offset + match.index;
+      marks.push({ start, end: start + value.length, value });
+    }
+  };
+  collect(scope);
+  const ranges: MathRange[] = [];
+  const missingClosers = new Set<string>();
+  const boundary = /[\s\p{P}\p{S}]/u;
+  let opener: (typeof marks)[number] | undefined;
+  for (let index = 0; index < marks.length; index += 1) {
+    const mark = marks[index]!;
+    const { value, start, end } = mark;
+    if (value === "\\(" || value === "\\[") {
+      const closer = value === "\\(" ? "\\)" : "\\]";
+      if (missingClosers.has(closer)) continue;
+      let next = index + 1;
+      while (next < marks.length && marks[next]!.value !== closer) next += 1;
+      if (next === marks.length) {
+        missingClosers.add(closer);
+        continue;
+      }
+      ranges.push({ start, end: marks[next]!.end });
+      index = next;
+      continue;
+    }
+    if (!value.startsWith("$")) continue;
+    // md4c cannot close a formula before a word or digit, as in a second price.
+    const after = source.codePointAt(end);
+    if (
+      opener?.value === value &&
+      (after === undefined || boundary.test(String.fromCodePoint(after)))
+    ) {
+      ranges.push({ start: opener.start, end });
+      opener = undefined;
+    } else {
+      const before = Array.from(source.slice(Math.max(0, start - 2), start)).at(-1);
+      if (before === undefined || boundary.test(before)) opener = mark;
+    }
+  }
+
+  ranges.sort((a, b) => a.start - b.start);
+  let next = 0;
+  let end = 0;
+  // Edits are visited in source order, so each math range is read once.
+  return (offset) => {
+    while (ranges[next] && ranges[next]!.start <= offset) {
+      end = Math.max(end, ranges[next]!.end);
+      next += 1;
+    }
+    return offset < end;
+  };
+}
+
+const PERMISSIVE_URL_START = /(?:https?|ftp):\/\/|www\./g;
+const SCHEME_AFTER_CHARS = ")}].!?,;:*_~'\"`<>";
+const WWW_AFTER_CHARS = ")}].!?,;";
+const SCHEME_TRAILING_PUNCT = "?!.,:;*";
+
+function isAsciiAlnum(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+/** Match one permissive autolink segment following md4c's `md_analyze_permissive_autolink_segment`. */
+function scanPermissiveSegment(
+  text: string,
+  start: number,
+  end: number,
+  componentDelim: string,
+  wordExtra: string,
+  wordDelims: string,
+): { end: number; components: number } | null {
+  let off = start;
+  let components = 0;
+  let openParens = 0;
+  let seenWordDelim = true;
+  let seenComponentDelim = true;
+  let componentBeg = start;
+
+  while (off < end) {
+    const ch = text[off]!;
+    if (ch === "(") {
+      openParens += 1;
+    } else if (ch === ")") {
+      if (openParens <= 0) break;
+      openParens -= 1;
+    }
+
+    if (isAsciiAlnum(ch) || wordExtra.includes(ch)) {
+      seenWordDelim = false;
+      seenComponentDelim = false;
+    } else {
+      if (seenWordDelim) break;
+      if (wordDelims.includes(ch)) {
+        seenWordDelim = true;
+      } else if (componentDelim && ch === componentDelim) {
+        if (seenComponentDelim) break;
+        seenComponentDelim = true;
+        componentBeg = off;
+        components += 1;
+      } else {
+        break;
+      }
+    }
+    off += 1;
+  }
+
+  if (seenWordDelim || seenComponentDelim) off -= 1;
+  if (off !== componentBeg) components += 1;
+  if (openParens !== 0) return null;
+  return { end: off, components };
+}
+
+function backtickCodeContains(
+  source: string,
+  rangeStart: number,
+  rangeEnd: number,
+): (offset: number) => boolean {
+  const raw = source.slice(rangeStart, rangeEnd);
+  const ranges: MathRange[] = [];
+  const missingLengths = new Set<number>();
+  let index = 0;
+  while (index < raw.length) {
+    if (raw[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (raw[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let ticks = 1;
+    while (index + ticks < raw.length && raw[index + ticks] === "`") ticks += 1;
+    if (missingLengths.has(ticks)) {
+      index += ticks;
+      continue;
+    }
+    let search = index + ticks;
+    let close = -1;
+    while (search < raw.length) {
+      if (raw[search] === "`") {
+        let len = 1;
+        while (search + len < raw.length && raw[search + len] === "`") len += 1;
+        if (len === ticks) {
+          close = search + len;
+          break;
+        }
+        search += len;
+      } else {
+        search += 1;
+      }
+    }
+    if (close !== -1) {
+      ranges.push({ start: rangeStart + index, end: rangeStart + close });
+      index = close;
+    } else {
+      missingLengths.add(ticks);
+      index += ticks;
+    }
+  }
+  let next = 0;
+  let end = 0;
+  return (offset) => {
+    while (ranges[next] && ranges[next]!.start <= offset) {
+      end = Math.max(end, ranges[next]!.end);
+      next += 1;
+    }
+    return offset < end;
+  };
+}
+
+/** Find md4c permissive URL/WWW autolinks inside one text node (matching `enrmrkd.c`). */
+function permissiveUrlAutolinks(
+  source: string,
+  nodeStart: number,
+  nodeEnd: number,
+  insideInlineContainer: boolean,
+): Array<{ start: number; end: number; scheme: boolean; url: string }> {
+  const raw = source.slice(nodeStart, nodeEnd);
+  if (!raw.includes("://") && !raw.includes("www.")) return [];
+  const urls: Array<{ start: number; end: number; scheme: boolean; url: string }> = [];
+  let minStart = nodeStart;
+  let lineEnd = nodeStart;
+  for (const match of raw.matchAll(PERMISSIVE_URL_START)) {
+    const beg = nodeStart + match.index;
+    if (beg < minStart) continue;
+    const scheme = match[0] !== "www.";
+    const prev = beg > 0 ? source[beg - 1] : undefined;
+    const validBefore =
+      prev === undefined ||
+      prev === "\r" ||
+      prev === "\n" ||
+      /[\s({[]/u.test(prev) ||
+      (beg === nodeStart && (insideInlineContainer || prev === ">" || prev === "|"));
+    if (!validBefore) continue;
+
+    // Limit scan to the current line; advance monotonically so long lines stay linear.
+    if (beg >= lineEnd) {
+      lineEnd = nodeEnd;
+      for (let index = beg + match[0].length; index < nodeEnd; index += 1) {
+        if (source[index] === "\r" || source[index] === "\n") {
+          lineEnd = index;
+          break;
+        }
+      }
+    }
+
+    const host = scanPermissiveSegment(source, beg + match[0].length, lineEnd, ".", "", "-_");
+    if (!host || host.components < (scheme ? 1 : 2)) continue;
+    let end = host.end;
+
+    if (scheme && end + 1 < lineEnd && source[end] === ":" && /\d/.test(source[end + 1]!)) {
+      end += 1;
+      while (end < lineEnd && /\d/.test(source[end]!)) end += 1;
+    }
+
+    if (end < lineEnd && source[end] === "/") {
+      const path = scanPermissiveSegment(
+        source,
+        end + 1,
+        lineEnd,
+        "/",
+        scheme ? ".+-_~%:()@&!,;" : ".+-_~%",
+        "",
+      );
+      if (!path) continue;
+      end = path.end;
+      if (end < lineEnd && source[end] === "/") end += 1;
+    }
+
+    if (end < lineEnd && source[end] === "?") {
+      const query = scanPermissiveSegment(
+        source,
+        end + 1,
+        lineEnd,
+        "&",
+        scheme ? "._=():!~%,;@+-" : "._=()",
+        scheme ? "" : "+-",
+      );
+      if (!query) continue;
+      end = query.end;
+    }
+
+    if (end < lineEnd && source[end] === "#") {
+      const fragment = scanPermissiveSegment(
+        source,
+        end + 1,
+        lineEnd,
+        "",
+        scheme ? ".-+_:%~/!?=&@,;" : "",
+        scheme ? "" : ".-+_",
+      );
+      if (!fragment) continue;
+      end = fragment.end;
+    }
+
+    if (scheme) {
+      while (end > beg + match[0].length && SCHEME_TRAILING_PUNCT.includes(source[end - 1]!)) {
+        end -= 1;
+      }
+    }
+
+    const next = end < source.length ? source[end] : undefined;
+    const afterAllowed = scheme ? SCHEME_AFTER_CHARS : WWW_AFTER_CHARS;
+    const validAfter =
+      next === undefined ||
+      next === "\r" ||
+      next === "\n" ||
+      /\s/u.test(next) ||
+      afterAllowed.includes(next) ||
+      (end === nodeEnd && (insideInlineContainer || next === "|"));
+    if (!validAfter) continue;
+
+    urls.push({ start: beg, end, scheme, url: source.slice(beg, end) });
+    minStart = end;
+  }
+  return urls;
+}
+
+/** md4c accepts single-tilde strikethrough. Escape prose after the other native rewrites. */
+export function markdownWithLiteralTildes(markdown: string, latexMath: boolean): string {
+  const firstTilde = markdown.indexOf("~");
+  if (firstTilde === -1 || markdown.indexOf("~", firstTilde + 1) === -1) return markdown;
+  const [, source] = splitLeadingBom(markdown);
+  const edits: MarkdownEdit[] = [];
+  const escapeProseRange = (
+    rangeStart: number,
+    rangeEnd: number,
+    skip?: (offset: number) => boolean,
+  ) => {
+    const raw = source.slice(rangeStart, rangeEnd);
+    if (!raw.includes("~")) return;
+    for (const match of raw.matchAll(/(\\+)(~*)|(~+)/g)) {
+      const slashes = match[1]?.length ?? 0;
+      const escaped = slashes % 2;
+      const tildes = match[2] ?? match[3]!;
+      if (tildes.length - escaped !== 1) continue;
+      const offset = rangeStart + match.index + slashes + escaped;
+      if (skip?.(offset)) continue;
+      // Numeric entity avoids backslash escapes, which `preserveWindowsPaths` renders literally.
+      edits.push({ start: offset, end: offset + 1, content: "&#126;" });
+    }
+  };
+  const visit = (
+    node: MarkdownNode,
+    skip?: (offset: number) => boolean,
+    insideInlineContainer = false,
+    insideLink = false,
+  ) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    // Angle autolinks render their URI literally without strikethrough or entity decoding.
+    if (node.type === "link" && source[start] === "<") return;
+    if (node.type === "text") {
+      const raw = source.slice(start, end);
+      if (!raw.includes("~")) return;
+      const urls = insideLink
+        ? []
+        : permissiveUrlAutolinks(source, start, end, insideInlineContainer);
+      if (urls.length === 0) {
+        escapeProseRange(start, end, skip);
+        return;
+      }
+      let cursor = start;
+      for (const link of urls) {
+        if (link.start > cursor) escapeProseRange(cursor, link.start, skip);
+        // Protect URLs containing `~` (strike truncates autolink) or directly followed by `~`
+        // (`&#126;` starts with `&`, which is not a valid md4c trailing autolink boundary).
+        const followedBySingleTilde = source[link.end] === "~" && source[link.end + 1] !== "~";
+        if ((link.url.includes("~") || followedBySingleTilde) && !skip?.(link.start)) {
+          if (link.scheme && !/[&<>\s\\]/.test(link.url)) {
+            edits.push({ start: link.start, end: link.end, content: `<${link.url}>` });
+          } else {
+            const href = link.scheme ? link.url : `http://${link.url}`;
+            // Encode label markup and autolink triggers as entities so `preserveWindowsPaths`
+            // never exposes stray backslashes and md4c never nests inner autolinks.
+            const text = link.url
+              .replace(/[\\[\]`*_~|&<>$:@!]/g, (ch) => `&#${ch.charCodeAt(0)};`)
+              .replace(/www\./g, "www&#46;");
+            edits.push({
+              start: link.start,
+              end: link.end,
+              content: `[${text}](${markdownDestination(href)})`,
+            });
+          }
+        }
+        cursor = link.end;
+      }
+      if (cursor < end) escapeProseRange(cursor, end, skip);
+      return;
+    }
+    if (!("children" in node)) return;
+    // md4c pairs backticks across table pipes before splitting cells, unlike micromark.
+    if (node.type === "tableRow") {
+      const row = source.slice(start, end);
+      if (row.includes("`") && row.includes("~")) {
+        const insideCode = backtickCodeContains(source, start, end);
+        const outside = skip;
+        skip = (offset) => Boolean(outside?.(offset) || insideCode(offset));
+      }
+    }
+    if (
+      latexMath &&
+      (node.type === "paragraph" ||
+        node.type === "heading" ||
+        node.type === "tableCell" ||
+        node.type === "link" ||
+        node.type === "linkReference") &&
+      source.slice(start, end).includes("~")
+    ) {
+      const inside = nativeMathContains(source, node);
+      const outside = skip;
+      skip = (offset) => Boolean(outside?.(offset) || inside(offset));
+    }
+    const nextInlineContainer =
+      insideInlineContainer ||
+      node.type === "emphasis" ||
+      node.type === "strong" ||
+      node.type === "delete";
+    const nextInsideLink = insideLink || node.type === "link" || node.type === "linkReference";
+    const before = edits.length;
+    node.children.forEach((child) => visit(child, skip, nextInlineContainer, nextInsideLink));
+    if (node.type === "linkReference" && node.referenceType !== "full" && edits.length > before) {
+      // A shortcut or collapsed reference uses the original label to look up its definition.
+      const labelEnd = end - (node.referenceType === "collapsed" ? 3 : 1);
+      edits.push({
+        start: labelEnd + 1,
+        end,
+        content: `[${source.slice(start + 1, labelEnd)}]`,
+      });
+    }
+  };
+  visit(literalTildeParser.parse(markdown));
+  return applyMarkdownEdits(markdown, edits);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */
