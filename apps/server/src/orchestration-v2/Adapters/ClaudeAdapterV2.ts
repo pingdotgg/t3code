@@ -1768,10 +1768,11 @@ export const layerQueryRunner: Layer.Layer<
         Stream.map((offered): SDKUserMessage => {
           const block = firstBlock;
           if (block === undefined) return offered;
-          firstBlock = undefined;
           const { content } = offered.message;
+          // A /goal must stay an opening string; the block, the session's only rules, waits.
           if (typeof content === "string" && parseGoalCommand({ text: content }) !== null)
             return offered;
+          firstBlock = undefined;
           return {
             ...offered,
             message: {
