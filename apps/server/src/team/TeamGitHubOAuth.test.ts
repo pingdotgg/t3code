@@ -1375,6 +1375,26 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
             (yield* team.getState(aliceSession.sessionId)).myGitHubIdentity?.needsReconnect,
           ).toBeUndefined();
         }
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, credRecord.secretKey, {
+          ...beforeTransientSecret!,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMsTransient - 1)),
+        });
+        mockGitHub.setRefreshMode("rate_limit_403");
+        const offlineTransientFailure = yield* Effect.flip(
+          team.authorizeMemberScheduledRun({ taskId: offlineTaskId, threadId: null }),
+        );
+        expect(offlineTransientFailure.message).toContain("Could not verify");
+        expect(
+          (yield* TeamGitHubRepository.readTeamGitHubSecret(secrets, credRecord.secretKey))
+            ?.refreshToken,
+        ).toBe(beforeTransientSecret!.refreshToken);
+        expect(
+          (yield* team.getState(aliceSession.sessionId)).myGitHubIdentity?.needsReconnect,
+        ).toBeUndefined();
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, credRecord.secretKey, {
+          ...beforeTransientSecret!,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMsTransient + 90_000)),
+        });
         mockGitHub.setRefreshMode("normal");
 
         // Changing clientId on team config MUST NOT send the stored refresh_token to the mismatched client.

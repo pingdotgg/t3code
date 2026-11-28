@@ -11453,6 +11453,11 @@ const make = Effect.gen(function* () {
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const expiresAt = latest.value.tokenExpiresAt;
       const expired = expiresAt != null && Date.parse(expiresAt) <= now;
+      const unavailable = () =>
+        teamPostAuthError("Could not verify the scheduled task creator's GitHub credential.");
+      if ((credential === null || expired) && latest.value.hasRefreshToken) {
+        return yield* unavailable();
+      }
       const verified =
         credential === null || expired
           ? null
@@ -11469,9 +11474,7 @@ const make = Effect.gen(function* () {
         verified?._tag === "Failure" &&
         !verified.failure.message.startsWith("GitHub rejected the token.")
       ) {
-        return yield* teamPostAuthError(
-          "Could not verify the scheduled task creator's GitHub credential.",
-        );
+        return yield* unavailable();
       }
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         teamId,
