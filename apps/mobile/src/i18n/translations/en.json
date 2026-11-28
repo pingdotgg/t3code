@@ -1,5 +1,4 @@
 {
-  "e42d6bd2de470521": "Delete side chat",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
   "4bcfa3b976a421cf": "Side chat",
   "23be753133ae6950": "Thread",
@@ -4839,6 +4838,7 @@
   "57cd9299722cb3c3": "Done",
   "04c1a2842b735bd2": "Option",
   "7e1628e78b2e4870": "Options",
+  "e42d6bd2de470521": "Delete side chat",
   "649f4df79005681e": "Open side chat {title}",
   "1010990f1bb56962": "Open side chat {title}, needs approval",
   "fdc6b126b17b1934": "Open side chat {title}, needs input",
