@@ -728,6 +728,53 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([{ permission: "clipboard-read" }, { permission: "geolocation" }])(
+    "forgets $permission answers when the profile's cookies are cleared",
+    ({ permission }) =>
+      Effect.gen(function* () {
+        const browserSessions = yield* BrowserSession.BrowserSession;
+        const partition = yield* browserSessions.getPartition("scope-a");
+        yield* browserSessions.getSession("scope-a");
+        const browserSession = sessions.get(partition);
+        assert.isDefined(browserSession);
+        const requestHandler = browserSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+        const checkHandler = browserSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+        const request = () =>
+          Effect.callback<boolean>((resume) => {
+            requestHandler(
+              null,
+              permission,
+              (granted: boolean) => resume(Effect.succeed(granted)),
+              {
+                requestingUrl: "https://page.test/",
+                isMainFrame: true,
+              },
+            );
+          });
+        const check = (): boolean =>
+          checkHandler(null, permission, "https://page.test", {}) as boolean;
+
+        showMessageBox.mockReset();
+        showMessageBox.mockReturnValueOnce(1).mockReturnValueOnce(0).mockReturnValueOnce(1);
+
+        assert.isFalse(yield* request());
+        assert.isFalse(yield* request());
+        assert.strictEqual(showMessageBox.mock.calls.length, 1);
+
+        // Clearing lets the user reconsider a block...
+        yield* browserSessions.clearCookies([partition]);
+        assert.isTrue(yield* request());
+        assert.isTrue(check());
+        assert.strictEqual(showMessageBox.mock.calls.length, 2);
+
+        // ...and revokes an approval, including one cleared outside clearCookies.
+        yield* browserSessions.cookiesCleared(browserSession as unknown as Electron.Session);
+        assert.isFalse(check());
+        assert.isFalse(yield* request());
+        assert.strictEqual(showMessageBox.mock.calls.length, 3);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a reset while a camera prompt is open neither grants nor remembers", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
