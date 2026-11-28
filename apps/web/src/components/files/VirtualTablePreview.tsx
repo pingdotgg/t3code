@@ -19,7 +19,7 @@ export default function VirtualTablePreview(props: {
   readonly getRows: (page: number) => readonly (readonly string[])[] | undefined;
   readonly loadPage?: (page: number) => void;
   readonly indexing?: boolean;
-  readonly onCopyAll?: () => void;
+  readonly onCopyAll?: (clipboard: DataTransfer) => void;
   readonly header?: readonly string[] | undefined;
   readonly rowIndexes?: readonly number[] | undefined;
   readonly columnIndexes?: readonly number[] | undefined;
@@ -159,7 +159,7 @@ export default function VirtualTablePreview(props: {
                   )
                     return;
                   event.preventDefault();
-                  props.onCopyAll?.();
+                  props.onCopyAll?.(event.clipboardData);
                 }
               : undefined
           }

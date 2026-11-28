@@ -260,7 +260,11 @@ export default function LargeTextViewer(props: {
       if (!waitingForIndex) worker.current?.postMessage({ type: "copy" }, []);
     });
   useImperativeHandle(props.copyContents, () => () => readContents(false), [readContents]);
-  const copyTable = async () => {
+  const copyTable = async (clipboard: DataTransfer) => {
+    if (props.text !== undefined) {
+      clipboard.setData("text/plain", props.text);
+      return;
+    }
     if (copyPending.current) return;
     try {
       if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
