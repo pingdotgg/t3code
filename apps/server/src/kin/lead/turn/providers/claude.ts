@@ -12,7 +12,6 @@ import {
   sessionEnvironment,
   withConfinementHook,
 } from "../../../claudeConfinement.ts";
-import { SHARED_THREAD_PREFIX } from "../../Audience.ts";
 import { type KinSessionPlan, KinSessions } from "../session.ts";
 import * as SessionContext from "../sessionContext.ts";
 import type { KinProvider } from "./provider.ts";
@@ -164,7 +163,6 @@ const apply = (
   const tools = nativeTools(plan, loading.search === "true");
   const confined = plan.seat === "confined";
   const owner = plan.seat === "owner";
-  const sharedChat = confined && plan.nativeSearch && plan.thread.startsWith(SHARED_THREAD_PREFIX);
   const hooks =
     session.hook === undefined ? undefined : withConfinementHook(options.hooks, session.hook);
   return {
@@ -238,7 +236,7 @@ const apply = (
           }),
       ENABLE_TOOL_SEARCH: loading.search,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      ...((owner || sharedChat) && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
+      ...(plan.seat === "owner" && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
         ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
         : {}),
       // Wait for Kin's tools before the first request; a different tool block misses the cache.

@@ -476,10 +476,7 @@ it.effect.each([
       } satisfies typeof leadRest;
       assert.deepStrictEqual(leadRest, confinedBaseline);
       const { hooks: sharedHooks, ...sharedRest } = sharedOpened ?? lead;
-      assert.deepStrictEqual(sharedRest, {
-        ...confinedBaseline,
-        env: { ...confinedBaseline.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" },
-      });
+      assert.deepStrictEqual(sharedRest, confinedBaseline);
       for (const [seat, expectedPrompt] of [
         [reviewOpened, REVIEW_SEAT_INSTRUCTIONS],
         [billsOpened, BILLS_SEAT_INSTRUCTIONS],
@@ -487,11 +484,7 @@ it.effect.each([
         const { hooks, ...rest } = seat ?? lead;
         assert.deepStrictEqual(rest, {
           ...confinedBaseline,
-          systemPrompt: {
-            type: "custom",
-            prompt: expectedPrompt,
-            snapshot: false,
-          },
+          systemPrompt: { type: "custom", prompt: expectedPrompt, snapshot: false },
           tools: ["ToolSearch"],
           disallowedTools: [...(lead.disallowedTools ?? []), ...builtinTools],
         });
@@ -692,6 +685,7 @@ it.effect(
       assert.deepStrictEqual(
         yield* Effect.forEach(
           [
+            ["kin:tech", undefined],
             ["kin:tech", "5m"],
             ["kin-shared:tech", undefined],
             ["kin-shared:tech", "5m"],
@@ -705,7 +699,7 @@ it.effect(
               env: { ...lead.env, CLAUDE_CODE_PROMPT_CACHE_TTL: override },
             }).pipe(Effect.map((options) => options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL)),
         ),
-        ["5m", "1h", "5m", undefined, undefined, undefined],
+        ["1h", "5m", undefined, "5m", undefined, undefined, undefined],
       );
       assert.deepStrictEqual(fullRequest, {
         ...leadRequest,
@@ -744,7 +738,6 @@ it.effect(
         idleCompaction: false,
         ...dietSettings,
       });
-
       assert.sameMembers(Object.keys(fullHooks ?? {}), [
         "PreToolUse",
         "SessionStart",

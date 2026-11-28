@@ -18,9 +18,9 @@ exports[`every seat's options match Kin byte for byte > review 1`] = `"e8bf99c95
 
 exports[`every seat's options match Kin byte for byte > review without lookup 1`] = `"ebd1ded9ba7e50f62d9d98ad6be9b9befaa704b3caf6d94a496573f71007672e"`;
 
-exports[`every seat's options match Kin byte for byte > shared 1`] = `"5ccc5b3cc193749ae68a284a54794bcf2caffa2db011ffc1ddf6bbaf885cfd28"`;
+exports[`every seat's options match Kin byte for byte > shared 1`] = `"9e11c324f2d1571ac1bcc64f8913ad8073f5d93116da1102812f01ab05f7962a"`;
 
-exports[`every seat's options match Kin byte for byte > shared without lookup 1`] = `"bfc39a6d06edf7cf012d484ff3ace606ee53e627428e1cc058315ad407206280"`;
+exports[`every seat's options match Kin byte for byte > shared without lookup 1`] = `"c6a57b9a1638c4e93d5cdb5165316332131a3abf712b06adf8633dcc86d6ee59"`;
 
 exports[`every seat's options match Kin byte for byte > triage 1`] = `"1defebe09b6d04791f7f341cf716949e6ca0b3f538064db58b73f02d2d9cf959"`;
 
