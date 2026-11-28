@@ -43,6 +43,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
+import * as UnifiedPushNotifier from "../push/UnifiedPushNotifier.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
 const SECOND_THREAD_ID = ThreadId.make("relay-thread-2");
@@ -123,6 +124,20 @@ const PublishPayload = Schema.Struct({ state: Schema.NullOr(RelayAgentActivitySt
 const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(PublishPayload));
 const unused = () => Effect.die("Unexpected test dependency call");
 
+// Reads `sink.registered` on every gate check, so a test can register and unregister phones.
+const makeLocalSink = Effect.fnUntraced(function* (sink: { registered: boolean }) {
+  const published: Array<{ readonly threadId: ThreadId; readonly state: unknown }> = [];
+  const republishRequests = yield* Queue.unbounded<void>();
+  const service = UnifiedPushNotifier.UnifiedPushNotifier.of({
+    register: unused,
+    unregister: unused,
+    hasRegistrations: Effect.sync(() => sink.registered),
+    publish: (input) => Effect.sync(() => void published.push(input)),
+    takeRepublishRequest: Queue.take(republishRequests),
+  });
+  return { published, republishRequests, service };
+});
+
 describe("startup agent activity", () => {
   it("publishes active work and only terminal runs completed after startup", () => {
     const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
@@ -172,6 +187,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly unifiedPush?: UnifiedPushNotifier.UnifiedPushNotifier["Service"];
   } = {},
 ) {
   const values = new Map<string, Uint8Array>(
@@ -334,6 +350,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getById: () => Effect.succeedSome(project),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
+    Effect.provideService(
+      UnifiedPushNotifier.UnifiedPushNotifier,
+      options.unifiedPush ?? (yield* makeLocalSink({ registered: false })).service,
+    ),
     Effect.provide(NodeCrypto.layer),
   );
   return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
@@ -1247,3 +1267,59 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
 );
+
+describe("UnifiedPush sink", () => {
+  it.effect("publishes to registered phones without a relay link", () =>
+    Effect.gen(function* () {
+      const registration = { registered: false };
+      const sink = yield* makeLocalSink(registration);
+      const { relay, publications } = yield* makeTestRelay({
+        linked: false,
+        unifiedPush: sink.service,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(sink.published.length, 0);
+
+      registration.registered = true;
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 0);
+      assert.equal(sink.published.length, 1);
+      assert.include(sink.published[0], { threadId: THREAD_ID });
+    }),
+  );
+
+  it.effect("fans out to the relay and the phones when both are active", () =>
+    Effect.gen(function* () {
+      const sink = yield* makeLocalSink({ registered: true });
+      const { relay, publications } = yield* makeTestRelay({ unifiedPush: sink.service });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.equal(sink.published.length, 1);
+    }),
+  );
+
+  it.effect("catches up for phones alone and republishes past the dedup for a first phone", () =>
+    Effect.gen(function* () {
+      const sink = yield* makeLocalSink({ registered: true });
+      const { relay, catchUp } = yield* makeTestRelay({
+        linked: false,
+        catchUpThreads: [shell()],
+        unifiedPush: sink.service,
+      });
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(catchUp.activitySnapshotReads, 1);
+      assert.equal(sink.published.length, 1);
+
+      // Unchanged state stays deduplicated until a first phone asks for everything again.
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(sink.published.length, 1);
+      yield* Queue.offer(sink.republishRequests, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(catchUp.activitySnapshotReads, 2);
+      assert.equal(sink.published.length, 2);
+    }),
+  );
+});

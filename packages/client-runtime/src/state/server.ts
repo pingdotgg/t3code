@@ -1528,6 +1528,14 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    registerUnifiedPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:register-unified-push",
+      tag: WS_METHODS.unifiedPushRegister,
+    }),
+    unregisterUnifiedPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:unregister-unified-push",
+      tag: WS_METHODS.unifiedPushUnregister,
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

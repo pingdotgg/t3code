@@ -52,6 +52,21 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 
+## Self-hosted Android push (UnifiedPush)
+
+An Android phone can skip the relay, Clerk, and Firebase. It registers its UnifiedPush endpoint
+(e.g. ntfy) with each T3 server, and the server sends the relay's FCM data map as an RFC 8291 Web
+Push message ([`UnifiedPushNotifier.ts`](../../apps/server/src/push/UnifiedPushNotifier.ts)). The
+agent-activity pipeline is shared, so dedup, completion holds, and startup suppression still apply.
+The server builds the aggregate itself with the relay's pure helpers (`@t3tools/shared/agentActivity*`),
+so both paths alert alike. Each device's previous aggregate is kept only in memory: after a restart
+it starts empty, and Android drops `alert_id`s it has already shown. Android trusts a message
+because it decrypted it, since only a holder of the device's `auth` secret can encrypt one, so these
+pushes carry no `device_id` or `user_hash`. A registration is bound to its auth session and dropped
+once that session is no longer live. The relay merges every environment into one ongoing card,
+while each server pushes its own card, so two servers pushing to one phone overwrite each other's
+card. A server that reaches ntfy behind a private CA needs `NODE_EXTRA_CA_CERTS`.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat

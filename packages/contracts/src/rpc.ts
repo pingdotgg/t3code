@@ -94,6 +94,11 @@ import {
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
 import {
+  UnifiedPushError,
+  UnifiedPushRegisterInput,
+  UnifiedPushUnregisterInput,
+} from "./unifiedPush.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -639,6 +644,8 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  unifiedPushRegister: "unifiedPush.register",
+  unifiedPushUnregister: "unifiedPush.unregister",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1213,6 +1220,16 @@ const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
   payload: ClientActivityReportInput,
   error: EnvironmentAuthorizationError,
+});
+
+const WsUnifiedPushRegisterRpc = Rpc.make(WS_METHODS.unifiedPushRegister, {
+  payload: UnifiedPushRegisterInput,
+  error: Schema.Union([UnifiedPushError, EnvironmentAuthorizationError]),
+});
+
+const WsUnifiedPushUnregisterRpc = Rpc.make(WS_METHODS.unifiedPushUnregister, {
+  payload: UnifiedPushUnregisterInput,
+  error: Schema.Union([UnifiedPushError, EnvironmentAuthorizationError]),
 });
 
 const PullRequestRpcError = Schema.Union([
@@ -2587,6 +2604,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,
+  WsUnifiedPushRegisterRpc,
+  WsUnifiedPushUnregisterRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,
