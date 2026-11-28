@@ -336,6 +336,7 @@ describe("deriveMessagesTimelineRows", () => {
           type: "command_execution",
           input: "pwd",
           output: "",
+          summary: undefined,
         },
         {
           ...common,
