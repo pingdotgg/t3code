@@ -822,15 +822,7 @@ export function appendTerminalOutput(
   state: TerminalOutputState,
   chunk: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
-): TerminalOutputState {
-  return foldTerminalOutput(state, chunk, maxChars, false);
-}
-
-function foldTerminalOutput(
-  state: TerminalOutputState,
-  chunk: string,
-  maxChars: number,
-  complete: boolean,
+  complete = false,
 ): TerminalOutputState {
   const input = state.pending + chunk;
   if (input.length === 0) return state;
@@ -929,7 +921,7 @@ export function normalizeTerminalOutput(
   text: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
 ): { readonly text: string; readonly truncated: boolean } {
-  const state = foldTerminalOutput(EMPTY_TERMINAL_OUTPUT, text, maxChars, true);
+  const state = appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, text, maxChars, true);
   return { text: state.text, truncated: state.truncated };
 }
 
