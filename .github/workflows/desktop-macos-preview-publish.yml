@@ -1,5 +1,8 @@
 name: Desktop macOS Preview Publish
-run-name: "${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'preview:mac' && format('preview:mac approval of #{0} at {1}', github.event.pull_request.number, github.event.pull_request.head.sha) || '' }}"
+# The resolve gate trusts this title as the approval record. An empty title
+# falls back to the PR title, which the PR author controls, so every other
+# event gets a constant one.
+run-name: "${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'preview:mac' && format('preview:mac approval of #{0} at {1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('Desktop macOS Preview Publish ({0})', github.event_name) }}"
 
 # Trusted half of the macOS preview. Runs from main with secrets and a write
 # token, so it must never execute PR code: the PR's JS bundle is only data that
