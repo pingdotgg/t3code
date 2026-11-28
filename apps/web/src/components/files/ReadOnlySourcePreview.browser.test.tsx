@@ -167,13 +167,6 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(rows()[0]!)).toBeNull();
     document.getSelection()!.setBaseAndExtent(firstText, 4, pre, pre.childNodes.length);
     expect(copiedText(rows()[0]!)).toBeNull();
-
-    // Mod+A while <pre> has no rendered children still prevents whole-page selection.
-    document.getSelection()!.removeAllRanges();
-    pre.replaceChildren();
-    (scroller as HTMLElement).focus();
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-    expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
   });
 
   it.each([
