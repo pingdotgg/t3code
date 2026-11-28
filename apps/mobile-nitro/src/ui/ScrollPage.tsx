@@ -8,6 +8,8 @@ import {
   View,
 } from "react-nitro-renderer";
 
+import { KeyboardInset } from "./KeyboardInset.tsx";
+
 type Blocks = { block: { readonly node: ReactNode; readonly gap: number; readonly inset: number } };
 
 const renderers: ListRenderers<Blocks> = {
@@ -28,6 +30,7 @@ const renderers: ListRenderers<Blocks> = {
  * A vertically scrolling page whose children are stacked with `gap`. Alpha.17's layout measures
  * a ScrollView's content against the screen's height, so anything longer overflows a screen-tall
  * scroll range; List measures each child as its own cell, unbounded, so the page scrolls to its end.
+ * It also keeps its content scrollable above the keyboard, so form pages need no keyboard code.
  */
 export function ScrollPage(props: {
   readonly children: ReactNode;
@@ -63,19 +66,23 @@ export function ScrollPage(props: {
   });
 
   return (
-    <List
-      dataSource={rows}
-      renderers={renderers}
-      estimatedItemSize={80}
-      contentPadding={{
-        left: insets.left,
-        right: insets.right,
-        top: props.paddingTop ?? 0,
-        bottom: props.paddingBottom ?? 0,
-      }}
-      layout={{ flex: 1 }}
-      {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
-      {...(props.background === undefined ? {} : { style: { background: props.background } })}
-    />
+    <KeyboardInset layout={{ flex: 1 }}>
+      <List
+        dataSource={rows}
+        renderers={renderers}
+        estimatedItemSize={80}
+        contentPadding={{
+          left: insets.left,
+          right: insets.right,
+          top: props.paddingTop ?? 0,
+          bottom: props.paddingBottom ?? 0,
+        }}
+        layout={{ flex: 1 }}
+        {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
+        {...(props.background === undefined ? {} : { style: { background: props.background } })}
+      />
+      {/* KeyboardInset rides its last child on the keyboard; an empty one leaves only the inset. */}
+      <View layout={{ height: 0 }} />
+    </KeyboardInset>
   );
 }

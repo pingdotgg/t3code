@@ -56,8 +56,10 @@ export function AddEnvironmentScreen() {
   };
 
   const onHostChange = (value: string) => {
+    // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
+    const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
-    if (pairing.code) fill(pairing);
+    if (pasted && pairing.code) fill(pairing);
     else setHost(value);
     setError(null);
   };

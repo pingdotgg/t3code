@@ -153,6 +153,8 @@ final class KeyboardInsetHostView: UIView {
 
   private func firstScrollView(in view: UIView) -> UIScrollView? {
     if let scrollView = view as? UIScrollView { return scrollView }
+    // A nested host (a ScrollPage under a screen's composer) already insets its own list.
+    if view is KeyboardInsetHostView { return nil }
     for subview in view.subviews {
       if let found = firstScrollView(in: subview) { return found }
     }
