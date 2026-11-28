@@ -1628,6 +1628,7 @@ it.layer(
         "@example/package-tool": { current: "1.0.0", latest: "1.2.0-alpha.4-win32-x64" },
       },
       exitCode: 1,
+      installExitCode: 0,
       status: "unknown",
       latestVersion: null,
     },
