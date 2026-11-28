@@ -2,6 +2,12 @@ import * as DateTime from "effect/DateTime";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  commandNoteDisplayText,
+  commandRecordOfEntry,
+  localCommandParts,
+  type LocalCommandParts,
+} from "./commandViews/commandNote.logic";
+import {
   isLiveSubagentTurnItem,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -622,6 +628,14 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** A Claude Code slash command the user ran; the bubble draws its name as a chip. */
+      localCommand?: LocalCommandParts;
+    }
+  | {
+      kind: "system-note";
+      id: string;
+      createdAt: string;
+      text: string;
     }
   | {
       kind: "assistant-meta";
@@ -738,7 +752,7 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
     }
     const { message } = timelineEntry;
     if (message.role === "user") {
-      nullTurnResponseIndex += 1;
+      if (commandRecordOfEntry(timelineEntry) !== "output") nullTurnResponseIndex += 1;
       continue;
     }
     if (message.role !== "assistant") {
@@ -958,7 +972,10 @@ function timelineEntryIsSteer(entry: TimelineEntry): boolean {
 
 export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
   return (
-    (entry.kind === "message" && entry.message.role === "user" && !timelineEntryIsSteer(entry)) ||
+    (entry.kind === "message" &&
+      entry.message.role === "user" &&
+      !timelineEntryIsSteer(entry) &&
+      commandRecordOfEntry(entry) !== "output") ||
     (entry.kind === "work" && entry.entry.itemType === "notification")
   );
 }
@@ -1450,7 +1467,11 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
     candidate = null;
     if (timelineEntryIsSteer(entry)) {
       awaitingReply = true;
-    } else if (entry.kind === "message" && entry.message.role === "user") {
+    } else if (
+      entry.kind === "message" &&
+      entry.message.role === "user" &&
+      commandRecordOfEntry(entry) !== "output"
+    ) {
       awaitingReply = false;
     } else if (reply !== null && awaitingReply) {
       candidate = reply.message.id;
@@ -2253,6 +2274,22 @@ export function deriveMessagesTimelineRows(input: {
       continue;
     }
 
+    const commandRecord = commandRecordOfEntry(timelineEntry);
+    if (commandRecord === "output") {
+      const text = commandNoteDisplayText(timelineEntry.message.text);
+      if (text !== "") {
+        nextRows.push({
+          kind: "system-note",
+          id: timelineEntry.id,
+          createdAt: timelineEntry.createdAt,
+          text,
+        });
+      }
+      continue;
+    }
+    const localCommand =
+      commandRecord === "command" ? localCommandParts(timelineEntry.message.text) : null;
+
     const compactionRunId = timelineEntry.message.runId;
     const compactionRun =
       compactionRunId !== null && isCompactionCommandMessage(timelineEntry.message);
@@ -2308,6 +2345,7 @@ export function deriveMessagesTimelineRows(input: {
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
           : undefined,
+      ...(localCommand === null ? {} : { localCommand }),
     });
   }
   appendAnchoredCards(timelineEntries.length - 1);
@@ -2985,6 +3023,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "sent-message": {
       const bs = b as typeof a;
       return a.createdAt === bs.createdAt && a.text === bs.text;
+    }
+
+    case "system-note": {
+      const bn = b as typeof a;
+      return a.createdAt === bn.createdAt && a.text === bn.text;
     }
 
     case "mcp-app": {

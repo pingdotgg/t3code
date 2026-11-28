@@ -71,7 +71,14 @@ import {
   THINKING_PREVIEW_PLUGINS,
   THOUGHT_PREVIEW_PLUGINS,
   THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
+  workEntryCommandSummary,
 } from "./TimelineWorkEntryRow.logic";
+import {
+  CommandSummaryFacts,
+  CommandSummaryLine,
+  CommandSummaryMark,
+  useCommandSummaryText,
+} from "./commandViews/CommandSummaryLine";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const rawThreadId = threadReadTargetId(entry);
@@ -224,6 +231,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? { threadId: commandItem.threadId, itemId: commandItem.id, text: commandItem.input }
       : null,
   )?.child;
+  const commandSummary = workEntryCommandSummary(workEntry);
+  const commandSummaryText = useCommandSummaryText(commandSummary?.model ?? null);
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
       ? workEntry.projectedItem.item
@@ -442,7 +451,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     ? {
         role: "button" as const,
         tabIndex: 0 as const,
-        "aria-label": accessibleDisplayText,
+        "aria-label": commandSummaryText?.label ?? accessibleDisplayText,
         "aria-expanded": expanded,
         onClick: toggleExpanded,
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
@@ -461,69 +470,92 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       {...rowToggleProps}
       icon={
-        <span
-          className={iconWrapperClass}
-          role={showFailedIndicator ? "img" : undefined}
-          aria-label={showFailedIndicator ? "Tool call failed" : undefined}
-        >
-          <ToolActivityIconView
-            icon={entryToolIcon}
-            fallbackName={entryIconName}
-            className="block size-4 shrink-0 stroke-2"
-            muted
-          />
-        </span>
+        commandSummary ? (
+          <CommandSummaryMark model={commandSummary.model} />
+        ) : (
+          <span
+            className={iconWrapperClass}
+            role={showFailedIndicator ? "img" : undefined}
+            aria-label={showFailedIndicator ? "Tool call failed" : undefined}
+          >
+            <ToolActivityIconView
+              icon={entryToolIcon}
+              fallbackName={entryIconName}
+              className="block size-4 shrink-0 stroke-2"
+              muted
+            />
+          </span>
+        )
       }
       label={
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
-            <span
-              className={cn(answerPreview ? "min-w-0" : "min-w-0 flex-1", "truncate", headingClass)}
-            >
-              {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={(workEntry.detail ?? previewText).slice(
-                    0,
-                    THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
-                  )}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extraRemarkPlugins={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? THINKING_PREVIEW_PLUGINS
-                      : THOUGHT_PREVIEW_PLUGINS
-                  }
-                />
-              ) : threadLabel ? (
-                <ThreadReadLabel
-                  label={threadLabel}
-                  environmentId={ctx.activeThreadEnvironmentId}
-                  linked
-                />
-              ) : (
-                previewText
-              )}
-            </span>
-            {answerPreview ? (
+        commandSummary && commandSummaryText ? (
+          <CommandSummaryLine
+            text={commandSummaryText}
+            rawCommand={commandSummary.rawCommand}
+            expanded={expanded}
+          />
+        ) : (
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
               <span
                 className={cn(
-                  "min-w-0 truncate",
-                  !expanded &&
-                    workEntry.questionAnswer &&
-                    hasQuestionAnswer(workEntry.questionAnswer)
-                    ? "text-foreground"
-                    : "text-muted-foreground",
+                  answerPreview ? "min-w-0" : "min-w-0 flex-1",
+                  "truncate",
+                  headingClass,
                 )}
               >
-                {answerPreview}
+                {isReasoning && !expanded ? (
+                  <ChatMarkdown
+                    inline
+                    text={(workEntry.detail ?? previewText).slice(
+                      0,
+                      THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
+                    )}
+                    cwd={ctx.markdownCwd}
+                    parseRawHtml={false}
+                    extraRemarkPlugins={
+                      workEntry.toolLifecycleStatus === "inProgress"
+                        ? THINKING_PREVIEW_PLUGINS
+                        : THOUGHT_PREVIEW_PLUGINS
+                    }
+                  />
+                ) : threadLabel ? (
+                  <ThreadReadLabel
+                    label={threadLabel}
+                    environmentId={ctx.activeThreadEnvironmentId}
+                    linked
+                  />
+                ) : (
+                  previewText
+                )}
               </span>
-            ) : null}
-          </p>
-        </div>
+              {answerPreview ? (
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    !expanded &&
+                      workEntry.questionAnswer &&
+                      hasQuestionAnswer(workEntry.questionAnswer)
+                      ? "text-foreground"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {answerPreview}
+                </span>
+              ) : null}
+            </p>
+          </div>
+        )
       }
       trailing={
         <>
+          {commandSummary ? (
+            <CommandSummaryFacts
+              model={commandSummary.model}
+              startedAtMs={commandSummary.startedAtMs}
+              durationSeconds={commandSummary.durationSeconds}
+            />
+          ) : null}
           {createdThread ? (
             <button
               type="button"
@@ -563,6 +595,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </InlineButton>
           ) : null}
           {showFailedIndicator &&
+          !commandSummary &&
           !showDestructiveRowStyle &&
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />

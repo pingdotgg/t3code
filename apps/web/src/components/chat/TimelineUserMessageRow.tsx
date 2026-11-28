@@ -46,6 +46,8 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
+import { LocalCommandChip } from "./commandViews/LocalCommandChip";
+import type { LocalCommandParts } from "./commandViews/commandNote.logic";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -1058,6 +1060,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}
                   collapsible={!folded}
+                  localCommand={row.localCommand}
                 />
               </div>
             )}
@@ -1165,6 +1168,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
   collapsible?: boolean;
+  localCommand?: LocalCommandParts | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
@@ -1198,12 +1202,19 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           }
         >
           <div ref={contentRef}>
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
+            {props.localCommand ? (
+              <p className="whitespace-pre-wrap">
+                <LocalCommandChip name={props.localCommand.name} />
+                {props.localCommand.args === "" ? null : ` ${props.localCommand.args}`}
+              </p>
+            ) : (
+              <UserMessageBody
+                text={props.text}
+                renderContextReference={props.renderContextReference}
+                skills={props.skills}
+                markdownCwd={props.markdownCwd}
+              />
+            )}
           </div>
         </div>
       ) : null}

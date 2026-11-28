@@ -1,0 +1,95 @@
+{
+  "initiative": {
+    "slug": "example-initiative",
+    "title": "Example initiative title",
+    "repos": ["example-repo", "example-plugins"]
+  },
+  "parts": [
+    {
+      "id": "part-1",
+      "title": "Example part 1",
+      "repo": "example-repo",
+      "zone": ["src/example-1/"],
+      "wave": 1,
+      "status": "briefed"
+    },
+    {
+      "id": "part-2",
+      "title": "Example part 2",
+      "repo": "example-repo",
+      "zone": ["src/example-2/"],
+      "wave": 1,
+      "status": "briefed"
+    },
+    {
+      "id": "part-3",
+      "title": "Example part 3",
+      "repo": "example-repo",
+      "zone": ["src/example-3/"],
+      "wave": 2,
+      "status": "planned"
+    },
+    {
+      "id": "part-4",
+      "title": "Example part 4",
+      "repo": "example-repo",
+      "zone": ["src/example-4/"],
+      "wave": 2,
+      "status": "planned"
+    },
+    {
+      "id": "part-5",
+      "title": "Example part 5",
+      "repo": "example-repo",
+      "zone": ["src/example-5/"],
+      "wave": 3,
+      "status": "specced"
+    }
+  ],
+  "waves": [
+    {
+      "number": 1,
+      "opened": false,
+      "closed": false,
+      "parts": ["part-1", "part-2"]
+    },
+    {
+      "number": 2,
+      "opened": false,
+      "closed": false,
+      "parts": ["part-3", "part-4"]
+    },
+    {
+      "number": 3,
+      "opened": false,
+      "closed": false,
+      "parts": ["part-5"]
+    }
+  ],
+  "deliveries": null,
+  "nods": null,
+  "notes": null,
+  "closed": false,
+  "progress": [
+    {
+      "part": "part-1",
+      "lastEventAt": "2026-11-28T18:43:28Z"
+    },
+    {
+      "part": "part-2",
+      "lastEventAt": "2026-11-28T18:43:28Z"
+    },
+    {
+      "part": "part-3",
+      "lastEventAt": "2026-11-28T18:37:48Z"
+    },
+    {
+      "part": "part-4",
+      "lastEventAt": "2026-11-28T18:37:48Z"
+    },
+    {
+      "part": "part-5",
+      "lastEventAt": "2026-11-28T18:43:29Z"
+    }
+  ]
+}

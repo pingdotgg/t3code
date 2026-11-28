@@ -1,0 +1,173 @@
+{
+  "jobs": [
+    {
+      "id": 5004,
+      "name": "lint:codeowners",
+      "stage": "maintenance",
+      "status": "failed",
+      "allow_failure": true,
+      "failure_reason": "script_failure",
+      "duration": 7.634769,
+      "queued_duration": 2.671083,
+      "coverage": 0,
+      "created_at": "2026-11-28T13:00:11.626-05:00",
+      "started_at": "2026-11-28T13:00:15.142-05:00",
+      "finished_at": "2026-11-28T13:00:22.776-05:00",
+      "erased_at": null,
+      "ref": "refs/merge-requests/42/merge",
+      "tag": false,
+      "pipeline": {
+        "id": 1000,
+        "project_id": 10,
+        "ref": "refs/merge-requests/42/merge",
+        "sha": "89abcdef0123456789abcdef0123456789abcdef",
+        "status": "success"
+      },
+      "web_url": "https://gitlab.example.com/example/project/-/jobs/5004"
+    },
+    {
+      "id": 5003,
+      "name": "test:sast",
+      "stage": "test",
+      "status": "success",
+      "allow_failure": false,
+      "failure_reason": "",
+      "duration": 7.110522,
+      "queued_duration": 1.163673,
+      "coverage": 0,
+      "created_at": "2026-11-28T13:00:11.626-05:00",
+      "started_at": "2026-11-28T13:03:44.428-05:00",
+      "finished_at": "2026-11-28T13:03:51.538-05:00",
+      "erased_at": null,
+      "ref": "refs/merge-requests/42/merge",
+      "tag": false,
+      "pipeline": {
+        "id": 1000,
+        "project_id": 10,
+        "ref": "refs/merge-requests/42/merge",
+        "sha": "89abcdef0123456789abcdef0123456789abcdef",
+        "status": "success"
+      },
+      "web_url": "https://gitlab.example.com/example/project/-/jobs/5003"
+    },
+    {
+      "id": 5002,
+      "name": "secret:scan",
+      "stage": "security",
+      "status": "success",
+      "allow_failure": true,
+      "failure_reason": "",
+      "duration": 11.429155,
+      "queued_duration": 0.563739,
+      "coverage": 0,
+      "created_at": "2026-11-28T13:00:11.626-05:00",
+      "started_at": "2026-11-28T13:00:24.445-05:00",
+      "finished_at": "2026-11-28T13:00:35.874-05:00",
+      "erased_at": null,
+      "ref": "refs/merge-requests/42/merge",
+      "tag": false,
+      "pipeline": {
+        "id": 1000,
+        "project_id": 10,
+        "ref": "refs/merge-requests/42/merge",
+        "sha": "89abcdef0123456789abcdef0123456789abcdef",
+        "status": "success"
+      },
+      "web_url": "https://gitlab.example.com/example/project/-/jobs/5002"
+    },
+    {
+      "id": 5001,
+      "name": "image:build",
+      "stage": "build",
+      "status": "manual",
+      "allow_failure": true,
+      "failure_reason": "",
+      "duration": 0,
+      "queued_duration": 0,
+      "coverage": 0,
+      "created_at": "2026-11-28T13:00:11.626-05:00",
+      "started_at": null,
+      "finished_at": null,
+      "erased_at": null,
+      "ref": "refs/merge-requests/42/merge",
+      "tag": false,
+      "pipeline": {
+        "id": 1000,
+        "project_id": 10,
+        "ref": "refs/merge-requests/42/merge",
+        "sha": "89abcdef0123456789abcdef0123456789abcdef",
+        "status": "success"
+      },
+      "web_url": "https://gitlab.example.com/example/project/-/jobs/5001"
+    },
+    {
+      "id": 5000,
+      "name": "plan",
+      "stage": ".pre",
+      "status": "success",
+      "allow_failure": false,
+      "failure_reason": "",
+      "duration": 23.667337,
+      "queued_duration": 0.622778,
+      "coverage": 0,
+      "created_at": "2026-11-28T13:00:11.626-05:00",
+      "started_at": "2026-11-28T13:00:12.574-05:00",
+      "finished_at": "2026-11-28T13:00:36.242-05:00",
+      "erased_at": null,
+      "ref": "refs/merge-requests/42/merge",
+      "tag": false,
+      "pipeline": {
+        "id": 1000,
+        "project_id": 10,
+        "ref": "refs/merge-requests/42/merge",
+        "sha": "89abcdef0123456789abcdef0123456789abcdef",
+        "status": "success"
+      },
+      "web_url": "https://gitlab.example.com/example/project/-/jobs/5000"
+    }
+  ],
+  "pipeline": {
+    "id": 1000,
+    "iid": 100,
+    "project_id": 10,
+    "status": "success",
+    "source": "merge_request_event",
+    "ref": "refs/merge-requests/42/merge",
+    "name": "",
+    "sha": "89abcdef0123456789abcdef0123456789abcdef",
+    "before_sha": "89abcdef0123456789abcdef0123456789abcdef",
+    "tag": false,
+    "yaml_errors": "",
+    "user": {
+      "id": 1,
+      "username": "example.person",
+      "name": "Example Person",
+      "state": "active",
+      "created_at": null,
+      "avatar_url": "https://gitlab.example.com/uploads/avatar.png",
+      "web_url": "https://gitlab.example.com/example.person"
+    },
+    "updated_at": "2026-11-28T13:11:53.36-05:00",
+    "created_at": "2026-11-28T13:00:11.535-05:00",
+    "started_at": "2026-11-28T13:00:12.663-05:00",
+    "finished_at": "2026-11-28T13:11:53.339-05:00",
+    "committed_at": null,
+    "duration": 699,
+    "queued_duration": 1,
+    "coverage": "",
+    "web_url": "https://gitlab.example.com/example/project/-/pipelines/1000",
+    "detailed_status": {
+      "icon": "status_warning",
+      "text": "Warning",
+      "label": "passed with warnings",
+      "group": "success-with-warnings",
+      "tooltip": "passed with warnings",
+      "has_details": false,
+      "details_path": "/example/project/-/pipelines/1000",
+      "illustration": {
+        "image": ""
+      },
+      "favicon": "/assets/ci_favicons/favicon_status_success.png"
+    }
+  }
+}

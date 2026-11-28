@@ -586,6 +586,14 @@
     "./pinOrderKey": {
       "types": "./src/pinOrderKey.ts",
       "import": "./src/pinOrderKey.ts"
+    },
+    "./commandViews": {
+      "types": "./src/commandViews/registry.ts",
+      "import": "./src/commandViews/registry.ts"
+    },
+    "./commandViews/types": {
+      "types": "./src/commandViews/types.ts",
+      "import": "./src/commandViews/types.ts"
     }
   },
   "scripts": {

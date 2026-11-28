@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "type": "pair-error",
+  "ok": false,
+  "code": "tool_missing",
+  "reason": "tool_missing",
+  "msg": "claude is not on PATH: exec: \"claude\": executable file not found in $PATH"
+}
