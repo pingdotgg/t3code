@@ -2,7 +2,7 @@ import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -36,9 +36,7 @@ import {
 } from "../../lib/modelOptions";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -110,20 +108,14 @@ import {
   stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
-import {
-  type AutomaticEnvironmentState,
-  type LoadBalancingMachine,
-  nextAutomaticEnvironmentStep,
-  resolveAutomaticEnvironment,
-} from "./new-task-load-balancing";
-import { useLoadBalancedEnvironment } from "./use-load-balanced-environment";
+import type { AutomaticEnvironmentState } from "./new-task-load-balancing";
+import { useAutomaticEnvironment } from "./use-automatic-environment";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
 type WorkspaceMode = "local" | "worktree";
 
 const MANUAL_ENVIRONMENT = { environmentMode: "manual", loadBalancedEnvironmentId: null } as const;
-const EMPTY_WEIGHTS: Readonly<Record<string, number>> = {};
 
 export function branchBadgeLabel(input: {
   readonly branch: VcsRef;
@@ -906,60 +898,23 @@ export function NewTaskFlowProvider(
     return result;
   })();
 
-  const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const preferences = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null;
-  const loadBalancingWeights = preferences?.loadBalancingWeights ?? EMPTY_WEIGHTS;
-  const loadBalancingEnabled =
-    preferences !== null && preferences.loadBalancingEnabled !== false && environments.length > 1;
-  const workspaceChoice = selectedProjectDraft.workspaceSelection;
-  const automaticState = resolveAutomaticEnvironment({
-    enabled: loadBalancingEnabled,
+  const automaticEnvironment = useAutomaticEnvironment({
+    environments,
+    projects,
+    selectedProject,
+    isScratchDraft,
+    connectedEnvironments,
+    serverConfigs,
     mode: environmentMode,
     openedForDraft: props.routeDraftId !== undefined,
     resolvedEnvironmentId: loadBalancedEnvironmentId,
     hasAttachments: attachments.length > 0,
     hasWorkspaceChoice: Boolean(
-      workspaceChoice?.worktreePath || workspaceChoice?.pullRequestReference,
+      selectedProjectDraft.workspaceSelection?.worktreePath || selectedProjectDraft.workspaceSelection?.pullRequestReference,
     ),
     submitting,
-  });
-  const balancing =
-    automaticState.balancing &&
-    props.active !== false &&
-    selectedProjectDraftKey !== null &&
-    switchingToEnvironmentId === null;
-  const machines: ReadonlyArray<LoadBalancingMachine> = balancing
-    ? environments.flatMap((environment) => {
-        const projectId = isScratchDraft
-          ? null
-          : (resolveEnvironmentProjectMatch(
-              projects.filter((project) => project.environmentId === environment.environmentId),
-              selectedProject,
-            )?.id ?? null);
-        if (!isScratchDraft && projectId === null) return [];
-        return [
-          {
-            environmentId: environment.environmentId,
-            projectId,
-            connectionState:
-              connectedEnvironments.find(
-                (candidate) => candidate.environmentId === environment.environmentId,
-              )?.connectionState ?? null,
-            serverConfig: serverConfigs.get(environment.environmentId) ?? null,
-          },
-        ];
-      })
-    : [];
-  // A machine still on its first connection, or without its config, may yet qualify.
-  const machinesSettling = machines.some(
-    (machine) =>
-      machine.connectionState === "connecting" ||
-      (machine.connectionState === "connected" && machine.serverConfig === null),
-  );
-  // The hook derives the candidates, so the compiler sees these inputs frozen, not mutated.
-  const loadBalancing = useLoadBalancedEnvironment({
-    machines,
-    weights: loadBalancingWeights,
+    canMove:
+      props.active !== false && selectedProjectDraftKey !== null && switchingToEnvironmentId === null,
     provider: selectedProviderStatus
       ? {
           driver: selectedProviderStatus.driver,
@@ -969,40 +924,20 @@ export function NewTaskFlowProvider(
     referencedEnvironmentIds: (selectedProjectDraft.context?.records ?? []).flatMap((record) =>
       record.kind === "thread" && "threadId" in record ? [record.environmentId] : [],
     ),
-  });
-  const automaticPending = balancing && (loadBalancing.pending || machinesSettling);
-  const automaticStep = nextAutomaticEnvironmentStep({
-    balancing,
-    pending: automaticPending,
-    chosenEnvironmentId: loadBalancing.environmentId,
-    currentEnvironmentId: selectedProject?.environmentId ?? null,
-  });
-  const applyAutomaticStep = useEffectEvent(
-    (kind: typeof automaticStep.kind, environmentId: EnvironmentId | null) => {
-      if (environmentId === null) return;
-      if (kind === "settle") {
-        updateFlow({ loadBalancedEnvironmentId: environmentId });
+    onStep: (step) => {
+      if (step.kind === "settle") {
+        updateFlow({ loadBalancedEnvironmentId: step.environmentId });
         return;
       }
-      if (kind !== "move") return;
       const current = selectedProject?.environmentId ?? null;
-      void retargetEnvironment(environmentId, { loadBalancedEnvironmentId: null }, false).then(
+      void retargetEnvironment(step.environmentId, { loadBalancedEnvironmentId: null }, false).then(
         (moved) => {
           // A machine that could not take the draft must not be retried on every render.
           if (!moved && current !== null) updateFlow({ loadBalancedEnvironmentId: current });
         },
       );
     },
-  );
-  const automaticStepEnvironmentId =
-    automaticStep.kind === "wait" ? null : automaticStep.environmentId;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load samples arrive asynchronously from each machine; the draft follows the best one until they are all in
-  useEffect(() => {
-    if (automaticStepEnvironmentId === null) return;
-    // Applied after the commit, so a step that a newer sample replaces never runs.
-    const timer = setTimeout(() => applyAutomaticStep(automaticStep.kind, automaticStepEnvironmentId));
-    return () => clearTimeout(timer);
-  }, [automaticStep.kind, automaticStepEnvironmentId]);
+  });
 
   const chooseAutomaticEnvironment = (): boolean => {
     if (attachments.length > 0) {
@@ -1012,12 +947,12 @@ export function NewTaskFlowProvider(
       );
       return false;
     }
-    loadBalancing.refresh(environments.map((environment) => environment.environmentId));
+    automaticEnvironment.refresh(environments.map((environment) => environment.environmentId));
     updateFlow({ environmentMode: "auto", loadBalancedEnvironmentId: null });
     return true;
   };
   const settleAutomaticEnvironment = () => {
-    if (automaticState.balancing && selectedProject !== null) {
+    if (automaticEnvironment.balancing && selectedProject !== null) {
       updateFlow({ loadBalancedEnvironmentId: selectedProject.environmentId });
     }
   };
@@ -1064,8 +999,12 @@ export function NewTaskFlowProvider(
     selectEnvironment,
     switchEnvironment,
     switchingToEnvironmentId,
-    canChooseAutomaticEnvironment: loadBalancingEnabled,
-    automaticEnvironment: { ...automaticState, pending: automaticPending },
+    canChooseAutomaticEnvironment: automaticEnvironment.enabled,
+    automaticEnvironment: {
+      automatic: automaticEnvironment.automatic,
+      balancing: automaticEnvironment.balancing,
+      pending: automaticEnvironment.pending,
+    },
     chooseAutomaticEnvironment,
     settleAutomaticEnvironment,
     setSelectedModelKey,
