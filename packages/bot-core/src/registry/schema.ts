@@ -1,0 +1,143 @@
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+export const ensureBotRegistrySchema = Effect.fn("BotRegistry.ensureSchema")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_sections (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL,
+      instructions TEXT NOT NULL,
+      avatar_shape TEXT NOT NULL,
+      avatar_cover_color TEXT NOT NULL,
+      avatar_face_color TEXT NOT NULL,
+      model_selection_json TEXT,
+      workspace_path TEXT NOT NULL,
+      section_id TEXT REFERENCES bot_sections(id) ON DELETE SET NULL,
+      is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+      pinned_at TEXT,
+      hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+      unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    )
+  `;
+  yield* sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS bot_profiles_one_primary
+    ON bot_profiles(is_primary)
+    WHERE is_primary = 1 AND deleted_at IS NULL
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS bot_profiles_roster
+    ON bot_profiles(deleted_at, hidden, pinned_at, created_at)
+  `;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_project_bindings (
+      bot_id TEXT NOT NULL REFERENCES bot_profiles(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (bot_id, project_id)
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS bot_project_bindings_project
+    ON bot_project_bindings(project_id, bot_id)
+  `;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_sessions (
+      id TEXT PRIMARY KEY,
+      bot_id TEXT NOT NULL REFERENCES bot_profiles(id),
+      thread_id TEXT NOT NULL UNIQUE,
+      kind TEXT NOT NULL CHECK (kind IN ('main', 'side', 'review')),
+      project_id TEXT,
+      title TEXT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT,
+      end_reason TEXT CHECK (end_reason IN ('new_session', 'archived', 'deleted'))
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS bot_sessions_bot_kind_started
+    ON bot_sessions(bot_id, kind, started_at)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS bot_sessions_thread
+    ON bot_sessions(thread_id)
+  `;
+  yield* sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS bot_sessions_one_active_main
+    ON bot_sessions(bot_id)
+    WHERE kind = 'main' AND ended_at IS NULL
+  `;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_history_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL REFERENCES bot_sessions(id) ON DELETE CASCADE,
+      bot_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL,
+      occurred_at TEXT NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS bot_history_entries_bot_occurred
+    ON bot_history_entries(bot_id, occurred_at)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS bot_history_entries_session_occurred
+    ON bot_history_entries(session_id, occurred_at)
+  `;
+
+  yield* sql`
+    CREATE VIRTUAL TABLE IF NOT EXISTS bot_history_fts USING fts5(
+      text,
+      session_id UNINDEXED,
+      bot_id UNINDEXED,
+      role UNINDEXED,
+      occurred_at UNINDEXED,
+      content='bot_history_entries',
+      content_rowid='id'
+    )
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS bot_history_entries_ai
+    AFTER INSERT ON bot_history_entries
+    BEGIN
+      INSERT INTO bot_history_fts(rowid, text, session_id, bot_id, role, occurred_at)
+      VALUES (new.id, new.text, new.session_id, new.bot_id, new.role, new.occurred_at);
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS bot_history_entries_ad
+    AFTER DELETE ON bot_history_entries
+    BEGIN
+      INSERT INTO bot_history_fts(bot_history_fts, rowid, text, session_id, bot_id, role, occurred_at)
+      VALUES ('delete', old.id, old.text, old.session_id, old.bot_id, old.role, old.occurred_at);
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS bot_history_entries_au
+    AFTER UPDATE ON bot_history_entries
+    BEGIN
+      INSERT INTO bot_history_fts(bot_history_fts, rowid, text, session_id, bot_id, role, occurred_at)
+      VALUES ('delete', old.id, old.text, old.session_id, old.bot_id, old.role, old.occurred_at);
+      INSERT INTO bot_history_fts(rowid, text, session_id, bot_id, role, occurred_at)
+      VALUES (new.id, new.text, new.session_id, new.bot_id, new.role, new.occurred_at);
+    END
+  `;
+});
