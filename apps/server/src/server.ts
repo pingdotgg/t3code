@@ -876,9 +876,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
-  // BEGIN LILBOT-HOOK: service-composition
-  Layer.provideMerge(BotPlatformLayers.layerBotPlatformServer),
+// BEGIN LILBOT-HOOK: service-composition
+const layerRuntimeDependencies = BotPlatformLayers.layerBotPlatformServer.pipe(
+  Layer.provideMerge(layerRuntimeCoreDependencies),
   // END LILBOT-HOOK
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
