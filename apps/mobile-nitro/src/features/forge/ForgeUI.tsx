@@ -184,7 +184,8 @@ const SEND_SIZE = 40;
  */
 export function CommentComposer(props: {
   readonly placeholder: string;
-  readonly bottomInset: number;
+  /** Defaults to the bottom safe area. */
+  readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
@@ -218,7 +219,7 @@ export function CommentComposer(props: {
         position: "absolute",
         left: sides.left + 12,
         right: sides.right + 12,
-        bottom: props.bottomInset + 8,
+        bottom: (props.bottomInset ?? sides.bottom) + 8,
         gap: 6,
       }}
     >

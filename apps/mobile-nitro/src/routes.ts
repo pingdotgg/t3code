@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, PullRequestActor, ThreadId } from "@t3tools/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -31,6 +31,30 @@ export type DetailRoutes = {
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];
   PullRequestDiff: DetailRoutes["PullRequest"] & { readonly path?: string };
+  /** apps/mobile's review sheet: a verdict and summary, or one conversation comment. */
+  PullRequestReview: DetailRoutes["PullRequest"] & {
+    readonly mode: "review" | "comment";
+    /** The head the opening screen showed; this screen's own read can run ahead of it. */
+    readonly reviewedHeadSha?: string;
+  };
+  /** One review thread: its comments, a reply box, and resolve. */
+  PullRequestDiscussion: DetailRoutes["PullRequest"] & { readonly discussionId: string };
+  PullRequestEdit: DetailRoutes["PullRequest"] &
+    (
+      | { readonly field: "title" | "body" }
+      | {
+          readonly field: "comment";
+          readonly comment: {
+            readonly id: string;
+            readonly body: string;
+            readonly kind: "issue-comment" | "review-comment";
+            readonly author: PullRequestActor | null;
+            readonly canEdit?: boolean;
+          };
+        }
+    );
+  PullRequestLabels: DetailRoutes["PullRequest"];
+  PullRequestReviewers: DetailRoutes["PullRequest"];
   /** The thread's working tree and branch changes, like apps/mobile's ReviewSheet. */
   ThreadReview: {
     readonly environmentId: EnvironmentId;

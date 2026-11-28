@@ -15,6 +15,11 @@ import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
 import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestFilesScreen } from "./features/pull-requests/PullRequestFilesScreen.tsx";
 import { PullRequestScreen } from "./features/pull-requests/PullRequestScreen.tsx";
+import { PullRequestDiscussionScreen } from "./features/pull-requests/PullRequestDiscussionScreen.tsx";
+import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditScreen.tsx";
+import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen.tsx";
+import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen.tsx";
+import { PullRequestReviewScreen } from "./features/pull-requests/PullRequestReviewScreen.tsx";
 import { ThreadReviewScreen } from "./features/review/ThreadReviewScreen.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
@@ -61,6 +66,40 @@ function detailScreens() {
         name="PullRequestDiff"
         component={SideSafePullRequestDiff}
         options={({ route }) => ({ title: `#${route.params.number} changes` })}
+      />
+      <TabStack.Screen
+        name="PullRequestReview"
+        component={PullRequestReviewScreen}
+        options={({ route }) => ({
+          title: route.params.mode === "review" ? "Submit review" : "Add comment",
+        })}
+      />
+      <TabStack.Screen
+        name="PullRequestDiscussion"
+        component={PullRequestDiscussionScreen}
+        options={{ title: "Discussion" }}
+      />
+      <TabStack.Screen
+        name="PullRequestEdit"
+        component={PullRequestEditScreen}
+        options={({ route }) => ({
+          title:
+            route.params.field === "title"
+              ? "Edit title"
+              : route.params.field === "body"
+                ? "Edit description"
+                : "Edit comment",
+        })}
+      />
+      <TabStack.Screen
+        name="PullRequestLabels"
+        component={PullRequestLabelsScreen}
+        options={{ title: "Labels" }}
+      />
+      <TabStack.Screen
+        name="PullRequestReviewers"
+        component={PullRequestReviewersScreen}
+        options={{ title: "Request review" }}
       />
       <TabStack.Screen
         name="ThreadReview"
