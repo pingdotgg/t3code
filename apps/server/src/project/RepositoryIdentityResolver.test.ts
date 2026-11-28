@@ -206,8 +206,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
       yield* git(cwd, ["config", "remote.origin.partialclonefilter", "blob:none"]);
 
+      // Git 2.36+ prints "(fetch) [blob:none]" here; older git (2.34 on pop-os) prints plain
+      // "(fetch)". The resolver must read both, so the test checks the outcome, not the format.
       const remotes = yield* git(cwd, ["remote", "-v"]);
-      expect(remotes.stdout).toContain("(fetch) [blob:none]");
+      expect(remotes.stdout).toMatch(/git@github\.com:T3Tools\/t3code\.git \(fetch\)/);
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
