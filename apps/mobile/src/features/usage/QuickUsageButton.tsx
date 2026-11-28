@@ -8,13 +8,14 @@ import {
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
+import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { environmentPresentations } from "../../state/presentation";
 import { AccountLimits, useRefreshLimits } from "./UsageLimitsSection";
 
@@ -34,6 +35,16 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
           <RefreshControl refreshing={limits.refreshing} onRefresh={limits.refresh} />
         }
       >
+        <View className="items-end pb-2">
+          <Button
+            label={gt("Refresh limits")}
+            icon="arrow.clockwise"
+            tone="text"
+            size="compact"
+            loading={limits.refreshing}
+            onPress={() => void limits.refresh()}
+          />
+        </View>
         {accounts.length === 0 && quotaSources.length === 0 ? (
           <Text className="text-sm text-foreground-muted">
             {gt("No provider on the selected environments reports subscription limits.")}
@@ -84,6 +95,7 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
 export function QuickUsageButton() {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const sheet = open ? <QuickUsageSheet onClose={() => setOpen(false)} /> : null;
   return (
     <View className="px-3 pb-1">
       <Button
@@ -93,7 +105,7 @@ export function QuickUsageButton() {
         size="compact"
         onPress={() => setOpen(true)}
       />
-      {open ? <QuickUsageSheet onClose={() => setOpen(false)} /> : null}
+      {sheet && Platform.OS === "android" ? <OverlayPortal>{sheet}</OverlayPortal> : sheet}
     </View>
   );
 }

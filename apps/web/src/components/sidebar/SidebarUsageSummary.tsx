@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { DEFAULT_INTERFACE_FONT_SIZE } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -11,6 +12,7 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useViewportSize } from "../../hooks/useViewportSize";
+import { useClientSettings } from "../../hooks/useSettings";
 import { environmentPresentations } from "../../state/presentation";
 import { providerClients } from "../settings/providerDriverMeta";
 
@@ -21,6 +23,8 @@ export function SidebarUsageSummary() {
   const gt = useGT();
   const m = useMessages();
   const { height } = useViewportSize();
+  const fontSize = useClientSettings((settings) => settings.fontSizeInterface);
+  const fontScale = fontSize / DEFAULT_INTERFACE_FONT_SIZE;
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const groups = [
     ...pools.map((pool) => ({
@@ -52,7 +56,7 @@ export function SidebarUsageSummary() {
     ),
   ];
   const totalRows = groups.reduce((count, group) => count + group.windows.length, 0);
-  let rowsLeft = Math.max(0, Math.min(4, Math.floor((height - 120) / 88)));
+  let rowsLeft = Math.max(0, Math.min(4, Math.floor((height / fontScale - 120) / 88)));
   const shown = groups.flatMap((group) => {
     const windows = group.windows.slice(0, rowsLeft);
     rowsLeft -= windows.length;
@@ -61,7 +65,7 @@ export function SidebarUsageSummary() {
   const hiddenCount = totalRows - shown.reduce((count, group) => count + group.windows.length, 0);
 
   return (
-    <div className="w-64 space-y-3 py-1">
+    <div className="w-64 max-w-[calc(100vw-2rem)] space-y-3 py-1">
       <div className="font-medium">{gt("Usage limits")}</div>
       {totalRows === 0 ? (
         <p className="text-muted-foreground">
@@ -93,7 +97,7 @@ export function SidebarUsageSummary() {
         </div>
       ))}
       {hiddenCount > 0 ? (
-        <div className="text-muted-foreground">
+        <div className="rounded-md border border-dashed border-foreground/30 px-2 py-1 text-muted-foreground">
           {gt("and {count} more", { count: hiddenCount })}
         </div>
       ) : null}
