@@ -965,7 +965,6 @@ function stripMarkdownLinks(text: string): string {
     if (match[0].endsWith("[") && !match[0].startsWith("\\")) {
       const image = match[0] === "![";
       openers.push({ index: match.index, image, linkGeneration });
-      if (image) linkGeneration = 0;
       continue;
     }
     if (match[0] !== "]") continue;
@@ -973,14 +972,9 @@ function stripMarkdownLinks(text: string): string {
     if (opener === undefined) continue;
     if (!opener.image && opener.linkGeneration !== linkGeneration) continue;
     const dest = scan(match.index + 1);
-    // Links invalidate earlier link openers in the same label context. An image
-    // description has its own context if the image closes successfully.
-    if (opener.image) {
-      linkGeneration = opener.linkGeneration + (dest === null && linkGeneration > 0 ? 1 : 0);
-    } else if (dest !== null) {
-      linkGeneration += 1;
-    }
     if (dest === null) continue;
+    // A link deactivates all earlier link openers, even across image boundaries.
+    if (!opener.image) linkGeneration += 1;
     matchedOpeners.add(opener.index);
     destinationEnds.set(match.index, dest.end);
     brackets.lastIndex = dest.end;
