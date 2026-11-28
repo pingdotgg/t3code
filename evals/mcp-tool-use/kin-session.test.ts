@@ -60,8 +60,8 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
   assert.deepEqual(failures, []);
 });
 
-const legacyRequestPin = "2b1181d783433971e02000387b88fff56755576e9c9d99e2464707b5e43bd7fa";
-const sessionRequestPin = "807e67dfb727b888d0abd56202372e696025592b277ea0881eed1aef69d18010";
+const legacyRequestPin = "40e5da0888f822e622917c390f2c9598a0973103a2417a9aca26c5eb500a57ed";
+const sessionRequestPin = "47c1193c960f34c343f2139361643117b0cd332de24bd346e7a4308bc472eefa";
 const pinnedIds = [
   "kin-lead-rereads-github-hint",
   "kin-lead-uses-display-name",
@@ -334,7 +334,6 @@ const compactAt = (compactedBefore: number) => ({
 it("starts again with a full wake after compaction and carries from that wake", () => {
   assert.deepEqual(rendered("session", compactAt(1)), [
     { role: "user", content: [summaryBlock] },
-    { role: "user", content: [] },
     compactInstructions,
     { role: "user", content: [txt(earlier[1]!.prompt)] },
     harness(true),
@@ -344,7 +343,6 @@ it("starts again with a full wake after compaction and carries from that wake", 
   ]);
   assert.deepEqual(rendered("session", compactAt(2)), [
     { role: "user", content: [summaryBlock] },
-    { role: "user", content: [] },
     compactInstructions,
     { role: "user", content: [txt(carryCase.prompt)] },
     harness(true),
@@ -371,7 +369,6 @@ it("puts the changes on the full wake when compaction cuts at the final turn", (
   };
   assert.deepEqual(rendered("session", testCase), [
     { role: "user", content: [summaryBlock] },
-    { role: "user", content: [] },
     compactInstructions,
     {
       role: "user",
