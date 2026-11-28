@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { useAtomValue } from "@effect/atom-react";
-import { T, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { lazy, Suspense } from "react";
 import { Atom } from "effect/reactivity";
 
@@ -26,7 +26,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
-import { WizardPopup } from "../ui/wizard";
+import { WizardHeader, WizardPopup } from "../ui/wizard";
 import { findRevertCheckpoint } from "../../session-logic";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
@@ -116,6 +116,7 @@ export function DeviceSetupDialogHost(props: {
   readonly threadRef: ScopedThreadRef | null;
   readonly state: DeviceServiceState;
 }) {
+  const gt = useGT();
   const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
   const { threadRef } = props;
   return (
@@ -127,7 +128,7 @@ export function DeviceSetupDialogHost(props: {
     >
       <WizardPopup>
         {threadRef ? (
-          <Suspense fallback={null}>
+          <Suspense fallback={<WizardHeader title={gt("Set up devices")} />}>
             <DeviceSetup
               environmentId={threadRef.environmentId}
               state={props.state}

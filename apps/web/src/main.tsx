@@ -22,11 +22,16 @@ const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string
 const app = <AppRoot router={router} />;
 
 // Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
+// Onboarding spots a fresh sign-in only if it mounts before Clerk can finish one, so its chunk
+// lands with the shell; a failed load is left to the dialog's own error boundary.
 const managedAuthShellModule =
   clerkPublishableKey && hasCloudPublicConfig()
-    ? isElectron
-      ? import("./components/clerk/ElectronManagedAuthShell")
-      : import("./components/clerk/BrowserManagedAuthShell")
+    ? Promise.all([
+        isElectron
+          ? import("./components/clerk/ElectronManagedAuthShell")
+          : import("./components/clerk/BrowserManagedAuthShell"),
+        import("./components/cloud/ConnectOnboardingDialog").catch(() => null),
+      ]).then(([shell]) => shell)
     : null;
 
 export const startup = Promise.all([

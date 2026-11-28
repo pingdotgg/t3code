@@ -32,6 +32,7 @@ import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
+import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
@@ -205,9 +206,12 @@ function RootRouteBranch() {
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
       {hasCloudPublicConfig() ? (
-        <Suspense fallback={null}>
-          <ConnectOnboardingDialog />
-        </Suspense>
+        // A chunk that still fails after the one-time reload skips onboarding, not the whole app.
+        <RenderErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <ConnectOnboardingDialog />
+          </Suspense>
+        </RenderErrorBoundary>
       ) : null}
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
