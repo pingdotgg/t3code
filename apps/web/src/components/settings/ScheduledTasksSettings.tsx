@@ -108,6 +108,7 @@ import {
   scheduleLabel,
   scheduledTaskDefaultModel,
   scheduledTaskDestinationRules,
+  scheduledTaskLoadBalance,
   weekdayShortLabel,
   taskToDraft,
   unbindDraftFromThread,
@@ -201,6 +202,7 @@ const EMPTY_DRAFT: DraftState = {
   target: "local",
   savedThreadId: "",
   threadMode: "new_thread",
+  loadBalance: false,
   workspaceMode: "worktree",
   baseRef: "",
   startFromOrigin: true,
@@ -1733,6 +1735,7 @@ function ScheduledTaskEditorForm({
       target,
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: destinationRules.threadMode } : {}),
+      loadBalance: scheduledTaskLoadBalance({ ...draft, cloud }),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1871,6 +1874,29 @@ function ScheduledTaskEditorForm({
                 </SelectPopup>
               </Select>
             </Field>
+          ) : null}
+          {destinationRules.loadBalanceOffered ? (
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="scheduled-task-load-balance">
+                  <T>Load balance</T>
+                </Label>
+                <p
+                  id="scheduled-task-load-balance-description"
+                  className="text-sm text-muted-foreground"
+                >
+                  <T>Start each run on whichever linked machine is least busy.</T>
+                </p>
+              </div>
+              <Switch
+                id="scheduled-task-load-balance"
+                aria-describedby="scheduled-task-load-balance-description"
+                checked={draft.loadBalance}
+                onCheckedChange={(loadBalance) =>
+                  setDraft((current) => ({ ...current, loadBalance }))
+                }
+              />
+            </div>
           ) : null}
           {tasksQuery.error ? (
             <p className="text-sm text-destructive" role="status">

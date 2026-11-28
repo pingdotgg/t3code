@@ -270,6 +270,11 @@ export const ScheduledTask = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   target: ScheduledTaskTarget.pipe(Schema.withDecodingDefault(Effect.succeed("local" as const))),
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  /**
+   * A local new-thread task starts each run on whichever of this server and its linked machines
+   * is least busy. Absent from servers before load balancing.
+   */
+  loadBalance: Schema.optional(Schema.Boolean),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -321,6 +326,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   unbindThread: Schema.optional(Schema.Boolean),
   /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  /** Omitted: keep the stored choice; a new task runs here. Needs a local new-thread task. */
+  loadBalance: Schema.optional(Schema.Boolean),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,

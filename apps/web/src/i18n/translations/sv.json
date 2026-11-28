@@ -10265,6 +10265,8 @@
   "f225597751185044": "Kör en prompt automatiskt med ett intervall, vid en fast tid, en gång vid ett visst datum eller när en webhook anropas.",
   "fa1c2d60bf41ddc8": "Återanslut miljön innan du sparar.",
   "6ca6ffdcad24f33d": "This server",
+  "3b8856d9c6b3d17b": "Lastbalansering",
+  "5ccbb523b332d2e0": "Starta varje körning på den länkade maskin som är minst upptagen.",
   "28cb9f31f17a303f": "Den schemalagda uppgiften finns inte längre.",
   "5a3f881a6bc1c4ff": "Skapa en ny worktree",
   "3b91d2c532294f88": "Använd projektets utcheckning",

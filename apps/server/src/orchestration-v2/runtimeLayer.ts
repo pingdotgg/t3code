@@ -65,6 +65,7 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ScheduledCloudFire from "../scheduledTasks/ScheduledCloudFire.ts";
+import * as ScheduledTaskPlacement from "../scheduledTasks/ScheduledTaskPlacement.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -346,6 +347,11 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ScheduledCloudFire.layer.pipe(Layer.provide(layerProjectService)),
+      ScheduledTaskPlacement.layer.pipe(
+        Layer.provide(layerProjectService),
+        // Layers memoize by reference, so these are the links Settings and agents use.
+        Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
+      ),
     ),
   ),
 );

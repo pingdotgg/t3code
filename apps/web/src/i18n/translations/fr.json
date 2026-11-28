@@ -10257,6 +10257,8 @@
   "f225597751185044": "Exécute un prompt automatiquement à intervalle régulier, à heure fixe, une fois à une date donnée, ou à l’appel d’un webhook.",
   "fa1c2d60bf41ddc8": "Reconnectez cet environnement avant d’enregistrer.",
   "6ca6ffdcad24f33d": "This server",
+  "3b8856d9c6b3d17b": "Répartition de charge",
+  "5ccbb523b332d2e0": "Lance chaque exécution sur la machine liée la moins occupée.",
   "28cb9f31f17a303f": "Cette tâche planifiée n’existe plus.",
   "5a3f881a6bc1c4ff": "Créer un nouveau worktree",
   "3b91d2c532294f88": "Utiliser le checkout du projet",

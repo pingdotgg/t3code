@@ -10266,6 +10266,8 @@
   "f225597751185044": "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called.",
   "fa1c2d60bf41ddc8": "Reconnect this environment before saving.",
   "6ca6ffdcad24f33d": "This server",
+  "3b8856d9c6b3d17b": "Load balance",
+  "5ccbb523b332d2e0": "Start each run on whichever linked machine is least busy.",
   "28cb9f31f17a303f": "This scheduled task no longer exists.",
   "5a3f881a6bc1c4ff": "Create a new worktree",
   "3b91d2c532294f88": "Use the project checkout",

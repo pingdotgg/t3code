@@ -210,6 +210,7 @@ export type ScheduledTaskDraft = {
   readonly schedule: ScheduleDraft;
   readonly target: ScheduledTaskTarget;
   readonly threadMode: ScheduledTaskThreadMode;
+  readonly loadBalance: boolean;
   readonly workspace: Workspace;
   readonly baseRef: string;
   readonly checkoutPath: string;
@@ -241,6 +242,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.coalesceWindowSeconds,
     draft.schedule.filters.map(({ path, op, value }) => [path, op, value]),
     draft.threadMode,
+    draft.loadBalance,
     draft.workspace,
     draft.baseRef,
     draft.checkoutPath,
@@ -283,6 +285,22 @@ export function threadModeForTarget(
   target: ScheduledTaskTarget,
 ): ScheduledTaskThreadMode {
   return target === "local" ? draft.threadMode : "new_thread";
+}
+
+/** Only a run on this server that starts a new chat each time can move to another machine. */
+export function loadBalanceOffered(
+  draft: Pick<ScheduledTaskDraft, "threadId" | "threadMode">,
+  target: ScheduledTaskTarget,
+): boolean {
+  return target === "local" && draft.threadMode === "new_thread" && draft.threadId === null;
+}
+
+/** The flag to save: a draft that no longer offers load balancing clears it explicitly. */
+export function loadBalanceForTarget(
+  draft: Pick<ScheduledTaskDraft, "threadId" | "threadMode" | "loadBalance">,
+  target: ScheduledTaskTarget,
+): boolean {
+  return loadBalanceOffered(draft, target) && draft.loadBalance;
 }
 
 export function moveDraftToThread(
@@ -332,6 +350,7 @@ export function createDraft(
     schedule: DEFAULT_SCHEDULE,
     target: "local",
     threadMode: "new_thread",
+    loadBalance: false,
     workspace: "worktree",
     baseRef: "",
     checkoutPath: "",
@@ -353,6 +372,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     schedule: scheduleDraftForTask(task),
     target: task.target,
     threadMode: scheduledTaskThreadMode(task),
+    loadBalance: task.loadBalance === true,
     workspace: task.workspaceStrategy.type,
     // A cloud box clones a non-worktree strategy's branch, so that is the base branch to edit.
     baseRef:

@@ -19,6 +19,7 @@ import DiagnosticsReadGrants from "./ForkMigrations/007_DiagnosticsReadGrants.ts
 import RecoveryScanIndexes from "./ForkMigrations/008_RecoveryScanIndexes.ts";
 import DropDuplicateDelegatedCompletionIndex from "./ForkMigrations/009_DropDuplicateDelegatedCompletionIndex.ts";
 import CompletedRunsByAccountIndex from "./ForkMigrations/010_CompletedRunsByAccountIndex.ts";
+import ScheduledTaskLoadBalance from "./ForkMigrations/011_ScheduledTaskLoadBalance.ts";
 
 export const forkMigrationEntries = [
   [1, "ProvisionOperations", ProvisionOperations],
@@ -31,6 +32,7 @@ export const forkMigrationEntries = [
   [8, "RecoveryScanIndexes", RecoveryScanIndexes],
   [9, "DropDuplicateDelegatedCompletionIndex", DropDuplicateDelegatedCompletionIndex],
   [10, "CompletedRunsByAccountIndex", CompletedRunsByAccountIndex],
+  [11, "ScheduledTaskLoadBalance", ScheduledTaskLoadBalance],
 ] as const;
 
 // Fork migrations that older builds recorded in upstream's ledger and that no longer run. The

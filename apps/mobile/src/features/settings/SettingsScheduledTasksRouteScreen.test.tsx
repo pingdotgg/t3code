@@ -101,10 +101,16 @@ vi.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
     value,
     onValueChange,
+    accessibilityLabel,
   }: {
     value: boolean;
     onValueChange: (value: boolean) => void;
-  }) => <button onClick={() => onValueChange(!value)}>Toggle enabled</button>,
+    accessibilityLabel?: string;
+  }) => (
+    <button onClick={() => onValueChange(!value)}>
+      {accessibilityLabel === "Load balance" ? "Toggle load balance" : "Toggle enabled"}
+    </button>
+  ),
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => [
@@ -253,6 +259,14 @@ describe("scheduled task batched edits", () => {
         enabled: false,
         schedule: { type: "interval", everyMs: 3_600_000 },
       }),
+    });
+  });
+  it("saves the load balance switch for a task that starts a new thread", async () => {
+    act(() => button("Toggle load balance").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({ id: "task", loadBalance: true }),
     });
   });
   it("keeps every webhook filter added before React commits", () => {
