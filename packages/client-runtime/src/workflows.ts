@@ -956,13 +956,25 @@ export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback)
 
 function stripMarkdownLinks(text: string): string {
   const scan = markdownLinkDestinationScanner(text);
+  const brackets = /\\[\\[\]]|[[\]]/g;
+  const openers: number[] = [];
   let out = "";
   let cursor = 0;
-  for (const match of text.matchAll(/\[([^[\]]*)\](?=\()/g)) {
-    const dest = match.index >= cursor ? scan(match.index + match[0].length) : null;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    if (match[0] === "[") {
+      openers.push(match.index);
+      continue;
+    }
+    if (match[0] !== "]") continue;
+    const start = openers.pop();
+    if (start === undefined) continue;
+    const dest = scan(match.index + 1);
     if (dest === null) continue;
-    out += text.slice(cursor, match.index) + match[1];
+    out += text.slice(cursor, start) + text.slice(start + 1, match.index);
     cursor = dest.end;
+    brackets.lastIndex = cursor;
+    // A link inside brackets makes those enclosing brackets literal.
+    openers.length = 0;
   }
   return cursor === 0 ? text : out + text.slice(cursor);
 }

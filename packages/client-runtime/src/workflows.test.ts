@@ -771,6 +771,14 @@ describe("workflowOneLine", () => {
     );
   });
 
+  it.each([
+    ["See [A [B [C]]](one) and [D [E]](two). Next.", "See A [B [C]] and D [E]."],
+    ["See [A [`x]`]](one).", "See A [x]]."],
+    [String.raw`See [A [B \]]](one).`, String.raw`See A [B \]].`],
+  ])("keeps balanced brackets in the label of %s", (input, expected) => {
+    expect(workflowOneLine(input)).toBe(expected);
+  });
+
   it("skips fenced code blocks to read the prose sentence after them", () => {
     expect(workflowOneLine('```json\n{"ok": true}\n```\nAll good. Next.')).toBe("All good.");
     expect(workflowOneLine("~~~\nconst x = 1;\n~~~\nDone.")).toBe("Done.");
