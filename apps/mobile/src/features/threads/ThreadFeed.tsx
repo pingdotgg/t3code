@@ -3868,7 +3868,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     scrollRef: pullScrollRef,
     lift: pullLift,
     stretchEvents: pullStretchEvents,
-    onFinger: pullFinger,
+    fingerEvents: pullFingerEvents,
     wheel: pullWheel,
   } = usePullActionWheel(props.pullActions ?? NO_PULL_ACTIONS, props.pullDefaultAction ?? 0);
   const oneUiPullWheel = useAndroidFloatingTabs();
@@ -4356,7 +4356,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         <T3ScrollPull
           style={splitLayout && viewportWidth > 0 ? { flex: 1, width: viewportWidth } : { flex: 1 }}
           onPull={pullStretchEvents}
-          onFinger={pullFinger}
+          onFinger={pullFingerEvents}
           lift={pullLift}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (

@@ -5,7 +5,6 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import Animated, {
   interpolate,
   runOnJS,
-  runOnUI,
   useAnimatedProps,
   useAnimatedReaction,
   useAnimatedRef,
@@ -26,6 +25,7 @@ import {
   SCROLL_PULL_FEED_EVENTS,
   SCROLL_PULL_SWING_FROM_FEED_TOUCHES,
   type ScrollPullEvent,
+  type ScrollPullFingerEvent,
 } from "../native/T3ScrollPull";
 import {
   PULL_THRESHOLD as THRESHOLD,
@@ -91,7 +91,7 @@ interface RegisteredEventHandler {
   };
 }
 
-// Wire scrollRef to the scroll view, plus stretchEvents (Android) or onFinger (iOS).
+// Wire scrollRef to the scroll view, plus stretchEvents (Android) or fingerEvents (iOS).
 export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIndex: number) {
   const enabled = actions.length > 0;
   const count = actions.length;
@@ -223,14 +223,16 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     },
     ["onPull", "onPullEnd"],
   );
-  const touchAt = (x: number, y: number) => {
-    "worklet";
-    fingerX.set(x);
-    fingerY.set(y);
-    const startX = pullStartX.get();
-    if (startX !== null) swing(x - startX, pullStartY.get() - y);
-  };
-  const onFinger = (x: number, y: number) => runOnUI(touchAt)(x, y);
+  const fingerEvents = useEvent<ScrollPullFingerEvent>(
+    (event) => {
+      "worklet";
+      fingerX.set(event.x);
+      fingerY.set(event.y);
+      const startX = pullStartX.get();
+      if (startX !== null) swing(event.x - startX, pullStartY.get() - event.y);
+    },
+    ["onFinger"],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- LegendList owns the scroll view's event props, so the pull listens on its view tag the way Reanimated's useScrollOffset does
   useEffect(
     () =>
@@ -246,7 +248,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     scrollRef,
     lift,
     stretchEvents: enabled ? stretchEvents : undefined,
-    onFinger: enabled && SCROLL_PULL_SWING_FROM_FEED_TOUCHES ? onFinger : undefined,
+    fingerEvents: enabled && SCROLL_PULL_SWING_FROM_FEED_TOUCHES ? fingerEvents : undefined,
     wheel: enabled ? { actions, defaultIndex, distance, armedAt, needle, selected } : null,
   };
 }
