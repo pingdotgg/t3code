@@ -443,6 +443,10 @@
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
     },
+    "./state/thread-list-environments": {
+      "types": "./src/state/threadListEnvironments.ts",
+      "default": "./src/state/threadListEnvironments.ts"
+    },
     "./state/thread-order": {
       "types": "./src/state/threadOrder.ts",
       "default": "./src/state/threadOrder.ts"

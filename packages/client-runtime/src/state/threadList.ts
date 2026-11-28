@@ -1,10 +1,5 @@
 // @effect-diagnostics globalDate:off -- list rows read the wall clock for labels and snooze menus.
-import {
-  isListedThreadLineage,
-  type EnvironmentId,
-  type ProjectId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { mFallback, msg } from "gt-i18n";
@@ -23,6 +18,7 @@ import {
   type PendingThreadOrder,
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
+import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import { threadSearchMatchKey, threadSearchSubject } from "./threadSearch.ts";
 import {
   canSnooze,
@@ -43,9 +39,6 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "./threadSort.ts";
-
-/** The provider fields a thread row reads. */
-export type ThreadListProvider = Pick<ServerProvider, "instanceId" | "driver">;
 
 /** A queued or drafted task listed above the threads; each app brings its own shape. */
 export interface ThreadListPendingTask {
