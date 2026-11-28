@@ -652,6 +652,7 @@ function AdaptiveWorkspaceLayoutContent(
     );
     const destination = newTaskDestination({
       projects,
+      environmentId: listEnvironmentId,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
       currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
@@ -667,7 +668,9 @@ function AdaptiveWorkspaceLayoutContent(
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {
-      navigation.dispatch(CommonActions.navigate("NewTaskProject"));
+      navigation.dispatch(
+        CommonActions.navigate("NewTaskProject", { environmentId: listEnvironmentId }),
+      );
       return;
     }
     handleSelectThreadRoute(destination);
