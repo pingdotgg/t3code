@@ -60,6 +60,7 @@ const memoryFact = {
   via: "app",
   text: "The user prefers concise updates.",
   userLocked: true,
+  expiresAt: null,
   createdAt: now,
   updatedAt: now,
   forgottenAt: null,

@@ -141,6 +141,7 @@ export const BotMemoryFact = Schema.Struct({
   via: BotMemoryVia,
   text: BotMemoryFactText,
   userLocked: Schema.Boolean,
+  expiresAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   forgottenAt: Schema.NullOr(IsoDateTime),
@@ -170,6 +171,7 @@ export const BotMemoryCreateInput = Schema.Struct({
   tier: BotMemoryTier,
   text: BotMemoryFactText,
   userLocked: Schema.optional(Schema.Boolean),
+  expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type BotMemoryCreateInput = typeof BotMemoryCreateInput.Type;
 
@@ -181,6 +183,7 @@ export const BotMemoryUpdateInput = Schema.Struct({
   tier: Schema.optional(BotMemoryTier),
   projectId: Schema.optional(Schema.NullOr(ProjectId)),
   userLocked: Schema.optional(Schema.Boolean),
+  expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type BotMemoryUpdateInput = typeof BotMemoryUpdateInput.Type;
 
@@ -277,6 +280,9 @@ export const BotSignInCard = Schema.Struct({
   id: BotSignInCardId,
   connectionId: BotMcpConnectionId,
   botId: Schema.NullOr(BotId),
+  threadId: Schema.NullOr(ThreadId),
+  serviceName: TrimmedNonEmptyString,
+  providerDomain: Schema.NullOr(TrimmedNonEmptyString),
   state: BotSignInCardState,
   createdAt: IsoDateTime,
   expiresAt: IsoDateTime,
@@ -496,16 +502,28 @@ export const BotMcpBotSwitchResult = Schema.Struct({
 });
 export type BotMcpBotSwitchResult = typeof BotMcpBotSwitchResult.Type;
 
-export const BotSignInOpenInput = Schema.Struct({
+export const BotSignInStartInput = Schema.Struct({
   connectionId: BotMcpConnectionId,
   botId: Schema.optional(BotId),
+  threadId: Schema.optional(ThreadId),
 });
-export type BotSignInOpenInput = typeof BotSignInOpenInput.Type;
+export type BotSignInStartInput = typeof BotSignInStartInput.Type;
 
 export const BotSignInCardInput = Schema.Struct({
   cardId: BotSignInCardId,
 });
 export type BotSignInCardInput = typeof BotSignInCardInput.Type;
+
+export const BotSignInOpenResult = Schema.Struct({
+  url: TrimmedNonEmptyString,
+});
+export type BotSignInOpenResult = typeof BotSignInOpenResult.Type;
+
+export const BotSignInFinishInput = Schema.Struct({
+  cardId: BotSignInCardId,
+  callbackUrl: TrimmedNonEmptyString,
+});
+export type BotSignInFinishInput = typeof BotSignInFinishInput.Type;
 
 export const BotSignInCardResult = Schema.Struct({
   card: BotSignInCard,
@@ -542,6 +560,7 @@ export const BOT_PLATFORM_WS_METHODS = {
   connectionsAdd: "botPlatform.connections.add",
   connectionsRemove: "botPlatform.connections.remove",
   connectionsSetBotSwitch: "botPlatform.connections.setBotSwitch",
+  signInStart: "botPlatform.signIn.start",
   signInOpen: "botPlatform.signIn.open",
   signInFinish: "botPlatform.signIn.finish",
   signInCancel: "botPlatform.signIn.cancel",
@@ -598,8 +617,9 @@ export const BotPlatformRpcSchemas = {
   connectionsAdd: { input: BotMcpConnectionAddInput, output: BotMcpConnectionMutationResult },
   connectionsRemove: { input: BotMcpConnectionRemoveInput, output: BotMcpConnectionRemoveResult },
   connectionsSetBotSwitch: { input: BotMcpBotSwitch, output: BotMcpBotSwitchResult },
-  signInOpen: { input: BotSignInOpenInput, output: BotSignInCardResult },
-  signInFinish: { input: BotSignInCardInput, output: BotSignInCardResult },
+  signInStart: { input: BotSignInStartInput, output: BotSignInCardResult },
+  signInOpen: { input: BotSignInCardInput, output: BotSignInOpenResult },
+  signInFinish: { input: BotSignInFinishInput, output: BotSignInCardResult },
   signInCancel: { input: BotSignInCardInput, output: BotSignInCardResult },
   signInRestart: { input: BotSignInCardInput, output: BotSignInCardResult },
 } as const;
