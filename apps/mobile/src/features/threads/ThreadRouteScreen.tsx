@@ -909,7 +909,11 @@ function ThreadRouteContent(
   const handleRequestStopThread = () => {
     if (!selectedThread || (!awaitingBootstrapTurn && composer.interruptibleRunId === null))
       return;
-    const target = `${routeThreadIdentity}:${awaitingBootstrapTurn ? "setup" : composer.interruptibleRunId}`;
+    const target = JSON.stringify([
+      selectedThread.environmentId,
+      selectedThread.id,
+      composer.interruptibleRunId ?? worktreeSetup?.startedAt,
+    ]);
     const stop = awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread;
     if (confirmedStopTargetRef.current === target) {
       void stop();
