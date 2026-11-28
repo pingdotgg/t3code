@@ -34,41 +34,6 @@ export function FilterChips<Value extends string>(props: {
   );
 }
 
-const SEARCH_DEBOUNCE_MS = 300;
-
-/** A search box that reports its text once typing pauses. */
-export function SearchField(props: {
-  readonly placeholder: string;
-  readonly onSearch: (query: string) => void;
-}) {
-  const theme = useTheme();
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        height: 38,
-        paddingLeft: 12,
-        paddingRight: 12,
-      }}
-      style={{ background: theme.groupedCard, cornerRadius: 12 }}
-    >
-      <Icon name="magnifyingglass" size={15} color={theme.secondary} />
-      <TextInput
-        placeholder={props.placeholder}
-        onTextChanged={(change) => {
-          if (timer.current !== null) clearTimeout(timer.current);
-          const text = change.text.trim();
-          timer.current = setTimeout(() => props.onSearch(text), SEARCH_DEBOUNCE_MS);
-        }}
-        layout={{ flex: 1, height: 38 }}
-      />
-    </View>
-  );
-}
-
 export function Badge(props: {
   readonly icon: string;
   readonly label: string;

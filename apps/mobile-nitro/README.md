@@ -82,6 +82,14 @@ the only place JS errors show up, so it is the way to debug a device that does n
 - `src/platform/globals.ts` must stay the first import. It installs the Nitro runtime, `crypto`
   and `FormData`, and it captures `fetch`. The dev bundle is one unwrapped script, so
   `effect/http`'s top-level `fetch` export overwrites `globalThis.fetch` when it loads.
+- Alpha.17's layout sizes a `ScrollView`'s content (and each auto-height container in it) to the
+  screen's height, so long content overflows a screen-tall scroll range and rows past it can't be
+  reached or tapped. Use `src/ui/ScrollPage.tsx`, which stacks a page's blocks in a `List`, whose
+  cells are measured unbounded. Short pages can keep `ScrollView`.
+- Native navigation options are only title and headerShown. `src/ui/NavigationBar.tsx`
+  (`T3UIKit`'s `NavigationBarItems`) configures the hosting screen's `navigationItem` like
+  apps/mobile's headers: inline title, a native search field (iOS 26 integrated button) and a
+  filter `UIMenu`. Tab roots sit in their own stacks so they have a navigation bar.
 - `ScrollView` children must be inside a `ScrollViewContent`. `UIScrollView` already insets its
   content for the safe area, so don't pad scroll content by `useSafeAreaInsets()` as well.
 - `List` has no inverted mode or scroll-to-end. The thread list flips the list and each cell with

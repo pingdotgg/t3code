@@ -16,6 +16,7 @@ import type { RootRoutes } from "../../routes.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useChipColors, useTheme } from "../../ui/theme.ts";
 import { relativeTime, threadRowStatus, type ThreadRowTone } from "./threadRowStatus.ts";
@@ -172,6 +173,7 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const [query, setQuery] = useState("");
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
@@ -185,7 +187,14 @@ export function HomeScreen() {
   // The native List owns its rows outside React.
   useEffect(() => {
     const nowMs = Date.now();
-    const listed = threads.filter((thread) => thread.archivedAt === null).toSorted(byRecent);
+    const needle = query.trim().toLocaleLowerCase();
+    const listed = threads
+      .filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          (needle === "" || thread.title.toLocaleLowerCase().includes(needle)),
+      )
+      .toSorted(byRecent);
     rows.replaceData(
       listed.length === 0
         ? [{ type: "empty", key: "empty", data: { connected: catalog.entries.size > 0 } }]
@@ -195,47 +204,16 @@ export function HomeScreen() {
             data: { thread, nowMs },
           })),
     );
-  }, [catalog.entries.size, rows, threads]);
+  }, [catalog.entries.size, query, rows, threads]);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingTop: insets.top + 12,
-          paddingLeft: 20,
-          paddingRight: 20,
-          paddingBottom: 12,
-        }}
-      >
-        <Text fontSize={28} fontWeight="bold" color={theme.foreground}>
-          T3
-        </Text>
-        <Text fontSize={28} color={theme.secondary} layout={{ marginLeft: -2 }}>
-          Code
-        </Text>
-        <View
-          layout={{
-            paddingLeft: 6,
-            paddingRight: 6,
-            paddingTop: 2,
-            paddingBottom: 2,
-            marginLeft: 4,
-          }}
-          style={{ background: theme.groupedCard, cornerRadius: 6 }}
-        >
-          <Text fontSize={10} fontWeight="bold" color={theme.secondary}>
-            NITRO
-          </Text>
-        </View>
-      </View>
+      <NavigationBar search={{ placeholder: "Search chats", onChange: setQuery }} />
       <List
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={51}
-        contentPadding={{ bottom: insets.bottom + 16 }}
+        contentPadding={{ top: insets.top + 4, bottom: insets.bottom + 16 }}
         layout={{ flex: 1 }}
       />
     </View>

@@ -40,14 +40,9 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  FilterChips,
-  LabelPills,
-  ListMessage,
-  SearchField,
-  TextButton,
-} from "../forge/ForgeUI.tsx";
+import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueStatus } from "./issuePresentation.ts";
@@ -325,55 +320,35 @@ export function IssuesScreen() {
   return (
     <LoadMoreContext.Provider value={loadMore}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-        <View
-          layout={{
-            paddingTop: insets.top + 12,
-            paddingLeft: 16,
-            paddingRight: 16,
-            paddingBottom: 10,
-            gap: 10,
-          }}
-        >
-          <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-            Issues
-          </Text>
-          <SearchField
-            placeholder="Search issues"
-            onSearch={(text) => {
+        <NavigationBar
+          search={{
+            debounceMs: 300,
+            placeholder: "Search issues",
+            onChange: (text) => {
               setQuery(text);
               resetPages();
-            }}
-          />
-          <FilterChips
-            options={STATES}
-            selected={state}
-            onSelect={(value) => {
+            },
+          }}
+          filters={filterMenu([
+            filterGroup("State", STATES, state, (value) => {
               setState(value);
               resetPages();
-            }}
-          />
-          <FilterChips
-            options={INVOLVEMENT}
-            selected={involvement}
-            onSelect={(value) => {
+            }),
+            filterGroup("Involvement", INVOLVEMENT, involvement, (value) => {
               setInvolvement(value);
               resetPages();
-            }}
-          />
-          <FilterChips
-            options={SORTS}
-            selected={sort}
-            onSelect={(value) => {
+            }),
+            filterGroup("Sort", SORTS, sort, (value) => {
               setSort(value);
               resetPages();
-            }}
-          />
-        </View>
+            }),
+          ])}
+        />
         <List
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={80}
-          contentPadding={{ bottom: insets.bottom + 16 }}
+          contentPadding={{ top: insets.top + 8, bottom: insets.bottom + 16 }}
           refreshControl={{ refreshing: pulled, onRefresh: refresh }}
           layout={{ flex: 1 }}
         />

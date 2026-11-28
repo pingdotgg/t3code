@@ -1,0 +1,28 @@
+import { Android, iOS } from "nitro-core";
+import type { View } from "react-nitro-renderer/hybrids";
+
+export * from "#nitro/NavigationBarItems";
+
+/** One choice in a filter menu; choices sharing a `group` read as one exclusive section. */
+export interface NavigationFilter {
+  readonly id: string;
+  readonly title: string;
+  readonly group: string;
+  readonly on: boolean;
+}
+
+/**
+ * Configures the navigation bar of the screen it is rendered in, as apps/mobile's headers do:
+ * an inline title (never large), a native search field (iOS 26 integrated search button, allowed
+ * into the toolbar) when `searchPlaceholder` is set, and a filter button with a native menu when
+ * `filters` is non-empty. Renders nothing itself.
+ */
+@iOS({ language: "swift", implementation: { className: "HybridNavigationBarItems" } })
+@Android({ language: "kotlin", implementation: { className: "HybridNavigationBarItems" } })
+export declare class NavigationBarItems extends View {
+  public constructor();
+  searchPlaceholder: string | undefined;
+  filters: NavigationFilter[];
+  setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
+  setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
+}

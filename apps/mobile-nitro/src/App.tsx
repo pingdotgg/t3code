@@ -23,11 +23,43 @@ import { appAtomRegistry } from "./state/registry.ts";
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
 const UsageStack = createStackNavigator<UsageRoutes>();
+// Tab roots sit in stacks so they get a native navigation bar (inline title, search, filters).
+const ChatsStack = createStackNavigator<{ Chats: undefined }>();
+const PullRequestsStack = createStackNavigator<{ PullRequestList: undefined }>();
+const IssuesStack = createStackNavigator<{ IssueList: undefined }>();
+
+function ChatsTab() {
+  return (
+    <ChatsStack.Navigator initialRouteName="Chats">
+      <ChatsStack.Screen name="Chats" component={HomeScreen} options={{ title: "Chats" }} />
+    </ChatsStack.Navigator>
+  );
+}
+
+function PullRequestsTab() {
+  return (
+    <PullRequestsStack.Navigator initialRouteName="PullRequestList">
+      <PullRequestsStack.Screen
+        name="PullRequestList"
+        component={PullRequestsScreen}
+        options={{ title: "Pull requests" }}
+      />
+    </PullRequestsStack.Navigator>
+  );
+}
+
+function IssuesTab() {
+  return (
+    <IssuesStack.Navigator initialRouteName="IssueList">
+      <IssuesStack.Screen name="IssueList" component={IssuesScreen} options={{ title: "Issues" }} />
+    </IssuesStack.Navigator>
+  );
+}
 
 function UsageTab() {
   return (
     <UsageStack.Navigator initialRouteName="Usage">
-      <UsageStack.Screen name="Usage" component={UsageScreen} options={{ headerShown: false }} />
+      <UsageStack.Screen name="Usage" component={UsageScreen} options={{ title: "Usage" }} />
       <UsageStack.Screen
         name="UsageAccount"
         component={UsageAccountScreen}
@@ -75,7 +107,7 @@ function TabsScreen() {
     <Tabs.Navigator initialRouteName="Chats">
       <Tabs.Screen
         name="Chats"
-        component={HomeScreen}
+        component={ChatsTab}
         options={{
           title: "Chats",
           tabBarIcon: { sfSymbol: "bubble.left.and.text.bubble.right" },
@@ -83,7 +115,7 @@ function TabsScreen() {
       />
       <Tabs.Screen
         name="PullRequests"
-        component={PullRequestsScreen}
+        component={PullRequestsTab}
         options={{
           title: "PRs",
           tabBarIcon: { sfSymbol: "arrow.triangle.pull" },
@@ -91,7 +123,7 @@ function TabsScreen() {
       />
       <Tabs.Screen
         name="Issues"
-        component={IssuesScreen}
+        component={IssuesTab}
         options={{
           title: "Issues",
           tabBarIcon: { sfSymbol: "smallcircle.circle" },

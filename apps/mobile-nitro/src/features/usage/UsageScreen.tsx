@@ -1,14 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  updatingProvidersLabel,
-  usageEnvironmentProgress,
-  usageProgress,
-} from "@t3tools/client-runtime/state/usage-progress";
-import {
-  type EnvironmentId,
-  USAGE_CONTRACT_VERSION,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
+import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -20,15 +12,10 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import {
-  isCompatibleUsageContractVersion,
-  isModelCostUnknown,
-  type DailyTotals,
-  type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import {
@@ -41,10 +28,9 @@ import {
 } from "react-nitro-renderer";
 
 import { environmentPresentations } from "../../state/environments.ts";
-import { type EnvironmentUsageStatus, useUsage } from "../../state/usage.ts";
-import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
   ManageUsage,
@@ -104,7 +90,6 @@ export function UsageScreen() {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
-  const [filterOpen, setFilterOpen] = useState(false);
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -183,49 +168,6 @@ export function UsageScreen() {
       </Text>,
     );
 
-  add(
-    "header",
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        paddingTop: 12,
-        paddingBottom: 8,
-        paddingLeft: 4,
-      }}
-    >
-      <Text fontSize={30} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
-        Usage
-      </Text>
-      {showEnvironmentFilter ? (
-        <Pressable
-          onPress={() => setFilterOpen((open) => !open)}
-          layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
-        >
-          <Icon
-            name={
-              selectedEnvironmentIds === null
-                ? "line.3.horizontal.decrease"
-                : "line.3.horizontal.decrease.circle.fill"
-            }
-            size={22}
-            color={theme.primary}
-          />
-        </Pressable>
-      ) : null}
-    </View>,
-  );
-  if (showEnvironmentFilter && filterOpen) {
-    add(
-      "environments",
-      <EnvironmentFilter
-        environments={environments}
-        selectedEnvironmentIds={selectedEnvironmentIds}
-        refreshing={refreshingUsage}
-        onSelect={selectEnvironment}
-      />,
-    );
-  }
   add("view", <SegmentedControl options={VIEW_OPTIONS} selected={view} onSelect={setView} />);
 
   if (showingLimits) {
@@ -331,13 +273,38 @@ export function UsageScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {showEnvironmentFilter ? (
+        <NavigationBar
+          filters={{
+            items: [
+              {
+                id: "all",
+                title: "All environments",
+                group: "Environments",
+                on: selectedEnvironmentIds === null,
+              },
+              ...environments.map((environment) => ({
+                id: environment.environmentId,
+                title: environment.label,
+                group: "Environments",
+                on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
+              })),
+            ],
+            onSelect: (id) =>
+              selectEnvironment(
+                environments.find((environment) => environment.environmentId === id)
+                  ?.environmentId ?? null,
+              ),
+          }}
+        />
+      ) : null}
       <List
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={120}
         showsVerticalScrollIndicator={false}
         contentPadding={{
-          top: insets.top,
+          top: insets.top + 8,
           bottom: Math.max(insets.bottom, 18) + 18,
           left: 20,
           right: 20,
@@ -389,74 +356,6 @@ function Dot(props: { readonly color: string; readonly size: number; readonly sq
         cornerRadius: props.square === true ? 2 : props.size / 2,
       }}
     />
-  );
-}
-
-function EnvironmentFilter(props: {
-  readonly environments: readonly EnvironmentUsageStatus[];
-  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly refreshing: boolean;
-  readonly onSelect: (id: EnvironmentId | null) => void;
-}) {
-  const theme = useTheme();
-  const { selectedEnvironmentIds } = props;
-  const row = (input: {
-    key: string;
-    title: string;
-    subtitle?: string;
-    selected: boolean;
-    onPress: () => void;
-  }) => (
-    <Pressable
-      key={input.key}
-      onPress={input.onPress}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-    >
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
-          {input.title}
-        </Text>
-        {input.subtitle === undefined ? null : (
-          <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
-            {input.subtitle}
-          </Text>
-        )}
-      </View>
-      {input.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
-    </Pressable>
-  );
-  return (
-    <SectionCard title="Filter usage environments">
-      {row({
-        key: "all",
-        title: "All environments",
-        selected: selectedEnvironmentIds === null,
-        onPress: () => props.onSelect(null),
-      })}
-      {props.environments.map((environment) => (
-        <View key={environment.environmentId}>
-          <Hairline />
-          {row({
-            key: environment.environmentId,
-            title: environment.label,
-            subtitle: usageEnvironmentStatus(environment, props.refreshing),
-            selected:
-              selectedEnvironmentIds === null ||
-              selectedEnvironmentIds.has(environment.environmentId),
-            onPress: () => props.onSelect(environment.environmentId),
-          })}
-        </View>
-      ))}
-    </SectionCard>
   );
 }
 
@@ -872,30 +771,4 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
       })}
     </SectionCard>
   );
-}
-
-function usageEnvironmentStatus(environment: EnvironmentUsageStatus, refreshing: boolean): string {
-  if (
-    environment.summary &&
-    !isCompatibleUsageContractVersion(environment.summary.contractVersion, USAGE_CONTRACT_VERSION)
-  ) {
-    return formatUsageContractMismatch(environment.label, {
-      direction:
-        environment.summary.contractVersion < USAGE_CONTRACT_VERSION
-          ? "serverBehind"
-          : "clientBehind",
-    });
-  }
-  if (environment.error) {
-    return environment.summary ? `${environment.error} Showing saved totals.` : environment.error;
-  }
-  if (!environment.isConnected) {
-    return environment.summary ? "Disconnected · showing saved usage" : "Waiting for connection…";
-  }
-  const progress = usageEnvironmentProgress(environment, refreshing);
-  if (progress.phase === "loading") return "Loading usage…";
-  if (progress.phase === "stale") return "Updating usage…";
-  if (progress.phase === "partway")
-    return updatingProvidersLabel(progress.providers, providerLabel);
-  return "Usage up to date";
 }

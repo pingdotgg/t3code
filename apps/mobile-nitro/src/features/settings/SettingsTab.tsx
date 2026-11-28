@@ -22,7 +22,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Settings"
         component={SettingsScreen}
-        options={{ headerShown: false }}
+        options={{ title: "Settings" }}
       />
       <SettingsStack.Screen
         name="Environments"

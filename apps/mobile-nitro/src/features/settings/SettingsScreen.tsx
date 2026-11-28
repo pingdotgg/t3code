@@ -2,14 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { GroupedRow, GroupedSection, LargeTitle } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { NOT_IN_TRIAL } from "./controls.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
@@ -220,69 +220,54 @@ export function SettingsScreen() {
   );
 
   return (
-    <ScrollPage gap={28} paddingBottom={24} background={theme.screen}>
-      <View key="header" layout={{ gap: 4 }}>
-        <LargeTitle title="Settings" topInset={0} />
-        <View
-          style={{ background: theme.groupedCard, cornerRadius: 18 }}
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            marginLeft: 16,
-            marginRight: 16,
-            paddingLeft: 14,
-            paddingRight: 14,
-          }}
-        >
-          <Icon name="magnifyingglass" size={16} color={theme.secondary} />
-          <TextInput
-            defaultValue=""
-            placeholder="Search settings"
-            onTextChanged={(change) => setQuery(change.text)}
-            layout={{ flex: 1, height: 40 }}
-          />
-        </View>
-      </View>
-      {sections.length === 0 ? (
-        <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          <Text fontSize={15} color={theme.secondary} numberOfLines={0} layout={{ paddingLeft: 4 }}>
-            {`No settings match “${query.trim()}”.`}
-          </Text>
-        </View>
-      ) : (
-        sections.map((section, index) => (
-          <View
-            key={section.title ?? `untitled-${index}`}
-            layout={{ paddingLeft: 16, paddingRight: 16 }}
-          >
-            <GroupedSection {...(section.title === undefined ? {} : { title: section.title })}>
-              {section.rows.map((row) => {
-                const open = row.open;
-                return open === undefined ? (
-                  <GroupedRow
-                    key={row.id}
-                    icon={row.icon}
-                    iconColor={theme.tertiary}
-                    title={row.title}
-                    tint={theme.tertiary}
-                    detail={NOT_IN_TRIAL}
-                  />
-                ) : (
-                  <GroupedRow
-                    key={row.id}
-                    icon={row.icon}
-                    title={row.title}
-                    {...(row.detail === undefined ? {} : { detail: row.detail })}
-                    chevron
-                    onPress={() => open(navigation)}
-                  />
-                );
-              })}
-            </GroupedSection>
+    <View layout={{ flex: 1 }}>
+      <NavigationBar search={{ placeholder: "Search settings", onChange: setQuery }} />
+      <ScrollPage gap={28} paddingTop={8} paddingBottom={24} background={theme.screen}>
+        {sections.length === 0 ? (
+          <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
+            <Text
+              fontSize={15}
+              color={theme.secondary}
+              numberOfLines={0}
+              layout={{ paddingLeft: 4 }}
+            >
+              {`No settings match “${query.trim()}”.`}
+            </Text>
           </View>
-        ))
-      )}
-    </ScrollPage>
+        ) : (
+          sections.map((section, index) => (
+            <View
+              key={section.title ?? `untitled-${index}`}
+              layout={{ paddingLeft: 16, paddingRight: 16 }}
+            >
+              <GroupedSection {...(section.title === undefined ? {} : { title: section.title })}>
+                {section.rows.map((row) => {
+                  const open = row.open;
+                  return open === undefined ? (
+                    <GroupedRow
+                      key={row.id}
+                      icon={row.icon}
+                      iconColor={theme.tertiary}
+                      title={row.title}
+                      tint={theme.tertiary}
+                      detail={NOT_IN_TRIAL}
+                    />
+                  ) : (
+                    <GroupedRow
+                      key={row.id}
+                      icon={row.icon}
+                      title={row.title}
+                      {...(row.detail === undefined ? {} : { detail: row.detail })}
+                      chevron
+                      onPress={() => open(navigation)}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            </View>
+          ))
+        )}
+      </ScrollPage>
+    </View>
   );
 }

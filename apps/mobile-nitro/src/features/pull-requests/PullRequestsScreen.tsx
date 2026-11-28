@@ -28,15 +28,9 @@ import {
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  Badge,
-  FilterChips,
-  LabelPills,
-  ListMessage,
-  SearchField,
-  TextButton,
-} from "../forge/ForgeUI.tsx";
+import { Badge, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import {
@@ -290,47 +284,31 @@ export function PullRequestsScreen() {
   return (
     <LoadMoreContext.Provider value={() => setLimit(nextPullRequestListLimit)}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-        <View
-          layout={{
-            paddingTop: insets.top + 12,
-            paddingLeft: 16,
-            paddingRight: 16,
-            paddingBottom: 10,
-            gap: 10,
-          }}
-        >
-          <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-            Pull requests
-          </Text>
-          <SearchField
-            placeholder="Search, or author:me label:bug"
-            onSearch={(text) => {
+        <NavigationBar
+          search={{
+            debounceMs: 300,
+            placeholder: "Search, or author:me label:bug",
+            onChange: (text) => {
               setQuery(text);
               setLimit(PR_LIST_PAGE_SIZE);
-            }}
-          />
-          <FilterChips
-            options={STATES}
-            selected={state}
-            onSelect={(value) => {
+            },
+          }}
+          filters={filterMenu([
+            filterGroup("State", STATES, state, (value) => {
               setState(value);
               setLimit(PR_LIST_PAGE_SIZE);
-            }}
-          />
-          <FilterChips
-            options={INVOLVEMENT}
-            selected={involvement}
-            onSelect={(value) => {
+            }),
+            filterGroup("Involvement", INVOLVEMENT, involvement, (value) => {
               setInvolvement(value);
               setLimit(PR_LIST_PAGE_SIZE);
-            }}
-          />
-        </View>
+            }),
+          ])}
+        />
         <List
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={86}
-          contentPadding={{ bottom: insets.bottom + 16 }}
+          contentPadding={{ top: insets.top + 8, bottom: insets.bottom + 16 }}
           refreshControl={{ refreshing, onRefresh: refresh }}
           layout={{ flex: 1 }}
         />
