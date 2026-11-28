@@ -10,7 +10,7 @@ import type { MouseEvent } from "react";
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects } from "../state/entities";
+import { readProjects, readThreadShell } from "../state/entities";
 import { environmentServerConfigsAtom } from "../state/server";
 
 /**
@@ -46,6 +46,8 @@ export function useOpenIssueLink(
     const target = resolveIssueLinkTarget({
       url: targetUrl,
       projects: readProjects().filter((project) => project.environmentId === environmentId),
+      preferredProjectId:
+        threadRef === undefined ? undefined : readThreadShell(threadRef)?.projectId,
       trackers,
     });
     if (target === null) return false;
