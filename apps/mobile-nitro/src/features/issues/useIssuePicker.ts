@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { commandError, formatQueryError, issues } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { confirmAction } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { type IssueParams, issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
 
 /**
@@ -68,7 +68,7 @@ export function useIssuePicker<T>(input: {
         input.picksAtom,
         issuePicksAfterFailedWrite(appAtomRegistry.get(input.picksAtom), sent),
       );
-      void confirmAction({ title: input.failureTitle, message: failure, actionTitle: "OK" });
+      showAlert(input.failureTitle, failure);
     });
   };
   const latestSend = useRef(send);

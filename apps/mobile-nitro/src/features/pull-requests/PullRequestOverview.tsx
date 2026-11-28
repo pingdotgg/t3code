@@ -46,7 +46,7 @@ import {
   resolveMergeMethod,
   toneColor,
 } from "./pullRequestPresentation.ts";
-import { ReactionPills } from "./PullRequestTimeline.tsx";
+import { PullRequestReactionPills } from "./PullRequestTimeline.tsx";
 import {
   Avatar,
   CardGroup,
@@ -103,7 +103,7 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
         <>
           <Icon name="chevron.down" size={9} color={theme.iconMuted} />
           <MenuOverlay
-            title={`${action.term} status, ${status.label}`}
+            accessibilityTitle={`${action.term} status, ${status.label}`}
             items={actions.map((id) => ({
               id,
               title: pullRequestActionLabel(id, action.term),
@@ -430,7 +430,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
       />
       {methods.length > 0 ? (
         <MenuOverlay
-          title={`Branch, ${summary}`}
+          accessibilityTitle={`Branch, ${summary}`}
           items={methods.map((method) => ({
             id: method,
             title: `Update with ${method}`,
@@ -640,7 +640,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
             />
             <Icon name="chevron.down" size={13} color={foreground} />
             <MenuOverlay
-              title="Merge options"
+              accessibilityTitle="Merge options"
               items={menu}
               onSelect={(id) => {
                 const selected = methods.find((entry) => entry === id);
@@ -796,7 +796,7 @@ export function PullRequestDescription(props: { readonly pr: PullRequestDetail }
       {activity === null ||
       ((activity.reactions ?? []).length === 0 && !permissions.canReact) ? null : (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-          <ReactionPills
+          <PullRequestReactionPills
             params={params}
             reactions={activity.reactions ?? []}
             canReact={permissions.canReact}

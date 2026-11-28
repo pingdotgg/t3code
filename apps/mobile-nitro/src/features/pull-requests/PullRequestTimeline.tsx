@@ -1,12 +1,4 @@
 import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
-import {
-  applyPendingPullRequestReactions,
-  type PendingPullRequestReaction,
-  PULL_REQUEST_REACTION_ORDER,
-  pullRequestReactionEmoji,
-  pullRequestReactionName,
-  pullRequestReactionsSignature,
-} from "@t3tools/client-runtime/pull-request-reactions";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
@@ -26,9 +18,9 @@ import { pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuChips.tsx";
+import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
@@ -38,60 +30,17 @@ import { Avatar } from "./PullRequestUI.tsx";
 
 const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
 
-function Pill(props: {
-  readonly selected?: boolean;
-  readonly children: ReactNode;
-  readonly onPress?: () => void;
-}) {
-  const theme = useTheme();
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        height: 30,
-        paddingLeft: 10,
-        paddingRight: 10,
-        borderWidth: 1,
-      }}
-      style={{
-        background: props.selected === true ? `${theme.primary}1a` : theme.groupedCard,
-        cornerRadius: 15,
-        borderColor: props.selected === true ? theme.primary : theme.separator,
-      }}
-    >
-      {props.children}
-    </View>
-  );
-  return props.onPress === undefined ? (
-    content
-  ) : (
-    <Pressable onPress={props.onPress}>{content}</Pressable>
-  );
-}
-
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
-  new Map();
-
-/** apps/mobile's ReactionPills: the host's counts, with a pick shown before the host confirms. */
-export function ReactionPills(props: {
+/** apps/mobile's PullRequestReactions / comment reactions: the shared pills, sent to this host. */
+export function PullRequestReactionPills(props: {
   readonly params: PullRequestParams;
   /** The comment reacted to; absent, the pull request itself. */
   readonly subjectId?: string;
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly canReact: boolean;
 }) {
-  const theme = useTheme();
-  const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
-  const signature = pullRequestReactionsSignature(props.reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
-  const shown = applyPendingPullRequestReactions(props.reactions, values);
   const target = pullRequestTarget(props.params);
-  const toggle = (content: PullRequestReactionContent, reacted: boolean) => {
-    const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
-    void runAtomCommand(
+  const onReact = async (content: PullRequestReactionContent, reacted: boolean) => {
+    const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.setReaction,
       {
@@ -104,60 +53,12 @@ export function ReactionPills(props: {
         },
       },
       { reportFailure: false },
-    ).then((result) => {
-      if (result._tag !== "Failure") {
-        appAtomRegistry.refresh(pullRequests.activity(target));
-        return;
-      }
-      setPending((current) => {
-        if (current.values.get(content) !== entry) return current;
-        const next = new Map(current.values);
-        next.delete(content);
-        return { signature: current.signature, values: next };
-      });
-      showAlert("Couldn't save the reaction", "Try again in a moment.");
-    });
+    );
+    if (result._tag === "Failure") return false;
+    appAtomRegistry.refresh(pullRequests.activity(target));
+    return true;
   };
-  const reacted = (content: PullRequestReactionContent) =>
-    shown.some((reaction) => reaction.content === content && reaction.viewerHasReacted);
-  return (
-    <>
-      {shown.map((reaction) => (
-        <Pill
-          key={reaction.content}
-          selected={reaction.viewerHasReacted}
-          {...(props.canReact
-            ? { onPress: () => toggle(reaction.content, !reaction.viewerHasReacted) }
-            : {})}
-        >
-          <Text fontSize={14}>{pullRequestReactionEmoji(reaction.content)}</Text>
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {String(reaction.count)}
-          </Text>
-        </Pill>
-      ))}
-      {props.canReact ? (
-        <View>
-          <Pill>
-            <Icon name="face.smiling" size={15} color={theme.iconMuted} />
-          </Pill>
-          <MenuOverlay
-            title="Add a reaction"
-            items={PULL_REQUEST_REACTION_ORDER.map((content) => ({
-              id: content,
-              title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content)}`,
-              group: "Reactions",
-              on: reacted(content),
-            }))}
-            onSelect={(id) => {
-              const content = PULL_REQUEST_REACTION_ORDER.find((entry) => entry === id);
-              if (content) toggle(content, !reacted(content));
-            }}
-          />
-        </View>
-      ) : null}
-    </>
-  );
+  return <ReactionPills reactions={props.reactions} canReact={props.canReact} onReact={onReact} />;
 }
 
 /** Reactions and the edit button under a comment, like apps/mobile's PullRequestCommentFooter. */
@@ -180,7 +81,7 @@ export function CommentFooter(props: {
   if (reactions.length === 0 && !canReact && !canEdit) return null;
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-      <ReactionPills
+      <PullRequestReactionPills
         params={props.params}
         subjectId={comment.id}
         reactions={reactions}
@@ -509,7 +410,7 @@ export function ActivityFilters(props: {
         </Text>
         <Icon name="chevron.down" size={11} color={theme.iconMuted} />
         <MenuOverlay
-          title={`Activity type, ${kind}`}
+          accessibilityTitle={`Activity type, ${kind}`}
           items={KINDS.map((entry) => ({
             id: entry.id,
             title: entry.title,
@@ -531,7 +432,7 @@ export function ActivityFilters(props: {
           ) : null}
           <Icon name="line.3.horizontal.decrease" size={18} color={theme.iconMuted} />
           <MenuOverlay
-            title={`Filter activity, ${props.hiddenCount} hidden`}
+            accessibilityTitle={`Filter activity, ${props.hiddenCount} hidden`}
             items={[
               { id: "bots", title: "Bot comments", group: "Show in activity", on: value.bots },
               {

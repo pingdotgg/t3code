@@ -14,7 +14,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuChips.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAction } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 
 const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
   new Map();
@@ -54,11 +54,7 @@ export function ReactionPills(props: {
       next.delete(content);
       return { signature: current.signature, values: next };
     });
-    void confirmAction({
-      title: "Couldn't save the reaction",
-      message: "Try again in a moment.",
-      actionTitle: "OK",
-    });
+    showAlert("Couldn't save the reaction", "Try again in a moment.");
   };
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
