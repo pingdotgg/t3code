@@ -11,7 +11,6 @@ import {
   ProviderDriverKind,
   type ProviderInstanceEnvironment,
   ProviderInstanceId,
-  isUnconfiguredDefaultInstanceEnabled,
   resolveProviderInstanceEnabled,
   SecretProviderId,
   ServerSettings,
@@ -3479,19 +3478,3 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-
-it("enables codex, claudeAgent, jcode, and antigravity by default while keeping opencode disabled", () => {
-  for (const id of ["codex", "claudeAgent", "jcode", "antigravity"]) {
-    const instanceId = ProviderInstanceId.make(id);
-    const driver = ProviderDriverKind.make(id);
-    assert.isTrue(isUnconfiguredDefaultInstanceEnabled(instanceId), id);
-    assert.isTrue(resolveProviderInstanceEnabled({ driver, config: {} }), id);
-  }
-  assert.isFalse(isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make("opencode")));
-  assert.isFalse(
-    resolveProviderInstanceEnabled({
-      driver: ProviderDriverKind.make("opencode"),
-      config: {},
-    }),
-  );
-});

@@ -4444,14 +4444,8 @@ it.layer(
           decodeServerSettings(
             deepMerge(encodedDefaultServerSettings, {
               providerInstances: {
-                ...disabledDefaultSlots(
-                  "claudeAgent",
-                  "cursor",
-                  "grok",
-                  "opencode",
-                  "antigravity",
-                  "jcode",
-                ),
+                ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
+                ...disabledDefaultSlots("antigravity", "jcode"),
                 [ProviderInstanceId.make("codex")]: {
                   driver: ProviderDriverKind.make("codex"),
                   enabled: true,
@@ -4554,14 +4548,8 @@ it.layer(
           );
           yield* serverSettings.updateSettings({
             providerInstances: {
-              ...disabledDefaultSlots(
-                "claudeAgent",
-                "cursor",
-                "grok",
-                "opencode",
-                "antigravity",
-                "jcode",
-              ),
+              ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
+              ...disabledDefaultSlots("antigravity", "jcode"),
               [ProviderInstanceId.make("codex")]: {
                 driver: ProviderDriverKind.make("codex"),
                 enabled: true,
@@ -4591,15 +4579,7 @@ it.layer(
           decodeServerSettings(
             deepMerge(encodedDefaultServerSettings, {
               providerInstances: {
-                ...disabledDefaultSlots(
-                  "codex",
-                  "claudeAgent",
-                  "cursor",
-                  "grok",
-                  "opencode",
-                  "antigravity",
-                  "jcode",
-                ),
+                ...disabledDefaultSlots("codex", "claudeAgent", "cursor", "grok", "opencode"),
                 ghost_main: {
                   driver: "ghostDriver",
                   displayName: "A fork-only driver we don't ship",
@@ -4680,7 +4660,6 @@ it.layer(
             "grok",
             "opencode",
             "antigravity",
-            "jcode",
             "pi",
             "muse",
           ),
