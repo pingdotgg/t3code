@@ -106,6 +106,10 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   copyThreadReference: "link",
 };
 
+function wrapsTitle(item: CommandPaletteResult) {
+  return item.kind === "action";
+}
+
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
   if (item.kind === "thread") return "text.bubble";
   return ACTION_ICONS[item.key] ?? "ellipsis";
@@ -132,12 +136,12 @@ function PaletteRow(props: {
       interactionOpacity={props.selected ? 0 : 1}
       accessibilityState={{ selected: props.selected }}
       onPress={props.onSelect}
-      className={
-        props.selected
-          ? "mx-2 flex-row items-center gap-3 rounded-xl bg-thread-selected px-3"
-          : "mx-2 flex-row items-center gap-3 rounded-xl px-3"
-      }
-      style={{ height: ROW_HEIGHT }}
+      className={cn(
+        "mx-2 flex-row items-center gap-3 rounded-xl px-3",
+        props.selected && "bg-thread-selected",
+        wrapsTitle(props.item) && "py-1",
+      )}
+      style={wrapsTitle(props.item) ? { minHeight: ROW_HEIGHT } : { height: ROW_HEIGHT }}
     >
       <View className="w-7 items-center">
         {props.item.project ? (
@@ -161,7 +165,10 @@ function PaletteRow(props: {
       </View>
       <View className="flex-1">
         <View className="flex-row items-baseline gap-2">
-          <Text numberOfLines={1} className={cn("shrink text-base", foregroundClassName)}>
+          <Text
+            numberOfLines={wrapsTitle(props.item) ? undefined : 1}
+            className={cn("shrink text-base", foregroundClassName)}
+          >
             {props.item.titleRanges?.length
               ? splitSearchText(props.item.title, props.item.titleRanges).map((part) => (
                   <Text
@@ -196,7 +203,10 @@ function PaletteRow(props: {
             compact
           />
         ) : props.item.matchHint ? (
-          <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
+          <Text
+            numberOfLines={wrapsTitle(props.item) ? undefined : 1}
+            className={cn("text-sm", mutedForegroundClassName)}
+          >
             {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
             {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
               <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t3-bold")}>
@@ -205,7 +215,10 @@ function PaletteRow(props: {
             ))}
           </Text>
         ) : props.item.detail ? (
-          <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
+          <Text
+            numberOfLines={wrapsTitle(props.item) ? undefined : 1}
+            className={cn("text-sm", mutedForegroundClassName)}
+          >
             {props.item.detail}
           </Text>
         ) : null}
@@ -712,8 +725,11 @@ export function CommandPalette(props: {
                 }}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={(item) => item.key}
-                getFixedItemSize={(_, index) =>
-                  ROW_HEIGHT + (index === firstMessageIndex ? SECTION_LABEL_HEIGHT : 0)
+                estimatedItemSize={ROW_HEIGHT}
+                getFixedItemSize={(item, index) =>
+                  wrapsTitle(item)
+                    ? undefined
+                    : ROW_HEIGHT + (index === firstMessageIndex ? SECTION_LABEL_HEIGHT : 0)
                 }
                 recycleItems
                 contentContainerStyle={{ paddingBottom: 8 }}

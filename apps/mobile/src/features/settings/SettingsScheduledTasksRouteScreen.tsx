@@ -242,33 +242,24 @@ function SelectRow(props: {
   readonly borderTop?: boolean;
 }) {
   const gt = useGT();
-  const value = (
-    <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
-      {props.valueIcon}
-      <Text
-        textRole="footnote"
-        className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
-      >
-        {props.value}
+  const rowClassName = props.borderTop
+    ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
+    : "min-h-14 flex-row items-center gap-3 px-4 py-3";
+  const content = (
+    <>
+      <Text textRole="body" className="shrink text-foreground">
+        {props.label}
       </Text>
-    </View>
+      <View className="min-w-[40%] flex-1 flex-row items-center justify-end gap-2">
+        {props.valueIcon}
+        <Text textRole="footnote" className="shrink text-right text-foreground-muted">
+          {props.value}
+        </Text>
+      </View>
+    </>
   );
   if (props.actions.length === 0) {
-    return (
-      <View
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3"
-        }
-      >
-        <Text textRole="body" className="text-foreground">
-          {props.label}
-        </Text>
-        {value}
-      </View>
-    );
+    return <View className={rowClassName}>{content}</View>;
   }
   return (
     <Menu
@@ -278,16 +269,9 @@ function SelectRow(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt("{label}, {value}", { label: props.label, value: props.value })}
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
-        }
+        className={`${rowClassName} active:opacity-70`}
       >
-        <Text textRole="body" className="text-foreground">
-          {props.label}
-        </Text>
-        {value}
+        {content}
         <SymbolView
           name="chevron.down"
           size={14}
@@ -402,14 +386,19 @@ function PickerRow(props: {
   readonly label: string;
   readonly value: string;
   readonly onPress: () => void;
+  readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
   readonly borderTop?: boolean;
+  readonly shrinkValue?: boolean;
 }) {
   const gt = useGT();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("{label}, {value}", { label: props.label, value: props.value })}
+      accessibilityLabel={
+        props.accessibilityLabel ??
+        gt("{label}, {value}", { label: props.label, value: props.value })
+      }
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
@@ -419,13 +408,16 @@ function PickerRow(props: {
           : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70 disabled:opacity-50"
       }
     >
-      <Text textRole="body" className="text-foreground">
+      <Text textRole="body" className="shrink text-foreground">
         {props.label}
       </Text>
       <Text
         textRole="footnote"
-        className="min-w-0 flex-1 text-right text-foreground-muted"
-        numberOfLines={1}
+        className={
+          props.shrinkValue
+            ? "min-w-0 flex-1 text-right text-foreground-muted"
+            : "min-w-[40%] flex-1 text-right text-foreground-muted"
+        }
       >
         {props.value}
       </Text>
@@ -1196,8 +1188,9 @@ function TaskForm({
           </View>
           {draft.schedule.mode === "fixed_time" ? (
             <>
-              <Pressable
-                accessibilityRole="button"
+              <PickerRow
+                label={gt("Time", { $context: "time of day" })}
+                value={`${formatTime(draft.schedule.timeOfDay)}${runAtZone ? ` ${runAtZone}` : ""}`}
                 accessibilityLabel={
                   runAtZone
                     ? gt("Time, {time} {zone}", {
@@ -1207,25 +1200,9 @@ function TaskForm({
                     : gt("Time, {time}", { time: formatTime(draft.schedule.timeOfDay) })
                 }
                 onPress={() => setTimePickerOpen((open) => !open)}
-                className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
-              >
-                <Text textRole="body" className="text-foreground">
-                  {gt("Time", { $context: "time of day" })}
-                </Text>
-                <Text
-                  textRole="footnote"
-                  className="min-w-0 flex-1 text-right text-foreground-muted"
-                >
-                  {formatTime(draft.schedule.timeOfDay)}
-                  {runAtZone ? ` ${runAtZone}` : ""}
-                </Text>
-                <SymbolView
-                  name="chevron.right"
-                  size={14}
-                  tintColorClassName="accent-chevron"
-                  type="monochrome"
-                />
-              </Pressable>
+                borderTop
+                shrinkValue
+              />
               {timePickerOpen ? (
                 <DateTimePicker
                   value={timePickerValue(draft.schedule.timeOfDay)}
@@ -1297,32 +1274,18 @@ function TaskForm({
               const label = field === "date" ? formatRunAtDate(runAt) : formatRunAtTime(runAt);
               return (
                 <View key={field}>
-                  <Pressable
-                    accessibilityRole="button"
+                  <PickerRow
+                    label={field === "date" ? gt("Date") : gt("Time", { $context: "time of day" })}
+                    value={label}
                     accessibilityLabel={
                       field === "date"
                         ? gt("Date, {date}", { date: label })
                         : gt("Time, {time}", { time: label })
                     }
                     onPress={() => setRunAtPicker((open) => (open === field ? null : field))}
-                    className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
-                  >
-                    <Text textRole="body" className="text-foreground">
-                      {field === "date" ? gt("Date") : gt("Time", { $context: "time of day" })}
-                    </Text>
-                    <Text
-                      textRole="footnote"
-                      className="min-w-0 flex-1 text-right text-foreground-muted"
-                    >
-                      {label}
-                    </Text>
-                    <SymbolView
-                      name="chevron.right"
-                      size={14}
-                      tintColorClassName="accent-chevron"
-                      type="monochrome"
-                    />
-                  </Pressable>
+                    borderTop
+                    shrinkValue
+                  />
                   {runAtPicker === field ? (
                     <DateTimePicker
                       value={runAt}
@@ -1700,7 +1663,7 @@ function EnvironmentTasks({
               <Text textRole="body" className="text-foreground" numberOfLines={1}>
                 {task.title}
               </Text>
-              <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+              <Text className="text-sm text-foreground-muted">
                 {!task.enabled
                   ? gt("{schedule} · Paused", {
                       schedule: describeSchedule(task, tasks.data?.timeZone, m, locale),

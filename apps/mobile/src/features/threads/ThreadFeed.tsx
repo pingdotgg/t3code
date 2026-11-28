@@ -1971,7 +1971,6 @@ function RunFoldButton({
       >
         <Text
           key={rowSizing.textSizeKey}
-          numberOfLines={1}
           className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
         >
           {entry.label}
@@ -4204,7 +4203,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        return resolveThreadFeedFixedItemSize(entry.type);
+        return entry.workingSince ? resolveThreadFeedFixedItemSize(entry.type) : undefined;
       case "work-toggle":
         return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":

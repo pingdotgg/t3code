@@ -374,7 +374,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
+                      <Text className="max-w-[40%] shrink text-right text-2xs uppercase tracking-wide text-primary">
                         {gt("Editing", {
                           $context: "status badge on the queued message being edited",
                         })}
@@ -391,7 +391,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     })}
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
-                    className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
+                    className="max-w-[45%] shrink justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
                   >
                     <View className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-primary px-4">
                       <SymbolView
@@ -399,7 +399,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         size={13}
                         tintColorClassName="accent-primary-foreground"
                       />
-                      <Text className="font-t3-medium text-sm text-primary-foreground">
+                      <Text className="shrink font-t3-medium text-sm text-primary-foreground">
                         <T>Send now</T>
                       </Text>
                     </View>

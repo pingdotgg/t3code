@@ -53,12 +53,12 @@ const ACTION_CIRCLE_SIZE = 36;
 const ACTION_ICON_SIZE = 15;
 const COMPACT_ACTION_CIRCLE_SIZE = 28;
 const COMPACT_ACTION_ICON_SIZE = 13;
-// At the default app text size, "Unarchive", the longest label, fills its slot at about 1.12x.
 const ACTION_LABEL_MAX_FONT_SCALE = 1.1;
 const ACTION_LABEL_MIN_HEIGHT = 14;
 const ACTION_LABEL_OFFSET = 2;
-
-const THREAD_SWIPE_ACTIONS_WIDTH = ACTION_ITEM_WIDTH * 2;
+const DELETE_ACTION_LABEL = msg("Delete", {
+  $context: "verb, swipe action that deletes a thread",
+});
 const THREAD_SWIPE_SPRING = {
   damping: 26,
   mass: 0.7,
@@ -83,9 +83,8 @@ interface ThreadSwipeSecondaryAction extends ThreadSwipeAction {
   readonly tone: "primary" | "secondary" | "danger";
 }
 
-function swipeActionsWidth(hasSecondaryAction: boolean) {
-  return hasSecondaryAction ? THREAD_SWIPE_ACTIONS_WIDTH : ACTION_ITEM_WIDTH;
-}
+const measuredActionWidths = new Map<string, number>();
+const NO_ACTION_WIDTHS: ReadonlyMap<string, number> = new Map();
 
 function fullActionStackHeight(labelLineHeight: number, fontScale: number) {
   const labelHeight = labelLineHeight * Math.min(fontScale, ACTION_LABEL_MAX_FONT_SCALE);
@@ -108,7 +107,7 @@ function resolveSecondaryAction(input: {
       accessibilityLabel: input.resolve(msg("Delete {title}", { title: input.threadTitle })),
       tone: "danger",
       icon: "trash",
-      label: input.resolve(msg("Delete", { $context: "verb, swipe action that deletes a thread" })),
+      label: input.resolve(DELETE_ACTION_LABEL),
       onPress: () => {
         input.close();
         input.onDelete();
@@ -260,8 +259,29 @@ const COLLAPSED_ROW_STYLE = { height: 0, overflow: "hidden" } as const;
 export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const m = useMessages();
   const swipeableRef = useRef<SwipeableMethods | null>(null);
-  const hasSecondaryAction = props.secondaryAction !== null;
-  const actionsWidth = swipeActionsWidth(hasSecondaryAction);
+  const { fontScale } = useWindowDimensions();
+  const { fontSize: labelFontSize, lineHeight: labelLineHeight } = useScaledTextRole("micro");
+  const labelSize = labelFontSize * Math.min(fontScale, ACTION_LABEL_MAX_FONT_SCALE);
+  const [actionWidths, setActionWidths] = useState(NO_ACTION_WIDTHS);
+  const actionWidth = (label: string) =>
+    measuredActionWidths.get(`${labelSize}:${label}`) ??
+    actionWidths.get(label) ??
+    ACTION_ITEM_WIDTH;
+  const primaryWidth = actionWidth(props.primaryAction.label);
+  const secondaryWidth =
+    props.secondaryAction === null
+      ? 0
+      : actionWidth(props.secondaryAction?.label ?? m(DELETE_ACTION_LABEL));
+  const measureAction = useCallback(
+    (label: string, width: number) => {
+      measuredActionWidths.set(`${labelSize}:${label}`, width);
+      setActionWidths((current) =>
+        current.get(label) === width ? current : new Map(current).set(label, width),
+      );
+    },
+    [labelSize],
+  );
+  const actionsWidth = primaryWidth + secondaryWidth;
   const fullSwipeThreshold = Math.max(actionsWidth + 44, props.fullSwipeWidth * 0.58);
   const fullSwipeAction =
     props.fullSwipeAction ?? (props.secondaryAction === undefined ? "delete" : "primary");
@@ -466,8 +486,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const handleSwipeableClose = useCallback(() => {
     if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
   }, [onSwipeableClose]);
-  const { fontScale } = useWindowDimensions();
-  const fullActionsHeight = fullActionStackHeight(useScaledTextRole("micro").lineHeight, fontScale);
+  const fullActionsHeight = fullActionStackHeight(labelLineHeight, fontScale);
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   const compactActions =
     props.compactActions === true ||
@@ -493,10 +512,14 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       fullSwipeThreshold,
       handleFullSwipeArmedChange,
       primaryAction,
+      primaryWidth,
+      secondaryWidth,
+      measureAction,
       commitPrimaryAction,
       onDelete,
       secondaryAction,
       threadTitle,
+      m,
     ];
     const cached = rightActions.current;
     if (cached && deps.every((dep, index) => Object.is(dep, cached.deps[index]))) {
@@ -516,7 +539,9 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
           fullSwipeAction={fullSwipeAction}
           fullSwipeThreshold={fullSwipeThreshold}
           onFullSwipeArmedChange={handleFullSwipeArmedChange}
+          onMeasure={measureAction}
           primaryAction={{ ...primaryAction, onPress: commitPrimaryAction }}
+          primaryWidth={primaryWidth}
           secondaryAction={resolveSecondaryAction({
             close: () => methods.close(),
             onDelete,
@@ -524,6 +549,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             threadTitle,
             resolve: m,
           })}
+          secondaryWidth={secondaryWidth}
           translation={translation}
         />
       </Animated.View>
@@ -592,10 +618,11 @@ function SwipeActionButton(props: {
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly label: string;
   readonly menu?: ThreadSwipeAction["menu"];
+  readonly onLabelMeasure?: (width: number) => void;
+  readonly onMeasure: (label: string, width: number) => void;
   readonly onPress: () => void;
   readonly rowHeight: number;
-  /** A trailing action slides left under the stretching action's pill on a full swipe. */
-  readonly slidesUnderStretch: boolean;
+  readonly labelFadeDistance: number | null;
   readonly stretchesOnFullSwipe: boolean;
   readonly translation: SharedValue<number>;
 }) {
@@ -603,7 +630,8 @@ function SwipeActionButton(props: {
     actionsWidth,
     entryRange: [entryRangeStart, entryRangeEnd],
     fullSwipeThreshold,
-    slidesUnderStretch,
+    labelFadeDistance,
+    onLabelMeasure,
     stretchesOnFullSwipe,
     translation,
   } = props;
@@ -681,9 +709,10 @@ function SwipeActionButton(props: {
       // The pill covers this action's circle but not its label, so hide the label before its
       // circle reaches the pill; otherwise it runs into the stretching action's label.
       return {
-        opacity: slidesUnderStretch
-          ? interpolate(stretch, [0, ACTION_ITEM_WIDTH - circleSize], [1, 0], Extrapolation.CLAMP)
-          : 1,
+        opacity:
+          labelFadeDistance === null
+            ? 1
+            : interpolate(stretch, [0, labelFadeDistance], [1, 0], Extrapolation.CLAMP),
       };
     }
 
@@ -708,7 +737,7 @@ function SwipeActionButton(props: {
         height: "100%",
         justifyContent: "center",
         opacity: pressed ? 0.72 : 1,
-        width: "100%",
+        paddingHorizontal: 4,
       })}
     >
       <View style={{ height: circleSize, width: circleSize }}>
@@ -761,6 +790,7 @@ function SwipeActionButton(props: {
       </View>
       {/* An offset, not padding: padding would grow the box and move the circle at 1x. */}
       <Animated.View
+        onLayout={onLabelMeasure && ((event) => onLabelMeasure(event.nativeEvent.layout.width))}
         style={[
           {
             justifyContent: "center",
@@ -784,12 +814,12 @@ function SwipeActionButton(props: {
 
   return (
     <Animated.View
+      onLayout={(event) => props.onMeasure(props.label, event.nativeEvent.layout.width)}
       style={[
         {
-          alignItems: "center",
           height: "100%",
           justifyContent: "center",
-          width: ACTION_ITEM_WIDTH,
+          minWidth: ACTION_ITEM_WIDTH,
           zIndex: props.stretchesOnFullSwipe ? 2 : 1,
         },
         actionStyle,
@@ -802,7 +832,7 @@ function SwipeActionButton(props: {
           actions={props.menu.actions}
           onPressAction={props.menu.onPressAction}
           title={props.menu.title}
-          style={{ height: "100%", width: "100%" }}
+          style={{ height: "100%" }}
         >
           {button}
         </Menu>
@@ -817,14 +847,28 @@ function ThreadSwipeActions(props: {
   readonly fullSwipeAction?: "delete" | "primary";
   readonly fullSwipeThreshold: number;
   readonly onFullSwipeArmedChange: (armed: boolean) => void;
+  readonly onMeasure: (label: string, width: number) => void;
   readonly primaryAction: ThreadSwipeAction;
+  readonly primaryWidth: number;
   readonly rowHeight: number;
   readonly secondaryAction: ThreadSwipeSecondaryAction | null;
+  readonly secondaryWidth: number;
   readonly translation: SharedValue<number>;
 }) {
-  const { fullSwipeThreshold, onFullSwipeArmedChange, secondaryAction, translation } = props;
+  const {
+    fullSwipeThreshold,
+    onFullSwipeArmedChange,
+    primaryWidth,
+    secondaryAction,
+    secondaryWidth,
+    translation,
+  } = props;
   const fullSwipeIsPrimary = props.fullSwipeAction === "primary" || secondaryAction === null;
-  const actionsWidth = swipeActionsWidth(secondaryAction !== null);
+  const primaryCoversSecondary = secondaryAction !== null && fullSwipeIsPrimary;
+  const actionsWidth = primaryWidth + secondaryWidth;
+  const circleSize = props.compact ? COMPACT_ACTION_CIRCLE_SIZE : ACTION_CIRCLE_SIZE;
+  const [primaryLabelWidth, setPrimaryLabelWidth] = useState(0);
+  const [secondaryLabelWidth, setSecondaryLabelWidth] = useState(0);
   useAnimatedReaction(
     () => -translation.value >= fullSwipeThreshold,
     (armed, previous) => {
@@ -841,7 +885,6 @@ function ThreadSwipeActions(props: {
         backgroundColor: props.backgroundColor,
         flexDirection: "row",
         height: "100%",
-        width: actionsWidth,
       }}
     >
       <SwipeActionButton
@@ -851,15 +894,17 @@ function ThreadSwipeActions(props: {
         compact={props.compact}
         entryRange={
           secondaryAction === null
-            ? [8, ACTION_ITEM_WIDTH * 0.72]
-            : [ACTION_ITEM_WIDTH * 0.55, THREAD_SWIPE_ACTIONS_WIDTH * 0.85]
+            ? [8, primaryWidth * 0.72]
+            : [secondaryWidth * 0.55, actionsWidth * 0.85]
         }
         fullSwipeThreshold={props.fullSwipeThreshold}
         icon={props.primaryAction.icon}
         label={props.primaryAction.label}
+        onLabelMeasure={primaryCoversSecondary ? setPrimaryLabelWidth : undefined}
+        onMeasure={props.onMeasure}
         onPress={props.primaryAction.onPress}
         rowHeight={props.rowHeight}
-        slidesUnderStretch={false}
+        labelFadeDistance={null}
         stretchesOnFullSwipe={fullSwipeIsPrimary}
         translation={props.translation}
       />
@@ -869,14 +914,23 @@ function ThreadSwipeActions(props: {
           actionsWidth={actionsWidth}
           tone={secondaryAction.tone}
           compact={props.compact}
-          entryRange={[8, ACTION_ITEM_WIDTH * 0.72]}
+          entryRange={[8, secondaryWidth * 0.72]}
           fullSwipeThreshold={props.fullSwipeThreshold}
           icon={secondaryAction.icon}
           label={secondaryAction.label}
           menu={secondaryAction.menu}
+          onLabelMeasure={primaryCoversSecondary ? setSecondaryLabelWidth : undefined}
+          onMeasure={props.onMeasure}
           onPress={secondaryAction.onPress}
           rowHeight={props.rowHeight}
-          slidesUnderStretch={fullSwipeIsPrimary}
+          labelFadeDistance={
+            primaryCoversSecondary
+              ? Math.min(
+                  actionsWidth / 2 - circleSize,
+                  actionsWidth - primaryLabelWidth - secondaryLabelWidth,
+                )
+              : null
+          }
           stretchesOnFullSwipe={!fullSwipeIsPrimary}
           translation={props.translation}
         />

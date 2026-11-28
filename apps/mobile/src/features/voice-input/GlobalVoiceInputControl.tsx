@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
@@ -43,13 +44,12 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
     voice.elapsedSeconds,
     resolveMessage,
   );
-  const visible =
-    presentation.statusLabel !== null &&
-    !(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
+  const status = presentation.statusLabel;
+  const visible = status !== null && !(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
   // A pill that reappears starts collapsed.
   if (!visible && expanded) setExpanded(false);
   const pill = visible ? (
-    <EdgeDictationPill expanded={expanded} onExpandedChange={setExpanded} />
+    <EdgeDictationPill status={status} expanded={expanded} onExpandedChange={setExpanded} />
   ) : null;
   return (
     <>
@@ -68,6 +68,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
 }
 
 function EdgeDictationPill(props: {
+  readonly status: string;
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
 }) {
@@ -75,7 +76,8 @@ function EdgeDictationPill(props: {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { fabSize } = useAndroidControlSizing();
-  const { expanded, onExpandedChange: setExpanded } = props;
+  const { status, expanded, onExpandedChange: setExpanded } = props;
+  const [overflowing, setOverflowing] = useState(false);
   const progress = useDerivedValue(() => withTiming(expanded ? 1 : 0, MORPH_TIMING));
 
   const expandedWidth = Math.min(width - insets.left - insets.right - 32, EXPANDED_MAX_WIDTH);
@@ -95,12 +97,6 @@ function EdgeDictationPill(props: {
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
 
   const gt = useGT();
-  const resolveMessage = useMessages();
-  const presentation = resolveVoiceComposerPresentation(
-    voice.state,
-    voice.elapsedSeconds,
-    resolveMessage,
-  );
   const phase = voice.state.phase;
   const isError = phase === "error";
   const openSettings = isError && voice.state.errorAction === "settings";
@@ -123,7 +119,7 @@ function EdgeDictationPill(props: {
           >
             <Pressable
               accessibilityLabel={gt("{status}, dictating into {destination}", {
-                status: presentation.statusLabel,
+                status,
                 destination: label,
               })}
               accessibilityHint={gt("Shows dictation controls")}
@@ -176,12 +172,26 @@ function EdgeDictationPill(props: {
               />
             </Pressable>
             <Pressable
-              accessibilityLabel={isError ? (presentation.statusLabel ?? label) : label}
+              accessibilityLabel={isError ? status : label}
               accessibilityHint={gt("Hides dictation controls")}
               accessibilityRole="button"
               className="min-w-0 flex-1 justify-center self-stretch active:opacity-70"
-              onPress={() => setExpanded(false)}
+              onPress={() => {
+                setExpanded(false);
+                if (isError && overflowing) Dialog.alert(gt("Voice"), status);
+              }}
             >
+              {isError ? (
+                <Text
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  pointerEvents="none"
+                  className="absolute inset-x-0 text-xs opacity-0"
+                  onTextLayout={({ nativeEvent: { lines } }) => setOverflowing(lines.length > 1)}
+                >
+                  {status}
+                </Text>
+              ) : null}
               <Text
                 className={cn(
                   "text-xs",
@@ -189,7 +199,7 @@ function EdgeDictationPill(props: {
                 )}
                 numberOfLines={1}
               >
-                {isError ? presentation.statusLabel : label}
+                {isError ? status : label}
               </Text>
             </Pressable>
             {phase === "recording" ? (
@@ -237,10 +247,7 @@ function EdgeDictationPill(props: {
                 </Pressable>
               ) : null
             ) : (
-              <View
-                accessibilityLabel={presentation.statusLabel ?? undefined}
-                className="size-[30px] items-center justify-center"
-              >
+              <View accessibilityLabel={status} className="size-[30px] items-center justify-center">
                 <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
               </View>
             )}

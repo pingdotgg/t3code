@@ -198,7 +198,7 @@ function SubscriptionUsage(
         </Text>
         {!compact || shown.length === 0 ? (
           <Text
-            modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
+            modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(2)]}
           >
             {detail === text.subscriptionRemaining ? " " : detail}
           </Text>

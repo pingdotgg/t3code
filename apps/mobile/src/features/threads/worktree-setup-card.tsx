@@ -333,7 +333,7 @@ function SetupDetailsSheet({
           </Text>
         ) : null}
         {canCancel ? (
-          <View className="mt-3 flex-row items-center justify-end gap-4 border-t border-border pt-1">
+          <View className="mt-3 flex-row flex-wrap items-center justify-end gap-4 border-t border-border pt-1">
             <Button
               label={gt("Cancel setup")}
               tone="danger"

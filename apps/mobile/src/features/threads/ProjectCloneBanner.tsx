@@ -60,7 +60,7 @@ export function ProjectCloneBanner(props: {
           {clone.error}
         </Text>
       ) : null}
-      <View className="mt-2 flex-row justify-end gap-2">
+      <View className="mt-2 flex-row flex-wrap justify-end gap-2">
         <BannerAction label={gt("Remove project")} onPress={props.onRemove} />
         <BannerAction label={gt("Retry")} onPress={props.onRetry} />
       </View>
