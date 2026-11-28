@@ -24,7 +24,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
-import { JcodeIcon } from "./JcodeIcon";
+import { JcodeHarnessBadge } from "./JcodeHarnessToggle";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
@@ -118,11 +118,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Source-provider icon with a Jcode corner when the harness toggle is on. */
   showJcodeHarness?: boolean;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (
-    instanceId: ProviderInstanceId,
-    model: string,
-    extras?: { readonly jcodeProvider?: string },
-  ) => void;
+  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
   triggerSuffix?: ReactNode;
   /** Names the suffix for the tooltip and screen readers. */
@@ -229,13 +225,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ?.click();
   };
 
-  const handleInstanceModelChange = (
-    instanceId: ProviderInstanceId,
-    model: string,
-    extras?: { readonly jcodeProvider?: string },
-  ) => {
+  const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
     if (props.disabled) return;
-    props.onInstanceModelChange(instanceId, model, extras);
+    props.onInstanceModelChange(instanceId, model);
     if (!docked) {
       setIsMenuOpen(false);
       return;
@@ -432,7 +424,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 accentColor={activeEntry.accentColor}
                 acpRegistryAgentId={activeEntry.acpRegistryAgentId}
                 acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
-                showBadge={showInstanceBadge && !props.showJcodeHarness}
+                showBadge={showInstanceBadge}
+                {...(props.showJcodeHarness ? { showBadge: false } : {})}
                 className="size-4"
                 iconClassName={cn("size-4", props.activeProviderIconClassName)}
                 indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
@@ -441,12 +434,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   size === "xs" && "shadow-none",
                 )}
               />
-              {props.showJcodeHarness ? (
-                <JcodeIcon
-                  className="pointer-events-none absolute -right-1 -bottom-1 size-2.5 rounded-full bg-background"
-                  aria-hidden
-                />
-              ) : null}
+              {props.showJcodeHarness ? <JcodeHarnessBadge /> : null}
             </span>
           ) : null}
           {props.isComposerOwned ? (

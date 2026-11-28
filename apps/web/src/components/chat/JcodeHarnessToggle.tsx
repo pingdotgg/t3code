@@ -28,3 +28,13 @@ export function JcodeHarnessToggle(props: {
     </ComposerControl>
   );
 }
+
+/** Corner mark on the source-provider icon while the harness is on. */
+export function JcodeHarnessBadge() {
+  return (
+    <JcodeIcon
+      className="pointer-events-none absolute -right-1 -bottom-1 size-2.5 rounded-full bg-background"
+      aria-hidden
+    />
+  );
+}
