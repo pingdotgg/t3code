@@ -127,6 +127,9 @@ export default function Model3dFilePreview(props: {
       if (frame === 0) frame = requestAnimationFrame(render);
     };
     controls.addEventListener("change", invalidate);
+    const invalidateInteraction = () => invalidate();
+    renderer.domElement.addEventListener("pointermove", invalidateInteraction);
+    renderer.domElement.addEventListener("wheel", invalidateInteraction);
     render();
     const load = async () => {
       const response = await fetch(props.src);
@@ -155,6 +158,8 @@ export default function Model3dFilePreview(props: {
       stopObserving();
       controls.dispose();
       controls.removeEventListener("change", invalidate);
+      renderer.domElement.removeEventListener("pointermove", invalidateInteraction);
+      renderer.domElement.removeEventListener("wheel", invalidateInteraction);
       root.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
