@@ -81,6 +81,8 @@ restore() { git checkout -q -- $(git diff --name-only -- '*package.json') 2>/dev
 trap restore EXIT
 
 vp i
+# From here on the repo's own vp: a global one of another version refuses the workspace.
+PATH="$ROOT/node_modules/.bin:$PATH"
 node scripts/update-release-package-versions.ts "$VERSION"
 
 # T3 Connect's public config, as upstream's releases bake it in (see tools/windows-desktop).
