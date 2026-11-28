@@ -3450,14 +3450,68 @@ describe("AntigravityAdapterV2 swarm workers", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  // A worker woken with post_message after the turn that launched it works again under the next.
+  // A worker that reported and parked, then woken with post_message in a later turn, works again
+  // under that turn and stays at work through the coordinator's reply ends.
   it.effect("shows an idle swarm worker at work again when it streams a new tool call", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-" });
+      const root = "mock-session-1";
       const worker = "685187bc-07cc-4047-bf4a-442ac15b2f93";
       const workerToolCallId = `${worker}:call_2000005`;
-      const { send, startTurn, until, throughTerminal, releaseSteer } =
+      const writeFile = (segments: ReadonlyArray<string>, body: string) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fileSystem
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fileSystem.writeFileString(file, body)));
+      };
+      const writeWakeMode = (wakeMode: string) =>
+        writeFile(
+          [root, ".system_generated", "swarm", "members.json"],
+          JSON.stringify({
+            members: {
+              coordinator: { conversation_id: root, role: "coordinator", wake_mode: "mentions" },
+              integrator: { conversation_id: worker, role: "worker", wake_mode: wakeMode },
+            },
+          }),
+        );
+      yield* writeFile(
+        [root, ".system_generated", "subagents", `${worker}.json`],
+        JSON.stringify({
+          conversationId: worker,
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (integrator)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        }),
+      );
+      yield* writeFile(
+        [worker, ".system_generated", "messages", "launch.json"],
+        JSON.stringify({
+          sender: root,
+          content: "Review both files.",
+          sourceMetadata: {
+            tool: {
+              conversationId: root,
+              toolCall: {
+                id: "call_swarm_add",
+                name: "swarm",
+                argumentsJson: JSON.stringify({ action: "add", name: "integrator" }),
+              },
+            },
+          },
+        }),
+      );
+      // The integrator reported its first review in turn 1 and parked on mentions.
+      yield* writeFile(
+        [root, ".system_generated", "messages", "report.json"],
+        JSON.stringify({ sender: worker, content: "Reviewed." }),
+      );
+      yield* writeFile(
+        [root, ".system_generated", "messages", "read.json"],
+        JSON.stringify({ report: true }),
+      );
+      yield* writeWakeMode("mentions");
+      const { send, usage, startTurn, until, throughTerminal, releaseSteer } =
         yield* openSessionWithRunningCommand({}, undefined, undefined, {
           profileDirectory: profile,
           initialToolCalls: [
@@ -3477,6 +3531,8 @@ describe("AntigravityAdapterV2 swarm workers", () => {
       const idled = firstTurn.findLast((event) => event.type === "subagent.updated");
       assert.equal(idled?.type === "subagent.updated" && idled.subagent.status, "idle");
 
+      // post_message wakes it; it works, then blocks in swarm_wait again.
+      yield* writeWakeMode("anything");
       yield* startTurn(2, false);
       yield* send({
         sessionUpdate: "tool_call",
@@ -3501,6 +3557,26 @@ describe("AntigravityAdapterV2 swarm workers", () => {
       assert.equal(
         edit?.type === "turn_item.updated" && edit.turnItem.threadId,
         idled?.type === "subagent.updated" ? idled.subagent.childThreadId : undefined,
+      );
+
+      // The coordinator's reply ends; the earlier report must not idle the waiting worker.
+      yield* send(usage);
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: workerToolCallId,
+        status: "completed",
+      });
+      const afterReply = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) === true &&
+          event.turnItem.status === "completed",
+      );
+      assert.notInclude(
+        afterReply.flatMap((event) =>
+          event.type === "subagent.updated" ? [event.subagent.status] : [],
+        ),
+        "idle",
       );
       yield* releaseSteer;
     }).pipe(Effect.provide(layerSession)),

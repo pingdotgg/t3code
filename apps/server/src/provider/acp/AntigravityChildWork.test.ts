@@ -667,6 +667,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { action: "add", name: "integrator", brief: "Wait for the board" },
           "waiting",
         );
+        // The integrator reported once, then post_message woke it into swarm_wait again.
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "integrator-report.json"],
+          JSON.stringify({ sender: workerWaiting, content: "First review done." }),
+        );
         yield* writeFile(
           [ROOT, ".system_generated", "swarm", "members.json"],
           JSON.stringify({
@@ -688,7 +693,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
 
         // shard-1 is parked on mentions and retired is killed; shard-2 keeps call_batch active and
-        // the integrator, blocked in swarm_wait, keeps call_integrator active.
+        // the integrator, blocked in swarm_wait after an earlier report, keeps call_integrator active.
         expect(
           yield* readAntigravityChildrenAtWork({
             profileDirectory: profile,

@@ -1285,7 +1285,7 @@ interface DiskSwarmMember {
   readonly name: string;
   readonly role: string;
   readonly killed: boolean;
-  readonly parked: boolean;
+  readonly wakeMode: string | undefined;
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -1310,9 +1310,7 @@ async function readDiskSwarmMembersByConversationId(
     const role = member.role ?? "worker";
     if (role === "coordinator") continue;
     const killed = member.desired_state === "KILLED" || member.phase === "KILLED";
-    // "anything" is a worker blocked in swarm_wait mid-task; "mentions" is one that stopped.
-    const parked = member.wake_mode === "mentions";
-    byConversation.set(convId, { name, role, killed, parked });
+    byConversation.set(convId, { name, role, killed, wakeMode: member.wake_mode });
   }
   return byConversation;
 }
@@ -1587,10 +1585,9 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 );
 
 /**
- * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
- * a child is done, or waits for guidance, once its message or idle notice is in the parent's
- * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * agy 1.5 children report no end: one is done once its message or idle notice is in the parent's
+ * inbox or its record says killed; a live swarm wake_mode outranks an earlier report. Returns the
+ * launching tool call ids of children still at work; none when the records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
@@ -1619,9 +1616,13 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       );
       const atWork = new Set<string>();
       for (const childId of childIds) {
-        if (reported.has(childId)) continue;
         const swarmMember = swarmMembers.get(childId);
-        if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
+        if (swarmMember?.killed === true || swarmMember?.wakeMode === "mentions") continue;
+        // post_message wakes a member that already reported; "working" or "anything" (swarm_wait)
+        // is its current state, while "mentions" means it stopped.
+        const swarmLive =
+          swarmMember?.wakeMode === "working" || swarmMember?.wakeMode === "anything";
+        if (!swarmLive && reported.has(childId)) continue;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
