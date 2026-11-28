@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -377,22 +377,23 @@ it.layer(layerUsageTest)("GrokDriver usage limits", (it) => {
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
         const launchCount = fs.readFileString(launches).pipe(Effect.map((text) => text.length));
         // Waits for the billing requests a step makes; a full check reads billing after its CLI
-        // runs, so the launch count is settled once its request arrives.
+        // runs, so the launch count is settled once its request arrives. A read that changes
+        // nothing publishes nothing, so the snapshot is checked before waiting for a publish.
         const readingAfter = (adjust: Effect.Effect<void>, requests: number, percent: number) =>
           Effect.gen(function* () {
+            const shows = (snapshot: ServerProvider) =>
+              snapshot.status === "ready" &&
+              snapshot.usageLimits?.windows[0]?.usedPercent === percent;
             const reading = yield* instance.snapshot.streamChanges.pipe(
-              Stream.filter(
-                (snapshot) =>
-                  snapshot.status === "ready" &&
-                  snapshot.usageLimits?.windows[0]?.usedPercent === percent,
-              ),
+              Stream.filter(shows),
               Stream.runHead,
               Effect.forkChild,
             );
             yield* Effect.yieldNow;
             yield* adjust;
             for (let request = 0; request < requests; request++) yield* Queue.take(served);
-            yield* Fiber.join(reading);
+            if (shows(yield* instance.snapshot.getSnapshot)) yield* Fiber.interrupt(reading);
+            else yield* Fiber.join(reading);
             return yield* launchCount;
           });
         const nextInterval = TestClock.adjust("5 minutes");
