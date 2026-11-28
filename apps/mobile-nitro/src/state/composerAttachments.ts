@@ -1,0 +1,476 @@
+import { useAtomValue } from "@effect/atom-react";
+import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
+import {
+  attachmentUploadError,
+  type AttachmentUploadStatus,
+  createAttachmentUploadRegistry,
+} from "@t3tools/client-runtime/state/attachment-uploads";
+import {
+  clampFileAttachmentUploadBytes,
+  createAttachmentEnvironmentAtoms,
+  deletePendingAttachmentUpload,
+  fileAttachmentTooLargeMessage,
+  runAttachmentUploadCycle,
+  verifyPersistedAttachmentUpload,
+} from "@t3tools/client-runtime/state/attachments";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import {
+  AuthOrchestrationOperateScope,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import { T3UIKit, type PickedAttachment } from "app-t3uikit";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { randomUUID, t3Platform } from "../platform/native.ts";
+import { showAlert } from "../ui/uikit.ts";
+import { assetEnvironment } from "./assets.ts";
+import { appAtomRegistry } from "./registry.ts";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  serverEnvironment,
+  sessionHasScope,
+} from "./server.ts";
+
+/** A picked photo, video or file waiting in a composer, copied into the app's cache. */
+export type DraftAttachment = PickedAttachment & {
+  readonly id: string;
+  readonly kind: "image" | "video" | "file";
+};
+
+type Draft = {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+};
+type UploadRequest = {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: DraftAttachment;
+};
+
+const EMPTY: ReadonlyArray<DraftAttachment> = [];
+const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
+const draftAttachmentsAtom = Atom.family((key: string) =>
+  Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
+);
+const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
+  Atom.keepAlive,
+);
+const uploadStatusAtom = Atom.family((key: string) =>
+  Atom.map(uploadStatusesAtom, (statuses) => statuses[key]),
+);
+
+const attachmentCommands = createAttachmentEnvironmentAtoms(connectionAtomRuntime);
+const uploadKey = (environmentId: EnvironmentId, attachmentId: string) =>
+  `${environmentId}:${attachmentId}`;
+
+export function useDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
+  return useAtomValue(draftAttachmentsAtom(key));
+}
+
+export function useAttachmentUploadStatus(
+  environmentId: EnvironmentId,
+  attachmentId: string,
+): AttachmentUploadStatus | undefined {
+  return useAtomValue(uploadStatusAtom(uploadKey(environmentId, attachmentId)));
+}
+
+type UploadConfig = Pick<ServerConfig, "environment"> | null;
+
+/** apps/mobile's canUploadComposerAttachment: images need an upload-capable host, files its file cap. */
+function canUpload(attachment: DraftAttachment, config: UploadConfig): boolean {
+  const capabilities = config?.environment.capabilities;
+  if (capabilities === undefined) return false;
+  if (attachment.kind === "image") return true;
+  return (
+    capabilities.fileAttachments !== undefined &&
+    attachment.sizeBytes <=
+      clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
+  );
+}
+
+function imageMimeType(attachment: DraftAttachment) {
+  const mimeType = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
+    (type) => type === attachment.mimeType.toLowerCase(),
+  );
+  if (mimeType === undefined) throw new Error(`Unsupported image type for '${attachment.name}'.`);
+  return mimeType;
+}
+
+function uploadInput(attachment: DraftAttachment) {
+  const fields = { name: attachment.name, sizeBytes: attachment.sizeBytes };
+  return attachment.kind === "image"
+    ? { ...fields, mimeType: imageMimeType(attachment) }
+    : { type: "file" as const, ...fields, mimeType: attachment.mimeType };
+}
+
+function attachmentReference(
+  attachment: DraftAttachment,
+  id: string,
+): ChatImageAttachment | ChatFileAttachment {
+  const fields = { id, name: attachment.name, sizeBytes: attachment.sizeBytes };
+  return attachment.kind === "image"
+    ? { type: "image", ...fields, mimeType: imageMimeType(attachment) }
+    : { type: "file", ...fields, mimeType: attachment.mimeType };
+}
+
+/** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
+async function transfer(
+  url: string,
+  attachment: DraftAttachment,
+  signal: AbortSignal,
+  onProgress: (progress: number) => void,
+): Promise<void> {
+  const id = randomUUID();
+  const cancel = () => t3Platform().cancelUpload(id);
+  signal.addEventListener("abort", cancel);
+  try {
+    const status = await t3Platform().uploadCacheFile(
+      id,
+      url,
+      attachment.path,
+      attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
+      onProgress,
+    );
+    if (status < 200 || status >= 300) {
+      throw new Error(`Upload failed for '${attachment.name}' (${status}).`);
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
+  request: UploadRequest,
+  onProgress: (progress: number) => void,
+) {
+  const { environmentId, attachment } = request;
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    return yield* attachmentUploadError(new Error("This connection cannot upload attachments."));
+  }
+  const upload = yield* Effect.try({
+    try: () => uploadInput(attachment),
+    catch: attachmentUploadError,
+  });
+  const result = yield* runAttachmentUploadCycle({
+    registry: appAtomRegistry,
+    createUploadUrl: attachmentCommands.createUploadUrl,
+    remove: attachmentCommands.remove,
+    environmentId,
+    upload,
+    // Resolved at transfer time: a reconnect may move the base URL.
+    resolveUploadUrl: (relativeUrl) => {
+      const connection = appAtomRegistry.get(
+        environmentSession.preparedConnectionValueAtom(environmentId),
+      );
+      return Option.isNone(connection)
+        ? null
+        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+    },
+    transport: (url) =>
+      Effect.tryPromise({
+        try: (signal) => transfer(url, attachment, signal, onProgress),
+        catch: attachmentUploadError,
+      }),
+  });
+  if (result.status === "uploaded") return result.attachmentId;
+  if (result.attachmentId !== null) {
+    deletePendingAttachmentUpload({
+      registry: appAtomRegistry,
+      remove: attachmentCommands.remove,
+      environmentId,
+      attachmentId: result.attachmentId,
+    });
+  }
+  return yield* attachmentUploadError(
+    result.error instanceof Error
+      ? result.error
+      : new Error(`Upload failed for '${attachment.name}'.`),
+  );
+});
+
+// Draft attachments upload as soon as their environment is connected and operable, like
+// apps/mobile's composer upload worker; a send joins the running upload.
+const uploadRequestsAtom = Atom.make((get) =>
+  Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
+    if (
+      !sessionHasScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthOrchestrationOperateScope,
+      ) ||
+      Option.isNone(get(environmentSession.preparedConnectionValueAtom(environmentId)))
+    ) {
+      return [];
+    }
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    return attachments
+      .filter((attachment) => canUpload(attachment, config))
+      .map((attachment) => ({ environmentId, attachment }));
+  }),
+).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
+
+let registry: ReturnType<typeof createRegistry> | null = null;
+function createRegistry() {
+  const uploads = createAttachmentUploadRegistry<UploadRequest>({
+    key: (request) => uploadKey(request.environmentId, request.attachment.id),
+    environmentId: (request) => request.environmentId,
+    concurrencyPerEnvironment: 3,
+    upload: uploadAttachment,
+    onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
+  });
+  appAtomRegistry.subscribe(uploadRequestsAtom, (requests) => uploads.sync(requests), {
+    immediate: true,
+  });
+  return uploads;
+}
+function uploads() {
+  registry ??= createRegistry();
+  return registry;
+}
+
+export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId: string): void {
+  uploads().retry(uploadKey(environmentId, attachmentId));
+}
+
+function setDraft(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+) {
+  uploads();
+  const { [key]: _previous, ...rest } = appAtomRegistry.get(draftsAtom);
+  appAtomRegistry.set(
+    draftsAtom,
+    attachments.length === 0 ? rest : { ...rest, [key]: { environmentId, attachments } },
+  );
+}
+
+export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
+  return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
+}
+
+/** Deletes the attachments' cached copies. */
+export function discardAttachmentFiles(attachments: ReadonlyArray<DraftAttachment>): void {
+  for (const attachment of attachments) {
+    void t3Platform()
+      .removeCacheFiles(attachment.path)
+      .catch(() => undefined);
+    if (attachment.thumbnailPath !== "") {
+      void t3Platform()
+        .removeCacheFiles(attachment.thumbnailPath)
+        .catch(() => undefined);
+    }
+  }
+}
+
+export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
+  const attachments = readDraftAttachments(key);
+  setDraft(
+    key,
+    environmentId,
+    attachments.filter((attachment) => attachment.id !== id),
+  );
+  discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+}
+
+export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
+  const attachments = readDraftAttachments(key);
+  setDraft(key, environmentId, EMPTY);
+  discardAttachmentFiles(attachments);
+}
+
+/** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */
+export function restoreDraftAttachments(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+): void {
+  const ids = new Set(attachments.map((attachment) => attachment.id));
+  setDraft(key, environmentId, [
+    ...attachments,
+    ...readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
+  ]);
+}
+
+/**
+ * Takes `attachments` out of the draft for a send, keeping their uploads until `release`, so a
+ * failed send puts them back ({@linkcode restoreDraftAttachments}) without uploading again.
+ */
+export function takeDraftAttachments(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+): () => void {
+  const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
+  const ids = new Set(attachments.map((attachment) => attachment.id));
+  setDraft(
+    key,
+    environmentId,
+    readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
+  );
+  return () => {
+    for (const release of releases) release();
+  };
+}
+
+/** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
+export function attachmentSendBlockReason(
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<{ readonly id: string }>,
+  statuses: Readonly<Record<string, AttachmentUploadStatus>>,
+): string | null {
+  if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    return `Remove attachments until there are at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}.`;
+  }
+  return attachments.some(
+    (attachment) => statuses[uploadKey(environmentId, attachment.id)]?.status === "failed",
+  )
+    ? "Retry or remove the failed attachment"
+    : null;
+}
+
+export function useAttachmentUploadStatuses() {
+  return useAtomValue(uploadStatusesAtom);
+}
+
+/** One attachment's upload for a send: joins the composer's, verifying one that finished earlier. */
+const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
+  request: UploadRequest,
+) {
+  const queue = uploads();
+  const key = uploadKey(request.environmentId, request.attachment.id);
+  // An upload that finished earlier can outlive the server's pending-upload sweep.
+  const finishedEarlier = queue.status(key)?.status === "ready";
+  const uploadedId = yield* queue.upload(request);
+  if (!finishedEarlier) return uploadedId;
+  const verification = yield* verifyPersistedAttachmentUpload({
+    registry: appAtomRegistry,
+    createAssetUrl: assetEnvironment.createUrl,
+    environmentId: request.environmentId,
+    attachmentId: uploadedId,
+  });
+  if (verification.status === "verified") return uploadedId;
+  if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
+  queue.restart(key);
+  return yield* queue.upload(request);
+});
+
+/** Uploads the attachments in order and resolves their message references, or an error to show. */
+export async function uploadAttachmentsForSend(
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<
+  | {
+      readonly _tag: "Ready";
+      readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+    }
+  | { readonly _tag: "Failed"; readonly message: string }
+> {
+  if (attachments.length === 0) return { _tag: "Ready", references: [] };
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
+  if (unsupported !== undefined) {
+    return {
+      _tag: "Failed",
+      message:
+        unsupported.kind === "image"
+          ? "This server does not support image uploads."
+          : "This server does not support file attachments.",
+    };
+  }
+  return Effect.runPromise(
+    Effect.forEach(attachments, (attachment) =>
+      uploadForSend({ environmentId, attachment }).pipe(
+        Effect.map((id) => attachmentReference(attachment, id)),
+      ),
+    ).pipe(
+      Effect.match({
+        onSuccess: (references) => ({ _tag: "Ready" as const, references }),
+        onFailure: (error) => ({ _tag: "Failed" as const, message: error.message }),
+      }),
+    ),
+  );
+}
+
+let picker: T3UIKit | undefined;
+
+/**
+ * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
+ * alerting what could not be attached.
+ */
+export async function pickDraftAttachments(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly source: "media" | "files";
+}): Promise<void> {
+  const { key, environmentId, source } = input;
+  const title = source === "media" ? "Could not attach photo or video" : "Could not attach file";
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  if (source === "files" && maxUploadBytes === undefined) {
+    void showAlert(title, "This server does not support file attachments.");
+    return;
+  }
+  const limitMessage = `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} attachments per message.`;
+  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
+  if (remaining <= 0) {
+    void showAlert(title, limitMessage);
+    return;
+  }
+  picker ??= new T3UIKit();
+  const options = {
+    selectionLimit: remaining,
+    includeVideos: maxUploadBytes !== undefined,
+    maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+    maxImageEdge: IMAGE_ATTACHMENT_MAX_EDGE,
+    imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
+  };
+  let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
+  try {
+    result =
+      source === "media" ? await picker.pickMedia(options) : await picker.pickDocuments(options);
+  } catch {
+    void showAlert(
+      title,
+      source === "media" ? "Could not open the photo library." : "Could not open the file picker.",
+    );
+    return;
+  }
+  const fileLimit = clampFileAttachmentUploadBytes(
+    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
+  const problems = result.failedNames.map((name) => `Could not read '${name}'.`);
+  const accepted: DraftAttachment[] = [];
+  const rejected: PickedAttachment[] = [];
+  for (const picked of result.attachments) {
+    const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
+    const problem =
+      accepted.length >= remaining
+        ? limitMessage
+        : kind === "video" && source === "media" && maxUploadBytes === undefined
+          ? "Video attachments are unavailable here."
+          : kind !== "image" && picked.sizeBytes > fileLimit
+            ? fileAttachmentTooLargeMessage(picked.name, fileLimit)
+            : null;
+    if (problem === null) {
+      accepted.push({ ...picked, kind, id: randomUUID() });
+    } else {
+      rejected.push(picked);
+      if (!problems.includes(problem)) problems.push(problem);
+    }
+  }
+  discardAttachmentFiles(rejected.map((picked) => ({ ...picked, id: "", kind: "file" })));
+  if (accepted.length > 0) {
+    setDraft(key, environmentId, [...readDraftAttachments(key), ...accepted]);
+  }
+  if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
+}

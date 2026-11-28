@@ -3,6 +3,7 @@ import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-label
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  type ChatAttachment,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
@@ -14,6 +15,7 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -140,6 +142,7 @@ const randomHex = (byteLength: number) =>
 export async function startNewChat(input: {
   readonly draft: NewChatDraft;
   readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly currentBranch: string | null;
   readonly isGitRepo: boolean;
 }): Promise<string | null> {
@@ -167,7 +170,7 @@ export async function startNewChat(input: {
   const branch = isWorktree ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const interactionMode = DEFAULT_PROVIDER_INTERACTION_MODE;
   const createdAt = new Date().toISOString();
-  const title = deriveThreadTitleSeed({ text, attachments: [] });
+  const title = deriveThreadTitleSeed({ text, attachments: input.attachments });
   const startFromOrigin = projectSettingsOf(config, project).newWorktreesStartFromOrigin;
 
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
@@ -176,7 +179,12 @@ export async function startNewChat(input: {
       commandId: CommandId.make(randomUUID()),
       creationSource: "mobile",
       threadId: draft.threadId,
-      message: { messageId: MessageId.make(randomUUID()), role: "user", text, attachments: [] },
+      message: {
+        messageId: MessageId.make(randomUUID()),
+        role: "user",
+        text: restoreAttachmentOnlyBootstrapPrompt(text, input.attachments.length > 0),
+        attachments: input.attachments,
+      },
       modelSelection,
       titleSeed: title,
       runtimeMode,

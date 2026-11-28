@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ChatAttachment, ScopedThreadRef } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { useLayoutEffect, useRef, useState } from "react";
 import { LiquidGlassView } from "react-nitro-glass";
@@ -9,10 +9,24 @@ import { Text, TextInput, type TextInputRef, useSafeAreaInsets, View } from "rea
 
 import { openModelPicker, useModelSummary } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import {
+  attachmentSendBlockReason,
+  clearDraftAttachments,
+  discardAttachmentFiles,
+  pickDraftAttachments,
+  removeDraftAttachment,
+  restoreDraftAttachments,
+  takeDraftAttachments,
+  uploadAttachmentsForSend,
+  useAttachmentUploadStatuses,
+  useDraftAttachments,
+} from "../../state/composerAttachments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   endQueuedRunEdit,
+  removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
   useQueuedRunEdit,
@@ -23,6 +37,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { AttachButton, AttachmentStrip } from "./AttachmentStrip.tsx";
 import { useDictation } from "./dictation.ts";
 import {
   type ComposerSendPresentation,
@@ -37,6 +52,9 @@ const BUTTON = 40;
 const SEND = 32;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
+const ROW_PADDING = 4;
+// The draft's text starts after the leading attach button.
+const TEXT_LEFT = ROW_PADDING + BUTTON + 2;
 
 function formatElapsed(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -187,7 +205,10 @@ export function Composer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
   /** Sends somewhere other than the thread (a new-thread draft); resolves an error or null. */
-  readonly onSend?: (text: string) => Promise<string | null>;
+  readonly onSend?: (
+    text: string,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) => Promise<string | null>;
   readonly placeholder?: string;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
@@ -208,6 +229,7 @@ export function Composer(props: {
   const selection = useRef<{ start: number; end: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const followUpBehavior = useAtomValue(preferencesAtom).followUpBehavior;
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
@@ -224,6 +246,13 @@ export function Composer(props: {
     latestReplaceDraft.current = replaceDraft;
   });
   const composerKey = `${props.threadRef.environmentId}:${props.threadRef.threadId}`;
+  const environmentId = props.threadRef.environmentId;
+  const attachments = useDraftAttachments(composerKey);
+  const uploadStatuses = useAttachmentUploadStatuses();
+  const hasServerConfig = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config !== null,
+  );
 
   const dictation = useDictation({
     read: () => {
@@ -239,7 +268,20 @@ export function Composer(props: {
   const phase = dictation.state.phase;
   const capturing = phase === "preparing" || phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
-  const canSend = draft.trim() !== "" && !capturing && !transcribing && !savingEdit;
+  const keptAttachments = queuedEdit?.existingAttachments ?? [];
+  const attachmentBlock = attachmentSendBlockReason(
+    environmentId,
+    [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
+    uploadStatuses,
+  );
+  const hasContent = draft.trim() !== "" || attachments.length > 0 || keptAttachments.length > 0;
+  const canSend =
+    hasContent &&
+    attachmentBlock === null &&
+    !capturing &&
+    !transcribing &&
+    !savingEdit &&
+    !uploading;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   const presentation = resolveComposerSendPresentation({
@@ -248,47 +290,81 @@ export function Composer(props: {
     canSteer: controls?.canSteer === true,
     followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
   });
-  const empty = draft.trim() === "";
+  const empty = !hasContent;
   const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
   const showResume = empty && !showStop && queuedEdit === null && controls?.canResume === true;
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
+  // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    const text = draft.trim();
     if (!canSend) return;
     setError(null);
+    const sending = attachments;
+    let references: ReadonlyArray<ChatAttachment> = [];
+    if (sending.length > 0) {
+      setUploading(true);
+      const uploaded = await uploadAttachmentsForSend(environmentId, sending);
+      setUploading(false);
+      if (uploaded._tag === "Failed") {
+        setError(uploaded.message);
+        return;
+      }
+      references = uploaded.references;
+    }
+    const text = draftRef.current.trim();
+    const release = takeDraftAttachments(composerKey, environmentId, sending);
+    const settle = (failure: string | null, restoreText = true) => {
+      release();
+      if (failure === null) {
+        discardAttachmentFiles(sending);
+        return;
+      }
+      setError(failure);
+      if (restoreText) replaceDraft(text);
+      restoreDraftAttachments(composerKey, environmentId, sending);
+    };
     if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, text);
+      const failure = await saveQueuedRunEdit(props.threadRef, text, references);
       if (failure === null) replaceDraft("");
-      else setError(failure);
+      settle(failure, false);
       return;
     }
     replaceDraft("");
     input.current?.blur();
     if (props.onSend) {
-      const failure = await props.onSend(text);
-      if (failure === null) return;
-      setError(failure);
-      replaceDraft(text);
+      settle(await props.onSend(text, references));
       return;
     }
     const approvals = props.run?.approvals ?? [];
     if (approvals.length > 0) {
       const declined = await declineForSend(props.threadRef, approvals, text);
-      if (declined === "responded") return;
+      // Feedback answered the request with the text alone, so the attachments stay for later.
+      if (declined === "responded") {
+        release();
+        restoreDraftAttachments(composerKey, environmentId, sending);
+        return;
+      }
       if (!declined) {
+        release();
         replaceDraft(text);
+        restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
     }
     const result = await sendMessage({
       ...props.threadRef,
       text,
+      attachments: references,
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
     });
-    if (result === null) setError("This thread is still loading.");
-    else if (result._tag === "Failure") setError(failureText(result.cause));
+    settle(
+      result === null
+        ? "This thread is still loading."
+        : result._tag === "Failure"
+          ? failureText(result.cause)
+          : null,
+    );
   };
 
   const resume = async () => {
@@ -303,7 +379,8 @@ export function Composer(props: {
       ? "Send feedback to decline this request"
       : "Send a message to decline and redirect the agent"
     : (props.placeholder ?? "Ask anything");
-  const message = dictation.state.error ?? error;
+  const message = dictation.state.error ?? error ?? attachmentBlock;
+  const editable = !uploading && !savingEdit;
   return (
     <View
       ref={(view) => {
@@ -341,6 +418,7 @@ export function Composer(props: {
               if (savingEdit) return;
               endQueuedRunEdit(props.threadRef);
               replaceDraft("");
+              clearDraftAttachments(composerKey, environmentId);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >
@@ -366,20 +444,7 @@ export function Composer(props: {
           boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }],
         }}
       >
-        <View
-          style={{ cornerRadius: MIN_HEIGHT / 2 }}
-          layout={{
-            overflow: "hidden",
-            flexDirection: "row",
-            alignItems: "flex-end",
-            minHeight: MIN_HEIGHT,
-            paddingLeft: 16,
-            paddingRight: 4,
-            paddingTop: 4,
-            paddingBottom: 4,
-            gap: 2,
-          }}
-        >
+        <View style={{ cornerRadius: MIN_HEIGHT / 2 }} layout={{ overflow: "hidden" }}>
           {/* Glass behind the row, 1 pt past the clip, which trims UIKit's edge highlight the
               way apps/mobile's clipped GlassSurface does. */}
           <LiquidGlassView
@@ -387,96 +452,134 @@ export function Composer(props: {
             isUserInteractionEnabled={false}
             layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
           />
-          {capturing ? (
-            <View
-              layout={{
-                flex: 1,
-                height: BUTTON,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
-              }}
-            >
-              <View
-                layout={{ width: 8, height: 8 }}
-                style={{ background: theme.danger, cornerRadius: 4 }}
+          {attachments.length > 0 || keptAttachments.length > 0 ? (
+            <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
+              <AttachmentStrip
+                environmentId={environmentId}
+                attachments={attachments}
+                queued={keptAttachments}
+                enabled={editable}
+                onRemove={(id) => removeDraftAttachment(composerKey, environmentId, id)}
+                onRemoveQueued={(id) => removeQueuedRunEditAttachment(props.threadRef, id)}
               />
-              <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
-                {formatElapsed(dictation.elapsedSeconds)}
-              </Text>
-              <Waveform levels={dictation.levels} />
             </View>
-          ) : (
-            <>
-              <TextInput
-                ref={input}
-                multiline
-                defaultValue={draft}
-                onTextChanged={(change) => {
-                  draftRef.current = change.text;
-                  setDraft(change.text);
-                }}
-                onSelectionChanged={(change) => {
-                  selection.current = change.selectedTextRange ?? null;
-                }}
-                // Unset height sizes the input to its text; the cap scrolls longer drafts.
-                // Padding is the text inset: it centres one line on the 40 pt buttons.
+          ) : null}
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "flex-end",
+              minHeight: MIN_HEIGHT,
+              paddingLeft: capturing ? 16 : ROW_PADDING,
+              paddingRight: ROW_PADDING,
+              paddingTop: ROW_PADDING,
+              paddingBottom: ROW_PADDING,
+              gap: 2,
+            }}
+          >
+            {capturing ? (
+              <View
                 layout={{
                   flex: 1,
-                  height: undefined,
-                  minHeight: BUTTON,
-                  maxHeight: MAX_INPUT_HEIGHT,
-                  paddingTop: 10,
-                  paddingBottom: 9,
+                  height: BUTTON,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
                 }}
-              />
-              {draft === "" ? (
-                // Nitro's TextInput placeholder takes no color; this is apps/mobile's muted one,
-                // set on the text inset of the input.
-                <Text
-                  fontSize={17}
-                  color={theme.secondary}
-                  numberOfLines={1}
-                  isUserInteractionEnabled={false}
-                  layout={{ position: "absolute", left: 16, right: BUTTON * 3, top: 13 }}
-                >
-                  {transcribing ? "Transcribing…" : placeholder}
+              >
+                <View
+                  layout={{ width: 8, height: 8 }}
+                  style={{ background: theme.danger, cornerRadius: 4 }}
+                />
+                <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
+                  {formatElapsed(dictation.elapsedSeconds)}
                 </Text>
-              ) : null}
-            </>
-          )}
-          {capturing || transcribing ? (
-            <>
-              <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
-              <RoundButton
-                icon="checkmark"
-                onPress={dictation.stop}
-                filled
-                enabled={phase === "recording"}
-              />
-            </>
-          ) : (
-            <>
-              <ModelChip threadRef={props.threadRef} compact />
-              <RoundButton icon="mic" onPress={dictation.start} filled={false} />
-              {showStop ? (
+                <Waveform levels={dictation.levels} />
+              </View>
+            ) : (
+              <>
+                <AttachButton
+                  size={BUTTON}
+                  enabled={editable && !transcribing}
+                  supportsFiles={hasServerConfig}
+                  onPick={(source) =>
+                    void pickDraftAttachments({ key: composerKey, environmentId, source })
+                  }
+                />
+                <TextInput
+                  ref={input}
+                  multiline
+                  defaultValue={draft}
+                  onTextChanged={(change) => {
+                    draftRef.current = change.text;
+                    setDraft(change.text);
+                  }}
+                  onSelectionChanged={(change) => {
+                    selection.current = change.selectedTextRange ?? null;
+                  }}
+                  // Unset height sizes the input to its text; the cap scrolls longer drafts.
+                  // Padding is the text inset: it centres one line on the 40 pt buttons.
+                  layout={{
+                    flex: 1,
+                    height: undefined,
+                    minHeight: BUTTON,
+                    maxHeight: MAX_INPUT_HEIGHT,
+                    paddingTop: 10,
+                    paddingBottom: 9,
+                  }}
+                />
+                {draft === "" ? (
+                  // Nitro's TextInput placeholder takes no color; this is apps/mobile's muted one,
+                  // set on the text inset of the input.
+                  <Text
+                    fontSize={17}
+                    color={theme.secondary}
+                    numberOfLines={1}
+                    isUserInteractionEnabled={false}
+                    layout={{ position: "absolute", left: TEXT_LEFT, right: BUTTON * 3, top: 13 }}
+                  >
+                    {transcribing ? "Transcribing…" : placeholder}
+                  </Text>
+                ) : null}
+              </>
+            )}
+            {capturing || transcribing ? (
+              <>
+                <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
                 <RoundButton
-                  icon="stop.fill"
-                  onPress={() => props.run?.onStop()}
+                  icon="checkmark"
+                  onPress={dictation.stop}
                   filled
-                  tone="danger"
+                  enabled={phase === "recording"}
                 />
-              ) : showResume ? (
-                <RoundButton icon="play" onPress={() => void resume()} filled enabled={!resuming} />
-              ) : (
-                <SendButton
-                  presentation={presentation}
-                  enabled={canSend}
-                  onSend={(followUp) => void send(followUp)}
-                />
-              )}
-            </>
-          )}
+              </>
+            ) : (
+              <>
+                <ModelChip threadRef={props.threadRef} compact />
+                <RoundButton icon="mic" onPress={dictation.start} filled={false} />
+                {showStop ? (
+                  <RoundButton
+                    icon="stop.fill"
+                    onPress={() => props.run?.onStop()}
+                    filled
+                    tone="danger"
+                  />
+                ) : showResume ? (
+                  <RoundButton
+                    icon="play"
+                    onPress={() => void resume()}
+                    filled
+                    enabled={!resuming}
+                  />
+                ) : (
+                  <SendButton
+                    presentation={presentation}
+                    enabled={canSend}
+                    onSend={(followUp) => void send(followUp)}
+                  />
+                )}
+              </>
+            )}
+          </View>
         </View>
       </View>
     </View>

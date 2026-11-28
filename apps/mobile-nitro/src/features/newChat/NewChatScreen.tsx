@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
@@ -178,18 +178,24 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   };
 
-  const send = async (text: string) => {
+  const send = async (text: string, attachments: ReadonlyArray<ChatAttachment>) => {
     if (submitting) return "Starting the thread…";
     if (branchesResult._tag === "Initial" && project !== null)
       return "Still reading the project's branches.";
     setSubmitting(true);
-    const failure = await startNewChat({ draft: effective, text, currentBranch, isGitRepo });
+    const failure = await startNewChat({
+      draft: effective,
+      text,
+      attachments,
+      currentBranch,
+      isGitRepo,
+    });
     setSubmitting(false);
     if (failure !== null || environmentId === null) return failure;
     navigation.replace("Thread", {
       environmentId,
       threadId: draft.threadId,
-      title: text.split("\n")[0]!.slice(0, 60),
+      title: text.split("\n")[0]!.slice(0, 60) || "New thread",
       subtitle: project?.title ?? "",
     });
     return null;

@@ -12,12 +12,14 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  type ChatAttachment,
   type EnvironmentId,
   MessageId,
   type ModelSelection,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 
@@ -119,6 +121,8 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
 export function sendMessage(
   input: ThreadRef & {
     readonly text: string;
+    /** Uploaded attachment references, in composer order. */
+    readonly attachments?: ReadonlyArray<ChatAttachment>;
     /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
     readonly followUp?: ActiveTurnComposerAction;
     readonly canSteer?: boolean;
@@ -147,8 +151,11 @@ export function sendMessage(
       message: {
         messageId: MessageId.make(randomUUID()),
         role: "user",
-        text: input.text,
-        attachments: [],
+        text: restoreAttachmentOnlyBootstrapPrompt(
+          input.text,
+          (input.attachments ?? []).length > 0,
+        ),
+        attachments: input.attachments ?? [],
       },
       ...(modelSelection ? { modelSelection } : {}),
       runtimeMode: settings.runtimeMode ?? thread.projection.thread.runtimeMode,

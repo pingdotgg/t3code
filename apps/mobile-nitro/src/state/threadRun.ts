@@ -18,9 +18,11 @@ import {
   type EnvironmentId,
   MessageId,
   type ModelSelection,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 
 import { randomUUID } from "../platform/native.ts";
@@ -192,13 +194,34 @@ export function endQueuedRunEdit(ref: ThreadRef) {
   queuedRunEdits.end(threadKey(ref));
 }
 
-/** Saves the composer's text over the queued message; resolves an error to show, or null. */
-export async function saveQueuedRunEdit(ref: ThreadRef, text: string): Promise<string | null> {
+/** Drops one of the queued message's attachments from the edit; saving sends the rest. */
+export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
+  queuedRunEdits.update(threadKey(ref), (edit) => ({
+    ...edit,
+    existingAttachments: edit.existingAttachments.filter(
+      (attachment) => attachment.id !== attachmentId,
+    ),
+  }));
+}
+
+/**
+ * Saves the composer's text over the queued message, its kept attachments followed by `added`;
+ * resolves an error to show, or null.
+ */
+export async function saveQueuedRunEdit(
+  ref: ThreadRef,
+  text: string,
+  added: ReadonlyArray<ChatAttachment> = [],
+): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
   if (edit === null) return null;
-  if (text.trim().length === 0 && edit.existingAttachments.length === 0) {
+  const attachments = [...edit.existingAttachments, ...added];
+  if (text.trim().length === 0 && attachments.length === 0) {
     return "A queued message cannot be left empty.";
+  }
+  if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    return `Remove attachments until there are at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}.`;
   }
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
@@ -207,9 +230,9 @@ export async function saveQueuedRunEdit(ref: ThreadRef, text: string): Promise<s
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: text.trim(),
+      text: restoreAttachmentOnlyBootstrapPrompt(text.trim(), attachments.length > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
-      edit: { messageId: edit.messageId, attachments: edit.existingAttachments },
+      edit: { messageId: edit.messageId, attachments },
     },
   });
   if (result._tag === "Success") {
