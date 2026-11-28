@@ -4,7 +4,7 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-const ERASE_IN_LINE = /(?:\u001b\[|\u009b)0*[12]?K/u;
+const ERASE_IN_LINE = /(?:\u001b\[|\u009b)[\d;]*K/u;
 
 export function notebookStreamText(
   text: string,

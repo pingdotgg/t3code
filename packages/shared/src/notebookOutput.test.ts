@@ -10,6 +10,8 @@ it.each([
   ["A\u0301\rX\u001b[K", "X"],
   ["A\u0301B\r\u001b[2G\u001b[K", "A\u0301"],
   ["keep\u001b]0;\u009b2K\u0007end", "keepend"],
+  ["keep\u001b]0;\u001b[2K\u0007end\u001b[1GX", "keependX"],
+  ["A\u001b[31m\u0301\u001b[K", "A\u0301"],
   ["\u009b31mStatus: waiting\r\u009b9G\u009bKdone", "Status: done"],
   ["Status: waiting\u001b[1;9f\u001b[Kdone", "Status: done"],
   ["Status: waiting\r\u001b[2;9H\u001b[Kdone", "Status: done"],

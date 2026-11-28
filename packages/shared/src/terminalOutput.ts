@@ -1132,6 +1132,13 @@ export function terminalOutputReplayLineEdits(line: string): string {
   let wrotePrefix = false;
   let length = 0;
   let col = 0;
+  let plainParts: string[] | undefined = [];
+  let plainStart = 0;
+
+  const skipControl = (start: number, end: number) => {
+    if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
+    plainStart = end;
+  };
 
   const clearBoundary = (at: number) => {
     if (columns[at] !== 1) return;
@@ -1141,6 +1148,9 @@ export function terminalOutputReplayLineEdits(line: string): string {
   };
 
   const erase = (mode: number) => {
+    plainParts = undefined;
+    base = undefined;
+    wrotePrefix = false;
     if (mode === 2) {
       columns.fill(0, 0, length);
       length = 0;
@@ -1165,12 +1175,12 @@ export function terminalOutputReplayLineEdits(line: string): string {
   for (let index = 0; index < line.length;) {
     const point = line.codePointAt(index)!;
     if (point === 0x1b || (point >= 0x80 && point <= 0x9f)) {
-      base = undefined;
-      wrotePrefix = false;
+      const start = index;
       SAVED_CSI.lastIndex = index;
       const csi = SAVED_CSI.exec(line);
       if (csi) {
         index = SAVED_CSI.lastIndex;
+        skipControl(start, index);
         const [, params, intermediates, command] = csi;
         if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
         const [first, second] = params!.split(";", 2).map(Number);
@@ -1187,7 +1197,15 @@ export function terminalOutputReplayLineEdits(line: string): string {
                   : command === "H" || command === "f"
                     ? (second || 1) - 1
                     : col;
-          if (next !== col) {
+          if (
+            command === "C" ||
+            command === "D" ||
+            command === "G" ||
+            command === "H" ||
+            command === "f"
+          ) {
+            base = undefined;
+            wrotePrefix = false;
             // Keep existing columns addressable. Limit only padding past the written line.
             col = Math.max(0, Math.min(Math.max(length, 2 * TERMINAL_OUTPUT_TAIL_CHARS), next));
           }
@@ -1212,6 +1230,7 @@ export function terminalOutputReplayLineEdits(line: string): string {
         const size = escapeLength(line, index);
         index = size === -1 ? line.length : index + size;
       } else index += 1;
+      skipControl(start, index);
       continue;
     }
     index += point > 0xffff ? 2 : 1;
@@ -1253,6 +1272,12 @@ export function terminalOutputReplayLineEdits(line: string): string {
     wrotePrefix = false;
     col = end;
     length = Math.max(length, end);
+  }
+
+  // An apparent erase inside a control string does not activate horizontal replay.
+  if (plainParts) {
+    plainParts.push(line.slice(plainStart));
+    return plainParts.join("");
   }
 
   const parts: string[] = [];
