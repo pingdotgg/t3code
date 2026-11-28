@@ -444,6 +444,29 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
 };
 const noSubscription = () => () => {};
 
+export function useVoiceInputActive(ownerKey: string): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      let subscriptions: Array<() => void> = [];
+      const subscribe = () => {
+        for (const unsubscribe of subscriptions) unsubscribe();
+        subscriptions = [...sessions.keys()].map((session) => session.subscribe(listener));
+        listener();
+      };
+      registryListeners.add(subscribe);
+      subscribe();
+      return () => {
+        registryListeners.delete(subscribe);
+        for (const unsubscribe of subscriptions) unsubscribe();
+      };
+    },
+    () =>
+      [...sessions.keys()].some(
+        (session) => session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state),
+      ),
+  );
+}
+
 export function useVoiceInputSessionSnapshot(
   session: VoiceInputSession | null,
 ): VoiceInputSessionSnapshot {

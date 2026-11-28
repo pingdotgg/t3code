@@ -5,6 +5,8 @@ export function createComposerTypingGuardState() {
     seen: new Set<string>(),
     held: new Set<string>(),
     focused: false,
+    hasDraft: false,
+    dictating: false,
     lastTypedAt: -Infinity,
   };
 }
@@ -12,6 +14,7 @@ export function createComposerTypingGuardState() {
 type TypingGuardEvent =
   | { type: "requests"; requestIds: readonly string[]; now: number }
   | { type: "type"; now: number }
+  | { type: "composition"; hasDraft: boolean; dictating: boolean }
   | { type: "focus" | "blur" | "send" | "idle" };
 
 export function updateComposerTypingGuard(
@@ -25,8 +28,9 @@ export function updateComposerTypingGuard(
       for (const id of event.requestIds) {
         if (
           !seen.has(id) &&
-          state.focused &&
-          event.now - state.lastTypedAt < COMPOSER_TYPING_IDLE_MS
+          (state.dictating ||
+            (state.focused &&
+              (state.hasDraft || event.now - state.lastTypedAt < COMPOSER_TYPING_IDLE_MS)))
         ) {
           held.add(id);
         }
@@ -41,13 +45,30 @@ export function updateComposerTypingGuard(
             : held,
       };
     }
+    case "composition":
+      if (state.hasDraft === event.hasDraft && state.dictating === event.dictating) return state;
+      return {
+        ...state,
+        hasDraft: event.hasDraft,
+        dictating: event.dictating,
+        held:
+          !event.dictating && (!event.hasDraft || !state.focused) && state.held.size > 0
+            ? new Set<string>()
+            : state.held,
+      };
     case "type":
       return { ...state, lastTypedAt: event.now };
     case "focus":
       return { ...state, focused: true };
+    case "idle":
+      if (state.dictating || (state.focused && state.hasDraft)) return state;
+      return {
+        ...state,
+        held: state.held.size === 0 ? state.held : new Set<string>(),
+        lastTypedAt: -Infinity,
+      };
     case "blur":
     case "send":
-    case "idle":
       return {
         ...state,
         held: state.held.size === 0 ? state.held : new Set<string>(),
