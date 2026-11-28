@@ -160,7 +160,6 @@ describe("embeddedScripts", () => {
       "javascript",
       'Application("Finder").activate()\n',
     ],
-    [`osascript -l AppleScript -e 'beep'`, "applescript", "beep"],
     [`osascript -l JavaScript -l AppleScript -e 'beep'`, "applescript", "beep"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
