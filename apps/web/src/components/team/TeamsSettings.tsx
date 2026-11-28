@@ -184,7 +184,11 @@ function resolveShareableWebAppBaseUrl(): string {
   return configuredHostedAppUrl();
 }
 
-export function TeamsSettings() {
+export function TeamsSettings({
+  initialEnvironmentId = null,
+}: {
+  readonly initialEnvironmentId?: EnvironmentId | null;
+}) {
   const gt = useGT();
   const locationHash = useLocation({ select: (location) => location.hash });
   const { environments } = useEnvironments();
@@ -214,7 +218,7 @@ export function TeamsSettings() {
     ) ?? null;
 
   const [selectedEnvironmentIdOverride, setSelectedEnvironmentIdOverride] =
-    useState<EnvironmentId | null>(null);
+    useState(initialEnvironmentId);
   const selectedEnvironment =
     connectedEnvironments.find(
       (environment) => environment.environmentId === selectedEnvironmentIdOverride,

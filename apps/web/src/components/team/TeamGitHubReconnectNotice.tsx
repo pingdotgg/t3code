@@ -12,7 +12,7 @@ export function TeamGitHubReconnectNotice() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delivers persisted reconnect status to the toast manager when the member next connects
   useEffect(() => {
-    for (const { team, currentMember, myGitHubIdentity: identity } of states.values()) {
+    for (const [environmentId, { team, currentMember, myGitHubIdentity: identity }] of states) {
       if (!team || !currentMember || !identity) continue;
       const key = `${team.id}:${currentMember.id}`;
       if (identity.needsReconnect !== true) {
@@ -27,7 +27,12 @@ export function TeamGitHubReconnectNotice() {
         description: team.name,
         actionProps: {
           children: gt("Reconnect"),
-          onClick: () => void navigate({ to: "/settings/teams", hash: "teams-github" }),
+          onClick: () =>
+            void navigate({
+              to: "/settings/teams",
+              search: { environmentId },
+              hash: "teams-github",
+            }),
         },
       });
     }
