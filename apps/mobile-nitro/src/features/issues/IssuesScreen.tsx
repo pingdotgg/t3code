@@ -28,7 +28,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
   type ForgeEnvironment,
@@ -80,7 +80,7 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { entry } = props;
   const status = issueStatus(entry.state);
   return (

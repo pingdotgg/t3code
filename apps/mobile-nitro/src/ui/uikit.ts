@@ -27,3 +27,9 @@ export function installComposeTab(title: string, systemImage: string, onPress: (
   native ??= new T3UIKit();
   native.installComposeTab(title, systemImage, onPress);
 }
+
+/** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
+export function setComposeTabHidden(hidden: boolean): void {
+  native ??= new T3UIKit();
+  native.setComposeTabHidden(hidden);
+}

@@ -58,6 +58,9 @@ export declare class T3UIKit extends HybridObject {
    */
   installComposeTab(title: string, systemImage: string, onPress: () => void): void;
 
+  /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
+  setComposeTabHidden(hidden: boolean): void;
+
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
 }

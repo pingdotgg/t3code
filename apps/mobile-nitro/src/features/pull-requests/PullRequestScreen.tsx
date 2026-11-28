@@ -24,7 +24,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
   forgeEnvironmentsAtom,
@@ -67,7 +67,7 @@ import {
 
 type Target = ReturnType<typeof pullRequestTarget>;
 
-function pullRequestTarget(params: RootRoutes["PullRequest"]) {
+function pullRequestTarget(params: DetailRoutes["PullRequest"]) {
   return {
     environmentId: params.environmentId,
     input: {
@@ -162,8 +162,8 @@ function StatusRows(props: {
   const checks = pullRequestChecksSummary(props.pr.checks);
   const review = pullRequestReviewSummary(props.pr, props.activity);
   const shownChecks = props.pr.checks.filter((check) => check.placeholder !== true);
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
-  const params = useRoute().params as RootRoutes["PullRequest"];
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["PullRequest"];
   return (
     <GroupedSection>
       <GroupedRow
@@ -613,7 +613,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const params = useRoute().params as RootRoutes["PullRequest"];
+  const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const environment = useAtomValue(forgeEnvironmentsAtom).find(
     (candidate) => candidate.environmentId === target.environmentId,

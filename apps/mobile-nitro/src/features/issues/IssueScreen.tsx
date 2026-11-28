@@ -20,7 +20,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
   forgeEnvironmentsAtom,
@@ -47,7 +47,7 @@ import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 
 type Target = ReturnType<typeof issueTarget>;
 
-function issueTarget(params: RootRoutes["Issue"]) {
+function issueTarget(params: DetailRoutes["Issue"]) {
   return {
     environmentId: params.environmentId,
     input: {
@@ -90,7 +90,7 @@ function LinkedPullRequests(props: {
   readonly linked: ReadonlyArray<IssueLinkedPullRequest>;
 }) {
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { target } = useIssueContext();
   return (
     <GroupedSection title="Linked pull requests">
@@ -319,7 +319,7 @@ interface OlderComments {
 export function IssueScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const params = useRoute().params as RootRoutes["Issue"];
+  const params = useRoute().params as DetailRoutes["Issue"];
   const target = useMemo(() => issueTarget(params), [params]);
   const connected =
     useAtomValue(forgeEnvironmentsAtom).find(

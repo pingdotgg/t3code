@@ -5,7 +5,7 @@ import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo, useState } from "react";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -16,7 +16,7 @@ import {
 } from "../review/pullRequestDiffPages.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
-export type PullRequestParams = RootRoutes["PullRequest"];
+export type PullRequestParams = DetailRoutes["PullRequest"];
 
 export function pullRequestTarget(params: PullRequestParams) {
   return {

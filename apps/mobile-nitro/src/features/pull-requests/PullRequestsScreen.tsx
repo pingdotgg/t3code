@@ -17,7 +17,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   type ForgeEnvironment,
   forgeEnvironmentsAtom,
@@ -69,7 +69,7 @@ const INVOLVEMENT: ReadonlyArray<{ value: PullRequestInvolvement; label: string 
 
 function PullRequestRow(props: Rows["pullRequest"]) {
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { entry } = props;
   const status = pullRequestStatus(entry);
   const badges = pullRequestListBadges(entry);

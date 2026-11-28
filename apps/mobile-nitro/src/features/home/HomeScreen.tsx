@@ -16,7 +16,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
@@ -86,7 +86,7 @@ function ProjectChip(props: {
 
 function ThreadRow(props: Rows["thread"]) {
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { thread } = props;
   const project = useAtomValue(
     environmentProjects.projectAtom({

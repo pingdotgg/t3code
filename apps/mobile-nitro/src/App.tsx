@@ -20,12 +20,12 @@ import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
-import type { RootRoutes, TabRoutes, UsageRoutes } from "./routes.ts";
+import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { startCloudAccount } from "./state/cloud.ts";
 import { loadPreferences } from "./state/preferences.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { appAtomRegistry } from "./state/registry.ts";
-import { installComposeTab } from "./ui/uikit.ts";
+import { installComposeTab, setComposeTabHidden } from "./ui/uikit.ts";
 import { sideSafe } from "./ui/sideSafe.tsx";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
@@ -33,27 +33,67 @@ const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
 const UsageStack = createStackNavigator<UsageRoutes>();
-// Tab roots sit in stacks so they get a native navigation bar (inline title, search, filters).
-const ChatsStack = createStackNavigator<{ Chats: undefined }>();
-const PullRequestsStack = createStackNavigator<{ PullRequestList: undefined }>();
+// Tab roots sit in stacks so they get a native navigation bar (inline title, search, filters), and
+// push their details there so the tab bar stays, as in the iPhone Duo's rail.
+const TabStack = createStackNavigator<TabStackRoutes>();
+
+function detailScreens() {
+  return (
+    <>
+      <TabStack.Screen name="NewChat" component={NewChatScreen} options={{ title: "New thread" }} />
+      <TabStack.Screen
+        name="Thread"
+        component={ThreadScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <TabStack.Screen
+        name="PullRequest"
+        component={PullRequestScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <TabStack.Screen
+        name="PullRequestFiles"
+        component={PullRequestFilesScreen}
+        options={{ title: "Files changed" }}
+      />
+      <TabStack.Screen
+        name="PullRequestDiff"
+        component={SideSafePullRequestDiff}
+        options={({ route }) => ({ title: `#${route.params.number} changes` })}
+      />
+      <TabStack.Screen
+        name="ThreadReview"
+        component={SideSafeThreadReview}
+        options={{ title: "Review" }}
+      />
+      <TabStack.Screen
+        name="Issue"
+        component={IssueScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+    </>
+  );
+}
 
 function ChatsTab() {
   return (
-    <ChatsStack.Navigator initialRouteName="Chats">
-      <ChatsStack.Screen name="Chats" component={HomeScreen} options={{ title: "Chats" }} />
-    </ChatsStack.Navigator>
+    <TabStack.Navigator initialRouteName="Chats">
+      <TabStack.Screen name="Chats" component={HomeScreen} options={{ title: "Chats" }} />
+      {detailScreens()}
+    </TabStack.Navigator>
   );
 }
 
 function PullRequestsTab() {
   return (
-    <PullRequestsStack.Navigator initialRouteName="PullRequestList">
-      <PullRequestsStack.Screen
+    <TabStack.Navigator initialRouteName="PullRequestList">
+      <TabStack.Screen
         name="PullRequestList"
         component={ForgeListScreen}
         options={{ title: "Pull requests" }}
       />
-    </PullRequestsStack.Navigator>
+      {detailScreens()}
+    </TabStack.Navigator>
   );
 }
 
@@ -79,44 +119,17 @@ export function App() {
 
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <NavigationContainer>
+      <NavigationContainer
+        // Like apps/mobile on a phone, a screen pushed in the selected tab covers the floating
+        // tab bar. Screens nested this deep don't re-render the tab root, so read the whole state.
+        onStateChange={(state) => {
+          const tabs = state?.routes[0]?.state;
+          const selected = tabs?.routes[tabs.index ?? 0];
+          setComposeTabHidden((selected?.state?.routes.length ?? 1) > 1);
+        }}
+      >
         <RootStack.Navigator initialRouteName="Tabs">
           <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
-          <RootStack.Screen
-            name="NewChat"
-            component={NewChatScreen}
-            options={{ title: "New thread" }}
-          />
-          <RootStack.Screen
-            name="Thread"
-            component={ThreadScreen}
-            options={({ route }) => ({ title: route.params.title })}
-          />
-          <RootStack.Screen
-            name="PullRequest"
-            component={PullRequestScreen}
-            options={({ route }) => ({ title: route.params.title })}
-          />
-          <RootStack.Screen
-            name="PullRequestFiles"
-            component={PullRequestFilesScreen}
-            options={{ title: "Files changed" }}
-          />
-          <RootStack.Screen
-            name="PullRequestDiff"
-            component={SideSafePullRequestDiff}
-            options={({ route }) => ({ title: `#${route.params.number} changes` })}
-          />
-          <RootStack.Screen
-            name="ThreadReview"
-            component={SideSafeThreadReview}
-            options={{ title: "Review" }}
-          />
-          <RootStack.Screen
-            name="Issue"
-            component={IssueScreen}
-            options={({ route }) => ({ title: route.params.title })}
-          />
         </RootStack.Navigator>
       </NavigationContainer>
     </RegistryContext.Provider>
@@ -129,7 +142,7 @@ function TabsScreen() {
   useEffect(() => {
     installComposeTab("New chat", "square.and.pencil", () => {
       beginNewChat();
-      navigation.push("NewChat");
+      navigation.navigate("Tabs", { screen: "Chats", params: { screen: "NewChat" } });
     });
   }, [navigation]);
   return (

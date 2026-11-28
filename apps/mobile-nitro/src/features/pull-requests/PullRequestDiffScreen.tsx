@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { useRoute } from "react-nitro-navigation";
 import { View } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -25,7 +25,7 @@ type FoldChoices = ReadonlyMap<string, boolean>;
 /** apps/mobile's PullRequestFile route: the whole diff in the native surface, opened at `path`. */
 export function PullRequestDiffScreen() {
   const theme = useTheme();
-  const params = useRoute().params as RootRoutes["PullRequestDiff"];
+  const params = useRoute().params as DetailRoutes["PullRequestDiff"];
   const detail = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,

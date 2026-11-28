@@ -12,7 +12,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -149,8 +149,8 @@ function Summary(props: { readonly text: string }) {
 export function PullRequestFilesScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
-  const params = useRoute().params as RootRoutes["PullRequestFiles"];
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["PullRequestFiles"];
   const detail = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,

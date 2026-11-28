@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   defaultWorkspaceMode,
   type NewChatDraft,
@@ -85,7 +85,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const targets = useAtomValue(settingsTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);

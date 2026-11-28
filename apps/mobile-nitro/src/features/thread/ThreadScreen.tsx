@@ -12,7 +12,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -163,8 +163,8 @@ const renderers: ListRenderers<Rows> = {
 export function ThreadScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
-  const params = useRoute().params as RootRoutes["Thread"];
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["Thread"];
   const { environmentId, threadId } = params;
   const target = useAtomValue(settingsTargetsAtom).find(
     (entry) => entry.environmentId === environmentId,

@@ -1,8 +1,17 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
-/** The root stack: tabs, plus screens pushed over the tab bar. */
+/** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
-  Tabs: undefined;
+  Tabs:
+    | {
+        readonly screen: keyof TabRoutes;
+        readonly params?: { readonly screen: keyof TabStackRoutes };
+      }
+    | undefined;
+};
+
+/** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
+export type DetailRoutes = {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   Thread: {
@@ -20,8 +29,8 @@ export type RootRoutes = {
     readonly title: string;
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
-  PullRequestFiles: RootRoutes["PullRequest"];
-  PullRequestDiff: RootRoutes["PullRequest"] & { readonly path?: string };
+  PullRequestFiles: DetailRoutes["PullRequest"];
+  PullRequestDiff: DetailRoutes["PullRequest"] & { readonly path?: string };
   /** The thread's working tree and branch changes, like apps/mobile's ReviewSheet. */
   ThreadReview: {
     readonly environmentId: EnvironmentId;
@@ -72,6 +81,9 @@ export type UsageRoutes = {
     readonly environmentIds: readonly string[] | null;
   };
 };
+
+/** The Chats and PRs tabs' stacks: their root screen, then the details they push. */
+export type TabStackRoutes = { Chats: undefined; PullRequestList: undefined } & DetailRoutes;
 
 export type TabRoutes = {
   Chats: undefined;

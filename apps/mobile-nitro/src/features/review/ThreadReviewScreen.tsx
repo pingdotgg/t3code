@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { useRoute } from "react-nitro-navigation";
 import { View } from "react-nitro-renderer";
 
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { reviewEnvironment } from "../../state/review.ts";
 import { environmentProjects, environmentThreadDetails } from "../../state/threads.ts";
@@ -34,7 +34,7 @@ const SECTIONS: ReadonlyArray<{ readonly kind: ReviewGitSectionKind; readonly la
  */
 export function ThreadReviewScreen() {
   const theme = useTheme();
-  const params = useRoute().params as RootRoutes["ThreadReview"];
+  const params = useRoute().params as DetailRoutes["ThreadReview"];
   const [threadRef] = useState(() => ({
     environmentId: params.environmentId,
     threadId: params.threadId,

@@ -71,6 +71,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func setComposeTabHidden(hidden: Bool) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { ComposeTab.setPushed(hidden) }
+    }
+  }
+
   func chooseOption(title: String, options: [ChoiceOption]) throws -> any Promise<Double> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return -1 }
@@ -296,13 +302,25 @@ private final class ComposeTab: UIView {
     return false
   }
 
-  fileprivate func applyPlacement() {
+  /// A screen pushed in the selected tab covers the floating bar; the rail's tab bar stays.
+  private static var pushed = false
+
+  static func setPushed(_ next: Bool) {
+    guard pushed != next else { return }
+    pushed = next
+    current?.applyPlacement(animated: true)
+  }
+
+  fileprivate func applyPlacement(animated: Bool = false) {
     guard let controller else { return }
     let rail = usesRail
-    isHidden = rail
+    let hidden = rail || Self.pushed
     controller.tabBar.isHidden = !rail
     // What the hidden UITabBar reserved, so tab content still clears the floating bar.
-    controller.additionalSafeAreaInsets.bottom = rail ? 0 : Self.height - 12
+    controller.additionalSafeAreaInsets.bottom = hidden ? 0 : Self.height - 12
+    isUserInteractionEnabled = !hidden
+    let apply = { self.alpha = hidden ? 0 : 1 }
+    if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
     let next: RailCompose.Action? = rail ? (title, systemImage, { [onPress] in onPress.callAndForget(()) }) : nil
     if (RailCompose.action == nil) != (next == nil) {
       RailCompose.action = next
