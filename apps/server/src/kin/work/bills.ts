@@ -2161,12 +2161,12 @@ export const recutForChat = Effect.fn("KinBills.recutForChat")(function* (
     Effect.gen(function* () {
       const speaker = yield* billSpeaker(turn, "bill_recut", input.sourceEventId);
       const batch = yield* chatBatch(orgId, speaker.chatId, input.batchId);
-      const typed = typeof input.photo === "number" ? `P${input.photo}` : input.photo;
+      const typed = /^\d/u.test(String(input.photo)) ? `P${input.photo}` : String(input.photo);
       const picked = batch.rows.find((row) => batch.name(row) === typed);
       const photo = picked === undefined ? undefined : batch.rootOf(picked);
       if (photo === undefined || photo.dismissedAt !== null || !batch.name(photo).startsWith("P"))
         return yield* invalid(
-          typeof input.photo === "number"
+          /^\d+$/u.test(String(input.photo))
             ? `No photo ${input.photo} in this batch.`
             : `No bill ${typed} in this batch.`,
         );
