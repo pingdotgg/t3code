@@ -83,6 +83,11 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 
 ## Usage limits
 
+T3 Code shows your Claude session and weekly limits beside the composer and in
+`/usage-limits`. Claude Code doesn't report them for a `claude setup-token`
+token, so for those instances T3 Code reads them from a one-token Haiku request,
+at most once every five minutes or when you refresh.
+
 If your Claude subscription runs out of usage mid-turn, the thread shows which
 limit was reached and the remaining wait when Claude provides a reset time.
 Claude Code holds the turn until that window reopens, so it can keep showing as
