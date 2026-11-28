@@ -162,7 +162,32 @@ describe("thread links", () => {
     expect(relabelThreadLinks(unbalanced, local, () => "Renamed")).toBe(unbalanced);
   });
 
+  it.each(["Release", "Release [draft]"])("keeps literal thread IDs with label %j", (label) => {
+    for (const [href, id] of [
+      ["t3-thread://v2/there/a&amp;b", "a&amp;b"],
+      ["<t3-thread://v2/there/a&amp;b>", "a&amp;b"],
+      [String.raw`t3-thread://v2/there/task\(a\)`, "task(a)"],
+    ] as const) {
+      expect(threadLinkRefs(`[${label}](${href})`, local)).toEqual([ref("there", id)]);
+    }
+  });
+
+  it.each(["Release", "Release [draft]"])("keeps titled links with label %j", (label) => {
+    for (const href of ["t3-thread://v2/there/t1", "https://app.t3.codes/threads/there/t1"]) {
+      const markdown = `[${label}](${href} "Title")`;
+      expect(replaceThreadLinks(markdown, () => "linked")).toBe(markdown);
+    }
+  });
+
+  it.each(["", "!"])("rewrites a plain multiline label (%j)", (prefix) => {
+    const markdown = `${prefix}[Release\nnotes](https://app.t3.codes/threads/there/t1)`;
+    expect(replaceThreadLinks(markdown, (_link, label) => `{${label}}`)).toBe(
+      `${prefix}{Release\nnotes}`,
+    );
+  });
+
   it.each([
+    ['Release <i title="][">', "https://app.t3.codes/threads/there/t1", "t1"],
     ["Release [draft]\nnotes", "https://app.t3.codes/threads/there/t1", "t1"],
     ["Release [draft]", " https://app.t3.codes/threads/there/t1 ", "t1"],
     ["Release `[` notes", "https://app.t3.codes/threads/there/t1", "t1"],
