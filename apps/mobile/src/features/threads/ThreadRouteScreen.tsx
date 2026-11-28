@@ -905,6 +905,17 @@ function ThreadRouteContent(
       input: { threadId: selectedThread.id },
     });
   };
+  const handleRequestStopThread = () => {
+    if (!selectedThread) return;
+    const stop = awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread;
+    Dialog.confirm({
+      title: gt("Stop agent?"),
+      message: gt("Stop {label}?", { label: selectedThread.title }),
+      confirmText: gt("Stop", { $context: "verb, confirm button" }),
+      destructive: true,
+      onConfirm: () => void stop(),
+    });
+  };
   const startLocalThread = useAtomCommand(threadEnvironment.startTurn, "work locally");
   const localResendBusy = useRef(false);
   const setupMessage = selectedThreadDetail?.messages.find((message) => message.role === "user");
@@ -1138,7 +1149,7 @@ function ThreadRouteContent(
         onNativePasteText={composer.onNativePasteText}
         onRemoveDraftImage={composer.onRemoveDraftImage}
         serverConfig={serverConfig}
-        onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
+        onStopThread={handleRequestStopThread}
         onResumeQueue={composer.canResume ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
