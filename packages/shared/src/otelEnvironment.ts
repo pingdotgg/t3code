@@ -400,11 +400,17 @@ export const resolveSignalEndpoint = (
     Off: () => undefined,
     Unset: (): SignalEndpoint | undefined => {
       const settingsUrl = blankAsUnset(fallback.settingsUrl);
-      // The desktop forwards the saved setting as its bootstrap URL, so only a differing one is
-      // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
       if (url === undefined) return undefined;
-      return { url, export: t3.export, source: url === settingsUrl ? "settings" : "bootstrap" };
+      // Both fallbacks are URLs a settings:write client saved: the desktop forwards its saved setting,
+      // which a WSL backend with its own home does not share. T3CODE_OTLP_HEADERS stay with
+      // T3CODE_OTLP_*_URL, which the server inherits and which wins above.
+      const unauthenticated = { ...t3.export, headers: undefined };
+      return {
+        url,
+        export: unauthenticated,
+        source: url === settingsUrl ? "settings" : "bootstrap",
+      };
     },
   });
 };

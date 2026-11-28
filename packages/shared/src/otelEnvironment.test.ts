@@ -244,6 +244,8 @@ describe("OtelEnvironment", () => {
       headers: { "x-key": "t3" },
       exportIntervalMs: 5_000,
     } as const;
+    // T3CODE_OTLP_HEADERS authenticate the operator's own endpoint, never one saved in Settings.
+    const settingsExport = { ...t3Export, headers: undefined };
     const withLogs = (logs: OtelEnvironment.OtelSignal, disabled = false) => ({
       ...OtelEnvironment.none,
       disabled,
@@ -289,23 +291,23 @@ describe("OtelEnvironment", () => {
         expected: undefined,
       },
       {
-        name: "an unset signal takes the first non-blank fallback",
+        name: "an unset signal takes the first non-blank fallback, without the T3 headers",
         otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
         t3Url: undefined,
         expected: {
           url: "http://settings:4318/v1/logs",
-          export: t3Export,
+          export: settingsExport,
           source: "settings" as const,
         },
       },
       {
-        name: "a desktop bootstrap URL that differs from the setting wins as the desktop's own",
+        name: "a desktop bootstrap URL that differs from the setting wins, without the T3 headers",
         otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
         t3Url: undefined,
         bootstrapUrl: "http://desktop:4318/v1/logs",
         expected: {
           url: "http://desktop:4318/v1/logs",
-          export: t3Export,
+          export: settingsExport,
           source: "bootstrap" as const,
         },
       },
@@ -316,7 +318,7 @@ describe("OtelEnvironment", () => {
         bootstrapUrl: " http://settings:4318/v1/logs ",
         expected: {
           url: "http://settings:4318/v1/logs",
-          export: t3Export,
+          export: settingsExport,
           source: "settings" as const,
         },
       },
