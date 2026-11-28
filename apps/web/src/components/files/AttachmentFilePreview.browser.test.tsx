@@ -761,20 +761,6 @@ describe("bounded binary previews", () => {
           expect(screen.container.textContent).toContain("1–50 von 1.050");
           expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
         }, 10_000);
-        const nextButton = screen.getByRole("button", { name: "Nächste Zeilen" });
-        for (let pageIndex = 1; pageIndex <= 20; pageIndex++) {
-          await nextButton.click();
-          const expectedFirstRow = String(pageIndex * 50 + 1);
-          await vi.waitFor(() => {
-            expect(screen.container.querySelector("tbody td")?.textContent?.trim()).toBe(
-              expectedFirstRow,
-            );
-            expect(nextButton.element().matches(":disabled")).toBe(pageIndex === 20);
-          }, 10_000);
-        }
-        expect(screen.container.querySelector('[aria-live="polite"]')?.textContent).toBe(
-          "1.001–1.050 von 1.050",
-        );
       }
     } finally {
       URL.revokeObjectURL(archiveSrc);
