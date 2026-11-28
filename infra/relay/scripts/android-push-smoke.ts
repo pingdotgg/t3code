@@ -12,7 +12,7 @@ import * as RelayConfiguration from "../src/Config.ts";
 import * as WebCrypto from "../src/WebCrypto.ts";
 import * as FcmAssertionSigner from "../src/agentActivity/FcmAssertionSigner.ts";
 import * as FcmClient from "../src/agentActivity/FcmClient.ts";
-import { androidRecipientData } from "../src/agentActivity/fcmPayloads.ts";
+import { androidRecipientData } from "@t3tools/shared/agentActivityAndroid";
 
 const Device = Schema.Struct({
   token: Schema.NonEmptyString,

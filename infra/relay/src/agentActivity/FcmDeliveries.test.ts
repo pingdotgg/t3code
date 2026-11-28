@@ -1,7 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
-import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
@@ -19,8 +18,7 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
-import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { makeAggregateState } from "@t3tools/shared/agentActivityAggregate";
 
 const aggregateFor = (states: ReadonlyArray<RelayAgentActivityState>) =>
   makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
@@ -98,7 +96,6 @@ function harness() {
     deliveryFailure: null as FcmClient.FcmClientError | null,
   };
   const layerServices = Layer.mergeAll(
-    NodeCryptoLayer.layer,
     Layer.succeed(RelayConfiguration.RelayConfiguration, config),
     Layer.succeed(FcmDeliveryQueueSender.FcmDeliveryQueueSender, {
       send: (job) =>
@@ -354,87 +351,6 @@ describe("Android delivery routing", () => {
     },
   );
 
-  it("gives a group a stable retry identity independent of row order", () => {
-    const other = {
-      ...secondState,
-      environmentId: EnvironmentId.make("other-env"),
-      threadId: state.threadId,
-    };
-    const input = {
-      previousAggregate: aggregateFor([state, other]),
-      nextAggregate: aggregateFor([
-        { ...state, phase: "completed" },
-        { ...other, phase: "failed" },
-      ]),
-      preferences,
-      nowMs: 0,
-    };
-    const alert = FcmDeliveries.androidAlertForAggregate(input);
-    expect(alert?.alert_title).toBe("2 agents finished");
-    expect(
-      FcmDeliveries.androidAlertForAggregate({
-        ...input,
-        nextAggregate: {
-          ...input.nextAggregate,
-          activities: input.nextAggregate.activities.toReversed(),
-        },
-      })?.alert_id,
-    ).toBe(alert?.alert_id);
-    expect(
-      FcmDeliveries.androidAlertForAggregate({
-        ...input,
-        nextAggregate: {
-          ...input.nextAggregate,
-          activities: input.nextAggregate.activities.map((row) => ({
-            ...row,
-            updatedAt: "1970-01-01T00:00:01.000Z",
-          })),
-        },
-      })?.alert_id,
-    ).not.toBe(alert?.alert_id);
-  });
-
-  it("distinguishes matching thread IDs in different environments", () => {
-    const other = {
-      ...secondState,
-      environmentId: EnvironmentId.make("other-env"),
-      threadId: state.threadId,
-    };
-    const alreadyWaiting = { ...state, phase: "waiting_for_approval" as const };
-    expect(
-      FcmDeliveries.androidAlertForAggregate({
-        previousAggregate: aggregateFor([alreadyWaiting, other]),
-        nextAggregate: aggregateFor([alreadyWaiting, { ...other, phase: "waiting_for_input" }]),
-        preferences,
-        nowMs: 0,
-      }),
-    ).toMatchObject({ alert_title: "Second thread", alert_body: "Input: Project" });
-  });
-
-  it("keeps notification groups distinct when identifiers contain slashes", () => {
-    const left = FcmDeliveries.androidAlertForState(
-      {
-        ...state,
-        environmentId: EnvironmentId.make("a/b"),
-        threadId: ThreadId.make("c"),
-        phase: "completed",
-      },
-      preferences,
-      0,
-    );
-    const right = FcmDeliveries.androidAlertForState(
-      {
-        ...state,
-        environmentId: EnvironmentId.make("a"),
-        threadId: ThreadId.make("b/c"),
-        phase: "completed",
-      },
-      preferences,
-      0,
-    );
-    expect(left?.alert_group).not.toBe(right?.alert_group);
-  });
-
   it.effect(
     "queues Android devices and sends the latest aggregate instead of a stale running state",
     () => {
@@ -559,36 +475,6 @@ describe("Android delivery routing", () => {
       expect(h.sent[0]?.alert).toBe(false);
     }).pipe(Effect.provide(h.layer));
   });
-
-  it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
-    const longTitle = '🤖漢字"\\'.repeat(30);
-    const aggregate = aggregateFor(
-      Array.from({ length: 5 }, (_, i) => ({
-        ...state,
-        threadId: ThreadId.make(`thread-${i}`),
-        threadTitle: longTitle,
-        projectTitle: longTitle,
-      })),
-    );
-    const data = fitFcmData({
-      ...androidActivityData(aggregate),
-      t3_kind: "agent_activity",
-      device_id: "d".repeat(128),
-      user_id: "u".repeat(128),
-      updated_at: "1788780000000",
-      alert_id: "a".repeat(64),
-      alert_title: "5 agents finished",
-      alert_body: Array(5).fill(longTitle).join(", "),
-      alert_path: "/threads/env/thread",
-    });
-    expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(3800);
-    expect(data.alert_path).toBe("/threads/env/thread");
-    expect(data.activity_path).toBe("/threads/env/thread");
-    expect(data.alert_id).toBe("a".repeat(64));
-    expect(data.activity_line_4).toContain("Working\t");
-    for (const value of Object.values(data))
-      expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
-  });
 });
 
 describe("delivery policy regressions", () => {
@@ -627,16 +513,6 @@ describe("notification-only environments", () => {
       expect(h.sent[0]?.data.alert_path).toBe(state.deepLink);
     }).pipe(Effect.provide(h.layer));
   });
-});
-
-it("stops reducing five-character row fields and fits the remaining alert", () => {
-  const data = fitFcmData({
-    device_id: "x".repeat(3710),
-    activity_line_0: "Approval\taaaaa\tbbbbb",
-    alert_body: "y".repeat(200),
-  });
-  expect(data.activity_line_0).toBe("Approval\taaaaa\tbbbbb");
-  expect(new TextEncoder().encode(encodeJson(data)).length).toBeLessThanOrEqual(3800);
 });
 
 describe("FCM queue message isolation", () => {

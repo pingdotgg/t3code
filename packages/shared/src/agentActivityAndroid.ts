@@ -1,11 +1,22 @@
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import type {
+  RelayAgentActivityAggregateState,
+  RelayAgentActivityState,
+  RelayAgentAwarenessPreferences,
+} from "@t3tools/contracts/relay";
+import { compareSemverVersions, parseSemver } from "./semver.ts";
+import { hashTelemetryId } from "./telemetryId.ts";
 import {
   activityPhasePriority,
+  statusForPhase,
   TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
 } from "./agentActivityAggregate.ts";
-import { agentActivityExpiresAt } from "./agentActivityPayloads.ts";
+import {
+  alertForActivityRows,
+  attentionTransitionRows,
+  shouldAlertForActivity,
+  terminalTransitionRows,
+} from "./agentActivityAlerts.ts";
+import { agentActivityExpiresAt, notificationForActivity } from "./agentActivityPayloads.ts";
 
 /**
  * Lets the device ignore pushes for an account it no longer has without FCM
@@ -97,4 +108,80 @@ export function fitFcmData(input: Readonly<Record<string, string>>): Record<stri
     data[key] = parts.join("\t");
   }
   return data;
+}
+
+export function androidAlertForState(
+  state: RelayAgentActivityState,
+  preferences: RelayAgentAwarenessPreferences,
+  nowMs: number,
+) {
+  if (!shouldAlertForActivity({ ...state, preferences, nowMs })) return null;
+  const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
+  return {
+    alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
+    alert_group: JSON.stringify([state.environmentId, state.threadId]),
+    alert_title: notification.title,
+    alert_body: notification.body,
+    alert_path: notification.deepLink,
+  };
+}
+
+export function androidAlertForAggregate(input: {
+  readonly previousAggregate: RelayAgentActivityAggregateState;
+  readonly nextAggregate: RelayAgentActivityAggregateState;
+  readonly preferences: RelayAgentAwarenessPreferences;
+  readonly nowMs: number;
+}) {
+  if (!input.preferences.notificationsEnabled) return null;
+  const attention = attentionTransitionRows(input);
+  const activities =
+    attention.length > 0
+      ? attention
+      : terminalTransitionRows({ ...input, includeUnobserved: true });
+  const first = activities[0];
+  const alert = alertForActivityRows(activities);
+  if (!first || !alert) return null;
+  if (activities.length === 1) {
+    const notification = notificationForActivity(first);
+    return {
+      alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
+      alert_group: JSON.stringify([first.environmentId, first.threadId]),
+      alert_title: notification.title,
+      alert_body: notification.body,
+      alert_path: notification.deepLink,
+    };
+  }
+  return {
+    // Stable group IDs let the native handler deduplicate across jobs, retries, and row orders.
+    alert_id: JSON.stringify(
+      activities
+        .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    ),
+    alert_title: alert.title,
+    alert_body: alert.body,
+    // Target the overview so one visible thread cannot suppress other threads' alerts.
+    alert_path: "/",
+  };
+}
+
+export type AndroidAgentActivityAlert = NonNullable<
+  ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate>
+>;
+
+/** Full `agent_activity` data map; `alert_id` is hashed to keep the stable group identity inside the payload budget. */
+export function androidAgentActivityData(input: {
+  readonly recipient?: Readonly<Record<string, string>>;
+  readonly nowMs: number;
+  readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly alert: AndroidAgentActivityAlert | null;
+}): Record<string, string> {
+  return fitFcmData({
+    t3_kind: "agent_activity",
+    ...input.recipient,
+    updated_at: String(input.nowMs),
+    ...androidActivityData(input.aggregate),
+    ...input.alert,
+    ...(input.alert ? { alert_id: hashTelemetryId(input.alert.alert_id) } : {}),
+  });
 }

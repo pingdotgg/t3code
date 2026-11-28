@@ -1,4 +1,5 @@
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { makeAggregateState } from "@t3tools/shared/agentActivityAggregate";
+import { isExpiredAgentActivityState } from "@t3tools/shared/agentActivityPayloads";
 import type { RelayAgentActivityState, RelayDeliveryResult } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -469,9 +470,7 @@ describe("AgentActivityPublisher", () => {
 
 describe("isExpiredAgentActivityState", () => {
   it("treats rows with unparseable timestamps as expired", () => {
-    expect(
-      AgentActivityPublisher.isExpiredAgentActivityState({ ...state, updatedAt: "not-a-date" }, 0),
-    ).toBe(true);
+    expect(isExpiredAgentActivityState({ ...state, updatedAt: "not-a-date" }, 0)).toBe(true);
   });
 });
 
