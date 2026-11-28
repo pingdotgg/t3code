@@ -104,9 +104,11 @@ node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch x64 --version "$
   --resource-monitor-dir "$rm_stage" --output-dir "$OUT"
 
 ext=$([ "$PLATFORM" = win ] && echo zip || echo tar.gz)
-archive=$OUT/t3-$VERSION-$PLATFORM-x64.$ext
-# The smoke test unpacks with `tar`; on Windows that must be the system bsdtar (zip), not Git Bash's.
-if [ "$PLATFORM" = win ]; then smoke_path="/c/Windows/System32:$PATH"; else smoke_path=$PATH; fi
-PATH=$smoke_path node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$VERSION"
-printf '{"version":"%s","commit":"%s"}\n' "$VERSION" "$COMMIT" >"$OUT/t3-$VERSION-$PLATFORM-x64.json"
+# build-cli-archive names it after node's platform key: t3-<version>-linux-x64 / -win32-x64.
+archive=$OUT/t3-$VERSION-$RM_KEY.$ext
+[ -f "$archive" ] || { echo "build-cli-archive wrote no $archive" >&2; exit 70; }
+smoke_archive=$archive
+if [ "$PLATFORM" = win ]; then smoke_archive=$(cygpath -w "$archive"); fi
+node scripts/smoke-cli-archive.ts --archive "$smoke_archive" --expect-version "$VERSION"
+printf '{"version":"%s","commit":"%s"}\n' "$VERSION" "$COMMIT" >"$OUT/t3-$VERSION-$RM_KEY.json"
 echo "ARCHIVE $archive"

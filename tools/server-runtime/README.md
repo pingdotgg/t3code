@@ -25,7 +25,7 @@ fleet pull debian-nils t3-server-build release-cli --to ~/.t3/fork-switch/
 - Linux needs `ldd`, `dpkg-query` and `patchelf`; without `patchelf` on PATH the script fetches a pinned static one.
 - The nodes have no Rust toolchain for every target, so the archive reuses the resource monitor of the runtime installed on the build node (`--resource-monitor-dir` to pick another).
 - T3 Connect's public config (relay, Clerk keys) is baked in like upstream's releases, so `t3 connect` keeps working.
-- Output: `release-cli/t3-<version>-<platform>-x64.(tar.gz|zip)` plus `<stem>.json` with version and commit, smoke-tested with `scripts/smoke-cli-archive.ts`.
+- Output: `release-cli/t3-<version>-linux-x64.tar.gz` or `t3-<version>-win32-x64.zip` plus `<stem>.json` with version and commit, smoke-tested with `scripts/smoke-cli-archive.ts`.
 
 ## Switch a host
 

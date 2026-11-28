@@ -1,7 +1,7 @@
 # Switches this Windows host's T3 background service (a scheduled task) to a fork build, once no
 # agent is working. Windows counterpart of ship.sh; see README.md.
 #
-#   powershell -File ship.ps1 -Archive <t3-<version>-win-x64.zip> [-Now] [-NotifyThread <id>] [-Commit <sha>]
+#   powershell -File ship.ps1 -Archive <t3-<version>-win32-x64.zip> [-Now] [-NotifyThread <id>] [-Commit <sha>]
 #
 # It copies itself to ~/.t3/fork-switch and re-runs there as a one-off scheduled task, because
 # ending the service's task ends the agent shells it started. Log: ~/.t3/fork-switch/ship.log.
@@ -52,8 +52,8 @@ $Backup = Join-Path $Work "backup-$Stamp"
 Log "start archive=$Archive now=$Now notify=$NotifyThread"
 
 # --- 2. Unpack next to the installed runtimes --------------------------------------------------
-$Stem = [IO.Path]::GetFileNameWithoutExtension($Archive)       # t3-<version>-win-x64
-$Version = $Stem -replace '^t3-', '' -replace '-win-[a-z0-9]+$', ''
+$Stem = [IO.Path]::GetFileNameWithoutExtension($Archive)       # t3-<version>-win32-x64
+$Version = $Stem -replace '^t3-', '' -replace '-win32-[a-z0-9]+$', ''
 $Target = Join-Path $Versions $Version
 $Sentinel = Join-Path $Target ".install-complete"
 if (-not ((Test-Path $Sentinel) -and ((Get-Content $Sentinel -Raw).Trim() -eq $Version))) {
