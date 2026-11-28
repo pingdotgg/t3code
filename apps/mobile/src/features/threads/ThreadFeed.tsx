@@ -423,6 +423,7 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onPrepareFeedback?: () => void;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -2009,6 +2010,7 @@ function renderFeedEntry(
     | "environmentId"
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
+    | "onPrepareFeedback"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -2766,6 +2768,24 @@ function renderFeedEntry(
                 projectedItem={message.projectedItem}
                 sourceTitle={props.threadTitle}
               />
+            ) : null}
+            {props.onPrepareFeedback ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={m(msg("Prepare T3 feedback"))}
+                onPress={props.onPrepareFeedback}
+                style={{
+                  width: props.replyActionSize.button,
+                  height: props.replyActionSize.button,
+                }}
+                className="items-center justify-center"
+              >
+                <SymbolView
+                  name="bubble.left"
+                  size={props.replyActionSize.icon}
+                  tintColor={iconSubtleColor}
+                />
+              </Pressable>
             ) : null}
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
               {timestampLabel}
@@ -3809,6 +3829,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     disclosureLayout,
     reduceMotion,
     onCiteAssistantText: props.onCiteAssistantText,
+    onPrepareFeedback: props.onPrepareFeedback,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -4295,6 +4316,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onEditPendingMessage: props.onEditPendingMessage,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
+            onPrepareFeedback: props.onPrepareFeedback,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,

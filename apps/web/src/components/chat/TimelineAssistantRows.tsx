@@ -6,7 +6,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, MessageSquareIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -237,6 +237,9 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {showCopyButton && !copyStreaming && ctx.onPrepareFeedback ? (
+        <AssistantFeedbackButton onPrepareFeedback={ctx.onPrepareFeedback} />
+      ) : null}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
@@ -246,6 +249,27 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
+  );
+}
+
+function AssistantFeedbackButton({ onPrepareFeedback }: { onPrepareFeedback: () => void }) {
+  const gt = useGT();
+  const label = gt("Prepare T3 feedback");
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-label={label}
+          onClick={onPrepareFeedback}
+        />
+      }
+    >
+      <MessageSquareIcon className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
 

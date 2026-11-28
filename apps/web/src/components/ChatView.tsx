@@ -1,5 +1,6 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { appendT3FeedbackPrompt } from "@t3tools/client-runtime/feedback-request";
 import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
@@ -2045,6 +2046,15 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
+  const prepareFeedback = () => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    const draft = composer.getSendContext().prompt;
+    const next = appendT3FeedbackPrompt(draft);
+    if (next !== draft && !composer.insertTextAtEnd(next.slice(draft.length))) return;
+    scheduleComposerFocusStable();
+  };
+  const prepareFeedbackStable = useStableCallback(prepareFeedback);
   const sendAppMessage = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt("Messages from apps need a started thread."));
@@ -3703,6 +3713,16 @@ export default function ChatView(props: ChatViewProps) {
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
                   onReplyToResponse={replyToResponseStable}
+                  onPrepareFeedback={
+                    canOperateThread &&
+                    !isWorking &&
+                    !isProviderSubagent &&
+                    !queuedRunEdit.isEditing &&
+                    serverConfig?.environment.capabilities.agentFeedback === true &&
+                    serverConfig.settings.agentFeedback.mode !== "off"
+                      ? prepareFeedbackStable
+                      : undefined
+                  }
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}

@@ -1,5 +1,6 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { appendT3FeedbackPrompt } from "@t3tools/client-runtime/feedback-request";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -1472,6 +1473,17 @@ function ThreadDetailBody(
     });
   };
 
+  const handlePrepareFeedback = () => {
+    if (!canCiteAssistantText || props.composerDraftKey === null) return;
+    const draft = getComposerDraftSnapshot(props.composerDraftKey).text;
+    const next = appendT3FeedbackPrompt(draft);
+    if (next !== draft) props.onChangeDraftMessage(next);
+    requestAnimationFrame(() => {
+      composerEditorRef.current?.focus();
+      composerEditorRef.current?.setSelection({ start: next.length, end: next.length });
+    });
+  };
+
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
@@ -1605,6 +1617,16 @@ function ThreadDetailBody(
                   onIsAtEndChange={setIsAtEnd}
                   skills={selectedProviderSkills}
                   onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
+                  onPrepareFeedback={
+                    canCiteAssistantText &&
+                    props.canOperateThread &&
+                    !props.activeThreadBusy &&
+                    props.queuedRunEdit === null &&
+                    props.serverConfig?.environment.capabilities.agentFeedback === true &&
+                    props.serverConfig.settings.agentFeedback.mode !== "off"
+                      ? handlePrepareFeedback
+                      : undefined
+                  }
                   onUseArtifactTemplate={handleUseArtifactTemplate}
                 />
               </ColumnWidth>
