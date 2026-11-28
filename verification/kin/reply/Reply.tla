@@ -623,7 +623,7 @@ Rooms == {"room A", "room B"}
 SessionTurnLimit == 3
 
 PerChatPolicy == PerChat \/ Broken \in
-  {"carry-after-join", "carry-after-demotion", "carry-across-chats"}
+  {"carry-after-join", "carry-after-demotion", "carry-across-chats", "carry-after-handoff"}
 
 ThreadFor(chat) == IF Broken = "carry-across-chats" /\ chat \in Rooms THEN "room A" ELSE chat
 
@@ -672,6 +672,9 @@ NewLabels(kind, outside) ==
   (IF kind \in {"hand-off answer", "mixed chats", "approved draft"} THEN {kind} ELSE {}) \cup
   (IF outside THEN {"outside"} ELSE {})
 
+\* Another chat's text, which a fresh start here would not show: like outside text, it ends the session.
+OtherChatText == {"hand-off answer", "mixed chats"}
+
 Previous(chat) == session.slots[ThreadFor(chat)]
 PolicyAllows(scope) ==
   IF PerChatPolicy THEN scope.chat \notin {"team room", "confined chat"}
@@ -690,6 +693,7 @@ MayCarry(scope, kind, prior) ==
   /\ (prior.status = "completed" \/ (Broken = "carry-aborted" /\ prior.status = "aborted"))
   /\ ~prior.approved
   /\ (~prior.outsideMarked \/ Broken = "carry-after-outside")
+  /\ (prior.labels \cap OtherChatText = {} \/ Broken = "carry-after-handoff")
 
 StartSession(scope, kind, carried) ==
   session' = [session EXCEPT !.active =
@@ -765,7 +769,7 @@ SessionOnlyToEntitled ==
           ELSE LET prior == Previous(request.scope.chat)
                IN /\ prior.status # "aborted"
                   /\ \A label \in prior.labels :
-                       /\ label # "outside"
+                       /\ label \notin {"outside"} \cup OtherChatText
                        /\ request.scope.chat = prior.scope.chat
                        /\ request.scope.readers \subseteq prior.scope.readers
                        /\ request.scope.view = prior.scope.view
