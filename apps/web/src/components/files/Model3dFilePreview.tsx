@@ -8,7 +8,7 @@ import { observeResize } from "~/lib/observeResize";
 const loadModel = async (args: {
   readonly bytes: Uint8Array;
   readonly name: string;
-  readonly mimeType?: string;
+  readonly mimeType?: string | undefined;
   readonly root: THREE.Group;
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
@@ -16,7 +16,7 @@ const loadModel = async (args: {
 }) => {
   const { bytes, name, mimeType, root, camera, controls, invalidate } = args;
   if (/\.stl$/i.test(name) || /^(model\/stl|application\/sla)$/i.test(mimeType ?? "")) {
-    const geometry = new STLLoader().parse(bytes.buffer);
+    const geometry = new STLLoader().parse(bytes.slice().buffer);
     geometry.computeVertexNormals();
     root.add(
       new THREE.Mesh(
