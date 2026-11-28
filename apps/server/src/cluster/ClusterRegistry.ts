@@ -143,7 +143,7 @@ export const make = Effect.gen(function* () {
           http.execute,
           Effect.flatMap((response) =>
             response.status === 404
-              ? Effect.succeed(Option.none())
+              ? Effect.succeedNone
               : HttpClientResponse.schemaBodyJson(State)(response).pipe(
                   Effect.map((state) => Option.some(state.data)),
                 ),

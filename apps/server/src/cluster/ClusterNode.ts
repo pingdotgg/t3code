@@ -333,7 +333,7 @@ const make = Effect.gen(function* () {
       (host) => host.report.environmentId === descriptor.environmentId,
     );
     if (own) yield* Ref.set(moves, own.report.moves);
-  }).pipe(Effect.catchCause(() => Effect.void));
+  }).pipe(Effect.ignoreCause);
 
   const loop: Effect.Effect<never> = restoreMoves.pipe(
     Effect.andThen(

@@ -230,7 +230,7 @@ export function resumePrompt(input: {
   readonly branchOnRemote: boolean;
 }): string {
   const { from, thread } = input;
-  const lostAt = new Date(from.lastSeen).toISOString();
+  const lostAt = DateTime.formatIso(DateTime.makeUnsafe(from.lastSeen));
   const where = thread.branch
     ? input.branchOnRemote
       ? `from its pushed branch \`${thread.branch}\``
