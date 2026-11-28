@@ -551,19 +551,25 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("asks about an edit in the agent's own words", () => {
+  it.each([
+    {
+      toolCall: { kind: "edit", title: "file_mutation", rawInput: { path: "notes.txt" } },
+      detail: "notes.txt",
+    },
+    {
+      toolCall: { kind: "delete", title: "Delete", locations: [{ path: "/repo/a.ts" }] },
+      detail: "/repo/a.ts",
+    },
+    { toolCall: { kind: "edit", rawInput: { path: "/repo/b.ts" } }, detail: "/repo/b.ts" },
+    { toolCall: { kind: "move", title: "Move the config" }, detail: "Move the config" },
+  ] as const)("names the file a $toolCall.kind approval would change", ({ toolCall, detail }) => {
     const request = parsePermissionRequest({
       sessionId: "session-1",
       options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
-      toolCall: {
-        toolCallId: "tool-1",
-        title: "Edit src/math.ts",
-        kind: "edit",
-        rawInput: { path: "/repo/src/math.ts" },
-      },
+      toolCall: { toolCallId: "tool-1", ...toolCall },
     });
 
-    expect(request.detail).toBe("Edit src/math.ts");
+    expect(request.detail).toBe(detail);
   });
 
   it("keeps an explicit permission request kind over the tracked tool call's kind", () => {
