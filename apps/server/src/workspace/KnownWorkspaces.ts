@@ -41,6 +41,8 @@ export class KnownWorkspaces extends Context.Service<
   {
     /** Takes a symlink-resolved path. */
     readonly contains: (realPath: string) => Effect.Effect<boolean>;
+    /** Like `assertContains`, but a missing `cwd`, such as a removed worktree, can still match. */
+    readonly containsPath: (cwd: string) => Effect.Effect<boolean>;
     /** Fails unless `cwd` exists and resolves inside a known workspace. */
     readonly assertContains: (cwd: string) => Effect.Effect<void, UnknownWorkspaceError>;
   }
@@ -140,6 +142,28 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Missing tails cannot be links, so the closest existing parent decides where they would live.
+  const resolveThroughParent = (target: string): Effect.Effect<string | null> =>
+    fileSystem.realPath(target).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) => {
+          const parent = path.dirname(target);
+          return cause.reason._tag !== "NotFound" || parent === target
+            ? Effect.succeed(null)
+            : Effect.map(resolveThroughParent(parent), (real) =>
+                real === null ? null : path.join(real, path.basename(target)),
+              );
+        },
+      }),
+    );
+
+  const containsPath: KnownWorkspaces["Service"]["containsPath"] = Effect.fn(
+    "KnownWorkspaces.containsPath",
+  )(function* (cwd) {
+    const resolved = yield* resolveThroughParent(path.resolve(cwd));
+    return resolved !== null && !isFilesystemRoot(resolved, path) && (yield* contains(resolved));
+  });
+
   const assertContains: KnownWorkspaces["Service"]["assertContains"] = Effect.fn(
     "KnownWorkspaces.assertContains",
   )(function* (cwd) {
@@ -150,7 +174,7 @@ export const make = Effect.gen(function* () {
     if (!(yield* contains(realCwd))) return yield* new UnknownWorkspaceError({ cwd });
   });
 
-  return KnownWorkspaces.of({ contains, assertContains });
+  return KnownWorkspaces.of({ contains, containsPath, assertContains });
 });
 
 export const layer = Layer.effect(KnownWorkspaces, make);

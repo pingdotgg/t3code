@@ -36,6 +36,7 @@ import {
   SourceControlRepositoryError,
   WS_METHODS,
   WsRpcGroup,
+  WsServerGetProviderRuntimeModeLimitsRpc,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
   type AuthAccessStreamEvent,
@@ -177,6 +178,7 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ServerConfigModule from "./config.ts";
@@ -880,6 +882,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
   Layer.mock(ProjectService.ProjectService)({}),
+  Layer.mock(KnownWorkspaces.KnownWorkspaces)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
   Layer.mock(ProjectStore.ProjectStoreV2)({}),
   Layer.mock(ProviderAuthService.ProviderAuthService)({}),
@@ -1485,6 +1488,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mock(ProjectService.ProjectService)({
         workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
       }),
+      Layer.mock(KnownWorkspaces.KnownWorkspaces)({ containsPath: () => Effect.succeed(true) }),
       Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
         listInstances: Effect.sync(() => [
           (scansCwd
@@ -1856,6 +1860,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
         listInstances: Effect.succeed([]),
         getInstance: () => Effect.succeed({ instanceId, snapshotForCwd: scan } as never),
       }),
+      Layer.mock(KnownWorkspaces.KnownWorkspaces)({ containsPath: () => Effect.succeed(true) }),
       Layer.effect(ProjectService.ProjectService, ProjectService.make).pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -1944,6 +1949,105 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
       ["finalize"],
       "the thread's removed worktree should list the project's skills",
     );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("provider workspace scans refuse a cwd outside every known workspace", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const scanned: Array<string> = [];
+    const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        refreshWorkspaceSnapshot: (input) =>
+          Effect.sync(() => (scanned.push(input.scanCwd ?? "unset"), [])),
+        runtimeModeLimits: (input) => Effect.sync(() => (scanned.push(input.scanCwd), [])),
+      }),
+      Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
+      Layer.mock(KnownWorkspaces.KnownWorkspaces)({
+        containsPath: (cwd) => Effect.succeed(cwd === "/known"),
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({ current: Effect.succeed([]) }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        scratchRoot: Effect.succeedNone,
+        namedProjectsRoot: process.cwd(),
+      }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const server = yield* RpcServer.makeNoSerialization(
+      RpcGroup.make(WsServerRefreshProvidersRpc, WsServerGetProviderRuntimeModeLimitsRpc),
+      {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: (response) =>
+          response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
+      },
+    ).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("scan-bound-test"),
+            subject: "scan-bound-test",
+            method: "browser-session-cookie",
+            scopes: [],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services)),
+      ),
+    );
+    const request = (
+      id: string,
+      tag:
+        | typeof WS_METHODS.serverRefreshProviders
+        | typeof WS_METHODS.serverGetProviderRuntimeModeLimits,
+      cwd: string,
+    ) =>
+      server
+        .write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId(id),
+          tag,
+          payload: { instanceId, cwd },
+          headers: Headers.empty,
+        })
+        .pipe(Effect.andThen(Queue.take(exits)));
+
+    // Probes run in the scanned folder and read its config, so a foreign folder is never scanned.
+    const refused = yield* request(
+      "refresh-outside",
+      WS_METHODS.serverRefreshProviders,
+      "/outside",
+    );
+    assert.isTrue(Exit.isFailure(refused));
+    const limits = yield* request(
+      "limits-outside",
+      WS_METHODS.serverGetProviderRuntimeModeLimits,
+      "/outside",
+    );
+    assert.deepEqual(limits, Exit.succeed({ limits: [] }));
+    assert.deepEqual(scanned, []);
+
+    assert.isTrue(
+      Exit.isSuccess(yield* request("refresh-known", WS_METHODS.serverRefreshProviders, "/known")),
+    );
+    yield* request("limits-known", WS_METHODS.serverGetProviderRuntimeModeLimits, "/known");
+    assert.deepEqual(scanned, ["/known", "/known"]);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

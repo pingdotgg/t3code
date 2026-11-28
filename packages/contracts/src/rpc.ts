@@ -934,7 +934,7 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
   error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
 });
 
-const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
+export const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
   WS_METHODS.serverGetProviderRuntimeModeLimits,
   {
     payload: ProviderRuntimeModeLimitsInput,

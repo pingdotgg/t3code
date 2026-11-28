@@ -1524,6 +1524,18 @@ export const layerWsRpc = (
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
+      const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
+      // Provider probes run in the scanned folder and load its config, so clients name only known workspaces.
+      const knownWorkspaceScanDirectory = (cwd: string) =>
+        knownWorkspaces
+          .containsPath(cwd)
+          .pipe(
+            Effect.flatMap((known) =>
+              known
+                ? Effect.asSome(projectService.workspaceScanDirectory(cwd))
+                : Effect.succeedNone,
+            ),
+          );
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -2684,13 +2696,29 @@ export const layerWsRpc = (
             if (input.instanceId === undefined) {
               yield* usageLimitSources.refresh;
             }
-            let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-              ? providerRegistry.refreshWorkspaceSnapshot({
-                  instanceId: input.instanceId,
-                  cwd: input.cwd,
-                  scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                  fresh: input.fresh === true,
-                })
+            const { cwd, instanceId } = input;
+            let providers = yield* cwd !== undefined && instanceId !== undefined
+              ? knownWorkspaceScanDirectory(cwd).pipe(
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () =>
+                        Effect.fail(
+                          new ProviderSetupError({
+                            instanceId,
+                            operation: "workspace-scan",
+                            detail: "Only a project, worktree or tracked folder can be scanned.",
+                          }),
+                        ),
+                      onSome: (scanCwd) =>
+                        providerRegistry.refreshWorkspaceSnapshot({
+                          instanceId,
+                          cwd,
+                          scanCwd,
+                          fresh: input.fresh === true,
+                        }),
+                    }),
+                  ),
+                )
               : input.reloadSecrets === true
                 ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
                 : input.instanceId !== undefined
@@ -2723,7 +2751,6 @@ export const layerWsRpc = (
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);
               }
             }
-            const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
             }
@@ -2761,11 +2788,15 @@ export const layerWsRpc = (
             };
           }),
         [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
+          const scanCwd = yield* knownWorkspaceScanDirectory(input.cwd);
+          // No limits is the reply's "no known reason", so an unknown folder reads like one.
           return {
-            limits: yield* providerRegistry.runtimeModeLimits({
-              instanceId: input.instanceId,
-              scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-            }),
+            limits: Option.isNone(scanCwd)
+              ? []
+              : yield* providerRegistry.runtimeModeLimits({
+                  instanceId: input.instanceId,
+                  scanCwd: scanCwd.value,
+                }),
           };
         }),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
