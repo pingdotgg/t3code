@@ -341,7 +341,10 @@ describe("MessagesTimeline work rows", () => {
           ...Array.from({ length: 12 }, (_, index) =>
             message(`Earlier context ${index}`, {}, `context-${index}`),
           ),
-          message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+          {
+            ...message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+            projectedItem: { item: { type: "assistant_message", phase: "commentary" } },
+          } as Entry,
           message("Done", { role: "assistant", runId }, "final"),
         ]}
       />,
@@ -382,7 +385,10 @@ describe("MessagesTimeline work rows", () => {
       ...Array.from({ length: 12 }, (_, index) =>
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
-      message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+      {
+        ...message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+        projectedItem: { item: { type: "assistant_message", phase: "commentary" } },
+      } as Entry,
       message("Done", { role: "assistant", runId }, "final"),
     ];
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {

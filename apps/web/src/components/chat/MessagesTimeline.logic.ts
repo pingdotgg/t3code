@@ -779,6 +779,21 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
+// Only a provider that labels progress notes (Codex commentary) gets them folded;
+// any other reply was written for the user and stays in view.
+function timelineEntryIsAgentReply(
+  entry: TimelineEntry,
+): entry is Extract<TimelineEntry, { kind: "message" }> {
+  return (
+    entry.kind === "message" &&
+    entry.message.role === "assistant" &&
+    !(
+      entry.projectedItem?.item.type === "assistant_message" &&
+      entry.projectedItem.item.phase === "commentary"
+    )
+  );
+}
+
 // Only an explicit final phase proves a reply cut short by steering was an answer.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
@@ -1068,7 +1083,6 @@ function deriveTurnFolds(input: {
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
-  retainedAssistantReplyEntryIds: ReadonlySet<string>;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1202,7 +1216,7 @@ function deriveTurnFolds(input: {
         entry.id === visibleCompactionId ||
         timelineEntryIsPersistentResourceCard(entry) ||
         input.liveSubagentEntryIds.has(entry.id) ||
-        input.retainedAssistantReplyEntryIds.has(entry.id)
+        timelineEntryIsAgentReply(entry)
       ) {
         continue;
       }
@@ -1260,44 +1274,75 @@ function deriveTurnFolds(input: {
         ? resolve(msg("Worked for {duration}", { duration }))
         : resolve(msg("Worked"));
 
-    // The top row keeps the whole turn's time, steers included. Work after a
-    // steer folds under its own row below that steer, keyed apart from the run
-    // so each segment opens on its own.
-    const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
-      new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
-    foldsByAnchorEntryId.set(group.anchorEntryId, {
-      runId,
-      anchorEntryId: group.anchorEntryId,
-      createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntryIds: segmentHiddenIds(firstSegment),
-      entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
-    });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-      const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
-      );
-      foldsByAnchorEntryId.set(anchorEntry.id, {
-        runId: RunId.make(`${runId}:steer:${steer.id}`),
-        anchorEntryId: anchorEntry.id,
-        createdAt: steer.createdAt,
-        hiddenEntryIds: segmentHiddenIds(entries),
-        entryIds: new Set(entries.map((entry) => entry.id)),
-        label:
-          segmentMs !== null
+    // The first row keeps the whole turn's time, steers included. Work after a
+    // steer or a reply folds under its own row below it, keyed apart from the
+    // run so each segment opens on its own.
+    const splits = [
+      ...group.steerSegments.map(({ startIndex, steer }) => ({
+        startIndex,
+        boundary: steer,
+        key: `steer:${steer.id}`,
+      })),
+      ...group.entries.flatMap((entry, index) =>
+        index < terminalEntryIndex && timelineEntryIsAgentReply(entry)
+          ? [{ startIndex: index + 1, boundary: entry, key: `reply:${entry.id}` }]
+          : [],
+      ),
+    ]
+      .toSorted((left, right) => left.startIndex - right.startIndex)
+      // A steer right after a reply splits once, as the steer.
+      .filter((split, index, all) => all[index - 1]?.startIndex !== split.startIndex);
+    const segments = [
+      {
+        runId,
+        anchorEntryId: group.anchorEntryId,
+        createdAt: group.startBoundary ?? firstEntry.createdAt,
+        endsAt: undefined,
+        entries: group.entries.slice(0, splits[0]?.startIndex),
+      },
+      ...splits.map(({ startIndex, boundary, key }, index) => {
+        const entries = group.entries.slice(startIndex, splits[index + 1]?.startIndex);
+        return {
+          runId: RunId.make(`${runId}:${key}`),
+          anchorEntryId: entries[0]?.id,
+          createdAt: boundary.createdAt,
+          // A reply ends its segment, but ACP stretches its timestamps to the next one.
+          endsAt: splits[index + 1]?.boundary.createdAt,
+          entries,
+        };
+      }),
+    ];
+    let turnLabelShown = false;
+    for (const segment of segments) {
+      if (segment.anchorEntryId === undefined || !hidesNonCompactionWork(segment.entries)) continue;
+      const segmentMs = turnLabelShown
+        ? computeElapsedMs(
+            segment.createdAt,
+            segment.endsAt ??
+              segment.entries
+                .filter((entry) => !lateSubagentIds.has(entry.id))
+                .map(timelineEntryEnd)
+                .reduce<string | null>(maxIsoTimestamp, null) ??
+              segment.createdAt,
+          )
+        : null;
+      foldsByAnchorEntryId.set(segment.anchorEntryId, {
+        runId: segment.runId,
+        anchorEntryId: segment.anchorEntryId,
+        createdAt: segment.createdAt,
+        hiddenEntryIds: new Set(
+          segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
+        ),
+        entryIds: new Set(segment.entries.map((entry) => entry.id)),
+        label: !turnLabelShown
+          ? label
+          : segmentMs !== null
             ? resolve(
                 msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
               )
             : resolve(msg("Continued")),
       });
+      turnLabelShown = true;
     }
   }
   return foldsByAnchorEntryId;
@@ -1560,7 +1605,7 @@ function timelineRowEntries(
         message.id === input.revealedMessageId ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
-        (terminalIds.has(message.id) &&
+        ((terminalIds.has(message.id) || timelineEntryIsAgentReply(entry)) &&
           index < answeringFrom &&
           (answeringRunId === null || message.runId !== answeringRunId))
       );
@@ -1602,7 +1647,6 @@ function deriveTimelineTurnFolds(
     unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
-    retainedAssistantReplyEntryIds: retainedAssistantReplyEntryIds(timelineEntries),
     resolve: m,
   });
 }
@@ -1691,7 +1735,6 @@ export function deriveMessagesTimelineRows(
           unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
           runlessWorkActive,
           liveSubagentEntryIds,
-          retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));

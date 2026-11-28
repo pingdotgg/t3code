@@ -1154,8 +1154,8 @@ export function failedFeedRunIds(
 /**
  * The key a run fold uses for the message `entryId`: its run, or for an
  * imported message with no run, the runless key of the user message before
- * it, or the segment after its run's last steer when `presented` shows that
- * fold. Null for user messages, which never fold.
+ * it, or the segment after its run's last steer or reply when `presented`
+ * shows that fold. Null for user messages, which never fold.
  */
 export function messageFoldRunId(
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -1163,31 +1163,45 @@ export function messageFoldRunId(
   presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
 ): RunId | null {
   let runlessKey: RunId | null = null;
-  const lastSteerIdByRunId = new Map<RunId, string>();
+  const lastSplitByRunId = new Map<RunId, string>();
   for (const entry of feed) {
     if (entry.type !== "message") continue;
     if (entry.message.role === "user") {
       if (entry.id === entryId) return null;
       if (isSteerMessage(entry.message) && entry.message.runId != null) {
-        lastSteerIdByRunId.set(entry.message.runId, entry.id);
+        lastSplitByRunId.set(entry.message.runId, `steer:${entry.id}`);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
     } else if (entry.id === entryId) {
       const runId = entry.message.runId ?? runlessKey;
-      const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
-      if (runId === null || steerId === undefined) return runId;
-      // Tool visibility can drop all output before the steer, leaving no split.
-      const steerKey = steerFoldRunId(runId, steerId);
-      return presented.some((row) => row.type === "run-fold" && row.runId === steerKey)
-        ? steerKey
+      const split = runId === null ? undefined : lastSplitByRunId.get(runId);
+      if (runId === null || split === undefined) return runId;
+      // Tool visibility can drop all output before the split, leaving no fold.
+      const splitKey = RunId.make(`${runId}:${split}`);
+      return presented.some((row) => row.type === "run-fold" && row.runId === splitKey)
+        ? splitKey
         : runId;
+    } else if (feedEntryIsAgentReply(entry)) {
+      const runId = entry.message.runId ?? runlessKey;
+      if (runId !== null) lastSplitByRunId.set(runId, `reply:${entry.id}`);
     }
   }
   return null;
 }
 
-function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
-  return RunId.make(`${runId}:steer:${steerEntryId}`);
+// Only a provider that labels progress notes (Codex commentary) gets them folded;
+// any other reply was written for the user and stays in view.
+function feedEntryIsAgentReply(
+  entry: ThreadFeedEntry,
+): entry is Extract<ThreadFeedEntry, { readonly type: "message" }> {
+  return (
+    entry.type === "message" &&
+    entry.message.role === "assistant" &&
+    !(
+      entry.message.projectedItem?.item.type === "assistant_message" &&
+      entry.message.projectedItem.item.phase === "commentary"
+    )
+  );
 }
 
 function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): RunId | null {
@@ -1225,7 +1239,6 @@ function deriveThreadFeedRunFolds(
   resolve: MessageResolver,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
-  const retainedAnswerIds = finalAnswerIds(feed);
   const interruptedRunIds = new Set<RunId>();
   const failedRunIds = new Set(feedFailedRunIds);
   const promptIndexByRunId = new Map<RunId, number>();
@@ -1325,7 +1338,7 @@ function deriveThreadFeedRunFolds(
         .filter(
           (entry) =>
             entry.id !== terminalAssistantId &&
-            !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
+            !feedEntryIsAgentReply(entry) &&
             entry.id !== visibleCompactionId &&
             !staysOutOfFold(entry),
         )
@@ -1367,37 +1380,51 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg("Worked for {duration}", { duration }))
         : resolve(msg("Worked"));
-    // The top row keeps the whole turn's time. Work after a steer folds under
-    // its own row below that steer, keyed apart so each segment opens alone.
+    // The first row keeps the whole turn's time. Work after a steer or a reply
+    // folds under its own row below it, keyed apart so each segment opens alone.
+    const terminalIndex = group.entries.findIndex((entry) => entry.id === terminalAssistantId);
+    const splits = [
+      ...group.steerSegments.map(({ startIndex, steer }) => ({
+        startIndex,
+        boundary: steer,
+        key: `steer:${steer.id}`,
+      })),
+      ...group.entries.flatMap((entry, index) =>
+        index < terminalIndex && feedEntryIsAgentReply(entry)
+          ? [{ startIndex: index + 1, boundary: entry, key: `reply:${entry.id}` }]
+          : [],
+      ),
+    ]
+      .toSorted((left, right) => left.startIndex - right.startIndex)
+      // A steer right after a reply splits once, as the steer.
+      .filter((split, index, all) => all[index - 1]?.startIndex !== split.startIndex);
     const segments = [
-      {
-        runId,
-        entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
-        label,
-      },
-      ...group.steerSegments.map(({ startIndex, steer }, index) => {
-        const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-        const segmentMs = computeElapsedMs(
-          steer.createdAt,
-          entries
-            .map((entry) => (entry.type === "message" ? entry.message.updatedAt : entry.createdAt))
-            .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
-        );
-        return {
-          runId: steerFoldRunId(runId, steer.id),
-          entries,
-          label:
-            segmentMs !== null
-              ? resolve(
-                  msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
-                )
-              : resolve(msg("Continued")),
-        };
-      }),
+      { runId, entries: group.entries.slice(0, splits[0]?.startIndex), start: null, end: null },
+      ...splits.map(({ startIndex, boundary, key }, index) => ({
+        runId: RunId.make(`${runId}:${key}`),
+        entries: group.entries.slice(startIndex, splits[index + 1]?.startIndex),
+        start: boundary.createdAt,
+        // A reply ends its segment, but ACP stretches its timestamps to the next one.
+        end: splits[index + 1]?.boundary.createdAt ?? null,
+      })),
     ];
+    let turnLabelShown = false;
     for (const segment of segments) {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
       if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) continue;
+      const segmentStart = segment.start ?? firstHiddenEntry.createdAt;
+      const segmentMs = turnLabelShown
+        ? computeElapsedMs(
+            segmentStart,
+            segment.end ??
+              segment.entries
+                .map((entry) =>
+                  entry.type === "message" ? entry.message.updatedAt : entry.createdAt,
+                )
+                .reduce<string | null>(maxIsoTimestamp, null) ??
+              segmentStart,
+          )
+        : null;
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
           ? entry.activities.flatMap((activity) =>
@@ -1414,8 +1441,15 @@ function deriveThreadFeedRunFolds(
         hiddenEntryIds: new Set(
           segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
         ),
-        label: segment.label,
+        label: !turnLabelShown
+          ? label
+          : segmentMs !== null
+            ? resolve(
+                msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
+              )
+            : resolve(msg("Continued")),
       });
+      turnLabelShown = true;
     }
   }
   const covered = new Set(
@@ -1675,7 +1709,7 @@ function zenAnswerMessageIds(
       .filter(
         ({ message, index }) =>
           keptAnswers.has(message.id) ||
-          (terminal.has(message.id) &&
+          ((terminal.has(message.id) || feedEntryIsAgentReply(feed[index]!)) &&
             index < answeringFrom &&
             (answeringRunId === null || message.runId !== answeringRunId)),
       )

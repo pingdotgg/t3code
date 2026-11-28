@@ -1156,7 +1156,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(userRow?.revertTurnCount).toBe(0);
   });
 
-  it("folds the first assistant message and settled work before the terminal response", () => {
+  it("keeps an earlier reply in view and folds only the work after it", () => {
     const timelineEntries = [
       {
         id: "user-entry",
@@ -1226,18 +1226,19 @@ describe("deriveMessagesTimelineRows", () => {
       (row): row is Extract<(typeof collapsedRows)[number], { kind: "turn-fold" }> =>
         row.kind === "turn-fold",
     );
-    expect(foldRow?.runId).toBe("turn-1");
+    expect(foldRow?.runId).toBe("turn-1:reply:assistant-first-entry");
     expect(foldRow?.expanded).toBe(false);
     expect(foldRow?.label).toBe("Worked for 22s");
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
-      "turn-fold:turn-1",
+      "assistant-first-entry",
+      "turn-fold:turn-1:reply:assistant-first-entry",
       "assistant-final-entry",
     ]);
 
     const expandedRows = deriveMessagesTimelineRows({
       timelineEntries,
-      expandedRunIds: new Set(["turn-1" as never]),
+      expandedRunIds: new Set([foldRow!.runId]),
       isWorking: false,
       activeTurnStartedAt: null,
       turnDiffSummaries: [],
@@ -1246,14 +1247,119 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(expandedRows.map((row) => row.id)).toEqual([
       "user-entry",
-      "turn-fold:turn-1",
       "assistant-first-entry",
+      "turn-fold:turn-1:reply:assistant-first-entry",
       "work-entry-1",
       "assistant-final-entry",
     ]);
+  });
+
+  it("keeps a report in view when a short closing note follows it", () => {
+    // Shape of an omp turn that lost its report: a question, a progress note,
+    // the report, one cleanup command, then a short closing note.
+    const threadId = ThreadId.make("report-thread");
+    const runId = RunId.make("report-run");
+    const requestId = RuntimeRequestId.make("plug-in");
+    const at = (second: number) =>
+      DateTime.makeUnsafe(new Date(Date.UTC(2026, 10, 28, 17, 24, second)).toISOString());
+    const base = (id: string, ordinal: number, second: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: at(second),
+      completedAt: at(second),
+      updatedAt: at(second),
+    });
+    const command = (id: string, ordinal: number, second: number) => ({
+      ...base(id, ordinal, second),
+      type: "command_execution" as const,
+      input: `adb ${id}`,
+    });
+    const reply = (id: string, ordinal: number, second: number) => ({
+      ...base(id, ordinal, second),
+      type: "assistant_message" as const,
+      messageId: MessageId.make(id),
+      text: id,
+      streaming: false,
+    });
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("prompt", 0, 0),
+        type: "user_message",
+        messageId: MessageId.make("prompt"),
+        text: "Clean up the phone",
+        attachments: [],
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "web",
+      },
+      command("devices", 1, 3),
+      {
+        ...base("question", 2, 39),
+        type: "user_input_request",
+        requestId,
+        questions: [],
+        questionAnswer: {
+          requestId,
+          questionTextById: { value: "Plug it in. Ready?" },
+          answers: { value: "Plugged in and unlocked" },
+          attachmentsByQuestionId: {},
+        },
+      },
+      command("disable", 3, 43),
+      reply("progress", 4, 46),
+      command("settings", 5, 75),
+      reply("report", 6, 100),
+      command("kill-server", 7, 110),
+      reply("closing", 8, 113),
+    ];
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          position,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(113)),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
     expect(
-      expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
-    ).toBeDefined();
+      rows.map((row) =>
+        row.kind === "turn-fold"
+          ? `fold:${row.label}`
+          : row.kind === "message"
+            ? row.message.id
+            : row.kind,
+      ),
+    ).toEqual([
+      "prompt",
+      "fold:Worked for 1m 53s",
+      "work",
+      "progress",
+      "fold:Continued for 54s",
+      "report",
+      "fold:Continued for 13s",
+      "closing",
+    ]);
   });
 
   it.each([1, 2, 3])("folds %i completed activities after the terminal response", (count) => {
@@ -2491,29 +2597,29 @@ describe("deriveMessagesTimelineRows", () => {
         streaming: false,
       },
     });
+    const importedTurn = [
+      message("imported-prompt", "user", 0),
+      message("imported-update", "assistant", 4),
+      {
+        id: "imported-command",
+        kind: "work" as const,
+        createdAt: at(5),
+        entry: {
+          id: "imported-command",
+          createdAt: at(5),
+          runId: null,
+          label: "Ran git",
+          command: "git status",
+          requestKind: "command",
+          tone: "tool" as const,
+          toolLifecycleStatus: "completed" as const,
+        },
+      },
+      message("imported-answer", "assistant", 8),
+    ];
     const rows = (tail: ReadonlyArray<ReturnType<typeof message>>) =>
       deriveMessagesTimelineRows({
-        timelineEntries: [
-          message("imported-prompt", "user", 0),
-          message("imported-update", "assistant", 4),
-          {
-            id: "imported-command",
-            kind: "work",
-            createdAt: at(5),
-            entry: {
-              id: "imported-command",
-              createdAt: at(5),
-              runId: null,
-              label: "Ran git",
-              command: "git status",
-              requestKind: "command",
-              tone: "tool" as const,
-              toolLifecycleStatus: "completed" as const,
-            },
-          },
-          message("imported-answer", "assistant", 8),
-          ...tail,
-        ],
+        timelineEntries: [...importedTurn, ...tail],
         latestRun: {
           runId: "run-1" as never,
           status: "running",
@@ -2528,24 +2634,18 @@ describe("deriveMessagesTimelineRows", () => {
         row.kind === "message" ? `${row.message.role}:${row.message.id}` : row.kind,
       );
 
-    expect(rows([message("new-prompt", "user", 20, "run-1")]).slice(0, 4)).toEqual([
+    expect(rows([message("new-prompt", "user", 20, "run-1")]).slice(0, 5)).toEqual([
       "user:imported-prompt",
+      "assistant:imported-update",
       "turn-fold",
       "assistant:imported-answer",
       "user:new-prompt",
     ]);
-    const withoutPrompt = rows([]);
-    expect(withoutPrompt).toContain("turn-fold");
-    expect(withoutPrompt).not.toContain("assistant:imported-update");
+    expect(rows([])).toContain("turn-fold");
 
-    const timelineEntries = [
-      message("imported-prompt", "user", 0),
-      message("imported-update", "assistant", 4),
-      message("imported-answer", "assistant", 8),
-    ];
-    const foldInput = { timelineEntries, latestRun: null, isWorking: false };
+    const foldInput = { timelineEntries: importedTurn, latestRun: null, isWorking: false };
     const foldRunIds = timelineTurnFoldRunIdsByEntryId(foldInput);
-    const foldRunId = foldRunIds.get("imported-update") ?? null;
+    const foldRunId = foldRunIds.get("imported-command") ?? null;
     expect(foldRunId).not.toBeNull();
     const foldRow = deriveMessagesTimelineRows({
       ...foldInput,
@@ -2560,9 +2660,7 @@ describe("deriveMessagesTimelineRows", () => {
       turnDiffSummaries: [],
       supportsConversationRollback: false,
     });
-    expect(
-      expanded.some((row) => row.kind === "message" && row.message.id === "imported-update"),
-    ).toBe(true);
+    expect(expanded.some((row) => row.kind === "work-toggle" || row.kind === "work")).toBe(true);
   });
 
   it("does not treat runless entries as live work on a thread with runs", () => {
@@ -2982,6 +3080,7 @@ describe("v2 run and attempt history", () => {
           updatedAt: "2026-01-01T00:00:06Z",
           streaming: false,
         },
+        projectedItem: { item: { type: "assistant_message", phase: "commentary" } } as never,
       },
       {
         id: "work-entry-1",
@@ -3130,13 +3229,16 @@ describe("v2 run and attempt history", () => {
         toolLifecycleStatus: status,
       },
     });
-    const [user, step, passed, failed, final] = [
+    const [user, passed, failed, final] = [
       message("user", "user", 0),
-      message("step", "assistant", 5),
       command("passed", "completed", 8),
       command("failed", "failed", 9),
       message("final", "assistant", 20),
     ];
+    const step = {
+      ...message("step", "assistant", 5),
+      projectedItem: { item: { type: "assistant_message", phase: "commentary" } },
+    } as TimelineEntry;
     const running = { runId, status: "running" as const, startedAt: at(0), completedAt: null };
     const ended = { ...running, turnEnded: true };
     const rows = (
@@ -3164,6 +3266,11 @@ describe("v2 run and attempt history", () => {
     ]);
     expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    expect(rows([user, message("report", "assistant", 6), passed, final], "zen")).toEqual([
+      "user",
+      "report",
+      "final",
+    ]);
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
       message("answer", "assistant", 7),
@@ -3557,8 +3664,11 @@ describe("v2 run and attempt history", () => {
             const rows = rowsFor(completedSecond, runStatus, visibility, phase);
             expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
             if (phase !== undefined && runStatus === "completed") {
+              // Within one attempt, only a commentary note folds away.
               const nativeRows = rowsFor(completedSecond, runStatus, visibility, phase, true);
-              expect(nativeRows.some((row) => row.id === "old-reply-entry")).toBe(retained);
+              expect(nativeRows.some((row) => row.id === "old-reply-entry")).toBe(
+                phase !== "commentary",
+              );
               expect(nativeRows.some((row) => row.id === "status-entry")).toBe(false);
             }
             if (runStatus === "completed") {
@@ -4364,6 +4474,7 @@ describe("linked timeline resources", () => {
           createdAt: "2026-09-08T10:00:00Z",
           updatedAt: "2026-09-08T10:00:00Z",
         },
+        projectedItem: { item: { type: "assistant_message", phase: "commentary" } } as never,
       },
       event("created", "thread_created"),
       {
@@ -4422,11 +4533,12 @@ describe("linked timeline resources", () => {
         updatedAt: `2026-09-08T10:00:0${second}Z`,
       },
     });
+    const commentary = { item: { type: "assistant_message", phase: "commentary" } } as never;
     const timelineEntries = [
-      message("intro", "assistant", 0),
+      { ...message("intro", "assistant", 0), projectedItem: commentary },
       message("steer", "user", 1),
       event("created", "thread_created"),
-      message("after-steer", "assistant", 3),
+      { ...message("after-steer", "assistant", 3), projectedItem: commentary },
       message("final", "assistant", 4),
     ];
     const segmentKey = RunId.make(`${runId}:steer:steer`);
@@ -5235,6 +5347,8 @@ describe("subagent continued by a later turn", () => {
       "answer-1",
       "prompt-2",
       `turn-fold:${run2}`,
+      "answer-2",
+      `turn-fold:${run2}:reply:answer-2`,
       "closing-2",
     ]);
   });
