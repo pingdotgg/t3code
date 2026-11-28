@@ -3,10 +3,12 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
+  collectLimitPools,
+  displayLimitWindows,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
-import { useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -45,6 +47,21 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
             onPress={() => void limits.refresh()}
           />
         </View>
+        {limits.failedLabels.length > 0 ? (
+          <View
+            accessible
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            className="rounded-xl border border-warning-border bg-warning px-3.5 py-3"
+          >
+            <Text className="text-sm font-t3-medium text-warning-foreground">
+              <T>
+                <Var>{limits.failedLabels.join(", ")}</Var> could not refresh limits. Showing the
+                last known values.
+              </T>
+            </Text>
+          </View>
+        ) : null}
         {accounts.length === 0 && quotaSources.length === 0 ? (
           <Text className="text-sm text-foreground-muted">
             {gt("No provider on the selected environments reports subscription limits.")}
@@ -58,7 +75,14 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
             label={providerClients.get(account.driver)?.label ?? account.driver}
             instanceLabel={account.displayName ?? account.email ?? account.driver}
             detail={account.plan}
-            limits={account.limits}
+            limits={{
+              ...account.limits,
+              windows: collectLimitPools([account], limits.now).flatMap((pool) =>
+                displayLimitWindows(pool).flatMap((window) =>
+                  window.members.map((member) => member.window),
+                ),
+              ),
+            }}
             now={limits.now}
             first={index === 0}
             dense
