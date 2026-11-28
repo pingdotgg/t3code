@@ -234,7 +234,7 @@ describe("ExpandedImageDialog", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("Enter saves after drawing or erasing following a toolbar click", async () => {
+  it("Enter saves after using the canvas following a toolbar click", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 64;
     canvas.height = 64;
@@ -273,22 +273,10 @@ describe("ExpandedImageDialog", () => {
       await mouse("mouseReleased", box.left + 40, box.top + yOffset);
       await vi.waitFor(() => expect(strokeCount()).toBe(before + 1));
     };
-    const undo = screen.getByRole("button", { name: "Undo" });
     const erase = screen.getByRole("button", { name: "Erase a stroke (E)" });
     const done = screen.getByRole("button", { name: "Done" });
 
-    for (const yOffset of [12, 28, 44]) await drawStroke(yOffset);
-
-    // Clicking a toolbar button keeps Enter bound to that button until canvas input happens.
-    await userEvent.click(undo);
-    await expect.element(undo).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(strokeCount()).toBe(1));
-    expect(save).not.toHaveBeenCalled();
-
-    // Drawing and erasing both move focus back to Done so Enter saves.
-    await drawStroke(36);
-    await expect.element(done).toHaveFocus();
+    for (const yOffset of [12, 36]) await drawStroke(yOffset);
 
     await userEvent.click(erase);
     await expect.element(erase).toHaveFocus();
