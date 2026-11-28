@@ -905,15 +905,25 @@ function ThreadRouteContent(
       input: { threadId: selectedThread.id },
     });
   };
+  const confirmedStopTargetRef = useRef<string | null>(null);
   const handleRequestStopThread = () => {
-    if (!selectedThread) return;
+    if (!selectedThread || (!awaitingBootstrapTurn && composer.interruptibleRunId === null))
+      return;
+    const target = `${routeThreadIdentity}:${awaitingBootstrapTurn ? "setup" : composer.interruptibleRunId}`;
     const stop = awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread;
+    if (confirmedStopTargetRef.current === target) {
+      void stop();
+      return;
+    }
     Dialog.confirm({
       title: gt("Stop agent?"),
       message: gt("Stop {label}?", { label: selectedThread.title }),
       confirmText: gt("Stop", { $context: "verb, confirm button" }),
       destructive: true,
-      onConfirm: () => void stop(),
+      onConfirm: () => {
+        confirmedStopTargetRef.current = target;
+        void stop();
+      },
     });
   };
   const startLocalThread = useAtomCommand(threadEnvironment.startTurn, "work locally");
