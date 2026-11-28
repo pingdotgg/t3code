@@ -235,6 +235,7 @@ vi.mock("react-native", () => ({
     },
   },
   Keyboard: { dismiss: () => undefined },
+  StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
   View: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
