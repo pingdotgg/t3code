@@ -23,7 +23,14 @@ export type BotMcpConnectionId = typeof BotMcpConnectionId.Type;
 export const BotSignInCardId = TrimmedNonEmptyString.pipe(Schema.brand("BotSignInCardId"));
 export type BotSignInCardId = typeof BotSignInCardId.Type;
 
-export const BotAvatarShape = Schema.Literals(["circle", "square", "squircle", "hexagon"]);
+export const BotAvatarShape = Schema.Literals([
+  "circle",
+  "square",
+  "squircle",
+  "hexagon",
+  "diamond",
+  "bell",
+]);
 export type BotAvatarShape = typeof BotAvatarShape.Type;
 
 export const BotAvatarColor = Schema.Literals([
