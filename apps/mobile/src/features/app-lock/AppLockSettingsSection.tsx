@@ -37,7 +37,7 @@ export function AppLockSettingsSection() {
   // Turning it off asks too, so someone handed the unlocked phone can't keep access for later.
   const setEnabled = async (value: boolean) => {
     const result = await authenticateAppLock(value ? gt`Turn on app lock` : gt`Turn off app lock`);
-    if (result === "success" || (!value && result === "no-screen-lock")) {
+    if (result === "success") {
       void savePreferences({ appLockEnabled: value });
       return;
     }
