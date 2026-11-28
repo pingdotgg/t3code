@@ -224,6 +224,9 @@ describe("OrchestratorMcpService", () => {
         assert.equal(pending.status, "running");
         assert.equal(pending.workState, "waiting_for_children");
         assert.isNull(pending.summary);
+        // The ended turn's answer and the work it waits on, so the parent can judge a hang.
+        assert.equal(pending.latestTerminalSummary, "terminal result");
+        assert.deepEqual(pending.waitingOn, [`delegated task ${taskId}`]);
         assert.isNull(pending.resultContextTransferId);
         assert.equal(yield* Ref.get(acknowledgementAttempts), 0);
         hasNestedWork = false;

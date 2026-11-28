@@ -8362,10 +8362,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.stopCount ?? 0) !== (task.remoteChild?.stopCount ?? 0)
     )
       return;
-    const remoteChild =
-      command.stoppedThere === undefined
-        ? task.remoteChild
-        : { ...task.remoteChild!, stoppedThere: true };
+    const remoteChild = {
+      ...task.remoteChild!,
+      ...(command.stoppedThere === undefined ? {} : { stoppedThere: true }),
+      ...(command.lost === true && task.result === null ? { lost: true as const } : {}),
+    };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.

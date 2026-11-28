@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -33,6 +34,7 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
+import * as DelegatedTaskWaitingReactor from "./DelegatedTaskWaitingReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -1374,6 +1376,173 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       childThreadId: task.childThreadId!,
     });
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
+);
+
+it.effect("tells the parent once when its delegated task's turn ends on work of its own", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const reactor = yield* DelegatedTaskWaitingReactor.DelegatedTaskWaitingReactor;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const parentThreadId = ThreadId.make("thread:waiting-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-waiting-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:waiting"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-waiting-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:waiting-parent"),
+      text: "Delegate the rollout",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-waiting-task"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Roll out the voice service",
+      completionWake: "always",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+    const childThreadId = task.childThreadId!;
+    const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+    const now = yield* DateTime.now;
+    const grandchild = (id: string, prompt: string, remote: boolean) =>
+      ({
+        id: EventId.make(`event:${id}`),
+        type: "subagent.updated",
+        threadId: childThreadId,
+        runId: childRun.id,
+        occurredAt: now,
+        payload: {
+          ...task,
+          id: NodeId.make(`node:${id}`),
+          threadId: childThreadId,
+          runId: childRun.id,
+          parentNodeId: childRun.rootNodeId!,
+          childThreadId: remote ? null : ThreadId.make(`thread:${id}`),
+          ...(remote
+            ? {
+                remoteChild: {
+                  environmentId: EnvironmentId.make("environment:box"),
+                  threadId: ThreadId.make("thread:on-box"),
+                  label: "Box",
+                },
+              }
+            : {}),
+          prompt,
+          title: null,
+          status: "running",
+          result: null,
+          completionDelivery: undefined,
+        },
+      }) satisfies OrchestrationV2DomainEvent;
+    const childCompleted = {
+      id: EventId.make("event:waiting-child-completed"),
+      type: "run.updated",
+      threadId: childThreadId,
+      runId: childRun.id,
+      occurredAt: now,
+      payload: { ...childRun, status: "completed", completedAt: now },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* eventSink.write({
+      events: [
+        grandchild("waiting-local", "Run the suite here", false),
+        grandchild("waiting-remote", "Install on the box", true),
+        {
+          id: EventId.make("event:waiting-child-reply"),
+          type: "message.updated",
+          threadId: childThreadId,
+          runId: childRun.id,
+          occurredAt: now,
+          payload: {
+            id: MessageId.make("message:waiting-child-reply"),
+            threadId: childThreadId,
+            runId: childRun.id,
+            nodeId: childRun.rootNodeId,
+            role: "assistant",
+            text: "Merged #112; the box install runs as a delegated task.",
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "provider",
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        childCompleted,
+      ],
+    });
+
+    yield* reactor.handle(childCompleted);
+    yield* reactor.handle(childCompleted);
+    const notes = (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
+      (message) => message.notification !== undefined,
+    );
+    assert.equal(notes.length, 1);
+    assert.include(notes[0]?.text, `Delegated task ${task.id} ended its turn but is not done`);
+    assert.include(notes[0]?.text, "- delegated task node:waiting-local: Run the suite here");
+    assert.include(
+      notes[0]?.text,
+      "- delegated task node:waiting-remote on Box: Install on the box",
+    );
+    assert.include(notes[0]?.text, "Merged #112; the box install runs as a delegated task.");
+    assert.deepEqual(notes[0]?.notification, {
+      source: { kind: "delegated_task", taskIds: [task.id], childThreadId },
+      outcome: "updated",
+      summary: 'Delegated task "Roll out the voice service" waits on its own tasks',
+    });
+    // The parent is busy, so the note waits; the task's result makes it stale.
+    const noteRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === notes[0]!.id,
+    )!;
+    assert.equal(noteRun.status, "queued");
+    const taskCompleted = {
+      id: EventId.make("event:waiting-task-completed"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: { ...task, status: "completed", result: "Rolled out.", completedAt: now },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* eventSink.write({ events: [taskCompleted] });
+    yield* reactor.handle(taskCompleted);
+    assert.equal(
+      (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.find(
+        (run) => run.id === noteRun.id,
+      )?.status,
+      "cancelled",
+    );
+    // With a result there is nothing left to tell.
+    yield* reactor.handle({ ...childCompleted, id: EventId.make("event:waiting-again") });
+    assert.equal(
+      (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
+        (message) => message.notification !== undefined,
+      ).length,
+      1,
+    );
+  }).pipe(Effect.provide(DelegatedTaskWaitingReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
 it.effect.each([false, true])("rejects thread.create for an existing id (deleted: %s)", (deleted) =>
