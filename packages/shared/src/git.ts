@@ -181,17 +181,18 @@ export function parseGitRemoteRepository(
     }
   }
 
-  // A userless one-letter prefix is a Windows drive, not an SCP host.
-  const scpStyleHostAndPath = /^[a-z]:/i.test(normalized)
-    ? null
-    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
-        normalized,
-      );
+  // Reserve drive letters and URL schemes for their respective parsers.
+  if (/^(?:[a-z]:|[a-z][a-z0-9+.-]*:\/\/)/i.test(normalized)) return null;
+  const scpStyleHostAndPath =
+    /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/*((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
+      normalized,
+    );
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  const path = canonicalRepositoryPath(
-    dropSuffix(scpPath.replace(/\/+/g, "/")).replace(/\/+$/, ""),
+  const path = dropSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
+    /\/+$/,
+    "",
   );
   if (!scpHost.startsWith("[")) return { host: scpHost, path };
   try {
