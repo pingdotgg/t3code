@@ -508,9 +508,16 @@ it("keeps a source file expanded when a background refresh changes another file"
   await using screen = await render(backgroundTab(0), { container });
   await expect.element(screen.getByText("3 files", { exact: true })).toBeVisible();
   const diffToggle = async (path: string) => {
-    const header = screen.getByText(path, { exact: true }).first();
-    await expect.element(header).toBeVisible();
-    const { host } = header.element().getRootNode() as ShadowRoot;
+    // The redesign's header also carries a narrow-width basename; take the diff's own title.
+    const header = await vi.waitFor(() => {
+      const inDiff = screen
+        .getByText(path, { exact: true })
+        .elements()
+        .find((element) => element.getRootNode() instanceof ShadowRoot);
+      if (!inDiff) throw new Error(`No diff header for ${path}`);
+      return inDiff;
+    });
+    const { host } = header.getRootNode() as ShadowRoot;
     return page.elementLocator(host).getByRole("button", { name: /^(Expand|Collapse) diff$/ });
   };
   const toggle = await diffToggle("early-0.ts");
