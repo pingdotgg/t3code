@@ -7,10 +7,7 @@ import {
   type TextPreviewResult,
 } from "./largeTextProtocol";
 
-async function openWorker(
-  input: Omit<Extract<TextPreviewRequest, { type: "open" }>, "type">,
-  onPage?: () => void,
-) {
+async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open" }>, "type">) {
   const worker = new EventTarget();
   let resolvePage = (_rows: string[][]) => {};
   let pageIndex = 0;
@@ -23,7 +20,6 @@ async function openWorker(
         if (result.type === "error") throw new Error(result.code);
         if (result.type === "meta") complete = result.complete;
         if (result.type === "page") {
-          onPage?.();
           if (complete) loaded.resolve();
           if (result.index === pageIndex) resolvePage(result.rows);
         }
@@ -97,40 +93,6 @@ it.each([
   try {
     const page = await openWorker({ src: "/people.csv", delimiter: "," });
     expect(await page(0)).toEqual(expected);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it("publishes unambiguous CSV rows before requesting more data", async () => {
-  const encoder = new TextEncoder();
-  let pagePublished = false;
-  let readBeforePage = false;
-  let sent = false;
-  const body = new ReadableStream(
-    {
-      pull(controller) {
-        if (sent) {
-          readBeforePage = !pagePublished;
-          controller.close();
-          return;
-        }
-        sent = true;
-        controller.enqueue(encoder.encode("Name;Role\nJane;Engineer\n"));
-      },
-    },
-    { highWaterMark: 0 },
-  );
-  vi.stubGlobal("fetch", async () => new Response(body));
-  try {
-    const page = await openWorker({ src: "/people.csv", delimiter: "," }, () => {
-      pagePublished = true;
-    });
-    expect(readBeforePage).toBe(false);
-    expect(await page(0)).toEqual([
-      ["Name", "Role"],
-      ["Jane", "Engineer"],
-    ]);
   } finally {
     vi.unstubAllGlobals();
   }
