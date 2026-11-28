@@ -26,6 +26,10 @@ function project(id: string, workspaceRoot: string): EnvironmentProject {
 
 const regular = project("app", "/repo/app");
 const scratch = project("scratch", "/scratch");
+const remote = {
+  ...project("remote-app", "/srv/app"),
+  environmentId: EnvironmentId.make("env-2"),
+};
 
 const harness = vi.hoisted(() => ({
   setProject: vi.fn(),
@@ -98,8 +102,11 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorText: () => null }));
 vi.mock("../../state/entities", () => ({
-  useProjects: () => [regular, scratch],
+  useProjects: () => [regular, scratch, remote],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+}));
+vi.mock("../../state/project-grouping", () => ({
+  useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "repository" }),
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));
@@ -137,6 +144,31 @@ vi.mock("./new-task-flow-provider", () => ({
 }));
 
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
+
+it("limits new-thread choices to the machine selected in the thread list", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.setProject.mockClear();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  act(() =>
+    root.render(<NewTaskRouteScreen route={{ params: { environmentId: "env-2" } } as never} />),
+  );
+
+  expect(container.querySelector('[aria-label="app"]')).toBeNull();
+  expect(container.querySelector('[aria-label="No project"]')).toBeNull();
+  const row = container.querySelector<HTMLButtonElement>('[aria-label="remote-app"]');
+  expect(row).not.toBeNull();
+  await act(async () => row?.click());
+  expect(harness.setProject.mock.calls).toEqual([[remote]]);
+  act(() =>
+    root.render(<NewTaskRouteScreen route={{ params: { environmentId: null } } as never} />),
+  );
+  expect(container.querySelector('[aria-label="app"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="No project"]')).not.toBeNull();
+  harness.setProject.mockClear();
+  harness.navigation.goBack.mockClear();
+});
 
 it("keeps the project picked while No project was still opening", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -532,7 +532,7 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     initialPickerRef.current = "open";
-    navigation.dispatch(CommonActions.navigate("NewTaskProject"));
+    navigation.dispatch(CommonActions.navigate("NewTaskProject", { environmentId: null }));
   }, [
     goBack,
     isFocused,
@@ -766,7 +766,10 @@ export function NewTaskDraftScreen(props: {
     }
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
-    navigation.navigate("NewTaskProject", { incomingShareId: props.incomingShareId });
+    navigation.navigate("NewTaskProject", {
+      incomingShareId: props.incomingShareId,
+      environmentId: null,
+    });
   };
   const openContextPicker = (
     routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
