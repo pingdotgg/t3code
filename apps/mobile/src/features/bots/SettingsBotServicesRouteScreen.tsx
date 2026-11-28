@@ -43,14 +43,20 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
           accessibilityLabel={gt("Service name")}
           placeholder={gt("Service name")}
           value={name}
-          onChangeText={setName}
+          onChangeText={(next) => {
+            setName(next);
+            setError(null);
+          }}
           editable={!busy}
         />
         <TextInput
           accessibilityLabel={gt("Server address")}
           placeholder="https://mcp.example.com/mcp"
           value={url}
-          onChangeText={setUrl}
+          onChangeText={(next) => {
+            setUrl(next);
+            setError(null);
+          }}
           editable={!busy}
           autoCapitalize="none"
           autoCorrect={false}
@@ -69,7 +75,7 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
           disabled={busy || draft.kind !== "ready"}
           onPress={() => void submit()}
         />
-        {error === null ? null : (
+        {error === null || draft.kind === "insecure" ? null : (
           <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
             {error}
           </Text>

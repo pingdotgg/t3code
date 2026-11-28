@@ -73,6 +73,7 @@ export function BotReviewSettingsSection(props: {
                 min={1}
                 max={50}
                 value={settings.turnThreshold}
+                disabled={false}
                 formatValue={(count) =>
                   gt("{count, plural, =1 {{count} turn} other {{count} turns}}", { count })
                 }
@@ -85,6 +86,7 @@ export function BotReviewSettingsSection(props: {
                 min={0}
                 max={20}
                 value={settings.quietTurns}
+                disabled={false}
                 onValueChange={(quietTurns) => void write({ quietTurns })}
               />
             </ReviewNumberRow>

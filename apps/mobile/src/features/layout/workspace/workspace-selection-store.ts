@@ -29,6 +29,8 @@ import {
   workspaceSelectionsIn,
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
+// LILBOT-HOOK: hide-bot-projects
+import { isBotProjectId } from "../../bots/bot-thread-filter";
 
 // Only iOS columns reopen a remembered page; Android always opens a tab on its list.
 const REMEMBERS = Platform.OS === "ios";
@@ -90,13 +92,29 @@ export function currentWorkspaceSelections() {
   return selections;
 }
 
+// BEGIN LILBOT-HOOK: hide-bot-projects
+function isBotThreadRoute(route: NavigationState["routes"][number]): boolean {
+  if (route.name !== "Thread") return false;
+  const params = route.params as Record<string, unknown> | undefined;
+  const environmentId = typeof params?.environmentId === "string" ? params.environmentId : null;
+  const threadId = typeof params?.threadId === "string" ? params.threadId : null;
+  if (environmentId === null || threadId === null) return false;
+  const thread = appAtomRegistry
+    .get(environmentThreadShells.environmentThreadIndexAtom(environmentId as EnvironmentId))
+    .get(threadId as ThreadId);
+  return thread !== undefined && isBotProjectId(thread.projectId);
+}
+// END LILBOT-HOOK
+
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
   if (!REMEMBERS || !state) return;
-  selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
+  // LILBOT-HOOK: hide-bot-projects -- bot chats belong to the Bots tab, not Chats' remembered thread
+  const routes = state.routes.slice(0, state.index + 1).filter((route) => !isBotThreadRoute(route));
+  selections = workspaceSelectionsIn(routes, selections);
 }
 
 function environmentRemoved(environmentId: string) {
@@ -118,9 +136,11 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
     if (environmentRemoved(selection.environmentId)) return false;
     const environmentId = selection.environmentId as EnvironmentId;
     if (!appAtomRegistry.get(threadEnvironment.snapshotAtom(environmentId))) return true;
-    return appAtomRegistry
+    const thread = appAtomRegistry
       .get(environmentThreadShells.environmentThreadIndexAtom(environmentId))
-      .has(selection.threadId as ThreadId);
+      .get(selection.threadId as ThreadId);
+    // LILBOT-HOOK: hide-bot-projects
+    return thread !== undefined && !isBotProjectId(thread.projectId);
   },
   pullRequest: (selection) => !environmentRemoved(selection.environmentId),
   issue: (selection) => !environmentRemoved(selection.environmentId),

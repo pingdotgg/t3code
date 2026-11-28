@@ -44,7 +44,8 @@ export function BotSessionBanner(props: {
             }),
           )
         }
-        className="min-h-11 justify-center px-3 active:opacity-70"
+        className="justify-center px-3 active:opacity-70"
+        style={{ minHeight: 44 }}
       >
         <Text className="font-t3-medium text-xs text-foreground">{gt("Previous session")}</Text>
       </Pressable>
