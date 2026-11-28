@@ -327,6 +327,8 @@ permissions:
 publicHoistPattern:
   - "@cursor/sdk-*"
 
+# Wait 3 days before taking a release: hijacked versions are usually pulled within hours.
+minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.67.1"
