@@ -116,6 +116,10 @@
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
       "ignoreDependencies": ["@astrojs/check"],
     },
+    "apps/mobile-nitro": {
+      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx"],
+    },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
