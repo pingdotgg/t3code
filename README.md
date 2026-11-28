@@ -85,6 +85,18 @@ Behavior worth knowing:
 
 Shared changes outside the omp code: the ACP adapter's `extractSubagentUpdate` hook may return several subagents for one tool call, and subagents carry an optional `stoppable` flag that the web, mobile and server Stop checks accept next to Claude. The `t3_background_wait` MCP tool works for omp too, which raised `mcpToolListJsonBytes` in `apps/server/src/provider/agentContextBudget.json`.
 
+### Cite text in Markdown files
+
+Upstream lets you cite only assistant responses: select text, choose **Cite**, add a comment, and edit it later from the chip's pencil. The fork brings the same flow to Markdown files shown as rendered Markdown in the Files panel (web and desktop). Selecting text there shows **Cite**; it adds a file comment chip for the source lines behind the selection and opens the comment box at the quote. Cancel takes the citation back out, clicking away keeps what you typed, and the chip's pencil edits the comment until you send. The agent gets the file path, the line range, those lines and your comment.
+
+Behavior worth knowing:
+
+- Words, the Markdown renderer, records no source positions for paragraphs or headings, so [`markdownSelectionLines.ts`](./apps/web/src/components/files/markdownSelectionLines.ts) finds each end of the selection by its text in the rendered piece of the file. Text that renders differently from its source (HTML entities, backslash escapes, emoji shortcodes) falls back to that whole piece, about 4 KB.
+- Files too large for the normal rendered view, attached Markdown files, and the source view get no **Cite**. The source view keeps upstream's line comments.
+- Mobile has no file comments, so it has no Markdown citations either.
+
+Shared changes outside the new files: the chat citation comment editor takes its comment and dictation owner instead of a whole assistant citation, `addReviewComment` takes `focusComposer: false` so the comment box keeps focus, and the composer chip for a review comment whose `sectionId` starts with `markdown-quote:` gets the pencil.
+
 ## Installing on Arch Linux
 
 `packaging/fork/PKGBUILD` builds a package named `t3code-nightly-patched`. It replaces `t3code-nightly-bin`.

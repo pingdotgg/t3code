@@ -163,6 +163,11 @@ if a short passage appears too often. Tap a quote in a draft to add
 or edit its comment, or to remove it. To open the source message, tap a quote in
 a draft or sent message, then choose **Go to message**.
 
+On web and desktop, the same **Cite** button appears when you select text in a Markdown file
+shown as rendered Markdown. It adds a file comment chip for the lines of the file the selection
+came from and opens a comment box at the quote, as citing a response does. The chip shows your
+comment once it has one; use its pencil button to change the comment before you send.
+
 ## Recall a sent prompt
 
 Press `ArrowUp` in an empty composer to bring back the last prompt you sent in this thread. Press
