@@ -526,9 +526,13 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [deleteLabel, gt, handleDelete, isDraft, pendingTask.title],
   );
   const projectCwd = props.project?.workspaceRoot || null;
-  const repositoryLabel = props.project?.repositoryIdentity
-    ? repositoryGroupingDisplayNameOf(props.project.repositoryIdentity)
+  const repositoryIdentity = props.project?.repositoryIdentity;
+  const repositoryLabel = repositoryIdentity
+    ? repositoryGroupingDisplayNameOf(repositoryIdentity)
     : undefined;
+  const forkOf = repositoryIdentity?.origin
+    ? (repositoryIdentity.displayName ?? repositoryIdentity.canonicalKey)
+    : null;
   const scopeLabel = [repositoryLabel, props.environmentLabel].filter(Boolean).join(" · ");
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
@@ -596,6 +600,16 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         >
           {pendingTask.title}
         </Text>
+        {forkOf ? (
+          <View className="justify-center" style={{ height: titleLineHeight }}>
+            <SymbolView
+              name="git.fork"
+              size={13}
+              tintColorClassName={rowAppearance.mutedIconTintClassName}
+              type="monochrome"
+            />
+          </View>
+        ) : null}
         {isDraft ? (
           <View className="flex-row items-center gap-1" style={{ minHeight: titleLineHeight }}>
             <SymbolView
@@ -734,7 +748,13 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                       "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
                     )
               }
-              accessibilityLabel={[pendingTask.title, repositoryLabel].filter(Boolean).join(", ")}
+              accessibilityLabel={[
+                pendingTask.title,
+                repositoryLabel,
+                forkOf ? gt("Fork of {repository}", { repository: forkOf }) : null,
+              ]
+                .filter(Boolean)
+                .join(", ")}
               accessibilityRole="button"
               accessibilityState={{ selected: props.selected ?? false }}
               key={pendingTask.key}
@@ -1580,7 +1600,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </Text>
         ) : props.environmentLabel || repositoryLabel ? (
           <View className="min-w-0 flex-1 flex-row items-center gap-1">
-            {props.environmentMachine ? (
+            {props.environmentLabel && props.environmentMachine ? (
               <EnvironmentMachineSymbol
                 kind={props.environmentMachine}
                 size={machineIconSize}
@@ -1656,7 +1676,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               showBadge={providerInstance.showBadge}
               surfaceColor={rowAppearance.providerIconSurfaceColor}
             />
-            {providerNameLabel || repositoryLabel ? (
+            {providerNameLabel ? (
               <Text
                 className={cn(
                   "ml-1.5 text-xs",
@@ -1668,7 +1688,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 numberOfLines={1}
                 style={{ maxWidth: 140 }}
               >
-                {[repositoryLabel, providerNameLabel].filter(Boolean).join(" · ")}
+                {providerNameLabel}
               </Text>
             ) : null}
           </View>
@@ -1767,7 +1787,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
-            {providerNameLabel ? (
+            {providerNameLabel || repositoryLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1778,7 +1798,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ellipsizeMode="middle"
                 numberOfLines={1}
               >
-                {providerNameLabel}
+                {[repositoryLabel, providerNameLabel].filter(Boolean).join(" · ")}
               </Text>
             ) : null}
             {props.searchMatch ? (
