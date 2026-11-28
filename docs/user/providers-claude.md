@@ -35,7 +35,8 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 ## Skills and MCP sign-in
 
-- **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.
+- **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` in **Full access** (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.
+- **Checkout settings**: Below **Full access**, Claude ignores the checkout's `.claude` settings, hooks, commands, skills, and `.mcp.json`, so opening a repository doesn't run its code. Your settings in `CLAUDE_CONFIG_DIR` still apply. Generated commit messages and PR text always ignore the checkout's settings.
 - **MCP OAuth**: When a Claude MCP server needs sign-in, click **Sign in** on the thread notice, approve in your browser, and paste the final redirect URL into T3 Code (**Finish sign-in**). Connectors added on `claude.ai` authenticate there instead.
 
 ## Claude in Chrome
