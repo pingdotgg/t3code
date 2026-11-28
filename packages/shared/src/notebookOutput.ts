@@ -1,12 +1,10 @@
 import {
-  normalizeTerminalOutput,
-  terminalOutputBatchLineRedraws,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
+  terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
 const ERASE_IN_LINE = /(?:\u001b\[|\u009b)0*[12]?K/u;
-const LINE_COMMAND = /(?:\u001b\[|\u009b)(0*[12]?K|\d*[CDG])/gu;
 
 export function notebookStreamText(
   text: string,
@@ -19,17 +17,9 @@ export function notebookStreamText(
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
-    if (!ERASE_IN_LINE.test(line)) {
-      lines[index] = stripControls(line);
-      continue;
-    }
-    const replay = line
-      .split(LINE_COMMAND)
-      .map((part, index) =>
-        index % 2 === 0 ? terminalOutputBatchLineRedraws(stripControls(part)) : `\u001b[${part}`,
-      )
-      .join("");
-    lines[index] = normalizeTerminalOutput(replay).text;
+    lines[index] = ERASE_IN_LINE.test(line)
+      ? terminalOutputReplayLineEdits(line)
+      : stripControls(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }

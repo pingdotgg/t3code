@@ -1118,14 +1118,156 @@ export function terminalOutputCollapseRedraws(text: string): string {
     : text;
 }
 
-/** Coalesces plain carriage-return redraws between terminal commands on one line. */
-export function terminalOutputBatchLineRedraws(text: string): string {
-  const first = text.indexOf("\r");
-  const last = text.lastIndexOf("\r");
-  if (first === last || /[^\P{Cc}\t\r]/u.test(text)) return text;
+const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
+const SAVED_STRING_END = /\u001b\\|\u009c|[\u0018\u001a]/gu;
+const SAVED_OSC_END = /\u001b\\|\u009c|[\u0007\u0018\u001a]/gu;
 
-  const row = lastFrame(text.slice(first + 1));
-  const rewind = textWidth(row) - textWidth(text.slice(last + 1));
-  // The next command uses the cursor left by the last frame, including when it was empty.
-  return text.slice(0, first + 1) + row + (rewind > 0 ? `${ESC}[${rewind}D` : "");
+/** Replays saved horizontal edits in original columns, without a terminal scrollback limit. */
+export function terminalOutputReplayLineEdits(line: string): string {
+  // Zero is blank, one continues a wide glyph, and other values encode code points.
+  let columns = new Uint32Array(0);
+  const prefixes = new Map<number, string>();
+  const suffixes = new Map<number, string>();
+  let base: number | undefined;
+  let wrotePrefix = false;
+  let length = 0;
+  let col = 0;
+
+  const clearBoundary = (at: number) => {
+    if (columns[at] !== 1) return;
+    suffixes.delete(at - 1);
+    columns[at - 1] = 0;
+    columns[at] = 0;
+  };
+
+  const erase = (mode: number) => {
+    if (mode === 2) {
+      columns.fill(0, 0, length);
+      length = 0;
+      prefixes.clear();
+      suffixes.clear();
+      return;
+    }
+    const boundary = Math.min(length, mode === 0 ? col : col + 1);
+    const start = mode === 0 ? boundary : 0;
+    const end = mode === 0 ? length : boundary;
+    clearBoundary(boundary);
+    columns.fill(0, start, end);
+    for (const at of prefixes.keys()) {
+      if (at >= start && (at < end || (mode === 0 && at === end))) prefixes.delete(at);
+    }
+    for (const at of suffixes.keys()) {
+      if (at >= start && at < end) suffixes.delete(at);
+    }
+    if (mode === 0) length = boundary;
+  };
+
+  for (let index = 0; index < line.length;) {
+    const point = line.codePointAt(index)!;
+    if (point === 0x1b || (point >= 0x80 && point <= 0x9f)) {
+      base = undefined;
+      wrotePrefix = false;
+      SAVED_CSI.lastIndex = index;
+      const csi = SAVED_CSI.exec(line);
+      if (csi) {
+        index = SAVED_CSI.lastIndex;
+        const [, params, intermediates, command] = csi;
+        if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
+        const [first, second] = params!.split(";", 2).map(Number);
+        const distance = first || 1;
+        if (command === "K" && (first === 0 || first === 1 || first === 2)) erase(first);
+        else {
+          const next =
+            command === "C"
+              ? col + distance
+              : command === "D"
+                ? col - distance
+                : command === "G"
+                  ? distance - 1
+                  : command === "H" || command === "f"
+                    ? (second || 1) - 1
+                    : col;
+          if (next !== col) {
+            // Keep existing columns addressable. Limit only padding past the written line.
+            col = Math.max(0, Math.min(Math.max(length, 2 * TERMINAL_OUTPUT_TAIL_CHARS), next));
+          }
+        }
+        continue;
+      }
+      const esc = point === 0x1b;
+      const introducer = line[index + 1] ?? "";
+      const osc = point === 0x9d || (esc && introducer === "]");
+      if (
+        osc ||
+        point === 0x90 ||
+        point === 0x98 ||
+        point === 0x9e ||
+        point === 0x9f ||
+        (esc && STRING_SEQUENCE_INTRODUCERS.has(introducer))
+      ) {
+        const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
+        end.lastIndex = index + (esc ? 2 : 1);
+        index = end.exec(line) ? end.lastIndex : line.length;
+      } else if (esc) {
+        const size = escapeLength(line, index);
+        index = size === -1 ? line.length : index + size;
+      } else index += 1;
+      continue;
+    }
+    index += point > 0xffff ? 2 : 1;
+    if (point < 0x20 && point !== 0x09) {
+      base = undefined;
+      wrotePrefix = false;
+      if (point === 0x0d) col = 0;
+      else if (point === 0x08) col = Math.max(0, col - 1);
+      continue;
+    }
+    if (point === 0x7f) continue;
+    const character = String.fromCodePoint(point);
+    const width = characterWidth(character);
+    if (width === 0) {
+      if (base === undefined) {
+        prefixes.set(col, (prefixes.get(col) ?? "") + character);
+        wrotePrefix = true;
+        length = Math.max(length, col);
+      } else suffixes.set(base, (suffixes.get(base) ?? "") + character);
+      continue;
+    }
+    const end = col + width;
+    if (end > columns.length) {
+      const grown = new Uint32Array(Math.max(end, columns.length * 2, 32));
+      grown.set(columns);
+      columns = grown;
+    }
+    clearBoundary(col);
+    if (columns[end] === 1) columns[end] = 0;
+    if (!wrotePrefix) prefixes.delete(col);
+    suffixes.delete(col);
+    columns[col] = point + 2;
+    if (width === 2) {
+      columns[col + 1] = 1;
+      prefixes.delete(col + 1);
+      suffixes.delete(col + 1);
+    }
+    base = col;
+    wrotePrefix = false;
+    col = end;
+    length = Math.max(length, end);
+  }
+
+  const parts: string[] = [];
+  let text = "";
+  for (let at = 0; at < length; at += 1) {
+    const cell = columns[at] ?? 0;
+    text +=
+      (prefixes.get(at) ?? "") +
+      (cell === 0 ? " " : cell === 1 ? "" : String.fromCodePoint(cell - 2)) +
+      (suffixes.get(at) ?? "");
+    if (text.length >= 4096) {
+      parts.push(text);
+      text = "";
+    }
+  }
+  parts.push(text, prefixes.get(length) ?? "");
+  return parts.join("");
 }
