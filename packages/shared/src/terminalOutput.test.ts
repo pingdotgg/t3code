@@ -8,6 +8,7 @@ import {
   TERMINAL_PALETTES,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
+  terminalOutputRenderRedraws,
   terminalOutputResumeText,
   terminalOutputSpans,
   terminalOutputTail,
@@ -28,6 +29,18 @@ describe("terminalOutputCollapseRedraws", () => {
     ["e\u0301a\rZ", "Za"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
+  });
+});
+
+describe("terminalOutputRenderRedraws", () => {
+  it.each([
+    ["12345\rX\u001b[K", "X"],
+    ["12345\rX\u001b[1KY", " Y345"],
+    ["previous\r\n123\u001b[2KZ\r\nnext", "previous\r\n   Z\r\nnext"],
+    ["123\r\u001b[2K", ""],
+    ["12345\r\u001b[31mX\u001b[0K\u001b[0m", "X"],
+  ])("applies line erasure at the saved cursor: %j", (input, expected) => {
+    expect(terminalOutputRenderRedraws(input)).toBe(expected);
   });
 });
 

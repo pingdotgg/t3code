@@ -1117,3 +1117,58 @@ export function terminalOutputCollapseRedraws(text: string): string {
     ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
     : text;
 }
+
+const ERASE_IN_LINE = /\u001b\[(0*[012]?)K/u;
+const REDRAW_CONTROL = new RegExp(`\\r|${ERASE_IN_LINE.source}`, "gu");
+
+/** Render a saved stream's carriage returns and line erases as plain text. */
+export function terminalOutputRenderRedraws(
+  text: string,
+  stripControls = terminalOutputPlainText,
+): string {
+  if (!ERASE_IN_LINE.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+
+  // Strip other controls in intact spans so an erase inside a control string stays part of it.
+  const parts: string[] = [];
+  let start = 0;
+  for (let index = text.indexOf(ESC); index !== -1;) {
+    const length = escapeLength(text, index);
+    if (length < 0) break;
+    const sequence = text.slice(index, index + length);
+    const erase = ERASE_IN_LINE.exec(sequence);
+    if (erase?.[0] === sequence) {
+      parts.push(stripControls(text.slice(start, index)), sequence);
+      start = index + length;
+    }
+    index = text.indexOf(ESC, index + length);
+  }
+  parts.push(stripControls(text.slice(start)));
+  const plain = parts.join("");
+  const lines = /\r(?!\n)/.test(plain) ? plain.replaceAll("\r\n", "\n") : plain;
+
+  return lines
+    .split(/(\r?\n)/)
+    .map((line) => {
+      if (!ERASE_IN_LINE.test(line)) return line.endsWith("\n") ? line : lastFrame(line);
+      let row: Line = [];
+      let col = 0;
+      const write = (chunk: string) => {
+        if (!chunk) return;
+        row = writeLine(row, col, chunk, "");
+        col += textWidth(chunk);
+      };
+      let offset = 0;
+      for (const match of line.matchAll(REDRAW_CONTROL)) {
+        write(line.slice(offset, match.index));
+        if (match[0] === "\r") col = 0;
+        else {
+          const mode = Number(match[1]);
+          if (mode !== 0 || col < lineWidth(row)) row = eraseLine(row, col, mode);
+        }
+        offset = match.index + match[0].length;
+      }
+      write(line.slice(offset));
+      return serializeLine(row);
+    })
+    .join("");
+}
