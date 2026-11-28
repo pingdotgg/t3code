@@ -13,10 +13,24 @@ EXPECTED_SIGNER=fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
 
 [ -f "$HOME/fleet/tools/env.sh" ] && . "$HOME/fleet/tools/env.sh"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}" ANDROID_SDK_ROOT="${ANDROID_HOME:-$HOME/Android/Sdk}"
-# Gradle 8 with this React Native version needs JDK 17.
-export JAVA_HOME="${T3_APK_JAVA_HOME:-$HOME/fleet-tools/jdk-17.0.21+9}"
-# The Expo config is TypeScript that only Node 24 loads.
-export PATH="$JAVA_HOME/bin:${T3_APK_NODE_BIN:-$HOME/fleet/tools/node24/bin}:$PATH"
+# Gradle 8 with this React Native version needs JDK 17: the fleet toolbox's (jdk17), else an older hand install.
+jdk17=""
+for d in "${T3_APK_JAVA_HOME:-}" "$HOME/fleet/tools/jdk17" "$HOME/fleet-tools/jdk-17.0.21+9"; do
+  [ -n "$d" ] && [ -x "$d/bin/java" ] && { jdk17=$d; break; }
+done
+[ -n "$jdk17" ] || { echo "no JDK 17 (set T3_APK_JAVA_HOME or run the fleet toolbox's jdk17 step)" >&2; exit 1; }
+export JAVA_HOME="$jdk17"
+# The Expo config is TypeScript that only Node 24 loads: the toolbox's node24 or node, whichever is 24.
+node_bin=${T3_APK_NODE_BIN:-}
+for d in "$HOME/fleet/tools/node24/bin" "$HOME/fleet/tools/node/bin"; do
+  [ -z "$node_bin" ] && [ -x "$d/node" ] && [ "$("$d/node" -p 'process.versions.node.split(".")[0]')" = 24 ] && node_bin=$d
+done
+export PATH="$JAVA_HOME/bin:${node_bin:+$node_bin:}$PATH"
+# Fleet jobs run as the fleet user, which has no git login: fetch with the job's GH_TOKEN (--secret GH_TOKEN).
+if [ -n "${GH_TOKEN:-}" ]; then
+  export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='' \
+    GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+fi
 export NODE_OPTIONS=--max-old-space-size=4096
 
 # One build per work tree: a second one would check out and prebuild under the first one's Gradle.

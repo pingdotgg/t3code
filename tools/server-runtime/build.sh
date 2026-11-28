@@ -66,18 +66,39 @@ if [ "$PLATFORM" = linux ] && ! command -v patchelf >/dev/null; then
   PATH="$tools/bin:$PATH"
 fi
 
-# No Rust toolchain on the nodes: reuse the resource monitor of the runtime installed here.
-if [ -z "$RESOURCE_MONITOR" ]; then
-  t3home=${T3CODE_HOME:-$HOME/.t3}
+# No Rust build of the monitor here: reuse the one of the runtime installed for this user, else
+# (fleet jobs run as the user fleet, which has no T3) the one in the newest fork release that has
+# this platform's archive, fetched with the job's GH_TOKEN.
+t3home=${T3CODE_HOME:-$HOME/.t3}
+if [ -z "$RESOURCE_MONITOR" ] && [ -f "$t3home/runtime/service-state.json" ]; then
   active=$(node -p 'require(process.argv[1]).activeVersion' "$t3home/runtime/service-state.json")
   RESOURCE_MONITOR=$t3home/runtime/versions/$active/resource-monitor
+fi
+rm_fetch=""
+if [ -z "$RESOURCE_MONITOR" ] || [ ! -d "$RESOURCE_MONITOR/$RM_KEY" ]; then
+  [ -n "${GH_TOKEN:-}" ] || { echo "no T3 runtime for $(id -un) and no GH_TOKEN to take the resource monitor from a release" >&2; exit 66; }
+  rm_fetch=$(mktemp -d)
+  # The REST release list can answer [] for this repo; GraphQL lists the tags, REST gives each one's assets.
+  api() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$@"; }
+  asset=""
+  for tag in $(api -X POST https://api.github.com/graphql -d '{"query":"{repository(owner:\"gils-studio\",name:\"t3code\"){releases(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName}}}}"}' |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).data.repository.releases.nodes.map(n=>n.tagName).join(" ")))'); do
+    asset=$(api "https://api.github.com/repos/gils-studio/t3code/releases/tags/$tag" |
+      node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s).assets.find(a=>a.name.endsWith("-"+process.argv[1]+(process.argv[1].startsWith("win")?".zip":".tar.gz")));if(a)console.log(a.url+" "+a.name)})' "$RM_KEY")
+    [ -n "$asset" ] && break
+  done
+  [ -n "$asset" ] || { echo "no fork release with a $RM_KEY archive to take the resource monitor from" >&2; exit 66; }
+  echo "resource monitor from ${asset#* }"
+  curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' -o "$rm_fetch/${asset#* }" "${asset%% *}"
+  if [ "$PLATFORM" = win ]; then (cd "$rm_fetch" && /c/Windows/System32/tar.exe -xf "${asset#* }"); else tar -xzf "$rm_fetch/${asset#* }" -C "$rm_fetch"; fi
+  RESOURCE_MONITOR=$(find "$rm_fetch" -mindepth 2 -maxdepth 2 -type d -name resource-monitor | head -1)
 fi
 [ -d "$RESOURCE_MONITOR/$RM_KEY" ] || { echo "no resource monitor in $RESOURCE_MONITOR/$RM_KEY" >&2; exit 66; }
 rm_stage=$(mktemp -d)
 cp -r "$RESOURCE_MONITOR/$RM_KEY" "$rm_stage/"
 
 # Release builds stamp the version into the manifests; put them back afterwards.
-restore() { git checkout -q -- $(git diff --name-only -- '*package.json') 2>/dev/null || true; rm -rf "$rm_stage"; }
+restore() { git checkout -q -- $(git diff --name-only -- '*package.json') 2>/dev/null || true; rm -rf "$rm_stage" ${rm_fetch:+"$rm_fetch"}; }
 trap restore EXIT
 
 # vp's nested tasks start the vp on PATH, which refuses a workspace of another vite-plus version;
